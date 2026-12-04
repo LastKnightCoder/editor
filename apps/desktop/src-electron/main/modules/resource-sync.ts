@@ -60,6 +60,20 @@ interface StatusFileMeta {
 const RESOURCE_PREFIX = "resources";
 const STATUS_DIR_NAME = "sync-status";
 const LOCAL_SKIP_DOWNLOADS_FILE = "local-skip-downloads.json";
+const MANIFEST_PROBE_CONCURRENCY = 3;
+
+interface CachedRemoteManifest {
+  name: string;
+  size: number;
+}
+
+interface ListRemoteContext {
+  localSizes: ReadonlyMap<string, number>;
+  syncedLocal: ReadonlySet<string>;
+  manifestCache: Map<string, CachedRemoteManifest>;
+  onCacheDirty: () => void;
+  isCancelled: () => boolean;
+}
 
 const sleep = (ms: number) =>
   new Promise(resolve => {
@@ -125,7 +139,11 @@ class RateLimitedExecutor {
 
 interface ProviderAdapter {
   dispose?(): Promise<void>;
-  list(prefix: string, required: ReadonlySet<string>): Promise<IRemoteFileInfo[]>;
+  list(
+    prefix: string,
+    required: ReadonlySet<string>,
+    context: ListRemoteContext
+  ): Promise<IRemoteFileInfo[]>;
   uploadPath(objectName: string, localPath: string, check: () => void): Promise<void>;
   downloadPath(objectName: string, localPath: string, check: () => void): Promise<void>;
 }
@@ -150,32 +168,86 @@ class PluginResourceAdapter implements ProviderAdapter {
       Boolean(await this.call("uploadFile", [name, bytes])),
     downloadFile: async (name: string) => this.call("downloadFile", [name]) as Promise<Uint8Array>,
   };
-  async list(prefix: string, required: ReadonlySet<string>) {
-    const entries: IRemoteFileInfo[] = [];
+  async list(prefix: string, required: ReadonlySet<string>, context: ListRemoteContext) {
+    const files: IRemoteFileInfo[] = [];
+    const seenNames = new Set<string>();
+    const pending: Array<{ name: string; object: string; isLocal: boolean }> = [];
+
     for (const name of required) {
       assertFileName(name);
       const object = await resourceManifestObject(name, chunkDigest);
       if (!object.startsWith(prefix)) throw new Error("资源对象身份无效");
-      if (await this.store.fileExists(object)) entries.push({ name, path: object, size: 0 });
-    }
-    const files: IRemoteFileInfo[] = [];
-    const names = new Set<string>();
-    for (const entry of entries) {
-      if (!entry.path.startsWith(RESOURCE_OBJECT_PREFIX) || !entry.path.endsWith(".json"))
-        throw new Error("资源清单路径无效");
-      const manifest = await decodeChunkManifest(
-        await this.store.downloadFile(entry.path),
-        chunkDigest
-      );
-      assertFileName(manifest.name);
+
+      const localSize = context.localSizes.get(name);
+      if (localSize !== undefined && context.syncedLocal.has(name)) {
+        // 本机已有且账本已确认同步的文件不再重复探测云端
+        seenNames.add(name);
+        files.push({ name, path: object, size: localSize });
+        continue;
+      }
+
+      const cached = context.manifestCache.get(object);
       if (
-        entry.path !== (await resourceManifestObject(manifest.name, chunkDigest)) ||
-        names.has(manifest.name)
-      )
-        throw new Error("资源清单身份冲突");
-      names.add(manifest.name);
-      files.push({ name: manifest.name, path: entry.path, size: manifest.size });
+        cached &&
+        cached.name === name &&
+        object === (await resourceManifestObject(cached.name, chunkDigest))
+      ) {
+        seenNames.add(cached.name);
+        files.push({ name: cached.name, path: object, size: cached.size });
+        continue;
+      }
+
+      pending.push({ name, object, isLocal: localSize !== undefined });
     }
+
+    if (pending.length === 0) return files;
+
+    let cursor = 0;
+    let firstError: unknown = null;
+    const worker = async () => {
+      while (firstError === null && !context.isCancelled()) {
+        const index = cursor++;
+        if (index >= pending.length) return;
+        const item = pending[index];
+        try {
+          if (!(await this.store.fileExists(item.object))) continue;
+          if (item.isLocal) {
+            // 本机已有文件只需确认云端存在，无需额外下载清单正文
+            if (seenNames.has(item.name)) throw new Error("资源清单身份冲突");
+            seenNames.add(item.name);
+            files.push({
+              name: item.name,
+              path: item.object,
+              size: context.localSizes.get(item.name) ?? 0,
+            });
+            continue;
+          }
+          if (!item.object.startsWith(RESOURCE_OBJECT_PREFIX) || !item.object.endsWith(".json"))
+            throw new Error("资源清单路径无效");
+          const manifest = await decodeChunkManifest(
+            await this.store.downloadFile(item.object),
+            chunkDigest
+          );
+          assertFileName(manifest.name);
+          if (
+            item.object !== (await resourceManifestObject(manifest.name, chunkDigest)) ||
+            seenNames.has(manifest.name)
+          )
+            throw new Error("资源清单身份冲突");
+          seenNames.add(manifest.name);
+          context.manifestCache.set(item.object, { name: manifest.name, size: manifest.size });
+          context.onCacheDirty();
+          files.push({ name: manifest.name, path: item.object, size: manifest.size });
+        } catch (error) {
+          if (firstError === null) firstError = error;
+          return;
+        }
+      }
+    };
+
+    const workerCount = Math.min(MANIFEST_PROBE_CONCURRENCY, pending.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    if (firstError !== null) throw firstError;
     return files;
   }
   async uploadPath(name: string, localPath: string, check: () => void) {
@@ -874,8 +946,33 @@ class ResourceSyncModule {
 
     const referenced = await this.referencedNames();
     const localFiles = await this.scanLocalFiles(resourcesDir, referenced);
+    const localSizes = new Map(localFiles.map(file => [file.name, file.size]));
+    const syncedLocal = new Set(
+      localFiles
+        .filter(file => this.statuses[file.name]?.syncStatus === ResourceSyncStatus.Synced)
+        .map(file => file.name)
+    );
     const required = new Set([...referenced, ...localFiles.map(file => file.name)]);
-    const remoteFiles = await adapter.list(RESOURCE_OBJECT_PREFIX, required);
+    const manifestCache = this.statusMeta
+      ? await this.loadManifestCache(this.statusMeta.path)
+      : new Map<string, CachedRemoteManifest>();
+    let cacheDirty = false;
+    let remoteFiles: IRemoteFileInfo[];
+    try {
+      remoteFiles = await adapter.list(RESOURCE_OBJECT_PREFIX, required, {
+        localSizes,
+        syncedLocal,
+        manifestCache,
+        onCacheDirty: () => {
+          cacheDirty = true;
+        },
+        isCancelled: () => this.cancelRequested,
+      });
+    } finally {
+      if (cacheDirty && this.statusMeta) {
+        await this.saveManifestCache(this.statusMeta.path, manifestCache);
+      }
+    }
     const remoteMap = new Map<string, IRemoteFileInfo>(remoteFiles.map(item => [item.name, item]));
 
     const newStatuses: Record<string, IFileSyncStatus> = {};
@@ -1086,6 +1183,9 @@ class ResourceSyncModule {
         error,
       });
       if (this.cancelRequested) return;
+      if (task.direction === "download" && this.statusMeta) {
+        await this.dropCachedManifest(this.statusMeta.path, task.remotePath);
+      }
       const previous = this.statuses[task.name];
       this.statuses[task.name] = {
         ...(previous || this.initStatus(undefined, task.direction, task.size)),
@@ -1112,6 +1212,63 @@ class ResourceSyncModule {
           name => this.statuses[name].syncStatus === ResourceSyncStatus.Syncing
         ) ?? null;
       await this.saveStatusFile();
+    }
+  }
+
+  private manifestCachePath(statusPath: string): string {
+    return statusPath.endsWith(".json")
+      ? statusPath.replace(/\.json$/, ".manifests.json")
+      : `${statusPath}.manifests.json`;
+  }
+
+  private async loadManifestCache(statusPath: string): Promise<Map<string, CachedRemoteManifest>> {
+    const cachePath = this.manifestCachePath(statusPath);
+    if (!(await pathExists(cachePath))) return new Map();
+    try {
+      const parsed = JSON.parse(await fs.readFile(cachePath, "utf-8")) as Record<
+        string,
+        CachedRemoteManifest
+      >;
+      const cache = new Map<string, CachedRemoteManifest>();
+      if (parsed && typeof parsed === "object") {
+        for (const [key, value] of Object.entries(parsed)) {
+          if (
+            value &&
+            typeof value.name === "string" &&
+            typeof value.size === "number" &&
+            Number.isFinite(value.size) &&
+            value.size >= 0
+          ) {
+            cache.set(key, { name: value.name, size: value.size });
+          }
+        }
+      }
+      return cache;
+    } catch {
+      return new Map();
+    }
+  }
+
+  private async saveManifestCache(
+    statusPath: string,
+    cache: Map<string, CachedRemoteManifest>
+  ): Promise<void> {
+    const cachePath = this.manifestCachePath(statusPath);
+    const tmpPath = `${cachePath}.tmp`;
+    try {
+      await ensureDir(path.dirname(cachePath));
+      const payload = Object.fromEntries(cache.entries());
+      await fs.writeFile(tmpPath, JSON.stringify(payload), "utf-8");
+      await fs.rename(tmpPath, cachePath);
+    } catch {
+      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    }
+  }
+
+  private async dropCachedManifest(statusPath: string, objectPath: string): Promise<void> {
+    const cache = await this.loadManifestCache(statusPath);
+    if (cache.delete(objectPath)) {
+      await this.saveManifestCache(statusPath, cache);
     }
   }
 

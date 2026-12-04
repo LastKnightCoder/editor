@@ -379,3 +379,71 @@ it("未记住的待下载大文件会在本地快扫再次询问，记住后仅�
   expect(mock.begin).not.toHaveBeenCalled();
   expect(mock.call).not.toHaveBeenCalled();
 });
+
+it("重复刷新与规划复现已同步本地文件和远端清单缓存，只探测新增文件", async () => {
+  await writeFile(path.join(mock.root, "resources/synced.png"), new Uint8Array([1, 2]));
+  reference("synced.png");
+  reference("remote-only.pdf");
+  const remote = new Map<string, Uint8Array>();
+  const store = {
+    uploadFile: async (name: string, bytes: Uint8Array) => {
+      remote.set(name, bytes.slice());
+      return true;
+    },
+    downloadFile: async (name: string) => {
+      const bytes = remote.get(name);
+      if (!bytes) throw new Error("缺少对象");
+      return bytes;
+    },
+  };
+  await uploadChunkedFile(
+    store,
+    await resourceManifestObject("synced.png", chunkDigest),
+    "synced.png",
+    { size: 2, read: async () => new Uint8Array([1, 2]) },
+    chunkDigest
+  );
+  await uploadChunkedFile(
+    store,
+    await resourceManifestObject("remote-only.pdf", chunkDigest),
+    "remote-only.pdf",
+    { size: 3, read: async () => new Uint8Array([3, 4, 5]) },
+    chunkDigest
+  );
+  mock.call.mockImplementation(async (_owner, _session, method, args: unknown[]) => {
+    if (method === "fileExists") return remote.has(args[0] as string);
+    if (method === "downloadFile") return store.downloadFile(args[0] as string);
+    if (method === "uploadFile") return store.uploadFile(args[0] as string, args[1] as Uint8Array);
+  });
+
+  // 首轮刷新：synced.png 在本机，只需 fileExists，不需要 downloadFile 清单；remote-only.pdf 拉取一次清单并写入缓存
+  await invoke("resource-sync:refresh", options);
+  const firstCalls = mock.call.mock.calls.map(call => [call[2], (call[3] as unknown[])[0]]);
+  expect(
+    firstCalls.filter(([method, obj]) => method === "downloadFile" && String(obj).endsWith(".json"))
+  ).toHaveLength(1);
+
+  // 次轮规划：已同步本地文件与已缓存远端清单均命中缓存，零远端请求
+  mock.call.mockClear();
+  const plan = await invoke("resource-sync:plan", options);
+  expect(plan).toMatchObject({ normalDownloadCount: 1, normalUploadCount: 0 });
+  expect(mock.call).not.toHaveBeenCalled();
+
+  // 新增一个尚未上传到云端的引用：未命中不写负缓存，后续云端出现后可立即发现
+  reference("later.webp");
+  await invoke("resource-sync:refresh", options);
+  expect(mock.call.mock.calls.filter(call => call[2] === "fileExists")).toHaveLength(1);
+
+  await uploadChunkedFile(
+    store,
+    await resourceManifestObject("later.webp", chunkDigest),
+    "later.webp",
+    { size: 4, read: async () => new Uint8Array([6, 7, 8, 9]) },
+    chunkDigest
+  );
+  mock.call.mockClear();
+  const nextPlan = await invoke("resource-sync:plan", options);
+  expect(nextPlan).toMatchObject({ normalDownloadCount: 2 });
+  expect(mock.call.mock.calls.filter(call => call[2] === "fileExists")).toHaveLength(1);
+  expect(mock.call.mock.calls.filter(call => call[2] === "downloadFile")).toHaveLength(1);
+});
