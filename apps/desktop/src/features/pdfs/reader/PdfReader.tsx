@@ -164,6 +164,7 @@ export function PdfReaderView({ pdf, file, index, ...layout }: PdfReaderViewProp
         <ReaderLayout
           pdf={pdf}
           resolvedPath={file.resolvedPath}
+          fileBytes={file.bytes}
           mainDbName={database}
           index={index}
           {...layout}

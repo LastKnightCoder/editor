@@ -11,6 +11,7 @@ import {
   ChevronUp,
   Columns2,
   CornerUpLeft,
+  Download,
   Expand,
   FolderOpen,
   Hand,
@@ -50,6 +51,7 @@ interface HudProps {
   marginAvailable: boolean;
   onToggleMargin: () => void;
   onFullscreen: () => void;
+  onExport?: () => void;
   onReveal?: () => void;
   onRebuildIndex?: () => void;
   /** 宿主没有面包屑时（项目里的 PDF 条目）把左面板开关放进 HUD */
@@ -249,7 +251,12 @@ export function Hud(props: HudProps) {
         <Menu.Item icon={<Expand {...ICON} />} onSelect={props.onFullscreen}>
           {pdfText("reader.fullscreen")}
         </Menu.Item>
-        {(props.onReveal || props.onRebuildIndex) && <Menu.Separator />}
+        {(props.onExport || props.onReveal || props.onRebuildIndex) && <Menu.Separator />}
+        {props.onExport && (
+          <Menu.Item icon={<Download {...ICON} />} onSelect={props.onExport}>
+            {pdfText("export.menuItem")}
+          </Menu.Item>
+        )}
         {props.onReveal && (
           <Menu.Item icon={<FolderOpen {...ICON} />} onSelect={props.onReveal}>
             {pdfText("file.reveal")}

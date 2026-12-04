@@ -4,7 +4,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { Bookmark, Layers, MessageSquareText, X } from "lucide-react";
+import { Bookmark, Download, Layers, MessageSquareText, X } from "lucide-react";
 import { RenderLayer } from "@embedpdf/react/render";
 import { Scrollbar, Stage } from "@embedpdf/react/stage";
 import { FADE_SCROLL_CLASS, FilterPill, IconButton, cn, useEdgeFade } from "@tau/ui";
@@ -42,6 +42,8 @@ interface LeftPanelProps {
   onJumpAnnotation: (record: PdfAnnotation) => void;
   /** 标注转为卡片（复制原文与批注，记谱系）；不传则不显示 */
   onAnnotationToCard?: (record: PdfAnnotation) => void;
+  /** 从「标注」栏打开导出弹窗，继承当前筛选条件 */
+  onExportAnnotations?: (filter: AnnotationFilter) => void;
   onRemoveBookmark: (bookmark: PdfBookmark) => void;
 }
 
@@ -237,6 +239,7 @@ function AnnotationList({
   activeRecordId,
   onJumpAnnotation,
   onAnnotationToCard,
+  onExportAnnotations,
 }: LeftPanelProps) {
   usePdfI18n();
 
@@ -273,6 +276,16 @@ function AnnotationList({
             )}
           />
         ))}
+        {onExportAnnotations && records.length > 0 && (
+          <IconButton
+            title={pdfText("export.fromAnnotationsHint")}
+            aria-label={pdfText("export.fromAnnotationsHint")}
+            onClick={() => onExportAnnotations(filter)}
+            className="ml-0.5 size-6 shrink-0"
+          >
+            <Download size={14} strokeWidth={1.85} />
+          </IconButton>
+        )}
       </div>
       {records.length === 0 ? (
         <Empty>

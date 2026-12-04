@@ -65,6 +65,7 @@ import {
   joinSelectedLines,
   noteText,
   notesPlainText,
+  type AnnotationFilter,
   type PdfQuote,
 } from "./annotationModel";
 import { AnnotationMenu } from "./components/AnnotationMenu";
@@ -76,6 +77,7 @@ import { ExternalLinkPill, LinkPreviewCard } from "./components/LinkPreviewCard"
 import { MarginColumn } from "./components/MarginColumn";
 import { PageLayer } from "./components/PageLayer";
 import { PdfLinkLayer } from "./components/PdfLinkLayer";
+import { PdfExportDialog, type PdfExportTab } from "./components/PdfExportDialog";
 import { bookmarkPage, useReaderAnnotations, useReaderBookmarks, type usePdfIndex } from "./data";
 import { boxToOriginRect } from "./engineAdapter";
 import { EMPTY_JUMP_HISTORY, classifyLinkUri, nextJump, previousJump } from "./jumpHistory";
@@ -100,6 +102,7 @@ import { createReaderInteraction, type ReaderSnapshot } from "./readerInteractio
 export interface ReaderLayoutProps {
   pdf: Pdf;
   resolvedPath: string | null;
+  fileBytes?: Uint8Array | null;
   mainDbName: string;
   index: ReturnType<typeof usePdfIndex>;
   jumpTarget?: PdfCitationTarget | null;
@@ -145,6 +148,7 @@ async function copyImage(blob: Blob) {
 export function ReaderLayout({
   pdf,
   resolvedPath,
+  fileBytes = null,
   mainDbName,
   index,
   jumpTarget,
@@ -321,6 +325,11 @@ export function ReaderLayout({
   const [flash, setFlash] = useState<PageHighlight | null>(null);
   const [landingFlash, setLandingFlash] = useState<{ pageIndex: number; y: number } | null>(null);
   const [activeRecordId, setActiveRecordId] = useState<number | null>(null);
+  const [exportDialog, setExportDialog] = useState<{
+    open: boolean;
+    initialTab: PdfExportTab;
+    initialFilter?: AnnotationFilter;
+  }>({ open: false, initialTab: "pdf" });
   const [jumpHistory, setJumpHistory] = useState(EMPTY_JUMP_HISTORY);
   // 页边收起时页边草稿没有承载处，直接丢弃
   useEffect(() => {
@@ -1000,6 +1009,9 @@ export function ReaderLayout({
           onAnnotationToCard={record =>
             void convertMaterialToCard({ kind: "pdf-annotation", id: record.id })
           }
+          onExportAnnotations={filter =>
+            setExportDialog({ open: true, initialTab: "notes", initialFilter: filter })
+          }
           onRemoveBookmark={bookmark => void bookmarkStore.remove(bookmark)}
         />
         <div
@@ -1163,6 +1175,7 @@ export function ReaderLayout({
               marginAvailable={spreadMode === "none" && stageState.viewRotation === 0}
               onToggleMargin={prefs.toggleMargin}
               onFullscreen={toggleFullscreen}
+              onExport={() => setExportDialog({ open: true, initialTab: "pdf" })}
               onReveal={
                 pdf.isLocal && resolvedPath ? () => void showInFolder(resolvedPath) : undefined
               }
@@ -1194,6 +1207,17 @@ export function ReaderLayout({
           )}
         </div>
       </div>
+      <PdfExportDialog
+        databaseName={mainDbName}
+        open={exportDialog.open}
+        onOpenChange={open => setExportDialog(prev => ({ ...prev, open }))}
+        initialTab={exportDialog.initialTab}
+        initialFilter={exportDialog.initialFilter}
+        fileName={pdf.fileName}
+        fileBytes={fileBytes}
+        records={records}
+        outline={outline}
+      />
     </ReaderContext.Provider>
   );
 }
