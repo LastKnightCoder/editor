@@ -24,3 +24,12 @@ if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !=
     value: () => {},
   });
 }
+
+// jsdom 没有 Web Animations API，分步代码渲染器会查询当前动画。
+if (typeof Element !== "undefined" && typeof Element.prototype.getAnimations !== "function") {
+  Object.defineProperty(Element.prototype, "getAnimations", {
+    configurable: true,
+    writable: true,
+    value: () => [],
+  });
+}

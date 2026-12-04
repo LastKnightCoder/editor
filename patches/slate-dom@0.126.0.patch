@@ -1,0 +1,42 @@
+diff --git a/dist/index.es.js b/dist/index.es.js
+index c9b8628b83ebfb91eb7859806d0a11433f0daada..aa037912b7d43d3043dddf63d1de99fd84d11fa4 100644
+--- a/dist/index.es.js
++++ b/dist/index.es.js
+@@ -1791,7 +1791,8 @@ var withDOM = function withDOM(editor) {
+ var getMatches = (e, path) => {
+   var matches = [];
+   for (var [n, p] of Editor.levels(e, {
+-    at: path
++    at: path,
++    voids: true
+   })) {
+     var key = DOMEditor.findKey(e, n);
+     matches.push([p, key]);
+diff --git a/dist/index.js b/dist/index.js
+index 11b2c4f474c673beaf964dfceb964abf0f384b5f..f41d33854614cae0aace3431bbabd423b88e9655 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -2042,7 +2042,8 @@ var withDOM = function withDOM(editor) {
+ var getMatches = function getMatches(e, path) {
+   var matches = [];
+   var _iterator2 = _createForOfIteratorHelper$1(slate.Editor.levels(e, {
+-      at: path
++      at: path,
++      voids: true
+     })),
+     _step2;
+   try {
+diff --git a/dist/slate-dom.js b/dist/slate-dom.js
+index 054a60d8d9bec6331acc90f98e0d3ec8c414d94f..a70a950ce607e64bd04cab76bf9938677c555881 100644
+--- a/dist/slate-dom.js
++++ b/dist/slate-dom.js
+@@ -2043,7 +2043,8 @@
+ 	var getMatches = function getMatches(e, path) {
+ 	  var matches = [];
+ 	  var _iterator2 = _createForOfIteratorHelper$1(slate.Editor.levels(e, {
+-	      at: path
++	      at: path,
++	      voids: true
+ 	    })),
+ 	    _step2;
+ 	  try {
