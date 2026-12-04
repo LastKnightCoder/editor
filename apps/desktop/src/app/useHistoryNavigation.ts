@@ -11,6 +11,7 @@ import { on, off } from "@/electron";
 import type { Navigator } from "@/page/PageProvider";
 import { useSearchStore } from "@/features/search/searchStore";
 import { useSettingsStore } from "./settingsStore";
+import { useShortcutsStore } from "./shortcutsStore";
 import { useShellStore } from "./shellStore";
 
 export const WINDOW_HISTORY_NAVIGATE_CHANNEL = "window-history-navigate";
@@ -23,7 +24,12 @@ type SideInputSource = "mouse" | "app-command";
 const CROSS_SOURCE_DEDUPE_MS = 120;
 
 function hasBlockingOverlay(): boolean {
-  if (useSettingsStore.getState().open || useSearchStore.getState().open) return true;
+  if (
+    useSettingsStore.getState().open ||
+    useShortcutsStore.getState().open ||
+    useSearchStore.getState().open
+  )
+    return true;
   return document.querySelector('[aria-modal="true"]:not([inert])') !== null;
 }
 

@@ -2,7 +2,7 @@
 
 ::demo{name="shortcuts" caption="在本页按下任意快捷键，表中对应的一行会亮起来；可以按分组查看、搜索操作名，或在右上角切换系统"}
 
-一时想不起快捷键时，按 <kbd>⌘K</kbd>（Windows 上为 <kbd>Ctrl+K</kbd>）打开命令面板，输入操作名称也能找到大部分功能。
+一时想不起快捷键时，在电脑版任意页面按 <kbd>⌘?</kbd>（Windows 上为 <kbd>Ctrl+?</kbd>，未在输入框打字时也可以直接按 <kbd>?</kbd>）打开**快捷键速查**，当前页面对应的快捷键会排在最前面；也可以前往 **设置 › 通用 › 快捷键** 查看全部快捷键，或按 <kbd>⌘K</kbd>（Windows 上为 <kbd>Ctrl+K</kbd>）打开命令面板搜索操作名称。
 
 ## 全局
 
@@ -11,6 +11,7 @@
 | 操作                   | macOS                                     | Windows                                         |
 | ---------------------- | ----------------------------------------- | ----------------------------------------------- |
 | 搜索或跳转（命令面板） | <kbd>⌘K</kbd> 或 <kbd>⌘P</kbd>            | <kbd>Ctrl+K</kbd> 或 <kbd>Ctrl+P</kbd>          |
+| 打开快捷键速查         | <kbd>⌘?</kbd> 或 <kbd>?</kbd>             | <kbd>Ctrl+?</kbd> 或 <kbd>?</kbd>               |
 | 打开或关闭设置         | <kbd>⌘,</kbd>                             | <kbd>Ctrl+,</kbd>                               |
 | 打开或收起 AI 对话栏   | <kbd>⌘J</kbd>                             | <kbd>Ctrl+J</kbd>                               |
 | 快捷输入并发起新对话   | <kbd>⌘⇧J</kbd>                            | <kbd>Ctrl+Shift+J</kbd>                         |
@@ -157,6 +158,8 @@ Windows 上把 <kbd>⌘</kbd> 换成 <kbd>Ctrl</kbd>，<kbd>⌥</kbd> 换成 <kb
 | 上一页 / 下一页     | <kbd>←</kbd> / <kbd>→</kbd>                                                         |
 | 跳转后退 / 前进     | <kbd>⌘[</kbd> / <kbd>⌘]</kbd>（Windows 上为 <kbd>Ctrl+[</kbd> / <kbd>Ctrl+]</kbd>） |
 | 加书签              | <kbd>B</kbd>                                                                        |
+| 连续划线模式        | <kbd>A</kbd>（按 <kbd>Esc</kbd> 退出）                                              |
+| 同文档分屏对照      | <kbd>S</kbd>                                                                        |
 | 双页显示            | <kbd>D</kbd>                                                                        |
 | 显示 / 隐藏页边批注 | <kbd>M</kbd>                                                                        |
 | 向右旋转            | <kbd>R</kbd>                                                                        |

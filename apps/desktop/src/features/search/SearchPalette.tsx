@@ -35,6 +35,7 @@ import {
   CalendarPlus,
   ListPlus,
   Plug,
+  Keyboard,
   X,
 } from "lucide-react";
 import clsx from "clsx";
@@ -67,6 +68,9 @@ import {
 } from "./queries";
 import { openSearchResult } from "./openResult";
 import { useSettingsStore } from "@/app/settingsStore";
+import { useShortcutsStore } from "@/app/shortcutsStore";
+import { isMac } from "@/platform";
+import { formatShortcutLabel } from "@/features/shortcuts/registry";
 import { useFeatures } from "@/app/featureQueries";
 import { useDesktopPlugins } from "@/app/plugins/context";
 import { usePluginActions } from "@/app/plugins/action-menu";
@@ -114,6 +118,7 @@ interface Row {
   title: string;
   sub?: string;
   tag?: { label: string; cls: string };
+  shortcut?: string;
   meta?: string;
   hint?: boolean;
   run: () => void;
@@ -232,6 +237,10 @@ export function SearchPalette() {
       });
     } else if (action === "open-settings") {
       closeAnd(() => useSettingsStore.getState().openSettings());
+    } else if (action === "open-shortcuts") {
+      closeAnd(() => useShortcutsStore.getState().openShortcuts());
+    } else if (action === "open-shortcuts-settings") {
+      closeAnd(() => useSettingsStore.getState().openSettings("shortcuts"));
     } else if (action === "toggle-assist") {
       closeAnd(() => toggleAssistFor(currentPageKey, useShellStore.getState().toggleAssist));
     } else if (action === "capture-todo") {
@@ -521,6 +530,7 @@ export function SearchPalette() {
     sub: c.sub ?? c.section,
     // 分组标签走 bg-hover 淡墨（随父底色，不带色相），sunken 专供进度轨道/凹陷画布
     tag: { label: c.section, cls: "bg-hover text-ink-2" },
+    shortcut: c.shortcut,
     run: () => runCommand(c),
   });
 
@@ -1040,6 +1050,7 @@ export function SearchPalette() {
                                 {row.tag.label}
                               </span>
                             )}
+                            {row.shortcut && <Kbd>{formatShortcutLabel(row.shortcut, isMac)}</Kbd>}
                             {row.meta}
                             <CornerDownLeft
                               size={13}
@@ -1072,7 +1083,16 @@ export function SearchPalette() {
             <span>
               <Kbd>{t("key.click")}</Kbd> {t("key.multi")}
             </span>
-            <span className="ml-auto">
+            <button
+              type="button"
+              onClick={() => closeAnd(() => useShortcutsStore.getState().openShortcuts())}
+              className="text-ink-2 hover:text-ink-1 ml-auto inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Keyboard size={12} strokeWidth={1.75} />
+              <span>{t("footer.shortcuts")}</span>
+              <Kbd>{formatShortcutLabel("Mod+Shift+/", isMac)}</Kbd>
+            </button>
+            <span>
               <Kbd>Esc</Kbd> {t("key.close")}
             </span>
           </div>

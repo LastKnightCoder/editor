@@ -50,6 +50,8 @@
   "settings.appearance.description": "Language, themes, fonts, and default image and code block appearance. Changes apply immediately.",
   "settings.features.label": "Features",
   "settings.features.description": "Choose the features you use. Hidden content remains available when you turn them back on.",
+  "settings.shortcuts.label": "Keyboard shortcuts",
+  "settings.shortcuts.description": "Browse desktop keyboard shortcuts, search by action, or press keys to look them up.",
   "settings.sync.label": "Sync",
   "settings.sync.description": "Manually sync your database and local resources to remote storage.",
   "settings.imageBed.label": "Resource storage",

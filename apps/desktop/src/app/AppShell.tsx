@@ -19,6 +19,7 @@ import { DesktopPluginProvider } from "./plugins/PluginProvider";
 import { Loading, NotificationHost, ToastHost, cn, initScrollbarAutoHide } from "@tau/ui";
 import { SearchPalette } from "@/features/search/SearchPalette";
 import { SettingsScreen } from "@/features/settings/SettingsScreen";
+import { ShortcutsOverlay } from "@/features/shortcuts/ShortcutsOverlay";
 import { MarkdownExportHost } from "@/features/transfer/MarkdownExportHost";
 import { ImportWizardHost } from "@/features/transfer/ImportWizardHost";
 import { PluginPermissionPrompt } from "@/features/plugins/permissions/PluginPermissionPrompt";
@@ -312,6 +313,8 @@ function ShellLayout({ startedAt }: { startedAt: number }) {
       <SearchPalette />
       {/* 全窗口设置页（Ctrl+,）：壳层浮层，同命令面板挂载模式，铺满窗口含侧栏 */}
       <SettingsScreen />
+      {/* 快捷键就地速查浮层（Mod+Shift+/ 或 ?）：上下文感知当前页与全局快捷键 */}
+      <ShortcutsOverlay />
       {/* Markdown 导出与批量导入向导（命令面板 / 设置 / 页面导入菜单入口，app/transferStore） */}
       <MarkdownExportHost />
       <ImportWizardHost />

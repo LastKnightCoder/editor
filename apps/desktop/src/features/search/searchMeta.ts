@@ -33,6 +33,7 @@ import {
   FolderInput,
   Puzzle,
   Camera,
+  Keyboard,
   type LucideIcon,
   Map as MapIcon,
 } from "lucide-react";
@@ -267,12 +268,16 @@ export interface PaletteCommand {
   icon: LucideIcon;
   /** 英文别名（小写包含匹配） */
   keywords?: string;
+  /** 对应全局快捷键表达式（供面板行右侧展示键帽提示） */
+  shortcut?: string;
   kind: "page" | "action" | "plugin";
   run?: () => void | Promise<unknown>;
   pageKey?: string;
   action?:
     | "cycle-theme"
     | "open-settings"
+    | "open-shortcuts"
+    | "open-shortcuts-settings"
     | "capture-todo"
     | "capture-event"
     | "toggle-assist"
@@ -348,6 +353,7 @@ export function paletteCommands(): PaletteCommand[] {
               },
               icon: item.icon,
               keywords: "settings preferences 设置 偏好 配置",
+              shortcut: "Mod+,",
               kind: "action" as const,
               action: "open-settings" as const,
             }
@@ -421,6 +427,7 @@ export function paletteCommands(): PaletteCommand[] {
       },
       icon: MessageCircle,
       keywords: "ai chat assistant dock 对话 助手 停靠 ctrl+j",
+      shortcut: "Mod+J",
       kind: "action",
       action: "toggle-assist",
     },
@@ -516,6 +523,33 @@ export function paletteCommands(): PaletteCommand[] {
       keywords: "feedback screenshot capture bug report 反馈 截图 截屏 问题",
       kind: "action",
       action: "capture-feedback",
+    },
+    {
+      id: "action:open-shortcuts",
+      get label() {
+        return searchTranslator.t("command.open-shortcuts");
+      },
+      get section() {
+        return searchTranslator.t("section.tools");
+      },
+      icon: Keyboard,
+      keywords: "shortcuts hotkey keybinding help ? 快捷键 按键 速查 帮助",
+      shortcut: "Mod+Shift+/",
+      kind: "action",
+      action: "open-shortcuts",
+    },
+    {
+      id: "action:open-shortcuts-settings",
+      get label() {
+        return searchTranslator.t("command.open-shortcuts-settings");
+      },
+      get section() {
+        return searchTranslator.t("section.tools");
+      },
+      icon: Keyboard,
+      keywords: "shortcuts settings hotkey keybinding 快捷键 设置 全部按键",
+      kind: "action",
+      action: "open-shortcuts-settings",
     },
   ];
   for (const command of cached) {

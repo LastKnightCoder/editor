@@ -23,10 +23,12 @@ import {
   Info,
   Globe,
   LayoutGrid,
+  Keyboard,
   type LucideIcon,
 } from "lucide-react";
 import { AppearanceSection } from "./sections/AppearanceSection";
 import { FeaturesSection } from "./sections/FeaturesSection";
+import { ShortcutsSection } from "./sections/ShortcutsSection";
 import { SyncSection } from "./sections/SyncSection";
 import { ResourceSection } from "./sections/ResourceSection";
 import { LLMSection } from "./sections/LLMSection";
@@ -41,6 +43,7 @@ import { BrowserExtensionSection } from "./sections/BrowserExtensionSection";
 export type SettingsSectionKey =
   | "appearance"
   | "features"
+  | "shortcuts"
   | "sync"
   | "imageBed"
   | "cache"
@@ -94,6 +97,17 @@ export const SETTINGS_GROUPS: SettingsSectionGroup[] = [
         },
         icon: LayoutGrid,
         component: FeaturesSection,
+      },
+      {
+        key: "shortcuts",
+        get label() {
+          return appTranslator.t("settings.shortcuts.label");
+        },
+        get description() {
+          return appTranslator.t("settings.shortcuts.description");
+        },
+        icon: Keyboard,
+        component: ShortcutsSection,
       },
     ],
   },
