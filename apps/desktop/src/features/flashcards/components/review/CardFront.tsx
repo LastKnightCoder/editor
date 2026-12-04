@@ -1,5 +1,5 @@
 import { flashcardsTranslator, useFlashcardsI18n } from "../../i18n";
-import type { Flashcard } from "@/types";
+import type { Flashcard, FlashcardOption } from "@/types";
 import { extractPlainText } from "@/utils/flashcard";
 import { Textarea } from "@tau/ui";
 import { Lightbulb } from "lucide-react";
@@ -12,6 +12,7 @@ import { OptionButton } from "./OptionButton";
 
 export function CardFront({
   card,
+  options: displayOptions,
   answer,
   revealed,
   hintShown,
@@ -21,6 +22,7 @@ export function CardFront({
   onSubmit,
 }: {
   card: Flashcard;
+  options?: FlashcardOption[];
   answer: ReviewAnswer;
   revealed: boolean;
   hintShown: boolean;
@@ -30,7 +32,7 @@ export function CardFront({
   onSubmit(override?: ReviewAnswer): void;
 }) {
   useFlashcardsI18n();
-  const options = card.data.options ?? [];
+  const options = displayOptions ?? card.data.options ?? [];
   const hasDetail = extractPlainText(card.detail ?? []).trim().length > 0;
   const hint = card.data.hint?.trim();
 

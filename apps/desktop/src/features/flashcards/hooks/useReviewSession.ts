@@ -1,7 +1,14 @@
 import { flashcardsTranslator } from "../i18n";
 import useAnswerJudgement from "@/hooks/useAnswerJudgement";
 import { useOverlayDismiss } from "@/page/PageProvider";
-import type { Flashcard, FlashcardReviewRating } from "@/types";
+import type { Flashcard, FlashcardOption, FlashcardReviewRating } from "@/types";
+import {
+  computeShuffledOptionIds,
+  hasOptionLetterReference,
+  readShuffleOptionsPreference,
+  resolveDisplayOptions,
+  writeShuffleOptionsPreference,
+} from "@tau/shared/flashcard-options";
 import { toast } from "@tau/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RATING_MESSAGE, judgeAnswer, suggestRating, type ReviewAnswer } from "../model";
@@ -35,6 +42,9 @@ export function useReviewSession({
   const [refId, setRefId] = useState<number | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [busy, setBusy] = useState(false);
+  const [shuffleOptions, setShuffleOptions] = useState(() => readShuffleOptionsPreference());
+  const [cardTurn, setCardTurn] = useState(0);
+  const shuffleCacheRef = useRef<{ key: string; ids: string[] } | null>(null);
   const operationPending = useRef(false);
   const startedAt = useRef(Date.now());
   const judgement = useAnswerJudgement();
@@ -54,8 +64,28 @@ export function useReviewSession({
     setCorrect(null);
     setHintShown(false);
     setRefId(null);
+    setCardTurn(t => t + 1);
     resetJudgement();
   }, [resetJudgement]);
+
+  const toggleShuffleOptions = useCallback(() => {
+    setShuffleOptions(prev => {
+      const next = !prev;
+      writeShuffleOptionsPreference(next);
+      return next;
+    });
+  }, []);
+
+  const displayOptions = useMemo<FlashcardOption[]>(() => {
+    if (!card || (card.type !== "single-choice" && card.type !== "multiple-choice")) return [];
+    const raw = card.data.options ?? [];
+    if (!shuffleOptions || hasOptionLetterReference(raw)) return raw;
+    const key = `${card.id}:${cardTurn}`;
+    if (shuffleCacheRef.current?.key !== key) {
+      shuffleCacheRef.current = { key, ids: computeShuffledOptionIds(raw) };
+    }
+    return resolveDisplayOptions(raw, shuffleCacheRef.current.ids);
+  }, [card, cardTurn, shuffleOptions]);
 
   useEffect(() => {
     if (!busy && index < order.length && (!card || card.status === "suspended")) {
@@ -193,6 +223,9 @@ export function useReviewSession({
     order,
     index,
     card,
+    displayOptions,
+    shuffleOptions,
+    toggleShuffleOptions,
     revealed,
     answer,
     correct,

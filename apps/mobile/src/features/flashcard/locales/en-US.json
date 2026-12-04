@@ -262,5 +262,8 @@
   "review.mobileSummary_one": "{{reviewed}} card · {{minutes}} min · {{percent}}% correct",
   "review.mobileSummary_other": "{{reviewed}} cards · {{minutes}} min · {{percent}}% correct",
   "unit.cards_one": "card",
-  "unit.cards_other": "cards"
+  "unit.cards_other": "cards",
+  "ui.shuffleOptions": "Shuffle options",
+  "ui.shuffleOptionsShort": "Shuffle",
+  "ui.originalOrderShort": "Fixed"
 }

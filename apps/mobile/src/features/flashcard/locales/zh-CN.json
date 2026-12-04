@@ -244,5 +244,8 @@
   "batch.movePartial": "已移动 {{success}} 张，{{failed}} 张失败",
   "batch.levelPartial": "已修改难度 {{success}} 张，{{failed}} 张失败",
   "batch.deletePartial": "已删除 {{success}} 张，{{failed}} 张失败",
-  "unit.cards": "张"
+  "unit.cards": "张",
+  "ui.shuffleOptions": "随机选项",
+  "ui.shuffleOptionsShort": "随机",
+  "ui.originalOrderShort": "原序"
 }

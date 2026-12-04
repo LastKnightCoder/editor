@@ -12,7 +12,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMobileContentKit } from "../../services/editorKit";
 import type { Descendant } from "slate";
 import { Editor } from "@tau/editor";
-import { Paperclip } from "lucide-react";
+import { Paperclip, Shuffle } from "lucide-react";
+import {
+  computeShuffledOptionIds,
+  hasOptionLetterReference,
+  readShuffleOptionsPreference,
+  resolveDisplayOptions,
+  writeShuffleOptionsPreference,
+} from "@tau/shared/flashcard-options";
 import { MobileConfirmDialog } from "../../components/MobileConfirmDialog";
 import { SnapSheet } from "../../components/SnapSheet";
 import { useBackHandler } from "../../router";
@@ -27,7 +34,7 @@ import {
   invalidateFlashcardQueries,
   fetchReviewQueue,
 } from "./queries";
-import type { Flashcard, FlashcardReviewRating } from "./types";
+import type { Flashcard, FlashcardOption, FlashcardReviewRating } from "./types";
 import { useAnswerJudgement } from "./useAnswerJudgement";
 
 const SWIPE_COMMIT_PX = 96;
@@ -59,6 +66,9 @@ export function FlashcardReviewPage({ deckId, onRequestClose, onError }: Flashca
   const [stats, setStats] = useState<SessionStats | null>(null);
   const [confirmExit, setConfirmExit] = useState(false);
   const [referenceCard, setReferenceCard] = useState<Flashcard | null>(null);
+  const [shuffleOptions, setShuffleOptions] = useState(() => readShuffleOptionsPreference());
+  const [cardTurn, setCardTurn] = useState(0);
+  const shuffleCacheRef = useRef<{ key: string; ids: string[] } | null>(null);
   const judgement = useAnswerJudgement();
   const { reset: resetJudgement, judge: judgeAnswer, isConfigured: canJudge } = judgement;
   const revealedRef = useRef(false);
@@ -101,6 +111,24 @@ export function FlashcardReviewPage({ deckId, onRequestClose, onError }: Flashca
   }, [loadQueue]);
 
   const current = queue?.[index];
+  const displayOptions = useMemo<FlashcardOption[]>(() => {
+    if (!current || (current.type !== "single-choice" && current.type !== "multiple-choice"))
+      return [];
+    const raw = current.data.options ?? [];
+    if (!shuffleOptions || hasOptionLetterReference(raw)) return raw;
+    const key = `${current.id}:${cardTurn}`;
+    if (shuffleCacheRef.current?.key !== key) {
+      shuffleCacheRef.current = { key, ids: computeShuffledOptionIds(raw) };
+    }
+    return resolveDisplayOptions(raw, shuffleCacheRef.current.ids);
+  }, [current, cardTurn, shuffleOptions]);
+  const toggleShuffleOptions = useCallback(() => {
+    setShuffleOptions(prev => {
+      const next = !prev;
+      writeShuffleOptionsPreference(next);
+      return next;
+    });
+  }, []);
   const effectiveCorrect =
     current?.type === "qa" ? (judgement.result ? judgement.result.score >= 6 : null) : isCorrect;
   const total = queue?.length ?? 0;
@@ -169,6 +197,7 @@ export function FlashcardReviewPage({ deckId, onRequestClose, onError }: Flashca
     setAnswer({});
     setIsCorrect(null);
     setSwipeDx(0);
+    setCardTurn(prev => prev + 1);
   }, [resetJudgement]);
 
   const goToNext = useCallback(() => {
@@ -429,9 +458,24 @@ export function FlashcardReviewPage({ deckId, onRequestClose, onError }: Flashca
               : flashcardTranslator.t("ui.review2")}{" "}
             {flashcardTranslator.t("review.position", { current: index + 1, total })}
           </span>
-          <span className="text-ink-3 w-8 text-center text-[11px] font-bold">
-            {flashcardCount("review.remaining", remaining)}
-          </span>
+          <button
+            type="button"
+            aria-label={flashcardTranslator.t("ui.shuffleOptions")}
+            aria-pressed={shuffleOptions}
+            onClick={toggleShuffleOptions}
+            className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-bold transition-colors active:scale-95 ${
+              shuffleOptions
+                ? "bg-accent-soft text-accent-text"
+                : "bg-surface text-ink-3 shadow-card"
+            }`}
+          >
+            <Shuffle size={12} />
+            <span>
+              {shuffleOptions
+                ? flashcardTranslator.t("ui.shuffleOptionsShort")
+                : flashcardTranslator.t("ui.originalOrderShort")}
+            </span>
+          </button>
         </div>
         <div className="bg-page h-1.5 overflow-hidden rounded-full">
           <div
@@ -491,6 +535,7 @@ export function FlashcardReviewPage({ deckId, onRequestClose, onError }: Flashca
               >
                 <ReviewCardFront
                   card={current}
+                  options={displayOptions}
                   answer={answer}
                   onAnswerChange={partial => setAnswer(prev => ({ ...prev, ...partial }))}
                 />
@@ -520,6 +565,7 @@ export function FlashcardReviewPage({ deckId, onRequestClose, onError }: Flashca
               >
                 <ReviewCardBack
                   card={current}
+                  options={displayOptions}
                   answer={answer}
                   isCorrect={effectiveCorrect}
                   judgement={judgement}

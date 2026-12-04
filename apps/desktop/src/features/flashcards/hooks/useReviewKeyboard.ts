@@ -1,5 +1,5 @@
 import { isEditableTarget } from "@tau/ui";
-import type { Flashcard, FlashcardReviewRating } from "@/types";
+import type { Flashcard, FlashcardOption, FlashcardReviewRating } from "@/types";
 import { useEffect, useRef } from "react";
 import { RATINGS, type ReviewAnswer } from "../model";
 import { overlayOpen } from "../overlay";
@@ -7,6 +7,7 @@ import { LETTERS } from "../reviewStyles";
 
 export function useReviewKeyboard({
   card,
+  displayOptions,
   revealed,
   suggestion,
   busy,
@@ -18,6 +19,7 @@ export function useReviewKeyboard({
   onEdit,
 }: {
   card: Flashcard | undefined;
+  displayOptions?: FlashcardOption[];
   revealed: boolean;
   suggestion: FlashcardReviewRating | null;
   busy: boolean;
@@ -51,7 +53,7 @@ export function useReviewKeyboard({
         e.preventDefault();
         h.suspend();
       } else if (!revealed) {
-        const options = card.data.options ?? [];
+        const options = displayOptions ?? card.data.options ?? [];
         const letter = LETTERS.toLowerCase().indexOf(key);
         if (
           (card.type === "single-choice" || card.type === "multiple-choice") &&
@@ -80,5 +82,5 @@ export function useReviewKeyboard({
     };
     window.addEventListener("keydown", onKeydown);
     return () => window.removeEventListener("keydown", onKeydown);
-  }, [card, revealed, suggestion, busy]);
+  }, [card, displayOptions, revealed, suggestion, busy]);
 }

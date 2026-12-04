@@ -360,5 +360,7 @@
   "type.qaDescription": "Respond freely to practice summaries and expression",
   "type.booleanDescription": "Quickly judge whether a statement is true",
   "review.summary_one": "{{reviewed}} card · {{percent}}% remembered · About {{minutes}} min",
-  "review.summary_other": "{{reviewed}} cards · {{percent}}% remembered · About {{minutes}} min"
+  "review.summary_other": "{{reviewed}} cards · {{percent}}% remembered · About {{minutes}} min",
+  "ui.shuffleOptions": "Shuffle options",
+  "ui.shuffleOptionsHint": "Randomize choice option order during review"
 }

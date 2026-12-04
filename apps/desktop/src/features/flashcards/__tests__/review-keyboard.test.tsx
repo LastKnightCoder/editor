@@ -1,7 +1,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Flashcard } from "@/types";
+import type { Flashcard, FlashcardOption } from "@/types";
 import { CardFront } from "../components/review/CardFront";
 import { useReviewKeyboard } from "../hooks/useReviewKeyboard";
 
@@ -35,12 +35,21 @@ let root: Root;
 let host: HTMLDivElement;
 let revealed: boolean;
 let card: Flashcard;
+let displayOptions: FlashcardOption[] | undefined;
 
 function Probe() {
-  useReviewKeyboard({ card, revealed, suggestion: "normal", busy: false, ...actions });
+  useReviewKeyboard({
+    card,
+    displayOptions,
+    revealed,
+    suggestion: "normal",
+    busy: false,
+    ...actions,
+  });
   return (
     <CardFront
       card={card}
+      options={displayOptions}
       answer={{}}
       revealed={false}
       hintShown={false}
@@ -55,6 +64,7 @@ function Probe() {
 beforeEach(async () => {
   vi.clearAllMocks();
   revealed = false;
+  displayOptions = undefined;
   card = {
     id: 1,
     deckId: 1,
@@ -157,5 +167,19 @@ describe("作答输入的快捷键边界", () => {
     field.blur();
     press(window, " ");
     expect(actions.rate).toHaveBeenCalledWith("normal");
+  });
+
+  it("选项打乱后按 A/B 快捷键选中当前展示序对应的选项而非原序", async () => {
+    const raw: FlashcardOption[] = [
+      { id: "orig-a", label: "原 A", isCorrect: true },
+      { id: "orig-b", label: "原 B", isCorrect: false },
+    ];
+    card = { ...card, type: "single-choice", data: { options: raw } };
+    displayOptions = [raw[1], raw[0]];
+    await act(async () => root.render(<Probe />));
+    press(window, "a");
+    press(window, "b");
+    expect(actions.pickOption).toHaveBeenNthCalledWith(1, "orig-b");
+    expect(actions.pickOption).toHaveBeenNthCalledWith(2, "orig-a");
   });
 });

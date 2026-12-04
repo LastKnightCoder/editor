@@ -17,11 +17,11 @@ export const FLASHCARD_GENERATION_PROMPT = `
 
 ### 1. single-choice（单选题）
 - 适用场景：概念区分、定义识别、最佳答案选择
-- 要求：3-4个选项，只有一个正确答案，干扰项应合理
+- 要求：3-4个选项，只有一个正确答案，干扰项应合理；选项文本不要自带「A.」「B.」等编号前缀，也不要生成「以上皆是」「以上都不对」「A 和 B」等依赖顺序的表述
 
 ### 2. multiple-choice（多选题）
 - 适用场景：多因素关联、特征列举、组合概念
-- 要求：3-4个选项，2个或以上正确答案
+- 要求：3-4个选项，2个或以上正确答案；选项文本不要自带编号前缀或依赖顺序的表述
 
 ### 3. cloze（填空题）
 - 适用场景：关键术语、数值、名称记忆
@@ -48,9 +48,9 @@ export const FLASHCARD_GENERATION_PROMPT = `
     "tags": ["标签1"],
     "data": {
       "options": [
-        { "id": "1", "label": "选项A（正确）", "isCorrect": true },
-        { "id": "2", "label": "选项B", "isCorrect": false },
-        { "id": "3", "label": "选项C", "isCorrect": false }
+        { "id": "1", "label": "正确选项内容", "isCorrect": true },
+        { "id": "2", "label": "干扰选项内容", "isCorrect": false },
+        { "id": "3", "label": "另一干扰选项", "isCorrect": false }
       ],
       "explanation": "为什么这个答案是正确的"
     }

@@ -244,5 +244,8 @@
   "batch.movePartial": "已移動 {{success}} 張，{{failed}} 張失敗",
   "batch.levelPartial": "已修改難度 {{success}} 張，{{failed}} 張失敗",
   "batch.deletePartial": "已刪除 {{success}} 張，{{failed}} 張失敗",
-  "unit.cards": "張"
+  "unit.cards": "張",
+  "ui.shuffleOptions": "隨機選項",
+  "ui.shuffleOptionsShort": "隨機",
+  "ui.originalOrderShort": "原序"
 }

@@ -7,11 +7,12 @@ import { RichContent } from "./RichContent";
 import { extractBlanks, isBlankCorrect, type ReviewAnswer } from "./reviewFlow";
 import { FLASHCARD_TYPE_META } from "./constants";
 import { isEditorContentEmpty } from "../cards/editorContentUtils";
-import type { Flashcard } from "./types";
+import type { Flashcard, FlashcardOption } from "./types";
 import type { useAnswerJudgement } from "./useAnswerJudgement";
 
 export interface ReviewCardFaceProps {
   card: Flashcard;
+  options?: FlashcardOption[];
   answer: ReviewAnswer;
   onAnswerChange: (partial: Partial<ReviewAnswer>) => void;
 }
@@ -38,9 +39,10 @@ function TypeTag({ card, extra }: { card: Flashcard; extra?: string }) {
 }
 
 /** 正面：题干 + 题型作答区 */
-export function ReviewCardFront({ card, answer, onAnswerChange }: ReviewCardFaceProps) {
+export function ReviewCardFront({ card, options, answer, onAnswerChange }: ReviewCardFaceProps) {
   useFlashcardI18n();
   const hint = card.data.hint?.trim();
+  const displayOptions = options ?? card.data.options ?? [];
 
   const renderBody = () => {
     switch (card.type) {
@@ -49,7 +51,7 @@ export function ReviewCardFront({ card, answer, onAnswerChange }: ReviewCardFace
         const isMultiple = card.type === "multiple-choice";
         return (
           <div className="mt-5 flex flex-col gap-2.5">
-            {(card.data.options ?? []).map((option, index) => {
+            {displayOptions.map((option, index) => {
               const isSelected = isMultiple
                 ? (answer.multipleChoice ?? []).includes(option.id)
                 : answer.singleChoice === option.id;
@@ -187,6 +189,7 @@ function ClozeInteractivePrompt({ card, answer, onAnswerChange }: ReviewCardFace
 /** 背面：揭示对错 + 正确答案 + 解析（参考资料条由页面固定在卡底，不随内容滚动） */
 export function ReviewCardBack({
   card,
+  options,
   isCorrect,
   answer,
   judgement,
@@ -196,6 +199,7 @@ export function ReviewCardBack({
 }) {
   useFlashcardI18n();
   const explanation = card.data.explanation?.trim();
+  const displayOptions = options ?? card.data.options ?? [];
   // 背面补充按有无实际内容展示（空段落默认值不渲染）
   const detailEmpty = isEditorContentEmpty(card.detail);
 
@@ -203,10 +207,10 @@ export function ReviewCardBack({
     switch (card.type) {
       case "single-choice":
       case "multiple-choice": {
-        const correctOptions = (card.data.options ?? []).filter(option => option.isCorrect);
+        const correctOptions = displayOptions.filter(option => option.isCorrect);
         return (
           <div className="mt-3.5 flex flex-col gap-2">
-            {(card.data.options ?? []).map((option, index) => {
+            {displayOptions.map((option, index) => {
               const isSelected =
                 card.type === "multiple-choice"
                   ? (answer.multipleChoice ?? []).includes(option.id)

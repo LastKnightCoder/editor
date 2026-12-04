@@ -4,6 +4,7 @@ import type { Flashcard } from "@/types";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FLASHCARD_SHUFFLE_OPTIONS_STORAGE_KEY } from "@tau/shared/flashcard-options";
 import { useReviewSession } from "../hooks/useReviewSession";
 import { scheduleSnapshot } from "../model";
 
@@ -54,6 +55,7 @@ function Probe() {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  localStorage.clear();
   cards = new Map([
     [1, first],
     [2, makeCard(2)],
@@ -126,6 +128,35 @@ describe("复习会话边界", () => {
     expect(mutations.undoReview).toHaveBeenCalledWith(receipt);
     expect(session.card?.id).toBe(1);
     expect(session.history).toHaveLength(0);
+  });
+
+  it("随机选项开关跨会话记住用户选择，关闭后按录入原序展示", async () => {
+    const choiceCard: Flashcard = {
+      ...makeCard(1),
+      type: "single-choice",
+      data: {
+        options: [
+          { id: "a", label: "第一项", isCorrect: true },
+          { id: "b", label: "第二项", isCorrect: false },
+          { id: "c", label: "第三项", isCorrect: false },
+        ],
+      },
+    };
+    cards = new Map([[1, choiceCard]]);
+    await act(async () => root.render(<Probe />));
+
+    expect(session.shuffleOptions).toBe(true);
+    await act(async () => session.toggleShuffleOptions());
+    expect(session.shuffleOptions).toBe(false);
+    expect(localStorage.getItem(FLASHCARD_SHUFFLE_OPTIONS_STORAGE_KEY)).toBe("0");
+    expect(session.displayOptions.map(o => o.id)).toEqual(["a", "b", "c"]);
+
+    // 模拟下次重新进入复习会话，应直接沿用上次关闭的状态
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(<Probe />));
+    expect(session.shuffleOptions).toBe(false);
+    expect(session.displayOptions.map(o => o.id)).toEqual(["a", "b", "c"]);
   });
 });
 

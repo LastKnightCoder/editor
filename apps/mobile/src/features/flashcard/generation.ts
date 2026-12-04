@@ -12,7 +12,7 @@ export const FLASHCARD_GENERATION_PROMPT = `你是一位专业的教育内容设
 - single-choice：单选题，data.options 至少两个选项且恰好一个正确。
 - multiple-choice：多选题，data.options 至少两个选项且至少两个正确。
 - cloze：填空题，在 prompt 中用 {{blank:答案}} 标记填空。
-选项格式为 {"id":"1","label":"选项内容","isCorrect":true}，同题选项 id 不重复。
+选项格式为 {"id":"1","label":"选项内容","isCorrect":true}，同题选项 id 不重复；选项文本不要自带「A.」「B.」前缀，也不要使用「以上皆是」「以上都不对」「A 和 B」等依赖顺序的表述。
 只输出 JSON 数组，每项格式如下，不要包含解释或 Markdown 围栏：
 {"type":"qa","prompt":"题干文本","detail":"背面补充，可为空","difficulty":"standard","tags":[],"data":{"answer":"参考答案","hint":"提示，可为空","explanation":"解析，可为空"}}
 difficulty 只允许 foundation、standard、advanced。prompt 和 detail 使用字符串，tags 为字符串数组。`;

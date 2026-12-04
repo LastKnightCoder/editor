@@ -339,5 +339,7 @@
   "ui.deleteFlashcard": "删除闪卡",
   "type.clozeDescription": "根据提示填写答案，适合考察知识点细节",
   "type.qaDescription": "自由回答型题目，适合总结与表述",
-  "type.booleanDescription": "适合快速判断概念正误"
+  "type.booleanDescription": "适合快速判断概念正误",
+  "ui.shuffleOptions": "随机选项",
+  "ui.shuffleOptionsHint": "复习时随机打乱选择题选项顺序"
 }

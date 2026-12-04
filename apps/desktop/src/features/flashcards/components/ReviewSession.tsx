@@ -13,7 +13,7 @@ import { flashcardsTranslator, useFlashcardsI18n } from "../i18n";
 import type { Flashcard, FlashcardDeck } from "@/types";
 import { Button, cn } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
-import { Layers, X } from "lucide-react";
+import { Layers, Shuffle, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useRef } from "react";
 import { RATINGS, submitsOnPick } from "../model";
@@ -55,6 +55,9 @@ export function ReviewSession({
     order,
     index,
     card,
+    displayOptions,
+    shuffleOptions,
+    toggleShuffleOptions,
     revealed,
     answer,
     correct,
@@ -79,6 +82,7 @@ export function ReviewSession({
   } = session;
   useReviewKeyboard({
     card,
+    displayOptions,
     revealed,
     suggestion,
     busy,
@@ -140,6 +144,21 @@ export function ReviewSession({
             )}
           </span>
           <span className="flex-1" />
+          <button
+            type="button"
+            aria-pressed={shuffleOptions}
+            title={flashcardsTranslator.t("ui.shuffleOptionsHint")}
+            onClick={toggleShuffleOptions}
+            className={cn(
+              "ease-tau-out inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors",
+              shuffleOptions
+                ? "bg-selected text-accent-text"
+                : "text-ink-3 hover:bg-hover hover:text-ink-2"
+            )}
+          >
+            <Shuffle className="size-[13px]" strokeWidth={1.75} />
+            {flashcardsTranslator.t("ui.shuffleOptions")}
+          </button>
           <span
             className="text-ink-3 flex gap-2.5 text-[11.5px] tabular-nums"
             aria-label={flashcardsTranslator.t("ui.ratingDistributionThisSession")}
@@ -196,6 +215,7 @@ export function ReviewSession({
                 />
                 <CardFront
                   card={card}
+                  options={displayOptions}
                   answer={answer}
                   revealed={revealed}
                   hintShown={hintShown}
