@@ -5,7 +5,7 @@ import useSettingStore from "@/stores/useSettingStore";
 import { initUpdateListeners, useUpdateStore } from "@/stores/useUpdateStore";
 import { takeVersionChange } from "@/commands/updater";
 import { bundledNotesBetween } from "@/features/release-notes/notes";
-import { useReleaseNotesStore } from "@/features/release-notes/releaseNotesStore";
+import { unseenNotes, useReleaseNotesStore } from "@/features/release-notes/releaseNotesStore";
 
 // 延迟检查，避免与应用启动初始化抢资源
 const AUTO_CHECK_DELAY_MS = 5000;
@@ -13,7 +13,7 @@ const UPGRADED_NOTICE_DELAY_MS = 2000;
 const NOTICE_ID = "app-update-available";
 const UPGRADED_NOTICE_ID = "app-upgraded";
 
-/** 升级后首次启动：展示跨越版本的内置公告 */
+/** 升级后首次启动：展示跨越版本中尚未看过的内置公告 */
 async function notifyIfUpgraded() {
   let change;
   try {
@@ -22,7 +22,9 @@ async function notifyIfUpgraded() {
     return; // 非 Electron 运行时或主进程未就绪：不提示
   }
   if (change.previousVersion === null) return;
-  const notes = bundledNotesBetween(change.previousVersion || null, change.currentVersion);
+  const notes = unseenNotes(
+    bundledNotesBetween(change.previousVersion || null, change.currentVersion)
+  );
   if (notes.length === 0) return;
 
   appNotify({

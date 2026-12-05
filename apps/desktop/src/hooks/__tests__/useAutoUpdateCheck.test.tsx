@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { desktopLocaleSource } from "@/app/i18n/runtime";
 import useSettingStore from "@/stores/useSettingStore";
 import { useUpdateStore } from "@/stores/useUpdateStore";
+import { useReleaseNotesStore } from "@/features/release-notes/releaseNotesStore";
 import useAutoUpdateCheck from "../useAutoUpdateCheck";
 const transport = vi.hoisted(() => ({
   check: vi.fn(),
@@ -135,5 +136,38 @@ it("已就绪事件只通知一次并保留创建时语言载荷，换语不重�
     expect(transport.install).toHaveBeenCalledExactlyOnceWith();
   } finally {
     await act(async () => desktopLocaleSource.setLocale(original));
+  }
+});
+// 用户在升级前点开过新版本公告，升级重启后又弹一次升级公告
+it("升级前已看过的公告，升级后只提示未看过的版本", async () => {
+  transport.change.mockResolvedValue({ previousVersion: "0.71.2", currentVersion: "0.73.0" });
+  const upgradedNotice = () =>
+    transport.notify.mock.calls.filter(([payload]) => payload.id === "app-upgraded");
+  try {
+    useReleaseNotesStore.getState().show([{ version: "0.73.0", note: "" }]);
+    await act(async () => root.render(<Probe />));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(upgradedNotice()).toHaveLength(0);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    useReleaseNotesStore.setState({ seenVersion: "0.72.0" });
+    await act(async () => root.render(<Probe />));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(upgradedNotice()).toHaveLength(1);
+    const view = upgradedNotice()[0][0].actions.find(
+      (action: { primary?: boolean }) => action.primary
+    );
+    act(() => view.onClick());
+    expect(useReleaseNotesStore.getState().notes.map(note => note.version)).toEqual([
+      "0.73.0",
+      "0.72.1",
+    ]);
+  } finally {
+    useReleaseNotesStore.setState({ open: false, notes: [], seenVersion: null });
   }
 });
