@@ -150,7 +150,7 @@ it("正式 IPC 安装跨端内容包，启用重启后从原始格式 3 快照�
   await expect(invoke("plugin-local:set-enabled", id, true)).rejects.toThrow("固定插件中心");
 });
 
-it("主进程恢复开发内容快照，将定义校验交给内容渲染进程", async () => {
+it("启用清单损坏不阻断启动，重新启用后将内容校验交给渲染进程", async () => {
   mock.validationResult = { editor: true, whiteboard: false, metrics: [] };
   mock.packaged = false;
   const id = "test.editor";
@@ -176,6 +176,13 @@ it("主进程恢复开发内容快照，将定义校验交给内容渲染进程"
       targets: { desktop: { minAppVersion: "0.0.0" } },
     })
   );
+  await writeFile(path.join(mock.root, ".editor/plugins/.enabled.json"), Buffer.alloc(55));
+  vi.resetModules();
+  mock.handlers.clear();
+  await (await import("../plugin-local")).default.init();
+  expect(await invoke("plugin-local:scan")).toMatchObject({
+    entries: [{ id, enabled: false, manifest: { id } }],
+  });
   await invoke("plugin-local:set-enabled", id, true);
   expect(await invoke("plugin-local:content-startup")).toMatchObject({ artifacts: [] });
   vi.resetModules();
