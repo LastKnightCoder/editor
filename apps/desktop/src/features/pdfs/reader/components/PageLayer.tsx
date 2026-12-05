@@ -200,6 +200,7 @@ export function PageLayer({ pageIndex, scale, width }: PageLayerProps) {
                     reader.dragToBoard ? event => reader.dragToBoard?.(record, event) : undefined
                   }
                   onAsk={() => reader.ask(record)}
+                  onQuickAsk={action => reader.quickAskRecord(record, action)}
                   onCopy={() => reader.copy(record)}
                   onDelete={() => reader.remove(record)}
                   extra={<ToolbarPluginActions recordId={record.id} />}

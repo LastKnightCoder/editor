@@ -307,6 +307,31 @@ describe("标注持久化与原生历史", () => {
     expect(selection.hasSelection()).toBe(false);
   });
 
+  it("保存冻结选区与初始笔记时不改用后来选择的页面", async () => {
+    const { store, selection, sync } = await setup([]);
+    await selectText(selection);
+    const snapshot = structuredClone(selection.getSnapshot());
+    selection.selectPage(1);
+    await vi.waitFor(() =>
+      expect(selection.getSnapshot().pages[0]?.page).not.toEqual(snapshot.pages[0].page)
+    );
+    const laterPage = selection.getSnapshot().range?.end.page;
+    const notes = record(1).notes;
+    const saved = await sync.createFromSelection("highlight", EHighlightColor.Yellow, {
+      snapshot,
+      notes,
+      signal: new AbortController().signal,
+    });
+    expect(saved.map(row => row.annotation.pageIndex)).toEqual([0]);
+    expect(store.getRecords()[0].notes).toEqual(notes);
+    expect(selection.hasSelection()).toBe(true);
+    expect(selection.getSnapshot().range?.end.page).toEqual(laterPage);
+    await sync.undo();
+    expect(store.getRecords()).toEqual([]);
+    await sync.redo();
+    expect(store.getRecords()[0].notes).toEqual(notes);
+  });
+
   it("新建落库失败没有幽灵标注，也没有失败操作可重做", async () => {
     const { store, annotation, selection, sync, errors } = await setup([]);
     store.upsertObject.mockRejectedValueOnce(new Error("SQLITE_BUSY"));

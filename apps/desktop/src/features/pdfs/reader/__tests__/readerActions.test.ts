@@ -24,7 +24,13 @@ vi.mock("@/utils/event-bus/card-event-bus", () => ({
   defaultCardEventBus: { createEditor: () => ({ publishCardEvent: vi.fn() }) },
 }));
 
-import { convertPdfSelectionToCard, savePdfSnapshot } from "../readerActions";
+import {
+  convertPdfSelectionToCard,
+  savePdfSnapshot,
+  savePdfQuickAiNote,
+  preparePdfQuickAiQuote,
+} from "../readerActions";
+import type { QuickAiBubbleState } from "../pdfQuickAi";
 import { captureMaterialActionScope } from "@/services/material-action-scope";
 import { currentCommandScope, rememberDatabaseConnection } from "@/services/command-context";
 
@@ -183,4 +189,88 @@ describe("区域截图的资源与标注归属", () => {
     expect(boundary.upload.mock.calls[0].slice(1)).toEqual([scope.signal, context]);
     expect(saved).toEqual({ rect: snapshot.rect, pageIndex: 0, captureUrl: "/alpha/capture.png" });
   });
+});
+
+function areaBubble(scope = capture().scope): QuickAiBubbleState {
+  return {
+    id: "bubble",
+    scope,
+    action: "explain-area",
+    pageRef: { kind: "objectNumber", objectNumber: 1 },
+    pageNumber: 1,
+    bounds: snapshot.rect,
+    modelLabel: "model",
+    status: "done",
+    text: "answer",
+    sourceText: "",
+    sourceKind: "area",
+    sourceArea: snapshot,
+  };
+}
+
+it("截图交接上传失败时保留来源，并在重试成功后携带原图", async () => {
+  const bubble = areaBubble();
+  boundary.upload.mockRejectedValueOnce(new Error("offline"));
+  await expect(preparePdfQuickAiQuote(bubble)).rejects.toThrow("offline");
+  expect(bubble.sourceArea?.blob).toBe(snapshot.blob);
+  expect(bubble.text).toBe("answer");
+  const quote = await preparePdfQuickAiQuote(bubble);
+  expect(quote).toEqual({ kind: "area", pageNumber: 1, text: "", imageUrl: "/alpha/capture.png" });
+});
+
+it.each(["切库", "重连", "关闭"])("截图交接上传期间%s不返回缺图引用", async reason => {
+  const { controller, scope } = capture();
+  const gate = deferred<string>();
+  const started = deferred<void>();
+  boundary.upload.mockImplementation(() => {
+    started.resolve();
+    return gate.promise;
+  });
+  const pending = preparePdfQuickAiQuote(areaBubble(scope));
+  const rejected = expect(pending).rejects.toThrow();
+  await started.promise;
+  leave(reason, controller);
+  gate.resolve("/alpha/capture.png");
+  await rejected;
+});
+
+it("来源标注已删除时把回答兜底保存到原页，而落标失败不报告保存成功", async () => {
+  const bubble: QuickAiBubbleState = {
+    ...areaBubble(),
+    sourceKind: "annotation",
+    sourceArea: undefined,
+    recordId: 7,
+    pageNumber: 3,
+  };
+  let marginPage: number | undefined;
+  const store = {
+    updateNotes: async () => null,
+    createArea: async () => {
+      throw new Error("unexpected area");
+    },
+    createMargin: async (page: number) => {
+      marginPage = page;
+      return created;
+    },
+  };
+  const saved = await savePdfQuickAiNote(
+    bubble,
+    store,
+    async () => [],
+    false,
+    EHighlightColor.Yellow
+  );
+  expect(saved.id).toBe(7);
+  expect(marginPage).toBe(2);
+  const selected: QuickAiBubbleState = {
+    ...bubble,
+    recordId: undefined,
+    sourceKind: "selection",
+    sourceSelection: { range: null, pages: [], start: null, end: null, direction: "forward" },
+  };
+  marginPage = undefined;
+  await expect(
+    savePdfQuickAiNote(selected, store, async () => [], true, EHighlightColor.Yellow)
+  ).rejects.toThrow();
+  expect(marginPage).toBeUndefined();
 });

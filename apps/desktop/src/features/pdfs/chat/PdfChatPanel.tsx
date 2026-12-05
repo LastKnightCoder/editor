@@ -13,6 +13,7 @@ import {
   memo,
   Suspense,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -23,7 +24,7 @@ import { useMemoizedFn } from "ahooks";
 import "katex/dist/katex.min.css";
 import { PanelRightClose, SquarePen, X } from "lucide-react";
 import type { MessageContentItem } from "@tau/shared";
-import { IconButton, Loading, Spinner, Tooltip, toast } from "@tau/ui";
+import { IconButton, Loading, Spinner, Tooltip, cn, toast } from "@tau/ui";
 import type { EditTextHandle } from "@tau/ui";
 import type { ChatContainerHandle } from "@/components/ChatSidebar/ChatContainer";
 import ChatDropdownSelector from "@/components/ChatDropdownSelector";
@@ -34,13 +35,24 @@ import useDatabaseConnected from "@/hooks/useDatabaseConnected";
 import { useScopedChat } from "@/hooks/useScopedChat";
 import type { Pdf, PdfIndexStatus } from "@/types";
 import { buildPdfCitationMarkerLabel, type PdfCitationTarget } from "@/utils/pdfCitation";
-import { applyQuote, type PdfQuote } from "../reader/annotationModel";
+import { PICKABLE_COLORS, type AnnotationFilter, type PdfQuote } from "../reader/annotationModel";
+import { usePdfAnnotationList } from "../reader/data";
+import {
+  buildAnnotationsContextBlock,
+  createPdfChatAttachment,
+  type PdfChatAttachment,
+} from "../reader/pdfQuickAi";
 
 const ChatContainer = lazy(() => import("@/components/ChatSidebar/ChatContainer"));
 
+export interface PdfChatFollowUpContext {
+  actionLabel: string;
+  answer: string;
+}
+
 export interface PdfChatPanelHandle {
-  /** 把引用带进输入框（不发送） */
-  attachQuote: (quote: PdfQuote) => void;
+  /** 把引用（及可选的轻气泡问答上下文）带进输入框，不自动发送 */
+  attachQuote: (quote: PdfQuote, followUp?: PdfChatFollowUpContext) => void;
 }
 
 interface PdfChatPanelProps {
@@ -80,6 +92,33 @@ const QUICK_ASKS = [
       return pdfText("chat.related");
     },
     prompt: "在这份 PDF 里找和这段相关的其他段落",
+  },
+];
+
+const ANNOTATION_QUICK_ASKS = [
+  {
+    get label() {
+      return pdfText("chat.annSynthesize");
+    },
+    get prompt() {
+      return pdfText("chat.annSynthesizePrompt");
+    },
+  },
+  {
+    get label() {
+      return pdfText("chat.annCheckQuestions");
+    },
+    get prompt() {
+      return pdfText("chat.annCheckQuestionsPrompt");
+    },
+  },
+  {
+    get label() {
+      return pdfText("chat.annQuiz");
+    },
+    get prompt() {
+      return pdfText("chat.annQuizPrompt");
+    },
   },
 ];
 
@@ -167,24 +206,54 @@ const PdfChatPanel = forwardRef<PdfChatPanelHandle, PdfChatPanelProps>(
     });
     const [sendLoading, setSendLoading] = useState(false);
 
-    const [quote, setQuote] = useState<PdfQuote | null>(null);
-    const quoteRef = useRef(quote);
-    quoteRef.current = quote;
+    const pendingAttachment = useMemo(createPdfChatAttachment, []);
+    const [attachment, setAttachment] = useState<PdfChatAttachment | null>(null);
+    const quote = attachment?.quote ?? null;
+    const followUp = attachment?.followUp ?? null;
+    const [includeAnnotations, setIncludeAnnotations] = useState(false);
+    const [annotationScope, setAnnotationScope] = useState<AnnotationFilter>("all");
+    const focusTimer = useRef<number | undefined>(undefined);
+    useEffect(() => () => window.clearTimeout(focusTimer.current), []);
+    const clearAttachment = () => {
+      pendingAttachment.clear();
+      setAttachment(null);
+    };
+
+    const annotationData = usePdfAnnotationList(pdf.id);
+    const annotationRecords = useMemo(() => annotationData ?? [], [annotationData]);
+    const annotationContext = useMemo(
+      () =>
+        includeAnnotations
+          ? buildAnnotationsContextBlock(annotationRecords, annotationScope)
+          : { block: "", includedCount: 0, totalMatched: 0, truncated: false },
+      [includeAnnotations, annotationRecords, annotationScope]
+    );
+    const effectiveSystemPrompt = useMemo(
+      () =>
+        annotationContext.block ? `${systemPrompt}\n\n${annotationContext.block}` : systemPrompt,
+      [systemPrompt, annotationContext.block]
+    );
 
     useImperativeHandle(ref, () => ({
-      attachQuote: next => {
-        setQuote(next);
-        window.setTimeout(() => chatRef.current?.focusInput(), 60);
+      attachQuote: (next, nextFollowUp) => {
+        const nextAttachment = pendingAttachment.attach(next, nextFollowUp);
+        setAttachment(nextAttachment);
+        window.clearTimeout(focusTimer.current);
+        focusTimer.current = window.setTimeout(() => chatRef.current?.focusInput(), 60);
       },
     }));
 
-    // 引用随这一条消息发出，发出即清掉
-    const prepareUserContent = useCallback((content: MessageContentItem[]) => {
-      const current = quoteRef.current;
-      if (!current) return content;
-      setQuote(null);
-      return applyQuote(content, current);
-    }, []);
+    const prepareUserContent = useCallback(
+      (content: MessageContentItem[]) => pendingAttachment.prepare(content),
+      [pendingAttachment]
+    );
+
+    const onUserContentSubmitted = useCallback(
+      (content: MessageContentItem[], accepted: boolean) => {
+        if (pendingAttachment.settle(content, accepted)) setAttachment(null);
+      },
+      [pendingAttachment]
+    );
 
     const beforeSend = useMemoizedFn(async () => {
       onEnsureIndex();
@@ -277,43 +346,130 @@ const PdfChatPanel = forwardRef<PdfChatPanelHandle, PdfChatPanelProps>(
       [baseMarkdownComponents, onCitationNavigate]
     );
 
-    const accessory = quote ? (
+    const hasAnnotations = annotationRecords.length > 0;
+    const showAccessory = Boolean(quote || hasAnnotations);
+
+    const accessory = showAccessory ? (
       <div className="mb-2 flex flex-col gap-1.5">
-        <div className="bg-surface border-line-1 rounded-tau-md flex items-start gap-2 border px-2.5 py-2">
-          {quote.imageUrl && (
-            <img
-              src={quote.imageUrl}
-              alt={pdfText("quote.area")}
-              className="border-line-1 rounded-tau-sm size-12 shrink-0 border object-cover"
-            />
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="text-tau-meta text-ink-3 tabular-nums">
-              {pdfFormat.quoteSource(quote)}
-            </div>
-            {quote.text && <div className="text-tau-sm text-ink-2 line-clamp-2">{quote.text}</div>}
-          </div>
-          <IconButton
-            title={pdfText("quote.remove")}
-            aria-label={pdfText("quote.remove")}
-            onClick={() => setQuote(null)}
-            className="-mt-0.5 -mr-1 size-6"
-          >
-            <X size={13} strokeWidth={1.75} />
-          </IconButton>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {QUICK_ASKS.map(ask => (
+        {hasAnnotations && (
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
-              key={ask.label}
               type="button"
-              onClick={() => fillInput(ask.prompt)}
-              className="border-line-1 text-tau-meta text-ink-2 hover:bg-hover hover:text-ink-1 ease-tau-out h-6 rounded-full border px-2.5 transition-colors duration-[160ms]"
+              aria-pressed={includeAnnotations}
+              onClick={() => setIncludeAnnotations(v => !v)}
+              className={cn(
+                "text-tau-meta ease-tau-out inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 transition-colors duration-[160ms]",
+                includeAnnotations
+                  ? "border-accent/40 bg-accent-soft text-accent-text font-medium"
+                  : "border-line-1 bg-surface text-ink-2 hover:bg-hover hover:text-ink-1"
+              )}
             >
-              {ask.label}
+              <span
+                aria-hidden
+                className={cn(
+                  "size-1.5 rounded-full",
+                  includeAnnotations ? "bg-accent" : "bg-ink-3"
+                )}
+              />
+              <span className="tabular-nums">
+                {includeAnnotations
+                  ? pdfText("chat.annotationsIncluded", {
+                      count: pdfValue(annotationContext.includedCount),
+                    })
+                  : pdfText("chat.includeAnnotations", {
+                      count: pdfValue(annotationRecords.length),
+                    })}
+              </span>
             </button>
-          ))}
-        </div>
+            {includeAnnotations && annotationContext.truncated && (
+              <span className="text-tau-meta text-ink-3" role="status">
+                {pdfText("chat.annotationsTruncated", {
+                  included: pdfValue(annotationContext.includedCount),
+                  total: pdfValue(annotationContext.totalMatched),
+                })}
+              </span>
+            )}
+            {includeAnnotations && (
+              <select
+                aria-label={pdfText("chat.annotationScopeLabel")}
+                value={annotationScope}
+                onChange={e => setAnnotationScope(e.target.value as AnnotationFilter)}
+                className="border-line-1 bg-surface text-tau-meta text-ink-2 rounded-full border px-2 py-0.5 text-[11px] outline-none"
+              >
+                <option value="all">{pdfText("export.scopeAll")}</option>
+                <option value="notes">{pdfText("filter.hasNotes")}</option>
+                {PICKABLE_COLORS.map(color => (
+                  <option key={color} value={color}>
+                    {pdfText("filter.color", { color: pdfValue(pdfText(`color.${color}`)) })}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+        {includeAnnotations && !quote && annotationContext.includedCount > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {ANNOTATION_QUICK_ASKS.map(ask => (
+              <button
+                key={ask.label}
+                type="button"
+                onClick={() => fillInput(ask.prompt)}
+                className="border-line-1 text-tau-meta text-ink-2 hover:bg-hover hover:text-ink-1 ease-tau-out h-6 rounded-full border px-2.5 transition-colors duration-[160ms]"
+              >
+                {ask.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {quote && (
+          <>
+            <div className="bg-surface border-line-1 rounded-tau-md flex items-start gap-2 border px-2.5 py-2">
+              {quote.imageUrl && (
+                <img
+                  src={quote.imageUrl}
+                  alt={pdfText("quote.area")}
+                  className="border-line-1 rounded-tau-sm size-12 shrink-0 border object-cover"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="text-tau-meta text-ink-3 tabular-nums">
+                  {pdfFormat.quoteSource(quote)}
+                  {followUp && ` · ${followUp.actionLabel}`}
+                </div>
+                {quote.text && (
+                  <div className="text-tau-sm text-ink-2 line-clamp-2">{quote.text}</div>
+                )}
+                {followUp && (
+                  <div className="text-tau-meta text-accent-text mt-0.5 truncate">
+                    {pdfText("chat.followUpAttached")}
+                  </div>
+                )}
+              </div>
+              <IconButton
+                title={pdfText("quote.remove")}
+                aria-label={pdfText("quote.remove")}
+                onClick={() => {
+                  clearAttachment();
+                }}
+                className="-mt-0.5 -mr-1 size-6"
+              >
+                <X size={13} strokeWidth={1.75} />
+              </IconButton>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_ASKS.map(ask => (
+                <button
+                  key={ask.label}
+                  type="button"
+                  onClick={() => fillInput(ask.prompt)}
+                  className="border-line-1 text-tau-meta text-ink-2 hover:bg-hover hover:text-ink-1 ease-tau-out h-6 rounded-full border px-2.5 transition-colors duration-[160ms]"
+                >
+                  {ask.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     ) : null;
 
@@ -372,11 +528,12 @@ const PdfChatPanel = forwardRef<PdfChatPanelHandle, PdfChatPanelProps>(
                   onCreateNewMessage={newChat}
                   createMessageLoading={false}
                   onChatCreated={select}
-                  customSystemPrompt={systemPrompt}
+                  customSystemPrompt={effectiveSystemPrompt}
                   beforeSendUserMessage={beforeSend}
                   compact
                   composerAccessory={accessory}
                   prepareUserContent={prepareUserContent}
+                  onUserContentSubmitted={onUserContentSubmitted}
                   emptyState={
                     <div className="flex h-full flex-col items-center justify-center px-6 pb-10 text-center">
                       <h2 className="text-tau-title text-ink-1 font-semibold">

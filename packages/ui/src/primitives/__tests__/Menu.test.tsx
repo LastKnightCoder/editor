@@ -83,6 +83,64 @@ describe("Menu（方案 B）", () => {
     vi.restoreAllMocks();
   });
 
+  it("指针打开和选择命令时保持宿主焦点，键盘打开仍进入菜单", () => {
+    const input = document.createElement("textarea");
+    document.body.append(input);
+    const selected = vi.fn();
+    const h = render(
+      <Menu preserveFocus trigger={<button>actions</button>}>
+        <Menu.Item onSelect={selected}>apply</Menu.Item>
+      </Menu>
+    );
+    cleanups.push(() => {
+      h.cleanup();
+      input.remove();
+    });
+    input.focus();
+    act(() => h.trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+    expect(document.activeElement).toBe(input);
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => items(h.menu)[0].dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(true);
+    click(items(h.menu)[0]);
+    expect(selected).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(input);
+    h.trigger.focus();
+    key(h.trigger, "ArrowDown");
+    expect(document.activeElement).toBe(h.menu);
+    const composing = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      isComposing: true,
+    });
+    act(() => h.menu.dispatchEvent(composing));
+    expect(h.menu.dataset.open).toBe("true");
+    key(h.menu, "Escape");
+    expect(h.menu.dataset.open).toBe("false");
+    expect(document.activeElement).toBe(h.trigger);
+  });
+
+  it("键盘打开另一个菜单时只保留新菜单，旧菜单不抢回焦点", () => {
+    const h = render(
+      <>
+        <Menu trigger={<button>first</button>}>
+          <Menu.Item>one</Menu.Item>
+        </Menu>
+        <Menu trigger={<button>second</button>}>
+          <Menu.Item>two</Menu.Item>
+        </Menu>
+      </>
+    );
+    cleanups.push(h.cleanup);
+    const triggers = h.container.querySelectorAll("button");
+    key(triggers[0], "ArrowDown");
+    triggers[1].focus();
+    key(triggers[1], "ArrowDown");
+    const open = menusInDoc().filter(menu => menu.getAttribute("data-open") === "true");
+    expect(open).toHaveLength(1);
+    expect(document.activeElement).toBe(open[0]);
+  });
+
   it.each([
     ["dropdown", "click"],
     ["dropdown", "keyboard"],

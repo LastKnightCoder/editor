@@ -54,6 +54,7 @@ export function AnnotationMenu({ recordForAnnotation }: AnnotationMenuProps) {
           onNote={() => reader.openNote(record)}
           onToCard={() => reader.toCard(record)}
           onAsk={() => reader.ask(record)}
+          onQuickAsk={action => reader.quickAskRecord(record, action)}
           onSendToBoard={reader.canSendToBoard ? () => reader.sendToBoard(record) : undefined}
           onSendDragStart={
             reader.dragToBoard ? event => reader.dragToBoard?.(record, event) : undefined

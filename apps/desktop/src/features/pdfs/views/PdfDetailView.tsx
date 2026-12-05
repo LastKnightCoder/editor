@@ -192,7 +192,10 @@ function PdfReaderPage({ pdf, annotationId }: { pdf: Pdf; annotationId: number |
   const [chatMounted, setChatMounted] = useState(chatOpen);
   if (chatOpen && !chatMounted) setChatMounted(true);
   const chatRef = useRef<PdfChatPanelHandle>(null);
-  const pendingQuote = useRef<PdfQuote | null>(null);
+  const pendingQuote = useRef<{
+    quote: PdfQuote;
+    followUp?: { actionLabel: string; answer: string };
+  } | null>(null);
 
   const toggleChat = useCallback(() => setChatOpen(!chatOpen), [chatOpen, setChatOpen]);
   const toolScope = usePdfChatTools(pdf.id, database);
@@ -220,10 +223,10 @@ function PdfReaderPage({ pdf, annotationId }: { pdf: Pdf; annotationId: number |
   });
 
   const onAskAI = useCallback(
-    (quote: PdfQuote) => {
+    (quote: PdfQuote, followUp?: { actionLabel: string; answer: string }) => {
       setChatOpen(true);
-      if (chatRef.current) chatRef.current.attachQuote(quote);
-      else pendingQuote.current = quote;
+      if (chatRef.current) chatRef.current.attachQuote(quote, followUp);
+      else pendingQuote.current = { quote, followUp };
     },
     [setChatOpen]
   );
@@ -231,7 +234,7 @@ function PdfReaderPage({ pdf, annotationId }: { pdf: Pdf; annotationId: number |
   const onChatRef = useCallback((handle: PdfChatPanelHandle | null) => {
     chatRef.current = handle;
     if (handle && pendingQuote.current) {
-      handle.attachQuote(pendingQuote.current);
+      handle.attachQuote(pendingQuote.current.quote, pendingQuote.current.followUp);
       pendingQuote.current = null;
     }
   }, []);

@@ -204,12 +204,16 @@ export function useReaderAnnotations(pdfId: number) {
           void touchLibrary();
         }),
 
-      updateNotes: async (recordId: number, notes: Note[]) => {
+      updateNotes: async (recordId: number, notes: Note[] | ((latest: Note[]) => Note[])) => {
         const target = read().find(r => r.id === recordId);
         if (!target) return null;
         return serial(target.annotation.id, async () => {
-          const latest = read().find(r => r.id === recordId) ?? target;
-          const updated = revive(await commands.updatePdfAnnotation({ ...latest, notes }));
+          const latest = read().find(r => r.id === recordId);
+          if (!latest) return null;
+          const nextNotes = typeof notes === "function" ? notes(latest.notes) : notes;
+          const updated = revive(
+            await commands.updatePdfAnnotation({ ...latest, notes: nextNotes })
+          );
           replace(updated);
           return updated;
         });

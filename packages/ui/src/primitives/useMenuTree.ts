@@ -27,9 +27,9 @@ export function useMenuTree({ open: openProp, onOpenChange, focusReturn }: UseMe
     setInternalOpen(next);
     onOpenChangeRef.current?.(next);
   };
-  const closeMenu = () => {
+  const closeMenu = (refocus = true) => {
     setOpen(false);
-    focusReturnRef.current();
+    if (refocus) focusReturnRef.current();
   };
   closeRef.current = closeMenu;
 

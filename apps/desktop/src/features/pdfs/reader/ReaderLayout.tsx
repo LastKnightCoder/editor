@@ -84,6 +84,7 @@ import { MarginColumn } from "./components/MarginColumn";
 import { PageLayer } from "./components/PageLayer";
 import { PdfLinkLayer } from "./components/PdfLinkLayer";
 import { PdfExportDialog, type PdfExportTab } from "./components/PdfExportDialog";
+import { QuickAiBubble } from "./components/QuickAiBubble";
 import { SplitViewPane } from "./components/SplitViewPane";
 import { bookmarkPage, useReaderAnnotations, useReaderBookmarks, type usePdfIndex } from "./data";
 import { boxToOriginRect } from "./engineAdapter";
@@ -97,6 +98,16 @@ import {
 } from "./outline";
 import { importNativeAnnotations } from "./nativeAnnotationImport";
 import {
+  createQuickAiSession,
+  blobToQuickAiImage,
+  imageUrlToQuickAiImage,
+  streamPdfQuickAi,
+  type QuickAiBubbleState,
+  type QuickAiAreaAction,
+  type QuickAiImageInput,
+  type QuickAiTextAction,
+} from "./pdfQuickAi";
+import {
   findImportableNativeAnnotations,
   nativeAnnotationKey,
   nativeAnnotationSourceKeys,
@@ -108,7 +119,13 @@ import {
   captureMaterialActionScope,
   isMaterialActionActive,
 } from "@/services/material-action-scope";
-import { convertPdfSelectionToCard, savePdfSnapshot, uploadPdfSnapshot } from "./readerActions";
+import {
+  convertPdfSelectionToCard,
+  savePdfSnapshot,
+  savePdfQuickAiNote,
+  preparePdfQuickAiQuote,
+  uploadPdfSnapshot,
+} from "./readerActions";
 import { usePdfSourceFingerprint } from "./usePdfSourceFingerprint";
 import { nightPaper, paperPalette, samplePaperColor, type Rgb } from "./paper";
 import {
@@ -140,8 +157,8 @@ export interface ReaderLayoutProps {
   initialPosition?: ReadingPosition | null;
   getInitialPosition?: () => ReadingPosition | null;
   onPositionChange?: (position: ReadingPosition) => void;
-  /** 不传则隐藏所有「问 AI」入口 */
-  onAskAI?: (quote: PdfQuote) => void;
+  /** 不传则隐藏所有「问 AI」进入右侧对话栏的入口 */
+  onAskAI?: (quote: PdfQuote, followUp?: { actionLabel: string; answer: string }) => void;
   /** 宿主没有面包屑开关时，左面板开关放进 HUD */
   leftToggleInHud?: boolean;
   /** 对话关着时 HUD 末尾给出开关 */
@@ -213,6 +230,13 @@ export function ReaderLayout({
   const [areaTool, setAreaTool] = useState(false);
   const [continuousHighlight, setContinuousHighlight] = useState(false);
   const [importingNative, setImportingNative] = useState(false);
+  const [quickBubble, setQuickBubble] = useState<QuickAiBubbleState | null>(null);
+  const quickAiSession = useMemo(createQuickAiSession, []);
+  const [bubbleOperation, setBubbleOperation] = useState<{
+    id: string;
+    kind: "save" | "chat";
+  } | null>(null);
+  const bubbleOperationRef = useRef<typeof bubbleOperation>(null);
   const nativeImportRef = useRef<AbortController | null>(null);
   const sessionRef = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -734,6 +758,163 @@ export function ReaderLayout({
         };
   };
 
+  const closeQuickBubble = useMemoizedFn(() => {
+    quickAiSession.cancel();
+    bubbleOperationRef.current = null;
+    setBubbleOperation(null);
+    setQuickBubble(null);
+  });
+  useEffect(() => closeQuickBubble, [closeQuickBubble]);
+  useEffect(() => selection.onCommitted(closeQuickBubble), [selection, closeQuickBubble]);
+  useStageEvent(
+    cap => cap.onViewportChanged,
+    () => {
+      if (
+        quickBubble &&
+        !stage
+          .listVisiblePages()
+          .some(page => page.ref.objectNumber === quickBubble.pageRef.objectNumber)
+      )
+        closeQuickBubble();
+    }
+  );
+
+  const beginQuickAiBubble = useMemoizedFn(
+    (
+      params: Omit<QuickAiBubbleState, "id" | "scope" | "status" | "modelLabel" | "text">
+    ): QuickAiBubbleState | null => {
+      const scope = captureActionScope();
+      if (!isMaterialActionActive(scope)) return null;
+      const request = quickAiSession.begin(scope.signal ?? AbortSignal.abort());
+      const bubble: QuickAiBubbleState = {
+        ...params,
+        id: request.id,
+        scope: { ...scope, signal: request.signal },
+        status: "preparing",
+        modelLabel: "",
+        text: "",
+      };
+      bubbleOperationRef.current = null;
+      setBubbleOperation(null);
+      setQuickBubble(bubble);
+      return bubble;
+    }
+  );
+
+  const bubbleIsActive = (bubble: QuickAiBubbleState) =>
+    quickAiSession.isCurrent(bubble.id) && isMaterialActionActive(bubble.scope);
+
+  const failQuickAiBubble = useMemoizedFn((bubble: QuickAiBubbleState, error: unknown) => {
+    if (!bubbleIsActive(bubble)) return;
+    console.error("[pdf-reader] Quick AI failed", error);
+    setQuickBubble(current =>
+      current?.id === bubble.id
+        ? {
+            ...current,
+            status: "error",
+            error: error instanceof Error ? error.message : pdfText("quickAi.failed"),
+          }
+        : current
+    );
+  });
+
+  const startQuickAiBubble = useMemoizedFn(
+    (bubble: QuickAiBubbleState, image?: QuickAiImageInput) => {
+      if (!bubbleIsActive(bubble)) return;
+      try {
+        const handle = streamPdfQuickAi({
+          pdfId: pdf.id,
+          fileName: pdf.fileName,
+          mainDbName,
+          pageNumber: bubble.pageNumber,
+          action: bubble.action,
+          text: bubble.sourceText,
+          image,
+          signal: bubble.scope.signal ?? AbortSignal.abort(),
+          onDelta: text => {
+            if (!bubbleIsActive(bubble)) return;
+            setQuickBubble(current => (current?.id === bubble.id ? { ...current, text } : current));
+          },
+        });
+        setQuickBubble(current =>
+          current?.id === bubble.id
+            ? { ...bubble, status: "streaming", modelLabel: handle.modelLabel, text: current.text }
+            : current
+        );
+        void handle.result.then(result => {
+          if (!bubbleIsActive(bubble) || result.aborted) return;
+          if (!result.ok || !result.text.trim()) {
+            failQuickAiBubble(bubble, new Error(result.error || pdfText("quickAi.failed")));
+            return;
+          }
+          setQuickBubble(current =>
+            current?.id === bubble.id ? { ...current, status: "done", text: result.text } : current
+          );
+        });
+      } catch (error) {
+        failQuickAiBubble(bubble, error);
+      }
+    }
+  );
+
+  const runBubbleOperation = useMemoizedFn(
+    async (kind: "save" | "chat", run: (bubble: QuickAiBubbleState) => Promise<void>) => {
+      const bubble = quickBubble;
+      if (
+        !bubble ||
+        bubble.status !== "done" ||
+        !bubble.text.trim() ||
+        !bubbleIsActive(bubble) ||
+        bubbleOperationRef.current?.id === bubble.id
+      )
+        return;
+      const operation = { id: bubble.id, kind };
+      bubbleOperationRef.current = operation;
+      setBubbleOperation(operation);
+      try {
+        await run(bubble);
+        if (bubbleIsActive(bubble)) closeQuickBubble();
+      } catch (error) {
+        if (!bubbleIsActive(bubble)) return;
+        console.error("[pdf-reader] Quick AI action failed", error);
+        toast.error(
+          pdfText(kind === "save" ? "feedback.noteSaveFailed" : "feedback.captureUploadFailed")
+        );
+      } finally {
+        if (bubbleOperationRef.current === operation) {
+          bubbleOperationRef.current = null;
+          setBubbleOperation(null);
+        }
+      }
+    }
+  );
+
+  const handleSaveBubbleAsMarginNote = useMemoizedFn(() =>
+    runBubbleOperation("save", async bubble => {
+      await savePdfQuickAiNote(
+        bubble,
+        annotations,
+        sync.createFromSelection,
+        selection.hasSelection(),
+        prefs.lastColor
+      );
+      if (bubbleIsActive(bubble)) toast.success(pdfText("quickAi.savedToMargin"));
+    })
+  );
+
+  const handleContinueBubbleInChat = useMemoizedFn(() =>
+    runBubbleOperation("chat", async bubble => {
+      if (!onAskAI) return;
+      const quote = await preparePdfQuickAiQuote(bubble);
+      if (!bubbleIsActive(bubble)) return;
+      onAskAI(quote, {
+        actionLabel: pdfText(`quickAi.action.${bubble.action}`),
+        answer: bubble.text,
+      });
+      selection.clear();
+    })
+  );
+
   const askWith = useMemoizedFn((quote: PdfQuote) => {
     onAskAI?.(quote);
     annotationCap.selection.clear();
@@ -884,6 +1065,50 @@ export function ReaderLayout({
         selection.clear();
       });
     },
+    quickAskSelection: (action: QuickAiTextAction) => {
+      const snap = structuredClone(selection.getSnapshot());
+      const firstEntry = snap.pages.find(entry => entry.segments.length > 0);
+      if (!snap.range || !firstEntry) return;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const seg of firstEntry.segments) {
+        const q = seg.quad;
+        minX = Math.min(minX, q.upperLeft.x, q.lowerLeft.x);
+        minY = Math.min(minY, q.upperLeft.y, q.upperRight.y);
+        maxX = Math.max(maxX, q.upperRight.x, q.lowerRight.x);
+        maxY = Math.max(maxY, q.lowerLeft.y, q.lowerRight.y);
+      }
+      const bounds = {
+        x: minX,
+        y: minY,
+        width: Math.max(12, maxX - minX),
+        height: Math.max(12, maxY - minY),
+      };
+      const pageIndex =
+        pageIndexByObjNumRef.current.get(firstEntry.page.objectNumber) ??
+        currentPageRef.current - 1;
+      const bubble = beginQuickAiBubble({
+        action,
+        pageRef: firstEntry.page,
+        pageNumber: pageIndex + 1,
+        bounds,
+        sourceText: "",
+        sourceKind: "selection",
+        sourceSelection: snap,
+      });
+      if (!bubble) return;
+      void selection
+        .readTextInRange(snap.range)
+        .then(raw => {
+          if (!bubbleIsActive(bubble)) return;
+          const text = joinSelectedLines(raw.split(/\r?\n/));
+          if (!text) throw new Error(pdfText("quickAi.selectionEmpty"));
+          startQuickAiBubble({ ...bubble, sourceText: text });
+        })
+        .catch(error => failQuickAiBubble(bubble, error));
+    },
     copySelection: () => {
       void readSelectedText().then(text => {
         if (text) void copyText(text);
@@ -937,6 +1162,29 @@ export function ReaderLayout({
           toast.error(pdfText("feedback.captureUploadFailed"));
         });
     },
+    quickAskNewArea: (action: QuickAiAreaAction) => {
+      if (!snapshot) return;
+      const bubble = beginQuickAiBubble({
+        action,
+        pageRef: snapshot.page,
+        pageNumber: snapshot.pageIndex + 1,
+        bounds: snapshot.rect,
+        sourceText: "",
+        sourceKind: "area",
+      });
+      if (!bubble) return;
+      void (async () => {
+        try {
+          const info = await captureSnapshotInfo();
+          if (!bubbleIsActive(bubble)) return;
+          if (!info) throw new Error(pdfText("quickAi.imageReadFailed"));
+          const image = await blobToQuickAiImage(info.blob, bubble.scope.signal);
+          startQuickAiBubble({ ...bubble, sourceArea: info }, image);
+        } catch (error) {
+          failQuickAiBubble(bubble, error);
+        }
+      })();
+    },
     copyNewArea: () => {
       void (async () => {
         try {
@@ -967,6 +1215,38 @@ export function ReaderLayout({
     },
     openNote,
     ask: record => askWith(quoteOf(record)),
+    quickAskRecord: (record, action) => {
+      const pageIndex = annotationPage(record) - 1;
+      const pageInfo = pages.find(p => p.index === pageIndex);
+      const rect = annotationRect(record);
+      if (!pageInfo || !rect) return;
+      annotationCap.selection.clear();
+      setOverlay(null);
+      const bubble = beginQuickAiBubble({
+        action,
+        pageRef: pageInfo.ref,
+        pageNumber: pageIndex + 1,
+        bounds: rect,
+        sourceText: record.type === "area" ? noteText(record) : quoteOf(record).text,
+        sourceKind: record.type === "area" ? "area" : "annotation",
+        recordId: record.id,
+        sourceImageUrl: record.type === "area" ? record.areaData?.captureUrl : undefined,
+      });
+      if (!bubble) return;
+      if (record.type !== "area") {
+        startQuickAiBubble(bubble);
+        return;
+      }
+      void (async () => {
+        try {
+          if (!bubble.sourceImageUrl) throw new Error(pdfText("quickAi.imageReadFailed"));
+          const image = await imageUrlToQuickAiImage(bubble.sourceImageUrl, bubble.scope);
+          startQuickAiBubble(bubble, image);
+        } catch (error) {
+          failQuickAiBubble(bubble, error);
+        }
+      })();
+    },
     copy: record => {
       if (record.type === "area") {
         const url = record.areaData?.captureUrl;
@@ -1306,7 +1586,7 @@ export function ReaderLayout({
 
   // 捕获阶段：点在自定义浮层之外时收起钉住的笔记卡、区域工具条与挂起的截图框
   const onViewerPointerDownCapture = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest?.(`[${OVERLAY_ATTR}]`)) return;
+    if ((e.target as HTMLElement).closest?.(`[${OVERLAY_ATTR}], [role="menu"]`)) return;
     if (pinned !== null) setPinned(null);
     if (overlay) setOverlay(null);
     if (snapshot !== null) readerInteraction.clearSnapshot();
@@ -1387,7 +1667,7 @@ export function ReaderLayout({
                   <>
                     <Scrollbar axis="y" className="right-1" />
                     <Scrollbar axis="x" className="bottom-1" />
-                    {!continuousHighlight && (
+                    {!continuousHighlight && !quickBubble && (
                       <SelectionMenu gap={8} placement="top">
                         <div
                           {...overlayProps}
@@ -1404,6 +1684,9 @@ export function ReaderLayout({
                             onNote={readerValue.noteSelection}
                             onToCard={readerValue.cardSelection}
                             onAsk={readerValue.askSelection}
+                            onQuickAsk={action =>
+                              readerValue.quickAskSelection(action as QuickAiTextAction)
+                            }
                             onCopy={readerValue.copySelection}
                             onSendToBoard={
                               readerValue.canSendToBoard
@@ -1452,10 +1735,27 @@ export function ReaderLayout({
                             canAsk={Boolean(onAskAI)}
                             onSaveArea={readerValue.saveNewArea}
                             onAsk={readerValue.askNewArea}
+                            onQuickAsk={action =>
+                              readerValue.quickAskNewArea(action as QuickAiAreaAction)
+                            }
                             onCopy={readerValue.copyNewArea}
                           />
                         </div>
                       </Anchored>
+                    )}
+                    {quickBubble && (
+                      <QuickAiBubble
+                        bubble={quickBubble}
+                        canContinueInChat={Boolean(onAskAI)}
+                        busy={bubbleOperation?.id === quickBubble.id}
+                        savingMargin={
+                          bubbleOperation?.id === quickBubble.id && bubbleOperation.kind === "save"
+                        }
+                        onCopy={() => void copyText(quickBubble.text, "copy.notes")}
+                        onSaveAsMarginNote={() => void handleSaveBubbleAsMarginNote()}
+                        onContinueInChat={() => void handleContinueBubbleInChat()}
+                        onClose={closeQuickBubble}
+                      />
                     )}
                   </>
                 }

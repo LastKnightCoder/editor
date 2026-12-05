@@ -10,6 +10,7 @@ const boundary = vi.hoisted(() => ({
   statuses: vi.fn(),
   add: vi.fn(),
   annotations: vi.fn(),
+  update: vi.fn(),
 }));
 vi.mock("../../queries", () => ({
   useDatabaseReady: () => ({ database: boundary.database, ready: true }),
@@ -24,7 +25,7 @@ vi.mock("@/commands", () => ({
   getPdfBookmarks: vi.fn(),
   removePdfAnnotation: vi.fn(),
   removePdfBookmark: vi.fn(),
-  updatePdfAnnotation: vi.fn(),
+  updatePdfAnnotation: boundary.update,
 }));
 
 import {
@@ -325,4 +326,52 @@ it("阅读器与白板共享标注缓存，并在同名库重连时一起切到�
   });
   expect(annotationStore.getRecords().map(r => r.id)).toEqual([99]);
   expect(readonlyAnnotations?.map(r => r.id)).toEqual([99]);
+});
+
+it("排队追加笔记读取前一笔写入后的内容，删除后的追加不复活记录", async () => {
+  await renderAnnotations();
+  const saved = await annotationStore.createMargin(0, { x: 1, y: 2 }, []);
+  const note = (text: string) => [
+    {
+      id: "note",
+      note: [{ type: "paragraph" as const, children: [{ type: "formatted" as const, text }] }],
+    },
+  ];
+  let finish!: (value: PdfAnnotation) => void;
+  let submitted!: (value: PdfAnnotation) => void;
+  const started = new Promise<PdfAnnotation>(resolve => {
+    submitted = resolve;
+  });
+  boundary.update
+    .mockImplementationOnce((value: PdfAnnotation) => {
+      submitted(value);
+      return new Promise<PdfAnnotation>(resolve => {
+        finish = resolve;
+      });
+    })
+    .mockImplementation(async value => value);
+  let first!: Promise<PdfAnnotation | null>;
+  let second!: Promise<PdfAnnotation | null>;
+  await act(async () => {
+    first = annotationStore.updateNotes(saved.id, note("user update"));
+    second = annotationStore.updateNotes(saved.id, latest => [
+      { ...latest[0], note: [...latest[0].note, ...note("AI answer")[0].note] },
+    ]);
+    const pending = await started;
+    finish(pending);
+    await Promise.all([first, second]);
+  });
+  expect(annotationStore.getRecords()[0].notes[0].note).toEqual([
+    ...note("user update")[0].note,
+    ...note("AI answer")[0].note,
+  ]);
+  const count = boundary.update.mock.calls.length;
+  await act(async () => {
+    const removed = annotationStore.remove(annotationStore.getRecords()[0]);
+    const late = annotationStore.updateNotes(saved.id, latest => latest);
+    await removed;
+    expect(await late).toBeNull();
+  });
+  expect(boundary.update).toHaveBeenCalledTimes(count);
+  expect(annotationStore.getRecords()).toEqual([]);
 });

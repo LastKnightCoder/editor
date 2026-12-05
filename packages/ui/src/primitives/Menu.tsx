@@ -17,6 +17,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -39,6 +40,7 @@ const SUBMENU_HOVER_MS = 260;
 /** 根级：命令项触发后的整树关闭（外点/互斥由 dismiss 层逐层登记承担） */
 export interface MenuRootContextValue {
   closeMenu: () => void;
+  preserveFocus?: boolean;
 }
 const MenuRootContext = createContext<MenuRootContextValue | null>(null);
 
@@ -89,7 +91,7 @@ function cloneTrigger(
 interface MenuSurfaceProps {
   open: boolean;
   /** 本层整体关闭：主层 = 关菜单还焦触发器；子层 = 通知父层收起 */
-  onClose: () => void;
+  onClose: (refocus?: boolean) => void;
   focusReturn: () => void;
   getAnchor: () => {
     left: number;
@@ -99,7 +101,7 @@ interface MenuSurfaceProps {
     width: number;
     height: number;
   } | null;
-  placement: "bottom-start" | "bottom-end" | "right-start";
+  placement: "bottom-start" | "bottom-end" | "top-start" | "top-end" | "right-start";
   /** 子层响应 ← 键（主层不响应，避免误关） */
   isSub?: boolean;
   /** 触发器判定（dismiss 层用：点它不算外点；主层 = 根触发器，子层默认无） */
@@ -180,13 +182,14 @@ function MenuSurface({
       return;
     }
     nav.reset();
+    if (root?.preserveFocus) return;
     try {
       containerRef.current?.focus({ preventScroll: true });
     } catch {
       /* noop */
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, root?.preserveFocus]);
 
   // 高亮行滚动跟随（jsdom 无 scrollIntoView，可选链防御）
   useEffect(() => {
@@ -205,13 +208,14 @@ function MenuSurface({
     return registerDismissLayer({
       el,
       isAnchor: isAnchor ?? (() => false),
-      close: onClose,
+      close: () => onClose(false),
       anchorEl: getAnchorEl?.() ?? null,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing) return;
     e.stopPropagation();
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -262,6 +266,14 @@ function MenuSurface({
         aria-activedescendant={nav.current ?? undefined}
         data-open={open}
         onKeyDown={onKeyDown}
+        onPointerDown={e => {
+          if (root?.preserveFocus) e.preventDefault();
+          e.stopPropagation();
+        }}
+        onMouseDown={e => {
+          if (root?.preserveFocus) e.preventDefault();
+          e.stopPropagation();
+        }}
         onClick={e => e.stopPropagation()}
         className={cn(
           "bg-surface border-line-1 shadow-float rounded-tau-lg border p-[6px]",
@@ -615,6 +627,9 @@ export interface MenuProps {
   children: ReactNode;
   /** 交叉轴对齐：start = 左缘 / end = 右缘对齐触发器 */
   align?: "start" | "end";
+  side?: "top" | "bottom";
+  /** 指针操作保持宿主选区焦点；键盘打开仍进入菜单导航。 */
+  preserveFocus?: boolean;
   /** 浮层受控（§5.3 契约；样板间常显标本用它） */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -628,6 +643,8 @@ export function Menu({
   trigger,
   children,
   align = "start",
+  side = "bottom",
+  preserveFocus = false,
   open: openProp,
   onOpenChange,
   className,
@@ -635,10 +652,14 @@ export function Menu({
 }: MenuProps) {
   const portalContainer = usePortalContainer();
   const triggerRef = useRef<HTMLElement | null>(null);
+  const [pointerOpen, setPointerOpen] = useState(false);
+  const keepFocus = preserveFocus && pointerOpen;
   const tree = useMenuTree({
     open: openProp,
     onOpenChange,
-    focusReturn: () => triggerRef.current?.focus(),
+    focusReturn: () => {
+      if (!keepFocus) triggerRef.current?.focus();
+    },
   });
   const { open, setOpen, closeMenu, rootValue } = tree;
 
@@ -651,18 +672,30 @@ export function Menu({
     }),
     onClick: (e: ReactMouseEvent) => {
       (triggerEl.props as { onClick?: (e: ReactMouseEvent) => void }).onClick?.(e);
-      if (!e.defaultPrevented) setOpen(!open);
+      if (!e.defaultPrevented) {
+        setPointerOpen(e.detail > 0);
+        setOpen(!open);
+      }
+    },
+    onPointerDown: (e: ReactPointerEvent) => {
+      (triggerEl.props as { onPointerDown?: (e: ReactPointerEvent) => void }).onPointerDown?.(e);
+      if (preserveFocus) e.preventDefault();
+    },
+    onMouseDown: (e: ReactMouseEvent) => {
+      (triggerEl.props as { onMouseDown?: (e: ReactMouseEvent) => void }).onMouseDown?.(e);
+      if (preserveFocus) e.preventDefault();
     },
     onKeyDown: (e: ReactKeyboardEvent) => {
       (triggerEl.props as { onKeyDown?: (e: ReactKeyboardEvent) => void }).onKeyDown?.(e);
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+      setPointerOpen(false);
       if (e.key === "Escape" && open) {
         e.preventDefault();
         e.stopPropagation();
         closeMenu();
-      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !open) {
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        setOpen(true);
+        if (!open) setOpen(true);
       } else if ((e.key === "Enter" || e.key === " ") && !open) {
         e.preventDefault();
         setOpen(true);
@@ -673,16 +706,18 @@ export function Menu({
   };
 
   return (
-    <MenuRootContext.Provider value={rootValue}>
+    <MenuRootContext.Provider value={{ ...rootValue, preserveFocus: keepFocus }}>
       <MenuFitContext.Provider value={fit}>
         {cloneTrigger(triggerEl, injected)}
         {createPortal(
           <MenuSurface
             open={open}
             onClose={closeMenu}
-            focusReturn={() => triggerRef.current?.focus()}
+            focusReturn={() => {
+              if (!keepFocus) triggerRef.current?.focus();
+            }}
             getAnchor={() => triggerRef.current?.getBoundingClientRect() ?? null}
-            placement={align === "end" ? "bottom-end" : "bottom-start"}
+            placement={`${side}-${align}`}
             isAnchor={target => triggerRef.current?.contains(target) ?? false}
             getAnchorEl={() => triggerRef.current}
             className={className}
