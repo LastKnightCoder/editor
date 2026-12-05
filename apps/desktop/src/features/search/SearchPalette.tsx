@@ -36,6 +36,7 @@ import {
   ListPlus,
   Plug,
   Keyboard,
+  ChevronDown,
   X,
 } from "lucide-react";
 import clsx from "clsx";
@@ -47,7 +48,11 @@ import { usePage, useOverlayDismiss } from "@/page/PageProvider";
 import { useSearchStore, type VisitRecord } from "./searchStore";
 import {
   CONTENT_TYPES,
+  SCOPE_GROUPS,
   SCOPE_ORDER,
+  scopeRow,
+  scopesByHits,
+  scopesByUsage,
   paletteCommands,
   pluginPaletteCommands,
   matchCommands,
@@ -78,7 +83,7 @@ import type { RegisteredPluginAction } from "@/app/plugins/runtime";
 import { useTransferStore } from "@/app/transferStore";
 import { useShellStore } from "@/app/shellStore";
 import { useThemeStore } from "@tau/themes/react";
-import { Spinner, toast } from "@tau/ui";
+import { Popover, Spinner, toast } from "@tau/ui";
 import { openMarkdownInNewWindow } from "@/commands/file";
 import { exportPerfSnapshot } from "@/commands/perf";
 import { openFeedbackWindow } from "@/commands/feedback";
@@ -152,12 +157,15 @@ export function SearchPalette() {
   const closePalette = useSearchStore(s => s.closePalette);
   const togglePalette = useSearchStore(s => s.togglePalette);
   const visits = useSearchStore(s => s.visits);
+  const scopeUsage = useSearchStore(s => s.scopeUsage);
+  const recordScopeUse = useSearchStore(s => s.recordScopeUse);
   const { navigator, state: pageState } = usePage();
   const currentPageKey = pageState.back[pageState.back.length - 1]?.key;
 
   const [query, setQuery] = useState("");
   const [scopes, setScopes] = useState<Set<PaletteScope>>(() => new Set());
   const [capture, setCapture] = useState<CaptureKind | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [sel, setSel] = useState(0);
   const selectionSource = useRef<"pointer" | "keyboard" | "results">("results");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -197,6 +205,36 @@ export function SearchPalette() {
       ...(pluginCommands ?? []),
     ],
     lowerQ
+  );
+
+  /* ---------- 类型 chips 行：空输入按常用，有输入按命中 ---------- */
+
+  const typeCounts = useMemo(() => {
+    const counts = new Map<PaletteScope, number>();
+    if (!trimmedQ) return counts;
+    counts.set("cmd", commands.length);
+    (contentQuery.data ?? []).forEach(r => {
+      const scope = scopeOfType(r.type);
+      if (scope) counts.set(scope, (counts.get(scope) ?? 0) + 1);
+    });
+    return counts;
+  }, [trimmedQ, commands.length, contentQuery.data]);
+
+  // 只在未筛选、结果与当前输入一致时按命中重排；输入中与筛选中沿用上次排位，chips 不跳
+  const hitsSettled =
+    !!trimmedQ &&
+    debouncedQ === trimmedQ &&
+    !contentQuery.isFetching &&
+    scopes.size === 0 &&
+    !capture;
+  const [hitRanking, setHitRanking] = useState<PaletteScope[] | null>(null);
+  useEffect(() => {
+    if (!trimmedQ) setHitRanking(null);
+    else if (hitsSettled) setHitRanking(scopesByHits(typeCounts));
+  }, [trimmedQ, hitsSettled, typeCounts]);
+  const { row: rowScopes, overflow: overflowScopes } = scopeRow(
+    hitRanking ?? scopesByUsage(scopeUsage),
+    scopes
   );
 
   // 快速添加用：面板打开才拉（待办项目与待办页共享缓存；日历排除系统日历与归档）
@@ -716,6 +754,7 @@ export function SearchPalette() {
     triggerRef.current?.focus();
     inputRef.current?.blur();
     setCapture(null);
+    setMoreOpen(false);
   }, [open]);
 
   useEffect(() => {
@@ -747,12 +786,11 @@ export function SearchPalette() {
     const m = el.value.match(PREFIX_RE);
     if (m) {
       setCapture(null);
-      const words = [m[1], ...m[2].split(/[,、]\s*/).filter(Boolean)];
-      setScopes(prev => {
-        const next = new Set(prev);
-        words.forEach(w => next.add(WORD_TO_SCOPE[w.toLowerCase()]));
-        return next;
-      });
+      const picked = [m[1], ...m[2].split(/[,、]\s*/).filter(Boolean)].map(
+        w => WORD_TO_SCOPE[w.toLowerCase()]
+      );
+      picked.forEach(recordScopeUse);
+      setScopes(prev => new Set([...prev, ...picked]));
       setQuery(m[3]);
       el.value = m[3];
     } else {
@@ -760,8 +798,9 @@ export function SearchPalette() {
     }
   };
 
-  const toggleScope = (scope: PaletteScope, additive: boolean) => {
+  const toggleScope = (scope: PaletteScope, additive: boolean, refocus = true) => {
     setCapture(null);
+    if (!additive || !scopes.has(scope)) recordScopeUse(scope);
     setScopes(prev => {
       if (!additive) return new Set([scope]);
       const next = new Set(prev);
@@ -769,12 +808,18 @@ export function SearchPalette() {
       else next.add(scope);
       return next;
     });
-    inputRef.current?.focus();
+    if (refocus) inputRef.current?.focus();
   };
 
+  const pickOverflowScope = (scope: PaletteScope, additive: boolean) => {
+    toggleScope(scope, additive, !additive);
+    if (!additive) setMoreOpen(false);
+  };
+
+  // 循环只在 chips 行内转，行外类型走「更多」或前缀
   const cycleScope = (dir: 1 | -1) => {
     setCapture(null);
-    const order: (PaletteScope | "all")[] = ["all", ...SCOPE_ORDER];
+    const order: (PaletteScope | "all")[] = ["all", ...rowScopes];
     const cur = scopes.size === 1 ? ([...scopes][0] as PaletteScope | "all") : "all";
     const next = order[(order.indexOf(cur) + dir + order.length) % order.length];
     setScopes(next === "all" ? new Set() : new Set([next]));
@@ -795,6 +840,7 @@ export function SearchPalette() {
       activate(flat[sel]);
     } else if (e.key === "Tab") {
       e.preventDefault();
+      if (!capture) setMoreOpen(true);
     } else if (e.key === "Escape") {
       // 分层退场：清词 → 清筛选 → 冒泡给 PageProvider 浮层注册表关面板
       if (query) {
@@ -825,19 +871,6 @@ export function SearchPalette() {
       });
     }
   };
-
-  /* ---------- 类型计数（chips 上实时命中数） ---------- */
-
-  const typeCounts = useMemo(() => {
-    const counts = new Map<PaletteScope, number>();
-    if (!trimmedQ) return counts;
-    counts.set("cmd", commands.length);
-    (contentQuery.data ?? []).forEach(r => {
-      const scope = scopeOfType(r.type);
-      if (scope) counts.set(scope, (counts.get(scope) ?? 0) + 1);
-    });
-    return counts;
-  }, [trimmedQ, commands.length, contentQuery.data]);
 
   /* ---------- 渲染 ---------- */
 
@@ -938,8 +971,8 @@ export function SearchPalette() {
             )}
           </div>
 
-          {/* 类型筛选 chips：点击单选 / Ctrl+点击多选 / Shift+←→ 循环 */}
-          <div className="flex flex-wrap items-center gap-1.5 px-4 pb-2.5">
+          {/* 类型筛选 chips：单行；点击单选 / Ctrl+点击多选 / Shift+←→ 循环 / Tab 更多 */}
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-hidden px-4 pb-2.5">
             <ScopeChip
               label={t("all")}
               active={scopes.size === 0}
@@ -953,7 +986,7 @@ export function SearchPalette() {
                 if (!e.ctrlKey && !e.metaKey) setScopes(new Set());
               }}
             />
-            {SCOPE_ORDER.map(s => (
+            {rowScopes.map(s => (
               <ScopeChip
                 key={s}
                 label={scopeLabel(s)}
@@ -964,6 +997,75 @@ export function SearchPalette() {
                 onClick={e => toggleScope(s, e.ctrlKey || e.metaKey)}
               />
             ))}
+            {overflowScopes.length > 0 && (
+              <Popover
+                open={moreOpen}
+                onOpenChange={next => {
+                  setMoreOpen(next);
+                  if (!next) setTimeout(() => inputRef.current?.focus(), 0);
+                }}
+                placement="bottom-start"
+                arrow={false}
+                className="w-[460px] max-w-[460px]"
+                trigger={
+                  <button
+                    type="button"
+                    title={t("more.title")}
+                    className={clsx(
+                      "text-tau-micro inline-flex h-[25px] flex-none items-center gap-1 rounded-full border border-dashed px-2.5",
+                      moreOpen
+                        ? "bg-accent-soft text-accent-text border-transparent font-medium"
+                        : "border-line-1 text-ink-2 hover:border-ink-3 hover:text-ink-1"
+                    )}
+                  >
+                    {t("more")}
+                    <ChevronDown size={12} strokeWidth={1.75} />
+                  </button>
+                }
+              >
+                <div className="grid grid-cols-3 gap-x-3 gap-y-2 p-2.5">
+                  {SCOPE_GROUPS.map(group => (
+                    <div key={group.key}>
+                      <div className="text-ink-3 text-tau-tiny px-2 pt-0.5 pb-1 select-none">
+                        {t(`scopeGroup.${group.key}`)}
+                      </div>
+                      {group.scopes.map(s => {
+                        const Icon = scopeIcon(s);
+                        const count = trimmedQ ? (typeCounts.get(s) ?? 0) : undefined;
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            title={t("filter.multi")}
+                            aria-pressed={scopes.has(s)}
+                            onClick={e => pickOverflowScope(s, e.ctrlKey || e.metaKey)}
+                            className={clsx(
+                              "text-tau-sm flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left",
+                              scopes.has(s)
+                                ? "bg-accent-soft text-accent-text font-medium"
+                                : count === 0
+                                  ? "text-ink-3 hover:bg-hover"
+                                  : "text-ink-2 hover:bg-hover hover:text-ink-1"
+                            )}
+                          >
+                            <Icon size={14} strokeWidth={1.75} />
+                            <span className="truncate">{scopeLabel(s)}</span>
+                            {count !== undefined && (
+                              <span className="text-ink-3 text-tau-tiny ml-auto tabular-nums">
+                                {count.toLocaleString(locale)}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+                <div className="border-line-1 text-ink-3 text-tau-tiny border-t px-4 py-2 select-none">
+                  {t("more.hint")}
+                </div>
+              </Popover>
+            )}
           </div>
 
           {/* 结果区 */}
@@ -1123,7 +1225,7 @@ function ScopeChip({
       title={title}
       onClick={onClick}
       className={clsx(
-        "text-tau-micro inline-flex h-[25px] items-center gap-1.5 rounded-full border px-2.5",
+        "text-tau-micro inline-flex h-[25px] flex-none items-center gap-1.5 rounded-full border px-2.5 whitespace-nowrap",
         active
           ? "bg-accent-soft text-accent-text border-transparent font-medium"
           : "border-line-1 text-ink-2 hover:border-ink-3 hover:text-ink-1"

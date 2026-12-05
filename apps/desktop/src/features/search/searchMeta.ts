@@ -208,24 +208,66 @@ export const CONTENT_TYPES: Record<
 /** 「摘录」一个范围覆盖三类外部材料 */
 export type PaletteScope = ContentIndexType | CatalogSearchType | "material" | "cmd";
 
-/** chips 行顺序：全部由空 scopes 集表达，不单列 */
-export const SCOPE_ORDER: PaletteScope[] = [
+export type ScopeGroupKey = "notes" | "projects" | "plans" | "files" | "other";
+
+/** 「更多」浮层的分组；全部范围的唯一登记处，SCOPE_ORDER 由此展开 */
+export const SCOPE_GROUPS: { key: ScopeGroupKey; scopes: PaletteScope[] }[] = [
+  { key: "notes", scopes: ["card", "article", "diary-moment", "material", "flashcard"] },
+  { key: "projects", scopes: ["project", "project-item"] },
+  { key: "plans", scopes: ["todo", "calendar-event"] },
+  { key: "files", scopes: ["whiteboard", "notebook", "pdf", "database"] },
+  { key: "other", scopes: ["chat-session", "cmd"] },
+];
+
+/** 全部范围的规范顺序：「全部」由空 scopes 集表达，不单列 */
+export const SCOPE_ORDER: PaletteScope[] = SCOPE_GROUPS.flatMap(g => g.scopes);
+
+/** chips 行最多放几个类型（不含「全部」「更多」），保证一行放得下 */
+export const SCOPE_ROW_LIMIT = 6;
+
+/** 没有筛选记录时的常用类型，次数相同时也按此先后 */
+const DEFAULT_FREQUENT_SCOPES: PaletteScope[] = [
   "card",
   "article",
   "project",
-  "project-item",
   "diary-moment",
-  "material",
   "todo",
-  "calendar-event",
-  "whiteboard",
-  "notebook",
-  "pdf",
-  "chat-session",
-  "database",
-  "flashcard",
   "cmd",
 ];
+
+/** 空输入时的 chips 排位：按筛选次数降序，同次数按默认常用 → 规范顺序 */
+export function scopesByUsage(usage: Partial<Record<PaletteScope, number>>): PaletteScope[] {
+  const base = [
+    ...DEFAULT_FREQUENT_SCOPES,
+    ...SCOPE_ORDER.filter(s => !DEFAULT_FREQUENT_SCOPES.includes(s)),
+  ];
+  return base.sort((a, b) => (usage[b] ?? 0) - (usage[a] ?? 0));
+}
+
+/** 有输入时的 chips 排位：只留有命中的类型，按命中数降序 */
+export function scopesByHits(counts: ReadonlyMap<PaletteScope, number>): PaletteScope[] {
+  return SCOPE_ORDER.filter(s => (counts.get(s) ?? 0) > 0).sort(
+    (a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0)
+  );
+}
+
+/**
+ * 从排位里取出 chips 行：已选类型一定在行内（排位外的钉在末尾），其余按排位补满
+ * limit；选中排位内的类型不改变行的组成，避免点击后 chips 挪位。
+ */
+export function scopeRow(
+  ranked: PaletteScope[],
+  selected: ReadonlySet<PaletteScope>,
+  limit = SCOPE_ROW_LIMIT
+): { row: PaletteScope[]; overflow: PaletteScope[] } {
+  const others = ranked.filter(s => !selected.has(s));
+  const keep = new Set([...selected, ...others.slice(0, Math.max(0, limit - selected.size))]);
+  const row = [
+    ...ranked.filter(s => keep.has(s)),
+    ...[...selected].filter(s => !ranked.includes(s)),
+  ];
+  return { row, overflow: SCOPE_ORDER.filter(s => !row.includes(s)) };
+}
 
 /** 范围 → 检索的索引类型（命令范围不检索内容） */
 export function scopeTypes(scope: PaletteScope): PaletteSearchType[] {

@@ -8,6 +8,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { PaletteScope } from "./searchMeta";
 
 export interface VisitRecord {
   key: string;
@@ -23,6 +24,9 @@ interface SearchStore {
   togglePalette: () => void;
   visits: VisitRecord[];
   recordVisit: (key: string) => void;
+  /** 各类型被主动筛选的次数（chips 行「常用」按此排序） */
+  scopeUsage: Partial<Record<PaletteScope, number>>;
+  recordScopeUse: (scope: PaletteScope) => void;
 }
 
 const MAX_VISITS = 50;
@@ -46,11 +50,16 @@ export const useSearchStore = create<SearchStore>()(
             ),
           };
         }),
+      scopeUsage: {},
+      recordScopeUse: scope =>
+        set(s => ({
+          scopeUsage: { ...s.scopeUsage, [scope]: (s.scopeUsage[scope] ?? 0) + 1 },
+        })),
     }),
     {
       name: "tau-search-history",
       version: 3,
-      partialize: s => ({ visits: s.visits }),
+      partialize: s => ({ visits: s.visits, scopeUsage: s.scopeUsage }),
     }
   )
 );
