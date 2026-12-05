@@ -142,8 +142,11 @@ async function finish(index: number, summary: string | null) {
 
 const publishedCards = () =>
   boundary.events.filter(
-    ([, payload]) =>
-      typeof payload === "object" && payload !== null && !("cardInvalidated" in payload)
+    ([channel, payload]) =>
+      channel === "vibe-learning-resource-updated" &&
+      typeof payload === "object" &&
+      payload !== null &&
+      !("cardInvalidated" in payload)
   );
 
 describe("vibe-learning Document Card 纯函数边界", () => {
@@ -212,6 +215,28 @@ describe("vibe-learning Document Card 纯函数边界", () => {
 });
 
 describe("Document Card 后台任务与索引版本契约", () => {
+  it("强制刷新同内容时旧请求不能覆盖新名片，取消不记失败日志", async () => {
+    indexResource(1, "same source");
+    schedule(1, "same source");
+    await vi.runAllTimersAsync();
+    const warn = vi.spyOn((await import("electron-log")).default, "warn");
+    scheduleResourceCardGeneration({
+      mainDbName: "main.db",
+      projectId: 1,
+      resourceId: 1,
+      resourceName: "one",
+      content: "same source",
+      force: true,
+      isCurrent: () => true,
+    });
+    expect(boundary.shots[0].signal?.aborted).toBe(true);
+    await finish(0, "obsolete");
+    await finish(1, "fresh");
+    expect(manager.getResourceCards("main", 1).get(1)?.summary).toBe("fresh");
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it("库名别名合并同一资源，内容未变时不重复请求模型", async () => {
     indexResource(1, "original");
     schedule(1, "original");

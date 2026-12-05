@@ -238,3 +238,13 @@ it("删除正在处理的资源会使运行中任务失效并清理进度缓存"
   await vi.waitFor(() => expect(queue.activeTaskCount).toBe(0));
   expect(committed).toBe(false);
 });
+
+it("合并排队任务时保留显式名片选择，后续显式选择可以覆盖", () => {
+  const queue = createQueue();
+  queue.maxConcurrency = 0;
+  addTask(queue, { ...task, skipCardGeneration: true, forceCardRefresh: true });
+  addTask(queue, { ...task, originalPath: "updated.pdf" });
+  expect(queue.queue[0]).toMatchObject({ skipCardGeneration: true, forceCardRefresh: true });
+  addTask(queue, { ...task, skipCardGeneration: false, forceCardRefresh: false });
+  expect(queue.queue[0]).toMatchObject({ skipCardGeneration: false, forceCardRefresh: false });
+});

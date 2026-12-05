@@ -16,11 +16,14 @@ import {
   FileText,
   FolderOpen,
   Globe,
+  MoreHorizontal,
   NotebookPen,
   Pencil,
   Plus,
   RotateCw,
+  Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { useMemoizedFn } from "ahooks";
 import { useDrag, useDrop } from "react-dnd";
@@ -36,6 +39,14 @@ import {
 } from "@/commands/vibe-learning";
 import EditTitleModal, { type EditTitleResult } from "@/components/EditTitleModal";
 import { TreeActionRow, TreeGroupHeader, TreeRow } from "./TreeRow";
+import { IndexUpgradeDialog } from "./IndexUpgradeDialog";
+import {
+  computeUpgradeCounts,
+  getUpgradeGapSignature,
+  isUpgradePhaseActive,
+  type UpgradeMode,
+} from "./upgradeCounts";
+import { useIndexUpgrade } from "./useIndexUpgrade";
 import { isDocument, openResourceExternally, resourceIcon } from "../resourceKinds";
 import type { AddResourceTab } from "../AddResourceModal";
 import type { NotebookChatScope } from "../useNotebookChatScope";
@@ -281,6 +292,50 @@ export function ResourceGroup(props: ResourceGroupProps) {
   const [ordered, setOrdered] = useState(resources);
   const [renaming, setRenaming] = useState<VLResource | null>(null);
   const [deleting, setDeleting] = useState<VLResource | null>(null);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [upgradeInitialMode, setUpgradeInitialMode] = useState<UpgradeMode>("missing");
+  const {
+    status: upgradeStatus,
+    statusError,
+    refreshStatus: refreshUpgradeStatus,
+    onBatchStarted,
+    stop: handleStopUpgradeFromTree,
+  } = useIndexUpgrade(mainDbName, projectId, resources);
+  const dismissStorageKey = `vibe-learning-upgrade-dismissed-${mainDbName.replace(/\.db$/, "")}-${projectId}`;
+  const [dismissedSig, setDismissedSig] = useState<string>(() => {
+    try {
+      return localStorage.getItem(dismissStorageKey) ?? "";
+    } catch {
+      return "";
+    }
+  });
+
+  useEffect(() => {
+    try {
+      setDismissedSig(localStorage.getItem(dismissStorageKey) ?? "");
+    } catch {
+      setDismissedSig("");
+    }
+  }, [dismissStorageKey]);
+
+  const upgradeCounts = computeUpgradeCounts(upgradeStatus);
+  const upgradeGapSig = getUpgradeGapSignature(upgradeStatus);
+  const activeUpgradeItems = upgradeStatus?.batch?.resources ?? [];
+  const upgradeRunning = activeUpgradeItems.some(item => isUpgradePhaseActive(item.phase));
+
+  const openUpgradeDialog = (nextMode: UpgradeMode) => {
+    setUpgradeInitialMode(nextMode);
+    setUpgradeOpen(true);
+  };
+
+  const dismissUpgradeBanner = () => {
+    setDismissedSig(upgradeGapSig);
+    try {
+      localStorage.setItem(dismissStorageKey, upgradeGapSig);
+    } catch {
+      // 忽略存储受限错误
+    }
+  };
 
   const sourceRef = useRef(resources);
   const orderedRef = useRef(resources);
@@ -439,6 +494,39 @@ export function ResourceGroup(props: ResourceGroupProps) {
                 {t("scope.selectAll")}
               </button>
             )}
+            {ordered.length > 0 && (
+              <Menu
+                trigger={
+                  <Tooltip content={t("upgrade.menuTrigger")} placement="bottom">
+                    <IconButton
+                      className="relative size-[24px]"
+                      aria-label={t("upgrade.menuTrigger")}
+                    >
+                      <MoreHorizontal className="size-[15px]" strokeWidth={1.75} />
+                      {upgradeCounts.needAny.length > 0 && !upgradeRunning && (
+                        <span className="bg-accent absolute top-1 right-1 size-[5px] rounded-full" />
+                      )}
+                    </IconButton>
+                  </Tooltip>
+                }
+              >
+                <Menu.Item
+                  icon={<Sparkles className="size-4" strokeWidth={1.75} />}
+                  onSelect={() =>
+                    openUpgradeDialog(upgradeCounts.needAny.length > 0 ? "missing" : "all")
+                  }
+                >
+                  {t("upgrade.menuTitle")}
+                </Menu.Item>
+                <Menu.Item
+                  icon={<FileText className="size-4" strokeWidth={1.75} />}
+                  disabled={upgradeCounts.missingCards.length === 0 || !upgradeStatus?.cardModel}
+                  onSelect={() => openUpgradeDialog("cards-only")}
+                >
+                  {t("upgrade.menuCardsOnly")}
+                </Menu.Item>
+              </Menu>
+            )}
             <Tooltip content={t("resource.addTitle")} placement="bottom">
               <IconButton
                 className="size-[24px]"
@@ -489,6 +577,89 @@ export function ResourceGroup(props: ResourceGroupProps) {
                 />
               ))}
             </div>
+            {upgradeRunning ? (
+              <div className="bg-accent-soft/45 border-accent/25 mt-1.5 flex flex-col gap-1.5 rounded-[8px] border px-2 py-1.5 text-[11px]">
+                <div className="text-accent-text flex items-center justify-between gap-2 font-medium">
+                  <span className="truncate">{t("upgrade.runningTitle")}</span>
+                  <span className="shrink-0 tabular-nums">
+                    {activeUpgradeItems.filter(item => !isUpgradePhaseActive(item.phase)).length}/
+                    {activeUpgradeItems.length}
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label={t("upgrade.runningTitle")}
+                  aria-valuemin={0}
+                  aria-valuemax={activeUpgradeItems.length}
+                  aria-valuenow={
+                    activeUpgradeItems.filter(item => !isUpgradePhaseActive(item.phase)).length
+                  }
+                  className="bg-accent-soft h-1 overflow-hidden rounded-full"
+                >
+                  <div
+                    className="bg-accent h-full rounded-full transition-all duration-200"
+                    style={{
+                      width: `${Math.round(
+                        (activeUpgradeItems.filter(item => !isUpgradePhaseActive(item.phase))
+                          .length /
+                          Math.max(1, activeUpgradeItems.length)) *
+                          100
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <div className="text-ink-2 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openUpgradeDialog("missing")}
+                    className="hover:text-ink-1 cursor-pointer truncate underline underline-offset-2"
+                  >
+                    {t("upgrade.detailToggle", { amount: activeUpgradeItems.length })}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleStopUpgradeFromTree()}
+                    className="hover:text-danger shrink-0 cursor-pointer font-medium"
+                  >
+                    {t("upgrade.runningStop")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              upgradeCounts.needAny.length > 0 &&
+              dismissedSig !== upgradeGapSig && (
+                <div className="border-line-1 bg-hover/40 text-ink-2 mt-1.5 flex items-center justify-between gap-1.5 rounded-[8px] border px-2 py-1.5 text-[11px]">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Sparkles className="text-accent-text size-3 shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">
+                      {upgradeCounts.legacyIndex.length > 0
+                        ? t("upgrade.bannerUpgrade", { amount: upgradeCounts.needAny.length })
+                        : t("upgrade.bannerCardsOnly", {
+                            amount: upgradeCounts.missingCards.length,
+                          })}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openUpgradeDialog("missing")}
+                      className="text-accent-text hover:bg-accent-soft cursor-pointer rounded px-1 py-0.5 font-medium transition-colors"
+                    >
+                      {t("upgrade.bannerAction")}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("upgrade.bannerDismiss")}
+                      title={t("upgrade.bannerDismiss")}
+                      onClick={dismissUpgradeBanner}
+                      className="text-ink-3 hover:bg-hover hover:text-ink-1 grid size-4 cursor-pointer place-items-center rounded transition-colors"
+                    >
+                      <X className="size-3" strokeWidth={1.75} />
+                    </button>
+                  </span>
+                </div>
+              )
+            )}
             {scope?.isScoped && (
               <div
                 className={cn(
@@ -515,6 +686,18 @@ export function ResourceGroup(props: ResourceGroupProps) {
           </>
         ))}
 
+      <IndexUpgradeDialog
+        open={upgradeOpen}
+        onOpenChange={setUpgradeOpen}
+        projectId={projectId}
+        mainDbName={mainDbName}
+        status={upgradeStatus}
+        initialMode={upgradeInitialMode}
+        statusError={statusError}
+        onRefreshStatus={refreshUpgradeStatus}
+        onBatchStarted={onBatchStarted}
+        onStop={handleStopUpgradeFromTree}
+      />
       <EditTitleModal
         open={renaming !== null}
         onCancel={() => setRenaming(null)}

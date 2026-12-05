@@ -17,6 +17,12 @@ import vibeLearningDBManager, {
 } from "../vibe-learning-db";
 import { normalizeMainDbBase } from "../utils/index-db-storage";
 import { sendToAllWindows } from "./broadcast";
+import {
+  invalidateUpgradeBatches,
+  isUpgradeTaskCancelled,
+  notifyUpgradeStatusChanged,
+  updateUpgradeTaskState,
+} from "./upgrade-batches";
 
 const SHORT_DOC_FULL_CHARS = 2_500;
 const HEAD_EXCERPT_CHARS = 1_500;
@@ -48,7 +54,16 @@ export interface ResourceCardTask {
   resourceName: string;
   content: string;
   outline?: MarkdownOutlineResult;
+  force?: boolean;
+  upgradeBatchId?: string;
   isCurrent: () => boolean;
+}
+
+export interface ResourceCardModelInfo {
+  providerId: string;
+  modelId: string;
+  thinkingLevel?: LlmRef["thinkingLevel"];
+  slot: "contentMetadata" | "chat";
 }
 
 /** 构造轻量名片输入：短文给全文，长文给压缩大纲 + 开头 1500 字 + 结尾 800 字 */
@@ -162,10 +177,14 @@ function* jsonObjects(text: string): Generator<string> {
   }
 }
 
-async function resolveResourceCardLlm(): Promise<LlmRef | null> {
+export async function getResourceCardModelInfo(): Promise<ResourceCardModelInfo | null> {
   try {
     const setting = await userSettingModule.getSettingSnapshot();
-    return resolveUsageSlot(setting, "contentMetadata") ?? resolveUsageSlot(setting, "chat");
+    const metaSlot = resolveUsageSlot(setting, "contentMetadata");
+    if (metaSlot) return { ...metaSlot, slot: "contentMetadata" };
+    const chatSlot = resolveUsageSlot(setting, "chat");
+    if (chatSlot) return { ...chatSlot, slot: "chat" };
+    return null;
   } catch (error) {
     log.warn(`[VibeLearningResourceCard] Failed to resolve model: ${error}`);
     return null;
@@ -189,6 +208,10 @@ let drainScheduled = false;
 const taskKeyOf = (task: Pick<ResourceCardTask, "mainDbName" | "projectId" | "resourceId">) =>
   JSON.stringify([normalizeMainDbBase(task.mainDbName), task.projectId, task.resourceId]);
 
+function reportCardState(task: ResourceCardTask, state: "queued" | "running" | CardOutcome): void {
+  if (!updateUpgradeTaskState(task, "card", state)) notifyUpgradeStatusChanged(task);
+}
+
 export function cancelResourceCardGeneration(scope?: VLIndexInvalidation): void {
   for (const jobs of [pendingTasks, activeTasks]) {
     for (const [key, job] of jobs) {
@@ -202,7 +225,10 @@ export function cancelResourceCardGeneration(scope?: VLIndexInvalidation): void 
       )
         continue;
       job.controller.abort();
-      if (jobs === pendingTasks) pendingTasks.delete(key);
+      if (jobs === pendingTasks) {
+        pendingTasks.delete(key);
+        reportCardState(task, "cancelled");
+      }
     }
   }
   for (let index = pendingQueue.length - 1; index >= 0; index -= 1) {
@@ -214,6 +240,7 @@ export function initializeResourceCardQueue(): void {
   if (lifecycleInitialized) return;
   lifecycleInitialized = true;
   vibeLearningDBManager.onIndexInvalidated(scope => {
+    if (scope.resourceId === undefined) invalidateUpgradeBatches(scope);
     cancelResourceCardGeneration(scope);
     if (scope.projectId !== undefined && scope.resourceId !== undefined) {
       sendToAllWindows("vibe-learning-resource-updated", {
@@ -227,7 +254,10 @@ export function initializeResourceCardQueue(): void {
   databaseModule.onDatabaseClosing(mainDbName => {
     vibeLearningDBManager.closeAllForMainDB(mainDbName);
   });
-  app.on("before-quit", () => cancelResourceCardGeneration());
+  app.on("before-quit", () => {
+    cancelResourceCardGeneration();
+    invalidateUpgradeBatches();
+  });
 }
 
 function isJobCurrent(job: CardJob): boolean {
@@ -236,28 +266,34 @@ function isJobCurrent(job: CardJob): boolean {
     job.mainDb.open &&
     job.indexDb.open &&
     databaseModule.getDatabase(job.task.mainDbName) === job.mainDb &&
+    !isUpgradeTaskCancelled(job.task, "card") &&
     job.task.isCurrent()
   );
 }
 
-async function runCardTask(job: CardJob): Promise<void> {
-  if (!isJobCurrent(job)) return;
+type CardOutcome = "completed" | "failed" | "cancelled";
+
+async function runCardTask(job: CardJob): Promise<CardOutcome> {
+  if (!isJobCurrent(job)) return "cancelled";
   const { task, contentHash, controller } = job;
   const current = VibeLearningResourceTable.getResourceById(job.mainDb, task.resourceId);
-  if (!current || current.projectId !== task.projectId || !current.markdownPath) return;
+  if (!current || current.projectId !== task.projectId || !current.markdownPath) return "cancelled";
   const indexed = vibeLearningDBManager
     .getResourceOutlines(task.mainDbName, task.projectId, [task.resourceId])
     .get(task.resourceId)?.outline;
-  if (indexed?.contentHash !== contentHash) return;
-  const existing = vibeLearningDBManager
-    .getResourceCards(task.mainDbName, task.projectId, [task.resourceId])
-    .get(task.resourceId);
-  if (existing && existing.contentHash === contentHash) {
-    return;
+  if (indexed?.contentHash !== contentHash) return "cancelled";
+  if (!task.force) {
+    const existing = vibeLearningDBManager
+      .getResourceCards(task.mainDbName, task.projectId, [task.resourceId])
+      .get(task.resourceId);
+    if (existing && existing.contentHash === contentHash) {
+      return "completed";
+    }
   }
 
-  const llm = await resolveResourceCardLlm();
-  if (!llm || !isJobCurrent(job)) return;
+  const llm = await getResourceCardModelInfo();
+  if (!isJobCurrent(job)) return "cancelled";
+  if (!llm) return "failed";
 
   const outline = task.outline ?? extractMarkdownOutline(task.content);
   const userPrompt = buildDocumentCardUserPrompt(task.resourceName, task.content, outline);
@@ -281,13 +317,13 @@ async function runCardTask(job: CardJob): Promise<void> {
     controller.signal
   );
 
-  if (!isJobCurrent(job)) return;
+  if (!isJobCurrent(job)) return "cancelled";
 
   if (!result.ok) {
     log.warn(
       `[VibeLearningResourceCard] LLM failed for resource=${task.resourceId}: ${result.error ?? "unknown"}`
     );
-    return;
+    return "failed";
   }
 
   const parsed = parseDocumentCardOutput(result.text);
@@ -295,12 +331,12 @@ async function runCardTask(job: CardJob): Promise<void> {
     log.warn(
       `[VibeLearningResourceCard] Failed to parse card JSON for resource=${task.resourceId}`
     );
-    return;
+    return "failed";
   }
 
   // 确认资源在后台生成期间未被删除，避免写入孤儿名片
   const latest = VibeLearningResourceTable.getResourceById(job.mainDb, task.resourceId);
-  if (!latest || latest.projectId !== task.projectId || !latest.markdownPath) return;
+  if (!latest || latest.projectId !== task.projectId || !latest.markdownPath) return "cancelled";
 
   const saved = vibeLearningDBManager.upsertResourceCard(
     task.mainDbName,
@@ -320,6 +356,7 @@ async function runCardTask(job: CardJob): Promise<void> {
       mainDbName: task.mainDbName,
     });
   }
+  return saved ? "completed" : "failed";
 }
 
 function drainQueue(): void {
@@ -332,7 +369,12 @@ function drainQueue(): void {
     pendingTasks.delete(key);
     activeTasks.set(key, next);
     activeCount += 1;
+    reportCardState(next.task, "running");
+    let outcome: CardOutcome = "failed";
     void runCardTask(next)
+      .then(result => {
+        outcome = result;
+      })
       .catch(error => {
         if (next.controller.signal.aborted) return;
         log.warn(
@@ -342,6 +384,10 @@ function drainQueue(): void {
       .finally(() => {
         activeCount -= 1;
         activeTasks.delete(key);
+        const replacement = pendingTasks.get(key);
+        if (!replacement || replacement.task.upgradeBatchId !== next.task.upgradeBatchId) {
+          reportCardState(next.task, next.controller.signal.aborted ? "cancelled" : outcome);
+        }
         if (pendingTasks.has(key)) {
           pendingQueue.push(key);
         }
@@ -360,33 +406,92 @@ function scheduleDrain(): void {
 }
 
 /** 异步调度轻量文档名片生成（不阻塞资料就绪状态；同资源合并为最新版本、内容未变自动跳过） */
-export function scheduleResourceCardGeneration(task: ResourceCardTask): void {
+export function scheduleResourceCardGeneration(task: ResourceCardTask): boolean {
   initializeResourceCardQueue();
-  if (!Number.isSafeInteger(task.resourceId) || task.resourceId <= 0 || !task.isCurrent()) return;
+  if (
+    !Number.isSafeInteger(task.resourceId) ||
+    task.resourceId <= 0 ||
+    !task.isCurrent() ||
+    isUpgradeTaskCancelled(task, "card")
+  )
+    return false;
   task = { ...task, mainDbName: normalizeMainDbBase(task.mainDbName) };
   const contentHash = computeResourceContentHash(task.content);
   if (!task.content.trim()) {
     vibeLearningDBManager.invalidateResourceCard(task.mainDbName, task.projectId, task.resourceId);
-    return;
+    return false;
   }
   const mainDb = databaseModule.getDatabase(task.mainDbName);
-  if (!mainDb?.open) return;
+  if (!mainDb?.open) return false;
   const indexDb = vibeLearningDBManager.getExistingDatabase(task.mainDbName, task.projectId);
-  if (!indexDb) return;
+  if (!indexDb) return false;
   const key = taskKeyOf(task);
   const active = activeTasks.get(key);
   const pending = pendingTasks.get(key);
   if (
-    (active?.contentHash === contentHash && isJobCurrent(active)) ||
-    pending?.contentHash === contentHash
+    !task.force &&
+    ((active?.contentHash === contentHash && isJobCurrent(active)) ||
+      (pending?.contentHash === contentHash && isJobCurrent(pending)))
   )
-    return;
+    return true;
   active?.controller.abort();
   pending?.controller.abort();
+  if (pending && pending.task.upgradeBatchId !== task.upgradeBatchId)
+    reportCardState(pending.task, "cancelled");
   const alreadyQueued = pendingTasks.has(key);
   pendingTasks.set(key, { task, contentHash, mainDb, indexDb, controller: new AbortController() });
+  reportCardState(task, "queued");
   if (!alreadyQueued && !activeTasks.has(key)) {
     pendingQueue.push(key);
   }
   scheduleDrain();
+  return true;
+}
+
+/** 仅取消该项目尚未开始执行的名片排队任务，正在运行中的任务保持完成 */
+export function cancelPendingResourceCardTasks(
+  mainDbName: string,
+  projectId: number,
+  batchId: string
+): number {
+  const targetDb = normalizeMainDbBase(mainDbName);
+  let cancelled = 0;
+  for (const [key, job] of pendingTasks) {
+    if (
+      job.task.mainDbName !== targetDb ||
+      job.task.projectId !== projectId ||
+      job.task.upgradeBatchId !== batchId
+    )
+      continue;
+    job.controller.abort();
+    pendingTasks.delete(key);
+    updateUpgradeTaskState(job.task, "card", "cancelled");
+    cancelled += 1;
+  }
+  for (let index = pendingQueue.length - 1; index >= 0; index -= 1) {
+    if (!pendingTasks.has(pendingQueue[index])) pendingQueue.splice(index, 1);
+  }
+  if (cancelled > 0) notifyUpgradeStatusChanged({ mainDbName, projectId });
+  return cancelled;
+}
+
+/** 返回该项目当前正在生成或排队等待生成名片的资料 ID */
+export function getProjectCardTaskStates(
+  mainDbName: string,
+  projectId: number
+): { activeIds: number[]; queuedIds: number[] } {
+  const targetDb = normalizeMainDbBase(mainDbName);
+  const activeIds: number[] = [];
+  const queuedIds: number[] = [];
+  for (const job of activeTasks.values()) {
+    if (job.task.mainDbName === targetDb && job.task.projectId === projectId) {
+      activeIds.push(job.task.resourceId);
+    }
+  }
+  for (const job of pendingTasks.values()) {
+    if (job.task.mainDbName === targetDb && job.task.projectId === projectId) {
+      queuedIds.push(job.task.resourceId);
+    }
+  }
+  return { activeIds, queuedIds };
 }

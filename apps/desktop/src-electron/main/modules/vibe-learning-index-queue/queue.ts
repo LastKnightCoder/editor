@@ -31,12 +31,39 @@ import {
 } from "./markdown-store";
 import { sendToAllWindows, resourceTaskStatus } from "./broadcast";
 import { scheduleResourceCardGeneration, cancelResourceCardGeneration } from "./resource-card";
+import {
+  invalidateUpgradeBatches,
+  isUpgradeTaskCancelled,
+  updateUpgradeTaskState,
+} from "./upgrade-batches";
 
 export function isTaskStale(
-  manager: VibeLearningIndexQueue,
-  task: Pick<IndexTask, "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId">
+  manager: Pick<VibeLearningIndexQueue, "queueGeneration">,
+  task: Pick<
+    IndexTask,
+    "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId"
+  > &
+    Partial<Pick<IndexTask, "projectId" | "upgradeBatchId">>
 ): boolean {
   if (task.superseded || task.generation !== manager.queueGeneration) return true;
+  if (task.upgradeBatchId) {
+    if (
+      task.projectId === undefined ||
+      isUpgradeTaskCancelled(
+        {
+          ...task,
+          projectId: task.projectId,
+        },
+        "index"
+      )
+    )
+      return true;
+    const db = databaseModule.getDatabase(task.mainDbName);
+    const resource = db?.open
+      ? VibeLearningResourceTable.getResourceById(db, task.resourceId)
+      : null;
+    if (!resource || resource.projectId !== task.projectId) return true;
+  }
   if (task.connectionId !== undefined) {
     const db = databaseModule.getDatabase(task.mainDbName);
     return (
@@ -48,7 +75,7 @@ export function isTaskStale(
 }
 
 export function throwIfTaskStale(
-  manager: VibeLearningIndexQueue,
+  manager: Pick<VibeLearningIndexQueue, "isTaskStale" | "queueGeneration">,
   task: Pick<IndexTask, "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId">,
   stage: string
 ): void {
@@ -81,6 +108,7 @@ export function clearQueueForNewGeneration(manager: VibeLearningIndexQueue): {
   droppedPending: number;
 } {
   cancelResourceCardGeneration();
+  invalidateUpgradeBatches();
   const droppedPending = manager.queue.filter(task => task.status === "pending").length;
 
   for (const task of manager.queue)
@@ -185,7 +213,7 @@ export async function handleEmbeddingSwitchByPolicy(
  * 添加任务到队列
  */
 export function addTask(
-  manager: VibeLearningIndexQueue,
+  manager: Pick<VibeLearningIndexQueue, "queue" | "queueGeneration" | "processQueue">,
   task: Omit<IndexTask, "status" | "retryCount" | "generation">
 ): AddTaskResult {
   // 检查是否已存在相同资源的任务
@@ -196,6 +224,7 @@ export function addTask(
   if (existingTask) {
     if (existingTask.status !== "pending" && task.replaceRunning) {
       existingTask.superseded = true;
+      updateUpgradeTaskState(existingTask, "index", "cancelled");
       manager.queue.push({
         ...task,
         status: "pending",
@@ -217,8 +246,14 @@ export function addTask(
     }
 
     // pending 任务就地更新，避免替换对象导致运行引用错乱
-    existingTask.connectionId = task.connectionId;
+    if (existingTask.upgradeBatchId !== task.upgradeBatchId) {
+      updateUpgradeTaskState(existingTask, "index", "cancelled");
+    }
+    existingTask.upgradeBatchId = task.upgradeBatchId;
+    existingTask.connectionId = task.connectionId ?? existingTask.connectionId;
     existingTask.replaceRunning = task.replaceRunning;
+    existingTask.skipCardGeneration = task.skipCardGeneration ?? existingTask.skipCardGeneration;
+    existingTask.forceCardRefresh = task.forceCardRefresh ?? existingTask.forceCardRefresh;
     existingTask.projectId = task.projectId;
     existingTask.mainDbName = task.mainDbName;
     existingTask.originalPath = task.originalPath;
@@ -358,7 +393,25 @@ export async function processQueue(manager: VibeLearningIndexQueue): Promise<voi
 /**
  * 处理单个任务
  */
-export async function processTask(manager: VibeLearningIndexQueue, task: IndexTask): Promise<void> {
+export async function processTask(
+  manager: Pick<
+    VibeLearningIndexQueue,
+    | "throwIfTaskStale"
+    | "resourceFailures"
+    | "processingStatus"
+    | "taskProgressMap"
+    | "emit"
+    | "processNoteResource"
+    | "processMaterialResource"
+    | "processOnlineVideo"
+    | "processMediaResource"
+    | "getImageDescriptionConfig"
+    | "createIndex"
+    | "createEmbeddingOnly"
+    | "isTaskStale"
+  >,
+  task: IndexTask
+): Promise<void> {
   const { resourceId, projectId, mainDbName, originalPath, resourceName, type } = task;
   const startedAt = Date.now();
 
@@ -367,6 +420,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
     let markdownPath = task.markdownPath;
 
     manager.throwIfTaskStale(task, "task_start");
+    updateUpgradeTaskState(task, "index", "running");
     manager.resourceFailures.delete(resourceId);
 
     // 获取资源信息以检查 sourceType
@@ -544,20 +598,30 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
       mainDbName,
     });
 
-    if ((type === "full" || type === "index_only") && markdownContent) {
-      scheduleResourceCardGeneration({
+    updateUpgradeTaskState(task, "index", "completed");
+    if (
+      (type === "full" || type === "index_only") &&
+      markdownContent &&
+      !task.skipCardGeneration &&
+      !isUpgradeTaskCancelled(task, "card")
+    ) {
+      const accepted = scheduleResourceCardGeneration({
         mainDbName,
         projectId,
         resourceId,
         resourceName,
         content: markdownContent,
+        force: task.forceCardRefresh,
+        upgradeBatchId: task.upgradeBatchId,
         isCurrent: () => !manager.isTaskStale(task),
       });
+      if (!accepted) updateUpgradeTaskState(task, "card", "failed");
     }
 
     log.info(`[VibeLearningIndexQueue] Completed task for resource ${resourceId}`);
   } catch (error) {
     if (isTaskStaleError(error) || manager.isTaskStale(task)) {
+      updateUpgradeTaskState(task, "index", "cancelled");
       manager.processingStatus.delete(resourceId);
       manager.taskProgressMap.delete(resourceId);
       return;
@@ -581,6 +645,14 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
     if (!needsAssets && task.retryCount < 2) {
       task.retryCount++;
       task.status = "pending";
+      updateUpgradeTaskState(task, "index", "queued");
+      if (isUpgradeTaskCancelled(task, "index")) {
+        task.status = "failed";
+        manager.processingStatus.delete(resourceId);
+        manager.taskProgressMap.delete(resourceId);
+        sendToAllWindows("vibe-learning-status-change", resourceTaskStatus(task, "cancelled"));
+        return;
+      }
       manager.processingStatus.set(resourceId, "pending");
       manager.taskProgressMap.delete(resourceId);
       manager.emit("status-change", resourceId, "pending");
@@ -590,6 +662,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
 
     // 标记为失败
     task.status = "failed";
+    updateUpgradeTaskState(task, "index", "failed");
     manager.processingStatus.set(resourceId, "failed");
     manager.resourceFailures.set(resourceId, { error: errorMessage, needsAssets });
     manager.taskProgressMap.delete(resourceId);
@@ -597,6 +670,48 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
 
     log.error("[VibeLearningIndexQueue] 资料处理失败，重试已用尽", failureContext, errorMessage);
   }
+}
+
+/** 取消该项目仍在排队（未开始执行）的索引任务，保留正在进行的任务 */
+export function cancelPendingProjectTasks(
+  manager: Pick<
+    VibeLearningIndexQueue,
+    "queue" | "processingStatus" | "taskProgressMap" | "resourceFailures"
+  >,
+  mainDbName: string,
+  projectId: number,
+  batchId: string
+): number {
+  const targetDb = mainDbName.replace(/\.db$/, "");
+  let cancelled = 0;
+  for (let i = manager.queue.length - 1; i >= 0; i -= 1) {
+    const task = manager.queue[i];
+    if (
+      task.projectId === projectId &&
+      task.mainDbName.replace(/\.db$/, "") === targetDb &&
+      task.upgradeBatchId === batchId &&
+      task.status === "pending"
+    ) {
+      manager.queue.splice(i, 1);
+      task.superseded = true;
+      updateUpgradeTaskState(task, "index", "cancelled");
+      const hasRunningTask = manager.queue.some(
+        other =>
+          other.resourceId === task.resourceId &&
+          other.mainDbName.replace(/\.db$/, "") === targetDb &&
+          !other.superseded &&
+          !["pending", "completed", "failed"].includes(other.status)
+      );
+      if (!hasRunningTask) {
+        manager.processingStatus.delete(task.resourceId);
+        manager.taskProgressMap.delete(task.resourceId);
+        manager.resourceFailures.delete(task.resourceId);
+        sendToAllWindows("vibe-learning-status-change", resourceTaskStatus(task, "cancelled"));
+      }
+      cancelled += 1;
+    }
+  }
+  return cancelled;
 }
 
 export async function deleteResourceComplete(
@@ -620,6 +735,7 @@ export async function deleteResourceComplete(
       const queued = manager.queue[index];
       if (queued.resourceId !== resourceId || queued.mainDbName !== mainDbName) continue;
       queued.superseded = true;
+      updateUpgradeTaskState(queued, "index", "cancelled");
       sendToAllWindows("vibe-learning-status-change", resourceTaskStatus(queued, "cancelled"));
       if (queued.status === "pending") {
         manager.queue.splice(index, 1);

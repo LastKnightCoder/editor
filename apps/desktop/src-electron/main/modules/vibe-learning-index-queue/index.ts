@@ -53,6 +53,8 @@ import {
 } from "./recovery";
 import { checkMarkdownExists } from "./markdown-store";
 import { initializeResourceCardQueue } from "./resource-card";
+import { cancelProjectUpgrade, getProjectUpgradeStatus, upgradeProjectResources } from "./upgrade";
+import type { VLProjectUpgradeCancelRequest, VLProjectUpgradeRequest } from "@/types/vibe-learning";
 import {
   getResourceCards,
   getResourceOutlines,
@@ -303,6 +305,27 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
         }
       ) => {
         return this.getResourceCards(params);
+      }
+    );
+
+    ipcMain.handle(
+      "vl-get-project-upgrade-status",
+      async (_event, params: { projectId: number; mainDbName: string }) => {
+        return getProjectUpgradeStatus(this, params);
+      }
+    );
+
+    ipcMain.handle(
+      "vl-upgrade-project-resources",
+      async (_event, params: VLProjectUpgradeRequest) => {
+        return upgradeProjectResources(this, params);
+      }
+    );
+
+    ipcMain.handle(
+      "vl-cancel-project-upgrade",
+      async (_event, params: VLProjectUpgradeCancelRequest) => {
+        return cancelProjectUpgrade(this, params);
       }
     );
 

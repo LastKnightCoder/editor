@@ -109,6 +109,9 @@ export interface RecoverResourcesOptions {
 export interface IndexTask {
   superseded?: boolean;
   replaceRunning?: boolean;
+  skipCardGeneration?: boolean;
+  forceCardRefresh?: boolean;
+  upgradeBatchId?: string;
   connectionId?: string;
   taskId?: string;
   resourceId: number;

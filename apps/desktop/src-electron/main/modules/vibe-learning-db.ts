@@ -20,6 +20,8 @@ import { ensureIndexDbDir, getIndexDbDir, normalizeMainDbBase } from "./utils/in
 import { resolveEmbeddingConfig } from "../utils/embedding-config";
 import type { MarkdownOutlineResult } from "../utils/markdown-outline";
 
+export const CURRENT_VL_INDEX_VERSION = 2;
+
 export interface VLStoredResourceCard {
   resourceId: number;
   summary: string;
@@ -222,6 +224,31 @@ class VibeLearningDBManager implements Module {
         updated_at INTEGER NOT NULL
       )
     `);
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS vl_resource_index_meta (
+        resource_id INTEGER PRIMARY KEY,
+        index_version INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    `);
+
+    // 已持久化且与大纲对应的章节路径，能够证明存量索引已采用标题感知分块。
+    db.prepare(`
+      INSERT OR IGNORE INTO vl_resource_index_meta (resource_id, index_version, updated_at)
+      SELECT c.resource_id, ?, MAX(o.updated_at)
+      FROM vl_chunk_metadata c JOIN vl_resource_outline o USING (resource_id)
+      WHERE c.heading_path IS NOT NULL AND trim(c.heading_path) <> ''
+        AND EXISTS (
+          SELECT 1 FROM json_each(
+            CASE WHEN json_valid(o.outline_json) THEN o.outline_json ELSE '{}' END,
+            '$.sections'
+          ) section
+          WHERE CASE WHEN section.type = 'object'
+            THEN json_extract(section.value, '$.headingPath') END = c.heading_path
+        )
+      GROUP BY c.resource_id
+    `).run(CURRENT_VL_INDEX_VERSION);
 
     // 获取 vec_version 来确认 sqlite-vec 已加载
     const { vec_version } = db.prepare("SELECT vec_version() as vec_version").get() as {
@@ -637,6 +664,14 @@ class VibeLearningDBManager implements Module {
           }
         }
 
+        if (offset === 0) {
+          db.prepare(
+            `INSERT OR REPLACE INTO vl_resource_index_meta
+              (resource_id, index_version, updated_at)
+             VALUES (?, ?, ?)`
+          ).run(resourceId, CURRENT_VL_INDEX_VERSION, Date.now());
+        }
+
         if (offset === 0 && outline) {
           db.prepare(
             `INSERT OR REPLACE INTO vl_resource_outline
@@ -693,6 +728,7 @@ class VibeLearningDBManager implements Module {
       db.prepare("DELETE FROM vl_vec_documents WHERE resource_id = ?").run(bigIntResourceId);
       db.prepare("DELETE FROM vl_resource_outline WHERE resource_id = ?").run(intResourceId);
       db.prepare("DELETE FROM vl_resource_card WHERE resource_id = ?").run(intResourceId);
+      db.prepare("DELETE FROM vl_resource_index_meta WHERE resource_id = ?").run(intResourceId);
 
       log.info(`[VibeLearningDBManager] Removed index for resource ${intResourceId}`);
       return true;
@@ -874,6 +910,43 @@ class VibeLearningDBManager implements Module {
     } catch (error) {
       log.error(`[VibeLearningDBManager] Error upserting resource card: ${error}`);
       return false;
+    }
+  }
+
+  getResourceIndexVersions(
+    mainDbName: string,
+    projectId: number,
+    resourceIds?: number[]
+  ): Map<number, number> {
+    const map = new Map<number, number>();
+    try {
+      if (resourceIds && resourceIds.length === 0) return map;
+      const scopedIds = resourceIds
+        ? Array.from(new Set(resourceIds.filter(id => Number.isSafeInteger(id) && id > 0)))
+        : null;
+      if (scopedIds && scopedIds.length === 0) return map;
+      const db = this.getExistingDatabase(mainDbName, projectId);
+      if (!db) return map;
+
+      const rows = (
+        scopedIds
+          ? db
+              .prepare(
+                `SELECT resource_id, index_version
+                 FROM vl_resource_index_meta
+                 WHERE resource_id IN (${scopedIds.map(() => "?").join(", ")})`
+              )
+              .all(...scopedIds)
+          : db.prepare("SELECT resource_id, index_version FROM vl_resource_index_meta").all()
+      ) as Array<{ resource_id: number; index_version: number }>;
+
+      for (const row of rows) {
+        map.set(row.resource_id, row.index_version);
+      }
+      return map;
+    } catch (error) {
+      log.error(`[VibeLearningDBManager] Error getting resource index versions: ${error}`);
+      return map;
     }
   }
 

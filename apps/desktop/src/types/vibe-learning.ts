@@ -231,6 +231,63 @@ export interface VLResourceCardSummary {
   totalChars?: number;
 }
 
+export interface VLProjectUpgradeResourceStatus {
+  resourceId: number;
+  name: string;
+  resourceType: string;
+  ready: boolean;
+  indexUpToDate: boolean;
+  hasCard: boolean;
+  activePhase?: "indexing" | "card" | "queued";
+}
+
+export interface VLProjectUpgradeStatus {
+  currentIndexVersion: number;
+  embeddingModel: string | null;
+  cardModel: {
+    modelId: string;
+    slot: "contentMetadata" | "chat";
+  } | null;
+  resources: VLProjectUpgradeResourceStatus[];
+  batch: VLProjectUpgradeBatch | null;
+}
+
+export type VLUpgradePhase = "queued" | "indexing" | "card" | "completed" | "failed" | "cancelled";
+
+export interface VLProjectUpgradeBatch {
+  id: string;
+  mainDbName: string;
+  projectId: number;
+  revision: number;
+  resources: Array<{ resourceId: number; name: string; phase: VLUpgradePhase }>;
+}
+
+export interface VLProjectUpgradeRequest {
+  projectId: number;
+  mainDbName: string;
+  indexResourceIds: number[];
+  cardResourceIds: number[];
+  forceCardRefresh?: boolean;
+}
+
+export interface VLProjectUpgradeResult {
+  queuedIndexIds: number[];
+  queuedCardOnlyIds: number[];
+  skippedIds: number[];
+  batch: VLProjectUpgradeBatch | null;
+}
+
+export interface VLProjectUpgradeCancelRequest {
+  projectId: number;
+  mainDbName: string;
+  batchId: string;
+}
+
+export interface VLProjectUpgradeCancelResult {
+  cancelledIndexCount: number;
+  cancelledCardCount: number;
+}
+
 export interface VLSearchParams {
   projectId: number;
   mainDbName: string;
