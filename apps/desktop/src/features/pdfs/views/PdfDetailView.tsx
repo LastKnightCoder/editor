@@ -140,6 +140,15 @@ function PdfReaderPage({ pdf, annotationId }: { pdf: Pdf; annotationId: number |
   }, [pdf.id, invalidateLibrary]);
 
   const [jumpTarget, setJumpTarget] = useState<PdfCitationTarget | null>(null);
+  const [jumpAnnotationRequest, setJumpAnnotationRequest] = useState<{
+    id: number;
+    nonce: number;
+  } | null>(() => (annotationId != null ? { id: annotationId, nonce: 0 } : null));
+  useEffect(() => {
+    if (annotationId != null) {
+      setJumpAnnotationRequest({ id: annotationId, nonce: Date.now() });
+    }
+  }, [annotationId]);
   const routeIntent = useRef<string | null>(null);
   useEffect(() => {
     if (!chatId && !(page && page > 0)) return;
@@ -256,6 +265,11 @@ function PdfReaderPage({ pdf, annotationId }: { pdf: Pdf; annotationId: number |
         setJumpTarget({ ...target });
         return true;
       },
+      onNavigatePdfAnnotation: id => {
+        if (!annotationsRef.current.some(record => record.id === id)) return false;
+        setJumpAnnotationRequest({ id, nonce: Date.now() });
+        return true;
+      },
     };
   }, [
     database,
@@ -285,7 +299,7 @@ function PdfReaderPage({ pdf, annotationId }: { pdf: Pdf; annotationId: number |
       file={file}
       index={index}
       jumpTarget={jumpTarget}
-      jumpAnnotationId={annotationId}
+      jumpAnnotationId={jumpAnnotationRequest}
       initialPosition={initialPosition}
       onPositionChange={onPositionChange}
       onAskAI={onAskAI}

@@ -15,6 +15,7 @@ import { defaultCardEventBus } from "@/utils/event-bus/card-event-bus";
 import { getContentLength } from "@/utils/helper";
 import { importFromMarkdown } from "@/utils/markdown";
 import { openEntity } from "./open-content";
+import { openContentInDock } from "@/features/content-dock/openInDock";
 import { resolveMaterials } from "./open-material";
 import { bindDatabaseCommands, type CommandScope } from "./command-context";
 import {
@@ -86,10 +87,10 @@ export async function createCardFromMaterial(
   return card;
 }
 
-/** 界面入口：转为卡片并提示，提示上带「打开」 */
+/** 界面入口：转为卡片并提示，提示上带「打开」；在 PDF 场景优先在右侧 ContentDock 伴写打开 */
 export async function convertMaterialToCard(
   ref: MaterialRef,
-  options?: CommandScope
+  options?: CommandScope & { preferDock?: boolean }
 ): Promise<void> {
   const scope = captureMaterialActionScope(options);
   try {
@@ -98,12 +99,20 @@ export async function convertMaterialToCard(
     toast.success("已转为卡片", {
       action: {
         label: "打开",
-        onClick: () => {
+        onClick: async () => {
           try {
             assertMaterialActionActive(scope);
-            void openEntity({ kind: "card", id: card.id });
+            if (options?.preferDock) {
+              await openContentInDock(
+                { kind: "card", id: card.id },
+                { available: () => isMaterialActionActive(scope) }
+              );
+            } else {
+              await openEntity({ kind: "card", id: card.id });
+            }
           } catch (error) {
-            toast.error(error instanceof Error ? error.message : "当前无法打开卡片");
+            if (isMaterialActionActive(scope))
+              toast.error(error instanceof Error ? error.message : "当前无法打开卡片");
           }
         },
       },

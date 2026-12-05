@@ -36,6 +36,10 @@ export interface AssistViewDefinition {
   hiddenOn?(page: { key: string | undefined }): boolean;
   /** 所属功能（侧栏 key）：该功能关掉时视图不显示 */
   feature?: string;
+  /** 宽分屏默认占比（如白板 0.5）；缺省使用常规栏宽 */
+  defaultWidthRatio?: number;
+  /** 宽分屏拖拽最大占比（如白板 0.6）；缺省上限为 ASSIST_MAX_W */
+  maxWidthRatio?: number;
 }
 
 const views = new Map<string, AssistViewDefinition>();

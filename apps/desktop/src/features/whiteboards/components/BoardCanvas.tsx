@@ -37,6 +37,8 @@ export function BoardCanvas({
   onDockWidthChange,
   extensions,
   standalone,
+  hostPriority,
+  hostActive = true,
   ref,
 }: {
   id: number;
@@ -48,6 +50,9 @@ export function BoardCanvas({
   extensions?: readonly WhiteboardExtension[];
   /** 独立白板页面提供元素树、共享入口和当前白板工具。 */
   standalone?: boolean;
+  /** 显式注册为活跃白板工具宿主时的优先级（如右侧 WhiteboardDock 高于背景白板页） */
+  hostPriority?: number;
+  hostActive?: boolean;
   ref?: Ref<BoardCanvasHandle>;
 }) {
   const { t } = useWhiteboardChromeI18n();
@@ -96,6 +101,8 @@ export function BoardCanvas({
           pageId={pageId}
           extensions={extensions}
           standalone={standalone}
+          hostPriority={hostPriority}
+          hostActive={hostActive}
           onPresentationModeChange={onPresentationModeChange}
           onDockWidthChange={onDockWidthChange}
         />

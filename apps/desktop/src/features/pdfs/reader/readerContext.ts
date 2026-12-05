@@ -59,12 +59,20 @@ export interface ReaderContextValue {
   askSelection: () => void;
   quickAskSelection: (action: QuickAiTextAction) => void;
   copySelection: () => void;
-  /** 宿主是白板时为 true：工具条多「放到白板」 */
+  /** 宿主是白板或右侧开着 WhiteboardDock 时为 true：工具条多「放到白板 / 直落右侧白板」 */
   canSendToBoard: boolean;
+  sendToBoardLabel?: string;
+  sendToBoardAccent?: boolean;
   sendSelectionToBoard: () => void;
+  sendNewAreaToBoard?: () => void;
   sendToBoard: (record: PdfAnnotation) => void;
   /** 把已有标注拖出纸面：写入拖放数据（宿主是白板且标注已落库时才有） */
   dragToBoard?: (record: PdfAnnotation, event: React.DragEvent) => void;
+  /** 右侧开着 ContentDock 时提供「摘入「标题…」」 */
+  insertToDocLabel?: string;
+  insertSelectionToDoc?: () => void;
+  insertNewAreaToDoc?: () => void;
+  insertRecordToDoc?: (record: PdfAnnotation) => void;
 
   /* 新区域 */
   saveNewArea: () => void;

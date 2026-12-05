@@ -11,6 +11,7 @@ import {
   PdfPageContent,
   PdfOutlineNode,
   PdfLibraryItem,
+  PdfRelatedItems,
 } from "@/types";
 
 export const createPdf = async (
@@ -34,6 +35,11 @@ export const removePdf = async (id: number): Promise<number> => {
 /** 列表页数据：Pdf 行 + 标注数 + 缩略图 */
 export const getPdfLibrary = async (): Promise<PdfLibraryItem[]> => {
   return await invoke("pdf:library");
+};
+
+/** 聚合单篇 PDF 的关联对话、关联文档（卡片 / 文章 / 项目文档）与关联白板 */
+export const getPdfRelated = async (pdfId: number): Promise<PdfRelatedItems> => {
+  return await invoke("pdf:list-related", pdfId);
 };
 
 /** 记录打开时间（不改 updateTime） */

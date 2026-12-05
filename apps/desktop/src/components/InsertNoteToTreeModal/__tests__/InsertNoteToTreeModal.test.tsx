@@ -1,11 +1,13 @@
 import { act } from "react";
 import type { ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EProjectItemType } from "@/types/project";
 import InsertNoteToTreeModal from "..";
 import { desktopLocaleSource } from "@/app/i18n/runtime";
 import { readingTranslator } from "../../reading.i18n";
+import useSettingStore from "@/stores/useSettingStore";
+import { currentCommandScope, rememberDatabaseConnection } from "@/services/command-context";
 
 (globalThis as any).ResizeObserver = class {
   observe() {}
@@ -72,9 +74,20 @@ const flush = async () => {
 };
 
 describe("InsertNoteToTreeModal", () => {
+  const initialSettings = useSettingStore.getState().setting;
   beforeEach(() => {
     document.body.innerHTML = "";
     vi.clearAllMocks();
+    useSettingStore.setState({
+      setting: {
+        ...initialSettings,
+        database: { ...initialSettings.database, active: "project-test" },
+      },
+    });
+    rememberDatabaseConnection({
+      databaseName: "project-test",
+      connectionId: "project-connection",
+    });
     commandMocks.getProjectList.mockResolvedValue([
       {
         id: 1,
@@ -94,6 +107,7 @@ describe("InsertNoteToTreeModal", () => {
       { id: 22, title: "渲染笔记" },
     ]);
   });
+  afterEach(() => useSettingStore.setState({ setting: initialSettings }));
 
   it("复制模式保留换语前的插入位置，按来源正文创建并记谱系 derived", async () => {
     const onSuccess = vi.fn();
@@ -157,5 +171,70 @@ describe("InsertNoteToTreeModal", () => {
 
     await unmount(root, container);
     await act(async () => desktopLocaleSource.setLocale(originalLocale));
+  });
+
+  it("来源正文读取期间切库，项目文档和血缘仍写原库且不通知新工作区", async () => {
+    const originalSettings = useSettingStore.getState().setting;
+    useSettingStore.setState({
+      setting: {
+        ...originalSettings,
+        database: { ...originalSettings.database, active: "library-a" },
+      },
+    });
+    rememberDatabaseConnection({ databaseName: "library-a", connectionId: "connection-a" });
+    const content = Promise.withResolvers<{ content: unknown[] }>();
+    commandMocks.getContentById.mockReturnValueOnce(content.promise);
+    const writes: unknown[] = [];
+    commandMocks.addRootProjectItem.mockImplementationOnce(async () => {
+      writes.push(currentCommandScope()?.databaseName);
+      return [{ id: 1 }, { id: 22 }];
+    });
+    commandMocks.recordLineage.mockImplementationOnce(async () => {
+      writes.push(currentCommandScope()?.databaseName);
+    });
+    const onSuccess = vi.fn();
+    const { root, container } = await mount(
+      <InsertNoteToTreeModal
+        mode="project"
+        open
+        noteTitle="PDF 笔记"
+        noteContent={[]}
+        sourceContentId={30}
+        source={{ kind: "pdf", id: 4 }}
+        onCancel={vi.fn()}
+        onSuccess={onSuccess}
+      />
+    );
+    try {
+      await vi.waitFor(() => expect(commandMocks.getProjectList).toHaveBeenCalled());
+      const project = Array.from(document.body.querySelectorAll("div"))
+        .filter(node => node.textContent?.trim() === "项目")
+        .at(-1);
+      if (!(project instanceof HTMLElement)) throw new Error("缺少目标项目");
+      await act(async () => project.click());
+      let insert: HTMLButtonElement | undefined;
+      await vi.waitFor(() => {
+        insert = Array.from(document.body.querySelectorAll("button")).find(
+          button => button.textContent?.trim() === readingTranslator.t("tree.insert")
+        );
+        expect(insert?.disabled).toBe(false);
+      });
+      await act(async () => insert?.click());
+      await vi.waitFor(() => expect(commandMocks.getContentById).toHaveBeenCalledWith(30));
+      await act(async () => {
+        useSettingStore.setState(state => ({
+          setting: {
+            ...state.setting,
+            database: { ...state.setting.database, active: "library-b" },
+          },
+        }));
+        content.resolve({ content: [] });
+      });
+      await vi.waitFor(() => expect(writes).toEqual(["library-a", "library-a"]));
+      expect(onSuccess).not.toHaveBeenCalled();
+    } finally {
+      await unmount(root, container);
+      useSettingStore.setState({ setting: originalSettings });
+    }
   });
 });

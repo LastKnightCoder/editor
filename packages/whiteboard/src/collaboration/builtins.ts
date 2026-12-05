@@ -166,7 +166,8 @@ const specs: Readonly<Record<string, BuiltinSpec>> = {
     structure: { reference: "entity", joins: ["layout"] },
   },
   excerpt: {
-    data: ["source", "quote", "note", "color", "sourceTitle"],
+    data: ["source", "quote", "note", "color", "sourceTitle", "imageUrl"],
+    resources: [{ path: "imageUrl", kind: "image" }],
     structure: { joins: ["layout"] },
   },
   whiteboard: {
@@ -193,19 +194,20 @@ export async function prepareBuiltinWhiteboardTypes(): Promise<{
     Object.entries(specs).map(async ([type, spec]) => {
       const entry = await prepareWhiteboardContract("host.whiteboard", {
         type,
-        dataVersion: type === "column" ? 2 : 1,
+        dataVersion: type === "column" || type === "excerpt" ? 2 : 1,
         collaboration: spec.collaboration,
         resources: spec.resources,
         structure: spec.structure,
       });
       const previous =
-        type === "column"
+        type === "column" || type === "excerpt"
           ? await prepareWhiteboardContract("host.whiteboard", {
               type,
               dataVersion: 1,
               collaboration: spec.collaboration,
-              resources: spec.resources,
-              structure: { ...spec.structure, canBeContained: false },
+              resources: type === "excerpt" ? undefined : spec.resources,
+              structure:
+                type === "column" ? { ...spec.structure, canBeContained: false } : spec.structure,
             })
           : undefined;
       types[type] = {

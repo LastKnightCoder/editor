@@ -1,3 +1,4 @@
+import type { PdfReferenceElement } from "./pdf-ref/types";
 import type { ContentLinkElement } from "./content-link/types";
 import type { ChatQuoteElement, ChatRefElement } from "./chat-ref/types";
 import type { VLCitationElement } from "./vl-citation/types";
@@ -15,6 +16,7 @@ import type {} from "@tau/editor/api";
 declare module "@tau/editor/api" {
   interface ExtensionElementMap {
     "content-link": ContentLinkElement;
+    "pdf-ref": PdfReferenceElement;
     "chat-ref": ChatRefElement;
     "chat-quote": ChatQuoteElement;
     "vl-citation": VLCitationElement;
@@ -32,6 +34,7 @@ declare module "@tau/editor/api" {
 
   interface ExtensionInlineElementMap {
     "content-link": ContentLinkElement;
+    "pdf-ref": PdfReferenceElement;
     "chat-ref": ChatRefElement;
     "vl-citation": VLCitationElement;
     "skill-ref": SkillRefElement;

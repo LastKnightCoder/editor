@@ -1,3 +1,4 @@
+import { canonicalContractJson, type DataContract } from "@tau/db-schema/content-contracts";
 import { canUpgradeColumnContract } from "@tau/collaboration";
 // 白板画布与协同模型的绑定门面：字段、生命周期装配与同步透传存根；
 // 实现按域拆在 collaboration/ 各文件，跨域调用一律经 binding 派发（保持方法解析经过实例）。
@@ -68,6 +69,34 @@ import { pageTitle, textField, textDocument, flushInputs } from "./text-fields";
 import type { WhiteboardCanvasType } from "./types";
 import type { TransferResourceReader, TransferResourceFile } from "./transfer-file";
 export type { WhiteboardCanvasType } from "./types";
+
+// 旧摘录没有图片槽，继续按原契约读写；新增截图使用带资源声明的新契约。
+function canReadPreviousExcerpt(
+  from: DataContract | undefined,
+  to: DataContract | undefined
+): boolean {
+  if (
+    !from ||
+    !to ||
+    from.domain !== "whiteboard-element" ||
+    to.domain !== "whiteboard-element" ||
+    from.owner !== "host.whiteboard" ||
+    to.owner !== from.owner ||
+    from.type !== "excerpt" ||
+    to.type !== from.type ||
+    from.dataVersion !== 1 ||
+    to.dataVersion !== 2 ||
+    from.resources.length !== 0 ||
+    to.resources.length !== 1 ||
+    to.resources[0].path !== "imageUrl" ||
+    to.resources[0].kind !== "image"
+  )
+    return false;
+  return (
+    canonicalContractJson({ ...from, dataVersion: 2, resources: to.resources }) ===
+    canonicalContractJson(to)
+  );
+}
 
 export interface WhiteboardBindingOptions {
   pageId: string;
@@ -168,8 +197,11 @@ export class CanvasBinding implements WhiteboardDocumentBinding {
         const previous =
           model.contracts.get(previousId) ??
           options.preparedContracts?.find(entry => entry.id === previousId)?.contract;
-        if (!canUpgradeColumnContract(previous, contract))
-          throw new Error("画布旧契约映射不是受支持的分栏升级");
+        if (
+          !canUpgradeColumnContract(previous, contract) &&
+          !canReadPreviousExcerpt(previous, contract)
+        )
+          throw new Error("画布旧契约映射不受支持");
       }
       const fields = [
         ...(codec?.dataProperties ?? []),

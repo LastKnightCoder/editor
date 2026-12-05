@@ -4,7 +4,8 @@
  * 栏头：返回栈里下面的视图、类型与标题、在页面中打开、放大、关闭。
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Editor as SlateEditor } from "slate";
 import { ChevronLeft, Maximize2, Minimize2, PanelRightOpen, X } from "lucide-react";
 import type { EditorRef } from "@tau/editor";
 import {
@@ -28,6 +29,19 @@ import useCollaborationDocument from "@/hooks/useCollaborationDocument";
 import useContentSession from "@/hooks/useContentSession";
 import { useOverlayDismiss } from "@/page/PageProvider";
 import { openEntity } from "@/services/open-content";
+import {
+  useActiveDockTarget,
+  type ActiveContentDockTarget,
+  type PdfDockExcerptPayload,
+} from "@/services/active-dock-target";
+import { recordLineage } from "@/commands/lineage";
+import { bindDatabaseCommands } from "@/services/command-context";
+import {
+  captureMaterialActionScope,
+  isMaterialActionActive,
+} from "@/services/material-action-scope";
+import { commitPdfExcerpt } from "../pdfExcerpt";
+import { invalidatePdfRelated } from "@/features/pdfs/reader/pdfRelated";
 import useSettingStore from "@/stores/useSettingStore";
 import { cardTitle } from "@/utils/card-title";
 import {
@@ -128,6 +142,8 @@ export function ContentDock({ open, onClose, back, entry, update }: AssistViewPr
       </div>
       {status === "ready" && document ? (
         <DockDocument
+          open={open}
+          shownTitle={shownTitle}
           driver={driver}
           kind={params.kind}
           document={document}
@@ -153,12 +169,16 @@ function documentTitle(driver: DocumentDriver<unknown, string>, document: Editor
 }
 
 function DockDocument({
+  open,
+  shownTitle,
   driver,
   kind,
   document: doc,
   at,
   updateFields,
 }: {
+  open: boolean;
+  shownTitle: string;
   driver: DocumentDriver<unknown, string>;
   kind: DockContentKind;
   document: EditorDocument;
@@ -167,6 +187,7 @@ function DockDocument({
 }) {
   const { t } = useContentDockI18n();
   const editorRef = useRef<EditorRef>(null);
+  const [readyEditor, setReadyEditor] = useState<SlateEditor | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   useEdgeFade(scrollEl);
   const databaseName = useSettingStore(s => s.setting.database.active);
@@ -183,6 +204,77 @@ function DockDocument({
   const loadTagSuggestions = driver.loadTagSuggestions
     ? () => driver.loadTagSuggestions?.(databaseName) ?? Promise.resolve([])
     : undefined;
+
+  const writable = open && !collab.frozen && !collab.error && Boolean(readyEditor);
+  const writableRef = useRef(writable);
+  writableRef.current = writable;
+  const activation = useMemo(() => ({}), [writable, readyEditor, kind, doc.id, databaseName]);
+  const activationRef = useRef(activation);
+  activationRef.current = activation;
+  const insertPdfExcerpt = useCallback(
+    async (payload: PdfDockExcerptPayload) => {
+      const editor = editorRef.current?.getEditor();
+      if (!editor || editor !== readyEditor || !writableRef.current) return false;
+      const scope = captureMaterialActionScope({ databaseName });
+      const commands = bindDatabaseCommands({ recordLineage }, scope);
+      const requestActivation = activationRef.current;
+      try {
+        const committed = await commitPdfExcerpt(
+          editor,
+          payload,
+          databaseName,
+          () =>
+            writableRef.current &&
+            activationRef.current === requestActivation &&
+            isMaterialActionActive(scope) &&
+            editorRef.current?.getEditor() === editor,
+          collab.binding?.prepareResource
+        );
+        if (!committed) return false;
+        editorRef.current?.focus();
+        void Promise.all([
+          commands.recordLineage({
+            src: { kind: "pdf", id: payload.pdfId },
+            dst: { kind, id: doc.id },
+            relation: "derived",
+          }),
+          ...(payload.annotationId
+            ? [
+                commands.recordLineage({
+                  src: { kind: "pdf-annotation", id: payload.annotationId },
+                  dst: { kind, id: doc.id },
+                  relation: "excerpt_of",
+                }),
+              ]
+            : []),
+        ])
+          .then(() => invalidatePdfRelated(databaseName, payload.pdfId))
+          .catch(error => {
+            if (isMaterialActionActive(scope))
+              toast.error(error instanceof Error ? error.message : "关联摘录来源失败");
+          });
+        return true;
+      } catch (error) {
+        if (isMaterialActionActive(scope))
+          toast.error(error instanceof Error ? error.message : "摘入文档失败");
+        return false;
+      }
+    },
+    [kind, doc.id, databaseName, readyEditor, collab.binding]
+  );
+
+  const dockTarget = useMemo<ActiveContentDockTarget>(
+    () => ({
+      kind: "content",
+      entityKind: kind,
+      entityId: doc.id,
+      title: shownTitle,
+      databaseName,
+      insertPdfExcerpt,
+    }),
+    [kind, doc.id, shownTitle, databaseName, insertPdfExcerpt]
+  );
+  useActiveDockTarget(dockTarget, writable);
 
   return (
     <div ref={setScrollEl} className={cn(FADE_SCROLL_CLASS, "min-h-0 flex-1")}>
@@ -212,6 +304,7 @@ function DockDocument({
           <ErrorBoundary>
             <ContentEditor
               ref={editorRef}
+              onReady={setReadyEditor}
               contentId={doc.contentId}
               source={source}
               initValue={doc.content}

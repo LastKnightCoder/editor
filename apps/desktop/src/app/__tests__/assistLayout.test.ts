@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveAssistLayout } from "../assistLayout";
+import { resolveAssistLayout, resolveAssistWidth } from "../assistLayout";
 
 const base = { sidebarWidth: 218, sidebarCollapsed: false, assistWidth: 400 };
 
@@ -38,6 +38,45 @@ describe("resolveAssistLayout", () => {
       mode: "overlay",
       collapseSidebar: false,
       mainWidth: 1080 - 218 - 4,
+    });
+  });
+
+  it("宽分屏视图（如白板 50%）在常见桌面宽度下保持并排且与常规栏宽隔离", () => {
+    const wide = resolveAssistWidth({
+      windowWidth: 1280,
+      assistWidth: 400,
+      wideAssistWidth: null,
+      defaultWidthRatio: 0.5,
+      maxWidthRatio: 0.6,
+    });
+    expect(wide).toEqual({
+      width: 640,
+      minWidth: 360,
+      maxWidth: 768,
+      isWide: true,
+    });
+
+    const layout = resolveAssistLayout({
+      ...base,
+      windowWidth: 1280,
+      assistWidth: wide.width,
+      isWide: true,
+    });
+    expect(layout.mode).toBe("beside");
+    expect(layout.collapseSidebar).toBe(true);
+    expect(layout.mainWidth).toBe(1280 - 58 - 4 - 640 - 18);
+
+    // 切回常规视图时恢复原 assistWidth，不被宽分屏污染
+    const normal = resolveAssistWidth({
+      windowWidth: 1280,
+      assistWidth: 400,
+      wideAssistWidth: 700,
+    });
+    expect(normal).toEqual({
+      width: 400,
+      minWidth: 360,
+      maxWidth: 560,
+      isWide: false,
     });
   });
 });

@@ -50,6 +50,8 @@ interface ShellState {
   openPluginDock(target: PluginDockTarget, available: () => boolean): Promise<boolean>;
   releasePluginDock(mountId?: number): void;
   assistWidth: number;
+  /** 宽分屏视图（如白板）独立记忆的用户拖拽宽度，切回常规视图不覆盖 assistWidth */
+  wideAssistWidth: number | null;
   /** 侧栏是否因辅助栏空间不足被自动收起：关闭辅助栏时据此还原 */
   sidebarAutoCollapsed: boolean;
   /** 开合 AI 对话（Ctrl+J / 标题栏按钮）：辅助栏不是对话时切到对话 */
@@ -78,6 +80,7 @@ interface ShellState {
   assistExpanded: boolean;
   setAssistExpanded(expanded: boolean): void;
   setAssistWidth(w: number): void;
+  setWideAssistWidth(w: number, maxWidth: number): void;
   setSidebarAutoCollapsed(auto: boolean): void;
 }
 
@@ -146,6 +149,7 @@ export const useShellStore = create<ShellState>()(
         ...derive([]),
         assistExpanded: false,
         assistWidth: ASSIST_DEFAULT_W,
+        wideAssistWidth: null,
         sidebarAutoCollapsed: false,
         // 手动切换侧栏即接管：不再在关闭辅助栏时自动还原
         toggleSidebar: () =>
@@ -221,6 +225,13 @@ export const useShellStore = create<ShellState>()(
         setAssistWidth: w =>
           set({
             assistWidth: Math.min(ASSIST_MAX_W, Math.max(ASSIST_MIN_W, Math.round(w))),
+          }),
+        setWideAssistWidth: (w, maxWidth) =>
+          set({
+            wideAssistWidth: Math.min(
+              Math.max(ASSIST_MAX_W, Math.round(maxWidth)),
+              Math.max(ASSIST_MIN_W, Math.round(w))
+            ),
           }),
         setSidebarAutoCollapsed: auto => set({ sidebarAutoCollapsed: auto }),
       };

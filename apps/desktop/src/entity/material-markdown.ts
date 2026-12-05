@@ -17,5 +17,7 @@ export function materialQuoteMarkdown(info: {
   const image = info.imageUrl?.trim()
     ? `![${(info.title || "区域截图").replace(/[\\[\]]/g, "\\$&").replace(/\r?\n/g, " ")}](<${normalizeLocalResourcePath(info.imageUrl.trim()).replace(/[\\<>]/g, "\\$&")}>)`
     : "";
-  return [image, quote, info.note.trim(), `—— ${info.meta}`].filter(Boolean).join("\n\n");
+  return [image, quote, info.note.trim(), info.meta ? `—— ${info.meta}` : ""]
+    .filter(Boolean)
+    .join("\n\n");
 }

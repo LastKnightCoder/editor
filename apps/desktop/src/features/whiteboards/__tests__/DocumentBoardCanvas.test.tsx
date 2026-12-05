@@ -220,6 +220,43 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
+it("右栏让位后释放高优先级句柄并恢复页面宿主，画布会话保持原实例", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const localRoot = createRoot(container);
+  root = localRoot;
+  const render = (open: boolean) => (
+    <QueryClientProvider client={queryClient}>
+      <DndProvider backend={HTML5Backend}>
+        <DocumentBoardCanvas
+          contentId={1}
+          documentId={mocks.docId}
+          pageId={mocks.pageId}
+          standalone
+        />
+        <DocumentBoardCanvas
+          contentId={1}
+          documentId={mocks.docId}
+          pageId={mocks.pageId}
+          hostPriority={10}
+          hostActive={open}
+        />
+      </DndProvider>
+    </QueryClientProvider>
+  );
+  await act(async () => localRoot.render(render(true)));
+  await vi.waitFor(() => expect(resolveActiveWhiteboardHost("A")?.priority).toBe(10));
+  const dock = resolveActiveWhiteboardHost("A");
+  if (!dock) throw new Error("白板宿主未就绪");
+  const pageBinding = mocks.binding;
+  await act(async () => localRoot.render(render(false)));
+  expect(dock.lifetime.aborted).toBe(true);
+  expect(resolveActiveWhiteboardHost("A")?.priority).toBe(0);
+  expect(mocks.binding).toBe(pageBinding);
+  await act(async () => localRoot.render(render(true)));
+  expect(resolveActiveWhiteboardHost("A")?.hostId).not.toBe(dock.hostId);
+});
+
 it("项目关联的白板通过文档会话编辑，离页前确认增量保存", async () => {
   // 关联入口曾把托管页当旧快照打开，误报版本过高且无法保存。
   mocks.append.mockImplementation(async (_lease: string, _batch: string, update: Uint8Array) => {

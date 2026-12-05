@@ -8,6 +8,8 @@ import { registerPageMeta } from "@/page/core/pageMeta";
 import { registerPageDefinition } from "@/page/registry";
 import type { PdfReaderView } from "../../reader/PdfReader";
 import { resetActivePageChatContexts } from "@/services/active-page-chat-context";
+import { navigatePdfReference } from "@/services/pdf-reference";
+import { setChatDatabase } from "@/services/chatDatabase";
 
 const fixture = vi.hoisted(() => ({
   pdfs: new Map([1, 2].map(id => [id, { id, fileName: `${id}.pdf`, pageCount: 20, lastPage: 1 }])),
@@ -52,6 +54,7 @@ function Pages() {
   return <PageHost state={page.state} />;
 }
 beforeEach(() => {
+  setChatDatabase("");
   fixture.readers.clear();
   host = document.createElement("div");
   document.body.append(host);
@@ -92,4 +95,25 @@ it("首次和已保活的 PDF 都消费显式定位，返回时不覆盖后续�
   expect(repeated).toEqual(first);
   expect(repeated).not.toBe(first);
   expect(navigator.current()?.params).toEqual({ pdfId: 1 });
+});
+
+it("来源标注已删除时回到摘录保存的页码，重复点击仍能重新定位", async () => {
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={query}>
+        <PageProvider initialKey="pdf-detail" initialParams={{ pdfId: 1 }}>
+          <Pages />
+        </PageProvider>
+      </QueryClientProvider>
+    )
+  );
+  const source = { pdfId: 1, annotationId: 99, pageNumber: 6 };
+  await act(async () => navigatePdfReference(source));
+  const first = fixture.readers.get(1)?.jumpTarget;
+  expect(first).toMatchObject({ pdfId: 1, pageNumber: 6 });
+  expect(fixture.readers.get(1)?.jumpAnnotationId).toBeNull();
+  await act(async () => navigatePdfReference(source));
+  expect(fixture.readers.get(1)?.jumpTarget).toEqual(first);
+  expect(fixture.readers.get(1)?.jumpTarget).not.toBe(first);
 });

@@ -7,6 +7,7 @@ import {
   PdfAnnotation,
   PdfBookmark,
   PdfLibraryItem,
+  PdfRelatedItems,
   EHighlightColor,
   PdfAnnotationType,
 } from "@/types";
@@ -30,6 +31,7 @@ export default class PdfTable {
       "pdf:record-open": this.recordOpen.bind(this),
       "pdf:record-page": this.recordPage.bind(this),
       "pdf:save-thumbnail": this.saveThumbnail.bind(this),
+      "pdf:list-related": this.listRelated.bind(this),
       "add-pdf-annotation": this.addPdfAnnotation.bind(this),
       "update-pdf-annotation": this.updatePdfAnnotation.bind(this),
       "get-pdf-annotations": this.getPdfAnnotations.bind(this),
@@ -366,4 +368,140 @@ export default class PdfTable {
     Operation.insertOperation(db, "pdf-bookmark", "delete", id, Date.now());
     return stmt.run(id).changes;
   }
+
+  /**
+   * 聚合与单篇 PDF 关联的对话、文档（卡片 / 文章 / 项目文档）与白板：
+   * - 对话：entity_lineage(pdf -> discussed_in -> chat-session)
+   * - 文档：entity_lineage(pdf -> card/article/project-item) 与 pdf_annotations -> excerpt_of -> 文档合并去重
+   * - 白板：entity_lineage(pdf -> whiteboard)
+   */
+  static listRelated(db: Database.Database, pdfId: number): PdfRelatedItems {
+    const pdfKey = String(pdfId);
+    const chatRows = db
+      .prepare(
+        `SELECT DISTINCT s.id, s.title, s.update_time
+         FROM entity_lineage l
+         JOIN chat_session s ON s.id = l.dst_id
+         WHERE l.src_kind = 'pdf' AND l.src_id = ?
+           AND l.dst_kind = 'chat-session' AND l.relation = 'discussed_in'
+         ORDER BY s.update_time DESC`
+      )
+      .all(pdfKey) as Array<{ id: string; title: string; update_time: number }>;
+
+    const docLinks = db
+      .prepare(
+        `SELECT DISTINCT dst_kind, dst_id FROM (
+           SELECT dst_kind, dst_id
+           FROM entity_lineage
+           WHERE src_kind = 'pdf' AND src_id = ?
+             AND dst_kind IN ('card', 'article', 'project-item')
+           UNION
+           SELECT l.dst_kind, l.dst_id
+           FROM entity_lineage l
+           JOIN pdf_annotations a ON CAST(a.id AS TEXT) = l.src_id
+           WHERE l.src_kind = 'pdf-annotation' AND a.pdf_id = ?
+             AND l.dst_kind IN ('card', 'article', 'project-item')
+         )`
+      )
+      .all(pdfKey, pdfId) as Array<{
+      dst_kind: "card" | "article" | "project-item";
+      dst_id: string;
+    }>;
+
+    const documents: PdfRelatedItems["documents"] = [];
+    for (const link of docLinks) {
+      const id = Number(link.dst_id);
+      if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== link.dst_id) continue;
+      if (link.dst_kind === "card") {
+        const row = db
+          .prepare(
+            `SELECT c.id, c.update_time, ct.content
+             FROM cards c
+             LEFT JOIN content_snapshots ct ON ct.id = c.content_id
+             WHERE c.id = ?`
+          )
+          .get(id) as { id: number; update_time: number; content: string | null } | undefined;
+        if (!row) continue;
+        documents.push({
+          kind: "card",
+          id: row.id,
+          title: extractCardPreviewTitle(row.content) || `卡片 #${row.id}`,
+          updateTime: row.update_time,
+        });
+      } else if (link.dst_kind === "article") {
+        const row = db
+          .prepare(`SELECT id, title, update_time FROM articles WHERE id = ? AND is_delete = 0`)
+          .get(id) as { id: number; title: string; update_time: number } | undefined;
+        if (!row) continue;
+        documents.push({
+          kind: "article",
+          id: row.id,
+          title: row.title?.trim() || "未命名文章",
+          updateTime: row.update_time,
+        });
+      } else if (link.dst_kind === "project-item") {
+        const row = db
+          .prepare(`SELECT id, title, update_time FROM project_item WHERE id = ?`)
+          .get(id) as { id: number; title: string; update_time: number } | undefined;
+        if (!row) continue;
+        documents.push({
+          kind: "project-item",
+          id: row.id,
+          title: row.title?.trim() || "未命名文档",
+          updateTime: row.update_time,
+        });
+      }
+    }
+    documents.sort((a, b) => b.updateTime - a.updateTime);
+
+    const wbRows = db
+      .prepare(
+        `SELECT DISTINCT w.id, w.title, w.update_time
+         FROM entity_lineage l
+         JOIN white_boards w ON CAST(w.id AS TEXT) = l.dst_id
+         WHERE l.src_kind = 'pdf' AND l.src_id = ?
+           AND l.dst_kind = 'whiteboard'
+         ORDER BY w.update_time DESC`
+      )
+      .all(pdfKey) as Array<{ id: number; title: string | null; update_time: number }>;
+
+    return {
+      chats: chatRows.map(r => ({
+        id: r.id,
+        title: r.title?.trim() || "未命名对话",
+        updateTime: r.update_time,
+      })),
+      documents,
+      whiteboards: wbRows.map(r => ({
+        id: r.id,
+        title: r.title?.trim() || "未命名白板",
+        updateTime: r.update_time,
+      })),
+    };
+  }
+}
+
+function extractCardPreviewTitle(rawContent: string | null): string {
+  if (!rawContent) return "";
+  try {
+    const parsed = JSON.parse(rawContent) as unknown;
+    const collect = (node: unknown): string => {
+      if (!node || typeof node !== "object") return "";
+      if ("text" in node && typeof (node as { text?: unknown }).text === "string") {
+        return (node as { text: string }).text;
+      }
+      if ("children" in node && Array.isArray((node as { children?: unknown }).children)) {
+        return (node as { children: unknown[] }).children.map(collect).join("");
+      }
+      return "";
+    };
+    const nodes = Array.isArray(parsed) ? parsed : [parsed];
+    for (const block of nodes) {
+      const line = collect(block).replace(/\s+/g, " ").trim();
+      if (line) return line.length > 36 ? `${line.slice(0, 36)}…` : line;
+    }
+  } catch {
+    return "";
+  }
+  return "";
 }

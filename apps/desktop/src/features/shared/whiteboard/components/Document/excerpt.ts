@@ -25,12 +25,13 @@ import {
   annotationColor,
   annotationPage,
   annotationText,
+  annotationRect,
   noteText,
 } from "@/features/pdfs/reader/annotationModel";
 
 export type ExcerptDraft = Pick<
   ExcerptElement,
-  "source" | "quote" | "note" | "color" | "sourceTitle"
+  "source" | "quote" | "note" | "color" | "sourceTitle" | "imageUrl"
 >;
 
 export function excerptFromAnnotation(
@@ -40,6 +41,7 @@ export function excerptFromAnnotation(
   entity?: DocumentElement["entity"]
 ): ExcerptDraft {
   const note = noteText(record);
+  const rect = record.type === "area" ? annotationRect(record) : undefined;
   return {
     source:
       entity?.kind === "pdf"
@@ -48,8 +50,15 @@ export function excerptFromAnnotation(
             entity: { ...entity, kind: "pdf" },
             annotationObjectId: record.annotation.id,
             page: annotationPage(record),
+            ...(rect ? { rect } : {}),
           }
-        : { kind: "pdf", pdfId: pdf.id, annotationId: record.id, page: annotationPage(record) },
+        : {
+            kind: "pdf",
+            pdfId: pdf.id,
+            annotationId: record.id,
+            page: annotationPage(record),
+            ...(rect ? { rect } : {}),
+          },
     quote:
       record.type === "area"
         ? `区域截图 · 第 ${annotationPage(record)} 页`

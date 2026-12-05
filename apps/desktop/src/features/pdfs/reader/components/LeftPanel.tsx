@@ -11,16 +11,22 @@ import {
   ChevronsUpDown,
   Download,
   FileDown,
+  FileText,
+  FolderKanban,
   Layers,
+  Link2,
+  MessageCircle,
   MessageSquareText,
+  Plus,
+  Presentation,
   Search,
   Sparkles,
   X,
 } from "lucide-react";
 import { RenderLayer } from "@embedpdf/react/render";
 import { Scrollbar, Stage } from "@embedpdf/react/stage";
-import { Button, FADE_SCROLL_CLASS, FilterPill, IconButton, cn, useEdgeFade } from "@tau/ui";
-import type { PdfAnnotation, PdfBookmark } from "@/types";
+import { Button, FADE_SCROLL_CLASS, FilterPill, IconButton, Menu, cn, useEdgeFade } from "@tau/ui";
+import type { PdfAnnotation, PdfBookmark, PdfRelatedItems } from "@/types";
 import { pdfFormat, pdfText, pdfValue, usePdfI18n } from "../../i18n";
 import {
   COLOR_SPECS,
@@ -70,6 +76,20 @@ interface LeftPanelProps {
   /** 从「标注」栏打开导出弹窗，继承当前筛选条件 */
   onExportAnnotations?: (filter: AnnotationFilter) => void;
   onRemoveBookmark: (bookmark: PdfBookmark) => void;
+  /** 「关联」页签数据与动作 */
+  related?: PdfRelatedItems;
+  allowRelated?: boolean;
+  activeDocKey?: string | null;
+  activeWhiteboardId?: number | null;
+  onOpenRelatedChat?: (chatId: string) => void;
+  onOpenRelatedDoc?: (kind: "card" | "article" | "project-item", id: number) => void;
+  onOpenRelatedWhiteboard?: (whiteboardId: number) => void;
+  onCreateCard?: () => void;
+  onCreateArticle?: () => void;
+  onCreateProjectDoc?: () => void;
+  onLinkExistingDoc?: () => void;
+  onCreateWhiteboard?: () => void;
+  onLinkExistingWhiteboard?: () => void;
 }
 
 const TABS: Array<{ key: LeftTab; label: string }> = [
@@ -97,6 +117,12 @@ const TABS: Array<{ key: LeftTab; label: string }> = [
       return pdfText("tab.marks");
     },
   },
+  {
+    key: "links",
+    get label() {
+      return pdfText("tab.links");
+    },
+  },
 ];
 
 function Empty({ children }: { children: React.ReactNode }) {
@@ -122,7 +148,8 @@ function ScrollBody({ children, className }: { children: React.ReactNode; classN
 export function LeftPanel(props: LeftPanelProps) {
   usePdfI18n();
 
-  const { open, tab, onTabChange } = props;
+  const { open, tab, onTabChange, allowRelated = true } = props;
+  const activeTab = !allowRelated && tab === "links" ? "toc" : tab;
   return (
     <aside
       aria-label={pdfText("reader.navigation")}
@@ -137,18 +164,18 @@ export function LeftPanel(props: LeftPanelProps) {
         <div
           role="tablist"
           aria-label={pdfText("reader.leftPanel")}
-          className="flex h-11 shrink-0 items-center gap-0.5 pr-2 pl-2.5"
+          className="flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto pr-2 pl-2.5"
         >
-          {TABS.map(t => (
+          {TABS.filter(t => allowRelated || t.key !== "links").map(t => (
             <button
               key={t.key}
               type="button"
               role="tab"
-              aria-selected={tab === t.key}
+              aria-selected={activeTab === t.key}
               onClick={() => onTabChange(t.key)}
               className={cn(
-                "rounded-tau-sm text-tau-sm ease-tau-out h-7 px-2.5 transition-colors duration-[160ms]",
-                tab === t.key
+                "rounded-tau-sm text-tau-sm ease-tau-out h-7 shrink-0 px-2 transition-colors duration-[160ms]",
+                activeTab === t.key
                   ? "text-ink-1 font-semibold"
                   : "text-ink-3 hover:bg-hover hover:text-ink-1"
               )}
@@ -158,12 +185,13 @@ export function LeftPanel(props: LeftPanelProps) {
           ))}
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-2.5 pt-1 pr-1.5 pb-3 pl-3">
-          {tab === "toc" && <OutlineList {...props} />}
-          {tab === "thumbs" && (
+          {activeTab === "toc" && <OutlineList {...props} />}
+          {activeTab === "thumbs" && (
             <ThumbList currentPage={props.currentPage} onJump={props.onJumpPage} />
           )}
-          {tab === "anns" && <AnnotationList {...props} />}
-          {tab === "marks" && <BookmarkList {...props} />}
+          {activeTab === "anns" && <AnnotationList {...props} />}
+          {activeTab === "marks" && <BookmarkList {...props} />}
+          {activeTab === "links" && <LinksList {...props} />}
         </div>
       </div>
     </aside>
@@ -584,6 +612,226 @@ function BookmarkList({ bookmarks, onJumpPage, onRemoveBookmark }: LeftPanelProp
           </button>
         </div>
       ))}
+    </ScrollBody>
+  );
+}
+
+const DOC_KIND_ICON = {
+  card: Layers,
+  article: FileText,
+  "project-item": FolderKanban,
+} as const;
+
+const DOC_KIND_LABEL_KEY = {
+  card: "links.kindCard",
+  article: "links.kindArticle",
+  "project-item": "links.kindProjectItem",
+} as const;
+
+function LinksList({
+  related,
+  activeDocKey,
+  activeWhiteboardId,
+  onOpenRelatedChat,
+  onOpenRelatedDoc,
+  onOpenRelatedWhiteboard,
+  onCreateCard,
+  onCreateArticle,
+  onCreateProjectDoc,
+  onLinkExistingDoc,
+  onCreateWhiteboard,
+  onLinkExistingWhiteboard,
+}: LeftPanelProps) {
+  usePdfI18n();
+  const chats = related?.chats ?? [];
+  const documents = related?.documents ?? [];
+  const whiteboards = related?.whiteboards ?? [];
+
+  return (
+    <ScrollBody className="space-y-4 pr-1">
+      {/* 关联对话 */}
+      <section className="space-y-1">
+        <div className="flex items-center justify-between px-1.5">
+          <span className="text-tau-meta text-ink-3 font-medium">
+            {pdfText("links.chats")}
+            {chats.length > 0 && (
+              <span className="ml-1 tabular-nums opacity-75">{chats.length}</span>
+            )}
+          </span>
+        </div>
+        {chats.length === 0 ? (
+          <p className="text-tau-meta text-ink-3/80 px-1.5 py-1">{pdfText("links.emptyChats")}</p>
+        ) : (
+          <div className="space-y-0.5">
+            {chats.map(chat => (
+              <button
+                key={chat.id}
+                type="button"
+                onClick={() => onOpenRelatedChat?.(chat.id)}
+                className="rounded-tau-sm text-tau-sm text-ink-1 hover:bg-hover ease-tau-out flex w-full items-center gap-2 px-2 py-1.5 text-left transition-colors duration-[160ms]"
+              >
+                <MessageCircle size={13} strokeWidth={1.75} className="text-ink-3 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 关联文档（卡片 / 文章 / 项目文档） */}
+      <section className="space-y-1">
+        <div className="flex items-center justify-between px-1.5">
+          <span className="text-tau-meta text-ink-3 font-medium">
+            {pdfText("links.documents")}
+            {documents.length > 0 && (
+              <span className="ml-1 tabular-nums opacity-75">{documents.length}</span>
+            )}
+          </span>
+          {(onCreateCard || onCreateArticle || onCreateProjectDoc || onLinkExistingDoc) && (
+            <Menu
+              align="end"
+              trigger={
+                <IconButton
+                  title={pdfText("links.addDocument")}
+                  aria-label={pdfText("links.addDocument")}
+                  className="size-6"
+                >
+                  <Plus size={14} strokeWidth={1.75} />
+                </IconButton>
+              }
+            >
+              {onCreateCard && (
+                <Menu.Item icon={<Layers size={14} />} onSelect={onCreateCard}>
+                  {pdfText("links.newCard")}
+                </Menu.Item>
+              )}
+              {onCreateArticle && (
+                <Menu.Item icon={<FileText size={14} />} onSelect={onCreateArticle}>
+                  {pdfText("links.newArticle")}
+                </Menu.Item>
+              )}
+              {onCreateProjectDoc && (
+                <Menu.Item icon={<FolderKanban size={14} />} onSelect={onCreateProjectDoc}>
+                  {pdfText("links.newProjectDoc")}
+                </Menu.Item>
+              )}
+              {onLinkExistingDoc && (
+                <>
+                  <Menu.Separator />
+                  <Menu.Item icon={<Link2 size={14} />} onSelect={onLinkExistingDoc}>
+                    {pdfText("links.linkExistingDoc")}
+                  </Menu.Item>
+                </>
+              )}
+            </Menu>
+          )}
+        </div>
+        {documents.length === 0 ? (
+          <p className="text-tau-meta text-ink-3/80 px-1.5 py-1">{pdfText("links.emptyDocs")}</p>
+        ) : (
+          <div className="space-y-0.5">
+            {documents.map(doc => {
+              const Icon = DOC_KIND_ICON[doc.kind];
+              const key = `${doc.kind}:${doc.id}`;
+              const active = activeDocKey === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => onOpenRelatedDoc?.(doc.kind, doc.id)}
+                  className={cn(
+                    "rounded-tau-sm text-tau-sm ease-tau-out flex w-full items-center gap-2 px-2 py-1.5 text-left transition-colors duration-[160ms]",
+                    active
+                      ? "bg-selected text-accent-text font-medium"
+                      : "text-ink-1 hover:bg-hover"
+                  )}
+                >
+                  <Icon
+                    size={13}
+                    strokeWidth={1.75}
+                    className={cn("shrink-0", active ? "text-accent-text" : "text-ink-3")}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{doc.title}</span>
+                  <span className="text-tau-meta text-ink-3 shrink-0 text-[11px]">
+                    {pdfText(DOC_KIND_LABEL_KEY[doc.kind])}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 关联白板 */}
+      <section className="space-y-1">
+        <div className="flex items-center justify-between px-1.5">
+          <span className="text-tau-meta text-ink-3 font-medium">
+            {pdfText("links.whiteboards")}
+            {whiteboards.length > 0 && (
+              <span className="ml-1 tabular-nums opacity-75">{whiteboards.length}</span>
+            )}
+          </span>
+          {(onCreateWhiteboard || onLinkExistingWhiteboard) && (
+            <Menu
+              align="end"
+              trigger={
+                <IconButton
+                  title={pdfText("links.addWhiteboard")}
+                  aria-label={pdfText("links.addWhiteboard")}
+                  className="size-6"
+                >
+                  <Plus size={14} strokeWidth={1.75} />
+                </IconButton>
+              }
+            >
+              {onCreateWhiteboard && (
+                <Menu.Item icon={<Presentation size={14} />} onSelect={onCreateWhiteboard}>
+                  {pdfText("links.newWhiteboard")}
+                </Menu.Item>
+              )}
+              {onLinkExistingWhiteboard && (
+                <>
+                  <Menu.Separator />
+                  <Menu.Item icon={<Link2 size={14} />} onSelect={onLinkExistingWhiteboard}>
+                    {pdfText("links.linkExistingWhiteboard")}
+                  </Menu.Item>
+                </>
+              )}
+            </Menu>
+          )}
+        </div>
+        {whiteboards.length === 0 ? (
+          <p className="text-tau-meta text-ink-3/80 px-1.5 py-1">
+            {pdfText("links.emptyWhiteboards")}
+          </p>
+        ) : (
+          <div className="space-y-0.5">
+            {whiteboards.map(wb => {
+              const active = activeWhiteboardId === wb.id;
+              return (
+                <button
+                  key={wb.id}
+                  type="button"
+                  onClick={() => onOpenRelatedWhiteboard?.(wb.id)}
+                  className={cn(
+                    "rounded-tau-sm text-tau-sm ease-tau-out flex w-full items-center gap-2 px-2 py-1.5 text-left transition-colors duration-[160ms]",
+                    active
+                      ? "bg-selected text-accent-text font-medium"
+                      : "text-ink-1 hover:bg-hover"
+                  )}
+                >
+                  <Presentation
+                    size={13}
+                    strokeWidth={1.75}
+                    className={cn("shrink-0", active ? "text-accent-text" : "text-ink-3")}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{wb.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </ScrollBody>
   );
 }

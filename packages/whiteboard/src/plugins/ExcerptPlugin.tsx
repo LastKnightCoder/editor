@@ -20,8 +20,15 @@ export type ExcerptSource =
       entity: import("@tau/db-schema/content-identities").ContentEntityReference & { kind: "pdf" };
       annotationObjectId: string;
       page: number;
+      rect?: { x: number; y: number; width: number; height: number };
     }
-  | { kind: "pdf"; pdfId: number; annotationId: number | null; page: number }
+  | {
+      kind: "pdf";
+      pdfId: number;
+      annotationId: number | null;
+      page: number;
+      rect?: { x: number; y: number; width: number; height: number };
+    }
   | { kind: "card" | "article" | "project-item"; id: number };
 
 /**
@@ -32,6 +39,7 @@ export interface ExcerptElement extends CommonElement {
   type: "excerpt";
   source?: ExcerptSource;
   quote?: string;
+  imageUrl?: string;
   note?: string;
   /** 高亮色（EHighlightColor 的值），卡片左侧色条 */
   color?: string;

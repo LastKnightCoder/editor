@@ -52,13 +52,17 @@ import {
 } from "@embedpdf/react/stage";
 import { cn, isEditableTarget, toast } from "@tau/ui";
 import { getPdfOutline, openExternal, searchPdfContent, showInFolder } from "@/commands";
+import { EntityPicker } from "@/components/EntityPicker";
 import { useFindOwner } from "@/components/GlobalFindBar/findOwner";
+import InsertNoteToTreeModal from "@/components/InsertNoteToTreeModal";
 import { openWebInDock } from "@/features/web/openInDock";
 import { useOverlayDismiss } from "@/page/PageProvider";
+import { useCurrentDockTarget } from "@/services/active-dock-target";
 import { convertMaterialToCard } from "@/services/material-to-card";
 import type { Pdf, PdfAnnotation, PdfSearchResult } from "@/types";
 import type { PdfCitationTarget } from "@/utils/pdfCitation";
-import { pdfText, pdfValue, usePdfI18n } from "../i18n";
+import { pdfFileTitle, pdfText, pdfValue, usePdfI18n } from "../i18n";
+import { invalidatePdfRelated, usePdfRelatedActions, usePdfRelatedItems } from "./pdfRelated";
 import {
   COLOR_SPECS,
   PICKABLE_COLORS,
@@ -151,8 +155,8 @@ export interface ReaderLayoutProps {
   mainDbName: string;
   index: ReturnType<typeof usePdfIndex>;
   jumpTarget?: PdfCitationTarget | null;
-  /** 定位到某条标注（材料打开到原处）；标注加载、布局就绪后跳一次 */
-  jumpAnnotationId?: number | null;
+  /** 定位到某条标注（材料打开到原处 / 白板摘录回跳）；支持带 nonce 重复定位同一条 */
+  jumpAnnotationId?: number | { id: number; nonce: number } | null;
   /** 打开时还原到的阅读位置（只在挂载时读取） */
   initialPosition?: ReadingPosition | null;
   getInitialPosition?: () => ReadingPosition | null;
@@ -210,6 +214,25 @@ export function ReaderLayout({
   const annotations = useReaderAnnotations(pdf.id);
   const bookmarkStore = useReaderBookmarks(pdf.id);
   const sourceFingerprint = usePdfSourceFingerprint(fileBytes);
+  const pdfTitle = pdfFileTitle(pdf.fileName);
+  const { related } = usePdfRelatedItems(pdf.id);
+  const relatedActions = usePdfRelatedActions(pdf.id, pdfTitle);
+  const dockTarget = useCurrentDockTarget();
+  const [projectDocModalOpen, setProjectDocModalOpen] = useState(false);
+  const [docPickerOpen, setDocPickerOpen] = useState(false);
+  const [wbPickerOpen, setWbPickerOpen] = useState(false);
+  const allowDockCompanion = !prepareSendToBoard;
+  const activeDocKey =
+    dockTarget?.kind === "content" ? `${dockTarget.entityKind}:${dockTarget.entityId}` : null;
+  const activeWhiteboardId = dockTarget?.kind === "whiteboard" ? dockTarget.whiteboardId : null;
+  const linkedDocKeys = useMemo(
+    () => new Set(related.documents.map(doc => `${doc.kind}:${doc.id}`)),
+    [related.documents]
+  );
+  const linkedWbIds = useMemo(
+    () => new Set(related.whiteboards.map(wb => wb.id)),
+    [related.whiteboards]
+  );
   const sync = useAnnotationSync(annotations, sourceFingerprint);
   const records = useMemo(() => annotations.records ?? [], [annotations.records]);
   const bookmarks = useMemo(() => bookmarkStore.bookmarks ?? [], [bookmarkStore.bookmarks]);
@@ -710,7 +733,8 @@ export function ReaderLayout({
 
   const pendingAnnotation = useRef<number | null>(null);
   useEffect(() => {
-    pendingAnnotation.current = jumpAnnotationId ?? null;
+    pendingAnnotation.current =
+      typeof jumpAnnotationId === "number" ? jumpAnnotationId : (jumpAnnotationId?.id ?? null);
   }, [jumpAnnotationId]);
   useEffect(() => {
     const id = pendingAnnotation.current;
@@ -1047,10 +1071,14 @@ export function ReaderLayout({
       void convertPdfSelectionToCard(
         () => sync.createFromSelection(prefs.lastStyle, prefs.lastColor),
         scope
-      ).catch(error => {
-        if (isMaterialActionActive(scope))
-          toast.error(error instanceof Error ? error.message : "转为卡片失败");
-      });
+      )
+        .then(() => {
+          invalidatePdfRelated(mainDbName, pdf.id);
+        })
+        .catch(error => {
+          if (isMaterialActionActive(scope))
+            toast.error(error instanceof Error ? error.message : "转为卡片失败");
+        });
     },
     askSelection: () => {
       const selectedPages = selection.listSelectedPages();
@@ -1115,24 +1143,148 @@ export function ReaderLayout({
         selection.clear();
       });
     },
-    canSendToBoard: Boolean(prepareSendToBoard),
-    // 先按上次的颜色划线落库，再把这条标注交给白板：摘录与标注共用一个 annotationId
+    canSendToBoard: Boolean(
+      prepareSendToBoard || (allowDockCompanion && dockTarget?.kind === "whiteboard")
+    ),
+    sendToBoardLabel:
+      !prepareSendToBoard && dockTarget?.kind === "whiteboard"
+        ? pdfText("dock.dropToBoard")
+        : undefined,
+    sendToBoardAccent: !prepareSendToBoard && dockTarget?.kind === "whiteboard",
+    // 先按上次的颜色划线落库，再把这条标注交给宿主白板或右侧 WhiteboardDock：摘录与标注共用一个 annotationId
     sendSelectionToBoard: () => {
       const send = prepareSendToBoard?.();
-      if (!send) return;
-      void sync.createFromSelection(prefs.lastStyle, prefs.lastColor).then(created => {
+      if (prepareSendToBoard) {
+        if (!send) return;
+        void sync.createFromSelection(prefs.lastStyle, prefs.lastColor).then(created => {
+          const first = created[0];
+          if (first) send(first);
+        });
+        return;
+      }
+      if (dockTarget?.kind !== "whiteboard") return;
+      const targetBoard = dockTarget;
+      void sync.createFromSelection(prefs.lastStyle, prefs.lastColor).then(async created => {
         const first = created[0];
-        if (first) send(first);
+        if (!first) return;
+        const ok = await targetBoard.dropPdfExcerpt(pdf, first, pdfTitle);
+        if (ok) toast.success(pdfText("dock.droppedToBoard"));
       });
     },
+    sendNewAreaToBoard:
+      !prepareSendToBoard && dockTarget?.kind === "whiteboard"
+        ? () => {
+            const targetBoard = dockTarget;
+            const scope = captureActionScope();
+            void savePdfSnapshot(captureSnapshotInfo, annotations, scope, prefs.lastColor)
+              .then(async created => {
+                if (!created || !isMaterialActionActive(scope)) return;
+                const ok = await targetBoard.dropPdfExcerpt(pdf, created, pdfTitle);
+                if (ok) {
+                  readerInteraction.clearSnapshot();
+                  toast.success(pdfText("dock.droppedToBoard"));
+                }
+              })
+              .catch(error => {
+                if (!isMaterialActionActive(scope)) return;
+                console.error("[pdf-reader] 保存区域标注并落入白板失败", error);
+                toast.error(pdfText("feedback.captureUploadFailed"));
+              });
+          }
+        : undefined,
     sendToBoard: record => {
-      prepareSendToBoard?.()?.(record);
+      const send = prepareSendToBoard?.();
+      if (prepareSendToBoard) {
+        if (!send) return;
+        send(record);
+        return;
+      }
+      if (dockTarget?.kind !== "whiteboard") return;
+      void Promise.resolve(dockTarget.dropPdfExcerpt(pdf, record, pdfTitle)).then(ok => {
+        if (ok) toast.success(pdfText("dock.droppedToBoard"));
+      });
     },
     dragToBoard: onDragToBoard
       ? (record, event) => {
           onDragToBoard(record, event);
         }
       : undefined,
+    insertToDocLabel:
+      allowDockCompanion && dockTarget?.kind === "content"
+        ? pdfText("dock.insertTo", { title: pdfValue(dockTarget.title) })
+        : undefined,
+    insertSelectionToDoc:
+      allowDockCompanion && dockTarget?.kind === "content"
+        ? () => {
+            const targetDoc = dockTarget;
+            const selectedPages = selection.listSelectedPages();
+            const firstPageRef = selectedPages[0];
+            const pageIndex = firstPageRef
+              ? (pageIndexByObjNumRef.current.get(firstPageRef.objectNumber) ??
+                currentPageRef.current - 1)
+              : currentPageRef.current - 1;
+            void readSelectedText().then(async text => {
+              if (!text) return;
+              const ok = await targetDoc.insertPdfExcerpt({
+                pdfId: pdf.id,
+                sourceTitle: pdfTitle,
+                pageNumber: pageIndex + 1,
+                quote: text,
+              });
+              if (ok) {
+                selection.clear();
+                toast.success(pdfText("dock.insertedTo", { title: pdfValue(targetDoc.title) }));
+              }
+            });
+          }
+        : undefined,
+    insertNewAreaToDoc:
+      allowDockCompanion && dockTarget?.kind === "content"
+        ? () => {
+            const targetDoc = dockTarget;
+            const scope = captureActionScope();
+            void uploadPdfSnapshot(captureSnapshotInfo, scope)
+              .then(async area => {
+                if (!area || !isMaterialActionActive(scope)) return;
+                const ok = await targetDoc.insertPdfExcerpt({
+                  pdfId: pdf.id,
+                  sourceTitle: pdfTitle,
+                  pageNumber: area.pageIndex + 1,
+                  imageUrl: area.captureUrl,
+                });
+                if (ok) {
+                  readerInteraction.clearSnapshot();
+                  toast.success(pdfText("dock.insertedTo", { title: pdfValue(targetDoc.title) }));
+                }
+              })
+              .catch(error => {
+                if (!isMaterialActionActive(scope)) return;
+                console.error("[pdf-reader] 截图上传并摘入文档失败", error);
+                toast.error(pdfText("feedback.captureUploadFailed"));
+              });
+          }
+        : undefined,
+    insertRecordToDoc:
+      allowDockCompanion && dockTarget?.kind === "content"
+        ? record => {
+            const targetDoc = dockTarget;
+            void Promise.resolve(
+              targetDoc.insertPdfExcerpt({
+                pdfId: pdf.id,
+                sourceTitle: pdfTitle,
+                pageNumber: annotationPage(record),
+                quote: record.type === "area" ? "" : annotationText(record.annotation),
+                note: noteText(record),
+                imageUrl: record.areaData?.captureUrl,
+                annotationId: record.id,
+              })
+            ).then(ok => {
+              if (ok) {
+                toast.success(pdfText("dock.insertedTo", { title: pdfValue(targetDoc.title) }));
+              }
+            });
+          }
+        : undefined,
 
     saveNewArea: () => {
       const scope = captureActionScope();
@@ -1211,7 +1363,10 @@ export function ReaderLayout({
       void sync.setMarkupStyle(record, style);
     },
     toCard: record => {
-      void convertMaterialToCard({ kind: "pdf-annotation", id: record.id }, captureActionScope());
+      void convertMaterialToCard(
+        { kind: "pdf-annotation", id: record.id },
+        { ...captureActionScope(), preferDock: true }
+      ).then(() => invalidatePdfRelated(mainDbName, pdf.id));
     },
     openNote,
     ask: record => askWith(quoteOf(record)),
@@ -1625,12 +1780,34 @@ export function ReaderLayout({
           }}
           onJumpAnnotation={jumpToRecord}
           onAnnotationToCard={record =>
-            void convertMaterialToCard({ kind: "pdf-annotation", id: record.id })
+            void convertMaterialToCard(
+              { kind: "pdf-annotation", id: record.id },
+              { ...captureActionScope(), preferDock: true }
+            ).then(() => invalidatePdfRelated(mainDbName, pdf.id))
           }
           onExportAnnotations={filter =>
             setExportDialog({ open: true, initialTab: "notes", initialFilter: filter })
           }
           onRemoveBookmark={bookmark => void bookmarkStore.remove(bookmark)}
+          related={related}
+          allowRelated={allowDockCompanion}
+          activeDocKey={activeDocKey}
+          activeWhiteboardId={activeWhiteboardId}
+          onOpenRelatedChat={allowDockCompanion ? relatedActions.openChat : undefined}
+          onOpenRelatedDoc={allowDockCompanion ? relatedActions.openDocument : undefined}
+          onOpenRelatedWhiteboard={allowDockCompanion ? relatedActions.openWhiteboard : undefined}
+          onCreateCard={
+            allowDockCompanion ? () => void relatedActions.createAndOpenCard() : undefined
+          }
+          onCreateArticle={
+            allowDockCompanion ? () => void relatedActions.createAndOpenArticle() : undefined
+          }
+          onCreateProjectDoc={allowDockCompanion ? () => setProjectDocModalOpen(true) : undefined}
+          onLinkExistingDoc={allowDockCompanion ? () => setDocPickerOpen(true) : undefined}
+          onCreateWhiteboard={
+            allowDockCompanion ? () => void relatedActions.createAndOpenWhiteboard() : undefined
+          }
+          onLinkExistingWhiteboard={allowDockCompanion ? () => setWbPickerOpen(true) : undefined}
         />
         <div
           onPointerDownCapture={onViewerPointerDownCapture}
@@ -1683,6 +1860,8 @@ export function ReaderLayout({
                             onSelectStyle={readerValue.setNewStyle}
                             onNote={readerValue.noteSelection}
                             onToCard={readerValue.cardSelection}
+                            insertToDocLabel={readerValue.insertToDocLabel}
+                            onInsertToDoc={readerValue.insertSelectionToDoc}
                             onAsk={readerValue.askSelection}
                             onQuickAsk={action =>
                               readerValue.quickAskSelection(action as QuickAiTextAction)
@@ -1693,6 +1872,8 @@ export function ReaderLayout({
                                 ? readerValue.sendSelectionToBoard
                                 : undefined
                             }
+                            sendToBoardLabel={readerValue.sendToBoardLabel}
+                            sendToBoardAccent={readerValue.sendToBoardAccent}
                           />
                         </div>
                       </SelectionMenu>
@@ -1734,6 +1915,11 @@ export function ReaderLayout({
                             mode="area-new"
                             canAsk={Boolean(onAskAI)}
                             onSaveArea={readerValue.saveNewArea}
+                            insertToDocLabel={readerValue.insertToDocLabel}
+                            onInsertToDoc={readerValue.insertNewAreaToDoc}
+                            onSendToBoard={readerValue.sendNewAreaToBoard}
+                            sendToBoardLabel={readerValue.sendToBoardLabel}
+                            sendToBoardAccent={readerValue.sendToBoardAccent}
                             onAsk={readerValue.askNewArea}
                             onQuickAsk={action =>
                               readerValue.quickAskNewArea(action as QuickAiAreaAction)
@@ -1933,6 +2119,29 @@ export function ReaderLayout({
               }
               onToggleLeft={leftToggleInHud ? prefs.toggleLeft : undefined}
               leftOpen={prefs.leftOpen}
+              related={allowDockCompanion ? related : undefined}
+              activeDocKey={activeDocKey}
+              activeWhiteboardId={activeWhiteboardId}
+              onOpenRelatedDoc={allowDockCompanion ? relatedActions.openDocument : undefined}
+              onOpenRelatedWhiteboard={
+                allowDockCompanion ? relatedActions.openWhiteboard : undefined
+              }
+              onCreateCard={
+                allowDockCompanion ? () => void relatedActions.createAndOpenCard() : undefined
+              }
+              onCreateArticle={
+                allowDockCompanion ? () => void relatedActions.createAndOpenArticle() : undefined
+              }
+              onCreateProjectDoc={
+                allowDockCompanion ? () => setProjectDocModalOpen(true) : undefined
+              }
+              onLinkExistingDoc={allowDockCompanion ? () => setDocPickerOpen(true) : undefined}
+              onCreateWhiteboard={
+                allowDockCompanion ? () => void relatedActions.createAndOpenWhiteboard() : undefined
+              }
+              onLinkExistingWhiteboard={
+                allowDockCompanion ? () => setWbPickerOpen(true) : undefined
+              }
               onOpenChat={onOpenChat}
               hasJumpHistory={jumpHistory.entries.length > 1}
               jumpBack={(() => {
@@ -1963,6 +2172,50 @@ export function ReaderLayout({
         records={records}
         outline={outline}
       />
+      {allowDockCompanion && (
+        <>
+          <InsertNoteToTreeModal
+            mode="project"
+            open={projectDocModalOpen}
+            noteTitle={`${pdfTitle} 笔记`}
+            noteContent={[
+              { type: "paragraph", children: [{ type: "formatted", text: "" }] } as never,
+            ]}
+            source={{ kind: "pdf", id: pdf.id }}
+            onCancel={() => setProjectDocModalOpen(false)}
+            onSuccess={item => {
+              setProjectDocModalOpen(false);
+              void relatedActions.onProjectDocCreated(item);
+            }}
+          />
+          <EntityPicker
+            open={docPickerOpen}
+            onClose={() => setDocPickerOpen(false)}
+            title={pdfText("links.linkExistingDoc")}
+            subtitle={pdfTitle}
+            kinds={["card", "article", "project_item"]}
+            isLinked={c =>
+              linkedDocKeys.has(`${c.kind === "project_item" ? "project-item" : c.kind}:${c.id}`)
+            }
+            onConfirm={async picked => {
+              await relatedActions.linkExistingDocs(picked);
+              setDocPickerOpen(false);
+            }}
+          />
+          <EntityPicker
+            open={wbPickerOpen}
+            onClose={() => setWbPickerOpen(false)}
+            title={pdfText("links.linkExistingWhiteboard")}
+            subtitle={pdfTitle}
+            kinds={["white_board"]}
+            isLinked={c => c.kind === "white_board" && linkedWbIds.has(c.id)}
+            onConfirm={async picked => {
+              await relatedActions.linkExistingWhiteboards(picked);
+              setWbPickerOpen(false);
+            }}
+          />
+        </>
+      )}
     </ReaderContext.Provider>
   );
 }

@@ -116,6 +116,46 @@ const pickDirectives = (...names: string[]) =>
 
 export const desktopMarkdownCodecs: MarkdownCodec[] = [
   {
+    type: "pdf-ref",
+    directives: {
+      pdfref: attributes => {
+        const pdfId = Number(attributes.pdfId),
+          pageNumber = Number(attributes.page);
+        if (
+          !Number.isSafeInteger(pdfId) ||
+          pdfId <= 0 ||
+          !Number.isSafeInteger(pageNumber) ||
+          pageNumber <= 0
+        )
+          return null;
+        const annotationId = Number(attributes.annotationId);
+        return {
+          type: "pdf-ref",
+          pdfId,
+          pageNumber,
+          ...(typeof attributes.databaseName === "string"
+            ? { databaseName: attributes.databaseName }
+            : {}),
+          ...(typeof attributes.label === "string" ? { label: attributes.label } : {}),
+          ...(Number.isSafeInteger(annotationId) && annotationId > 0 ? { annotationId } : {}),
+          children: [{ type: "formatted", text: "" }],
+        };
+      },
+    },
+    serializer: {
+      toMarkdown: element => {
+        const attrs = [`pdfId=${element.pdfId}`, `page=${element.pageNumber}`];
+        if (element.annotationId) attrs.push(`annotationId=${element.annotationId}`);
+        if (element.databaseName)
+          attrs.push(`databaseName="${quoteAttr(String(element.databaseName))}"`);
+        if (element.label) attrs.push(`label="${quoteAttr(String(element.label))}"`);
+        return `:pdfref[${escapeBrackets(String(element.label || `PDF · P${element.pageNumber}`))}]{${attrs.join(" ")}}`;
+      },
+    },
+    isVoid: true,
+    normalize: element => [{ ...element, children: [{ type: "formatted", text: "" }] }],
+  },
+  {
     type: "content-link",
     directives: pickDirectives("content-link"),
     serializer: contentLinkSerializer,

@@ -46,6 +46,7 @@ import {
   createDocumentExtension,
   createWhiteboardReferenceExtension,
   createWebviewExtension,
+  createExcerptExtension,
 } from "../extensions/builtins";
 import type { BoardElement } from "../types/element";
 import { restoreHotkeyPlatform, stubHotkeyPlatform } from "./hotkey-platform-stub";
@@ -115,6 +116,7 @@ async function setup(
     createDocumentExtension({ Body: () => null }),
     createWhiteboardReferenceExtension({ Body: () => null }),
     createWebviewExtension({ Body: () => null }),
+    createExcerptExtension({ Body: () => null }),
   ]);
   const paragraph = await prepareContentContract("tau.paragraph", {
     type: "paragraph",
@@ -154,6 +156,61 @@ async function setup(
       board.apply({ type: "insert_node", path: [board.children.length], node }),
   };
 }
+it("区域摘录的图片资源与来源在协同往返、撤销重做和导出中保留", async () => {
+  const local = await setup();
+  const source = {
+    kind: "pdf",
+    entity: { sourceId: "source", kind: "pdf", entityId: "pdf-stable" },
+    annotationObjectId: "area",
+    page: 3,
+    rect: { x: 10, y: 20, width: 80, height: 50 },
+  };
+  const imageUrl = "tau-collab-asset:00000000-0000-4000-8000-000000000001";
+  local.insert(base("excerpt", { source, imageUrl, quote: "区域截图" }));
+  const remote = await setup(Y.encodeStateAsUpdate(local.doc));
+  expect(remote.board.children).toMatchObject([{ type: "excerpt", imageUrl, source }]);
+  const transferred = exportWhiteboardTransfer(local.model, "source-doc");
+  expect(transferred.resources).toContain(imageUrl);
+  expect(
+    transferred.pages.flatMap(page => page.elements).map(element => element.data)
+  ).toMatchObject([{ imageUrl, source }]);
+  local.binding.undo();
+  expect(local.board.children).toEqual([]);
+  local.binding.redo();
+  expect(local.board.children).toMatchObject([{ imageUrl, source }]);
+});
+
+it("旧摘录在新画布中保留原契约和编辑能力", async () => {
+  const f = await setup();
+  const contractId = f.builtins.types.excerpt.previousContractIds?.[0];
+  if (!contractId) throw new Error("旧摘录契约缺失");
+  f.model.submit(
+    [
+      {
+        type: "create",
+        id: "old-excerpt",
+        contractId,
+        parent: { kind: "page", id: f.binding.pageId },
+        geometry: rect,
+        data: { quote: "旧摘录" },
+      },
+    ],
+    null,
+    f.builtins.prepared.filter(entry => entry.id === contractId)
+  );
+  const node = f.board.children.find(element => element.id === "old-excerpt");
+  if (!node) throw new Error("旧摘录未投影");
+  expect(node.quote).toBe("旧摘录");
+  f.board.apply({
+    type: "set_node",
+    path: [0],
+    properties: { quote: "旧摘录" },
+    newProperties: { quote: "继续编辑" },
+  });
+  expect(f.model.read().pages[0].children).toMatchObject([
+    { contractId, data: { quote: "继续编辑" } },
+  ]);
+});
 it.each(["mind", "logic", "org", "tree"])(
   "%s 协作导图升级保留节点和正文身份，撤销重做与远端一致",
   async layout => {

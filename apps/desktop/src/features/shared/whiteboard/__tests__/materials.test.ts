@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Activity, act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { createWhiteboardSession, type BoardElement, type DocumentElement } from "@tau/whiteboard";
 import {
   createDocumentExtension,
@@ -14,6 +16,12 @@ import { openExcerptSource } from "../components/Document/ExcerptCard";
 import { getDocumentReaderStore } from "../components/Document/readerStore";
 import type { ExcerptElement } from "@tau/whiteboard";
 import type { PdfAnnotation } from "@/types";
+import useSettingStore from "@/stores/useSettingStore";
+import { setChatDatabase } from "@/services/chatDatabase";
+import {
+  useActivePageChatContext,
+  type ActivePageChatContext,
+} from "@/services/active-page-chat-context";
 
 const { resolvePdf, annotations, localPdf } = vi.hoisted(() => ({
   resolvePdf: vi.fn(),
@@ -215,7 +223,7 @@ describe("摘录", () => {
 
     const elsewhere = boardWith([excerpt]);
     await openExcerptSource(elsewhere, excerpt);
-    expect(openPage).toHaveBeenCalledWith("pdf-detail", { pdfId: 5, annotation: 31 });
+    expect(openPage).toHaveBeenCalledWith("pdf-detail", { pdfId: 5, page: 4, annotation: 31 });
   });
   it("协作摘录按来源和标注身份跳转到接收端的行号，来源无法解析时保留快照", async () => {
     const reference = { kind: "pdf" as const, sourceId: "library", entityId: "stable-pdf" };
@@ -240,9 +248,76 @@ describe("摘录", () => {
     annotations.mockResolvedValue([{ ...highlight, id: 91, pdfId: 72 }]);
     openPage.mockClear();
     await openExcerptSource(api, excerpt);
-    expect(openPage).toHaveBeenCalledWith("pdf-detail", { pdfId: 72, annotation: 91 });
+    expect(openPage).toHaveBeenCalledWith("pdf-detail", { pdfId: 72, page: 4, annotation: 91 });
     await openExcerptSource(api, excerpt);
     expect(openPage).toHaveBeenCalledTimes(1);
     expect(api.getElement(excerpt.id)?.quote).toBe("注意力是 稀缺资源");
+  });
+
+  it("标注不可用时重复回到保存页码，PDF 保活隐藏后导航回原文页", async () => {
+    const databaseName = "excerpt-navigation";
+    const originalSettings = useSettingStore.getState().setting;
+    useSettingStore.setState({
+      setting: {
+        ...originalSettings,
+        database: { ...originalSettings.database, active: databaseName },
+      },
+    });
+    setChatDatabase(databaseName);
+    localPdf.mockResolvedValue({ id: 5 });
+    openPage.mockClear();
+    const excerpt: ExcerptElement = {
+      id: "source-excerpt",
+      type: "excerpt",
+      x: 0,
+      y: 0,
+      width: 280,
+      height: 150,
+      source: { kind: "pdf", pdfId: 5, annotationId: 31, page: 4 },
+    };
+    const api = boardWith([excerpt]);
+    const pages: number[] = [];
+    const context: ActivePageChatContext = {
+      databaseName,
+      pageKey: "pdf-detail",
+      entityKey: "pdf:5",
+      kind: "pdf",
+      entityId: 5,
+      title: "来源",
+      badgeLabel: "来源",
+      lineageNode: { kind: "pdf", id: 5 },
+      buildTurnContext: () => null,
+      onNavigatePdfAnnotation: () => false,
+      onNavigatePdfCitation: target => {
+        pages.push(target.pageNumber);
+        return true;
+      },
+    };
+    function Reader() {
+      useActivePageChatContext(context);
+      return null;
+    }
+    const host = document.createElement("div"),
+      root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(createElement(Activity, { mode: "visible", children: createElement(Reader) }))
+      );
+      await openExcerptSource(api, excerpt);
+      await openExcerptSource(api, excerpt);
+      expect(pages).toEqual([4, 4]);
+      expect(openPage).not.toHaveBeenCalled();
+      await act(async () =>
+        root.render(createElement(Activity, { mode: "hidden", children: createElement(Reader) }))
+      );
+      await openExcerptSource(api, excerpt);
+      expect(pages).toEqual([4, 4]);
+      expect(openPage).toHaveBeenCalledWith("pdf-detail", { pdfId: 5, page: 4, annotation: 31 });
+    } finally {
+      await act(async () => root.unmount());
+      useSettingStore.setState({ setting: originalSettings });
+      setChatDatabase("");
+      host.remove();
+    }
   });
 });

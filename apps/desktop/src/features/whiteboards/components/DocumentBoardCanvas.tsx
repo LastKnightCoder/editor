@@ -58,6 +58,9 @@ interface Props {
   extensions?: readonly WhiteboardExtension[];
   /** 独立白板页面提供元素树、共享入口和当前白板工具。 */
   standalone?: boolean;
+  /** 显式注册为活跃白板工具宿主时的优先级（如右侧 WhiteboardDock 高于背景白板页） */
+  hostPriority?: number;
+  hostActive?: boolean;
   onPresentationModeChange?: (value: boolean) => void;
   onDockWidthChange?: (value: number) => void;
   ref?: Ref<BoardCanvasHandle>;
@@ -159,6 +162,8 @@ function BoundDocumentCanvas({
   pageId,
   documentId,
   standalone,
+  hostPriority,
+  hostActive = true,
   extensions,
   ref,
   onPresentationModeChange,
@@ -276,7 +281,7 @@ function BoundDocumentCanvas({
   );
   const remoteSync = whiteboardRemoteSync(client);
   useLayoutEffect(() => {
-    if (!standalone) return;
+    if (!hostActive || (!standalone && hostPriority === undefined)) return;
     const hostId = "whiteboard-" + crypto.randomUUID();
     const lifetime = new AbortController();
     const tools = whiteboardAgentTools(hostId, binding, client, remoteSync, lifetime.signal);
@@ -285,6 +290,7 @@ function BoundDocumentCanvas({
       documentId,
       pageId,
       databaseName: client.target.databaseName,
+      priority: hostPriority ?? 0,
       lifetime: lifetime.signal,
       executors: createWhiteboardHostExecutors(tools),
     });
@@ -293,7 +299,7 @@ function BoundDocumentCanvas({
       remoteSync?.reportAgent(null);
       release();
     };
-  }, [binding, client, documentId, standalone, pageId, remoteSync]);
+  }, [binding, client, documentId, standalone, hostPriority, hostActive, pageId, remoteSync]);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <WhiteboardCollaborationBoundary resetKey={client.viewId}>

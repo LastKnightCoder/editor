@@ -15,9 +15,14 @@ import {
   Download,
   Expand,
   FileDown,
+  FilePenLine,
+  FileText,
+  FolderKanban,
   FolderOpen,
   Hand,
   Highlighter,
+  Layers,
+  Link2,
   MessageCircle,
   Minus,
   Moon,
@@ -25,13 +30,14 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  Presentation,
   RefreshCw,
   RotateCw,
   Rows2,
   Search,
 } from "lucide-react";
 import { IconButton, Menu, cn } from "@tau/ui";
-import type { EHighlightColor } from "@/types";
+import type { EHighlightColor, PdfRelatedItems } from "@/types";
 import { COLOR_SPECS, PICKABLE_COLORS, type MarkupStyle } from "../annotationModel";
 import { overlayProps } from "../readerContext";
 import { MarkupStyleMenu } from "./FloatToolbar";
@@ -84,6 +90,18 @@ interface HudProps {
   leftOpen?: boolean;
   /** 对话关着时给出开关 */
   onOpenChat?: () => void;
+  /** 关联文档与白板 HUD 快捷入口 */
+  related?: PdfRelatedItems;
+  activeDocKey?: string | null;
+  activeWhiteboardId?: number | null;
+  onOpenRelatedDoc?: (kind: "card" | "article" | "project-item", id: number) => void;
+  onOpenRelatedWhiteboard?: (whiteboardId: number) => void;
+  onCreateCard?: () => void;
+  onCreateArticle?: () => void;
+  onCreateProjectDoc?: () => void;
+  onLinkExistingDoc?: () => void;
+  onCreateWhiteboard?: () => void;
+  onLinkExistingWhiteboard?: () => void;
   /** 本次阅读产生过跳转历史时，在主 HUD 左侧附着独立「返回第 X 页」胶囊（不改变主 HUD 居中位置） */
   hasJumpHistory?: boolean;
   jumpBack?: { page: number; section?: string; onBack: () => void } | null;
@@ -485,6 +503,121 @@ export function Hud(props: HudProps) {
               </Menu.Item>
             )}
           </Menu>
+          {(props.onCreateCard || props.onCreateWhiteboard) && (
+            <>
+              <Divider />
+              <Menu
+                align="end"
+                side="top"
+                className="w-[220px]"
+                trigger={
+                  <IconButton
+                    title={pdfText("links.documents")}
+                    aria-label={pdfText("links.documents")}
+                    aria-pressed={Boolean(props.activeDocKey)}
+                    className={cn(
+                      "relative size-8",
+                      props.activeDocKey && "bg-selected text-accent-text enabled:hover:bg-selected"
+                    )}
+                  >
+                    <FilePenLine {...ICON} />
+                    {(props.related?.documents.length ?? 0) > 0 && (
+                      <span
+                        aria-hidden
+                        className="bg-accent text-ink-inverse pointer-events-none absolute top-1 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[9.5px] leading-none font-semibold tabular-nums"
+                      >
+                        {props.related!.documents.length}
+                      </span>
+                    )}
+                  </IconButton>
+                }
+              >
+                {(props.related?.documents ?? []).slice(0, 6).map(doc => {
+                  const DocIcon =
+                    doc.kind === "card" ? Layers : doc.kind === "article" ? FileText : FolderKanban;
+                  return (
+                    <Menu.Item
+                      key={`${doc.kind}:${doc.id}`}
+                      icon={<DocIcon size={14} />}
+                      onSelect={() => props.onOpenRelatedDoc?.(doc.kind, doc.id)}
+                    >
+                      <span className="truncate">{doc.title}</span>
+                    </Menu.Item>
+                  );
+                })}
+                {(props.related?.documents.length ?? 0) > 0 && <Menu.Separator />}
+                {props.onCreateCard && (
+                  <Menu.Item icon={<Layers size={14} />} onSelect={props.onCreateCard}>
+                    {pdfText("links.newCard")}
+                  </Menu.Item>
+                )}
+                {props.onCreateArticle && (
+                  <Menu.Item icon={<FileText size={14} />} onSelect={props.onCreateArticle}>
+                    {pdfText("links.newArticle")}
+                  </Menu.Item>
+                )}
+                {props.onCreateProjectDoc && (
+                  <Menu.Item icon={<FolderKanban size={14} />} onSelect={props.onCreateProjectDoc}>
+                    {pdfText("links.newProjectDoc")}
+                  </Menu.Item>
+                )}
+                {props.onLinkExistingDoc && (
+                  <Menu.Item icon={<Link2 size={14} />} onSelect={props.onLinkExistingDoc}>
+                    {pdfText("links.linkExistingDoc")}
+                  </Menu.Item>
+                )}
+              </Menu>
+
+              <Menu
+                align="end"
+                side="top"
+                className="w-[220px]"
+                trigger={
+                  <IconButton
+                    title={pdfText("links.whiteboards")}
+                    aria-label={pdfText("links.whiteboards")}
+                    aria-pressed={props.activeWhiteboardId != null}
+                    className={cn(
+                      "relative size-8",
+                      props.activeWhiteboardId != null &&
+                        "bg-selected text-accent-text enabled:hover:bg-selected"
+                    )}
+                  >
+                    <Presentation {...ICON} />
+                    {(props.related?.whiteboards.length ?? 0) > 0 && (
+                      <span
+                        aria-hidden
+                        className="bg-accent text-ink-inverse pointer-events-none absolute top-1 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[9.5px] leading-none font-semibold tabular-nums"
+                      >
+                        {props.related!.whiteboards.length}
+                      </span>
+                    )}
+                  </IconButton>
+                }
+              >
+                {(props.related?.whiteboards ?? []).slice(0, 6).map(wb => (
+                  <Menu.Item
+                    key={wb.id}
+                    icon={<Presentation size={14} />}
+                    onSelect={() => props.onOpenRelatedWhiteboard?.(wb.id)}
+                  >
+                    <span className="truncate">{wb.title}</span>
+                  </Menu.Item>
+                ))}
+                {(props.related?.whiteboards.length ?? 0) > 0 && <Menu.Separator />}
+                {props.onCreateWhiteboard && (
+                  <Menu.Item icon={<Presentation size={14} />} onSelect={props.onCreateWhiteboard}>
+                    {pdfText("links.newWhiteboard")}
+                  </Menu.Item>
+                )}
+                {props.onLinkExistingWhiteboard && (
+                  <Menu.Item icon={<Link2 size={14} />} onSelect={props.onLinkExistingWhiteboard}>
+                    {pdfText("links.linkExistingWhiteboard")}
+                  </Menu.Item>
+                )}
+              </Menu>
+            </>
+          )}
           {props.onOpenChat && (
             <>
               <Divider />

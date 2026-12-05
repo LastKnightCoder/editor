@@ -63,9 +63,14 @@ export const whiteboardMedia = (board: Board): MediaCapabilities => ({
   upload: file => board.getService(IResourceService).upload(file),
 });
 
-export async function prepareWhiteboardImage(board: Board, url: string): Promise<string> {
+export async function prepareWhiteboardImage(
+  board: Board,
+  url: string,
+  available: () => boolean = () => true
+): Promise<string> {
   if (!getWhiteboardDocument(board) || /^https?:/.test(url)) return url;
-  const valid = board.captureSubmission();
+  const canSubmit = board.captureSubmission();
+  const valid = () => canSubmit() && available();
   let file: File;
   if (/^(blob:|data:)/.test(url)) {
     const blob = await (await fetch(url)).blob();

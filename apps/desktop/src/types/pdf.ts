@@ -148,6 +148,31 @@ export interface PdfLibraryItem extends Pdf {
   fileMissing: boolean;
 }
 
+export interface PdfRelatedChatItem {
+  id: string;
+  title: string;
+  updateTime: number;
+}
+
+export interface PdfRelatedDocItem {
+  kind: "card" | "article" | "project-item";
+  id: number;
+  title: string;
+  updateTime: number;
+}
+
+export interface PdfRelatedWhiteboardItem {
+  id: number;
+  title: string;
+  updateTime: number;
+}
+
+export interface PdfRelatedItems {
+  chats: PdfRelatedChatItem[];
+  documents: PdfRelatedDocItem[];
+  whiteboards: PdfRelatedWhiteboardItem[];
+}
+
 export interface PdfBookmark {
   id: number;
   createTime: number;

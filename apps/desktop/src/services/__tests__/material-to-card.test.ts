@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "@tau/ui";
 
 const mocks = vi.hoisted(() => ({
   createScopedCard: vi.fn(),
@@ -11,6 +12,9 @@ vi.mock("@/commands/card", () => ({ createScopedCard: mocks.createScopedCard }))
 vi.mock("@/commands/lineage", () => ({ recordLineage: mocks.recordLineage }));
 vi.mock("../open-material", () => ({ resolveMaterials: mocks.resolveMaterials }));
 vi.mock("../open-content", () => ({ openEntity: vi.fn() }));
+vi.mock("../page-navigation", () => ({
+  getPageNavigation: () => ({ navigator: { current: () => ({ key: "pdf-detail" }) } }),
+}));
 vi.mock("@/utils/event-bus/card-event-bus", () => ({
   defaultCardEventBus: { createEditor: () => ({ publishCardEvent: mocks.publishCardEvent }) },
 }));
@@ -20,16 +24,62 @@ vi.mock("@/stores/useSettingStore", () => ({
   default: { getState: () => ({ setting: { database: { active: mocks.databaseName } } }) },
 }));
 
-import { createCardFromMaterial, materialCardMarkdown } from "../material-to-card";
+import {
+  convertMaterialToCard,
+  createCardFromMaterial,
+  materialCardMarkdown,
+} from "../material-to-card";
 import { currentCommandScope, rememberDatabaseConnection } from "../command-context";
+import { openEntity } from "../open-content";
+import { useShellStore } from "@/app/shellStore";
+import { PLUGIN_DOCK_ID, registerPluginDockGuard } from "@/app/pluginDock";
 
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.databaseName = "main";
   rememberDatabaseConnection({ databaseName: "main", connectionId: "main-connection" });
 });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("外部材料转为卡片（E4）", () => {
+  it.each(["切库", "拒绝离开"])(
+    "等待右栏离开确认期间%s，不打开卡片或绕过守卫跳整页",
+    async mode => {
+      vi.stubGlobal("electron", { ...window.electron, windowRole: "main" });
+      const success = vi.spyOn(toast, "success").mockReturnValue(1);
+      vi.spyOn(toast, "error").mockReturnValue(2);
+      mocks.resolveMaterials.mockResolvedValue([{ quote: "原文", note: "", meta: "来源" }]);
+      mocks.createScopedCard.mockResolvedValue({ id: 42 });
+      const shell = useShellStore.getState();
+      shell.showAssist(PLUGIN_DOCK_ID);
+      const previous = useShellStore.getState().assistStack;
+      const approval = Promise.withResolvers<boolean>();
+      const started = Promise.withResolvers<void>();
+      const release = registerPluginDockGuard(() => {
+        started.resolve();
+        return approval.promise;
+      });
+      try {
+        await convertMaterialToCard({ kind: "pdf-annotation", id: 5 }, { preferDock: true });
+        const action = success.mock.calls.at(-1)?.[1]?.action;
+        if (!action || typeof action !== "object") throw new Error("缺少打开动作");
+        const opened = action.onClick?.();
+        await started.promise;
+        if (mode === "切库") mocks.databaseName = "other";
+        approval.resolve(mode === "切库");
+        await opened;
+        if (mode === "拒绝离开") expect(toast.error).toHaveBeenCalled();
+        expect(useShellStore.getState().assistStack).toEqual(previous);
+        expect(openEntity).not.toHaveBeenCalled();
+      } finally {
+        release();
+        useShellStore.getState().hideAssist();
+      }
+    }
+  );
   it("材料读取期间切库或取消，不创建卡片", async () => {
     let finish!: (value: unknown[]) => void;
     mocks.resolveMaterials.mockImplementation(

@@ -16,8 +16,8 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { ResizeHandle, cn } from "@tau/ui";
 import { usePage, useOverlayDismiss } from "@/page/PageProvider";
-import { ASSIST_MAX_W, ASSIST_MIN_W, useShellStore } from "./shellStore";
-import { resolveAssistLayout } from "./assistLayout";
+import { useShellStore } from "./shellStore";
+import { resolveAssistLayout, resolveAssistWidth } from "./assistLayout";
 import { ASSIST_MORPH_CLASS } from "./assistMorph";
 import { getAssistView, type AssistViewDefinition } from "./assistViews";
 import { type AssistEntry } from "./assistStack";
@@ -36,8 +36,10 @@ export function AssistDock() {
   const { view, expanded } = useVisibleAssist();
   const shownOnPage = useShownOnPage();
   const visible = !!view;
-  const width = useShellStore(s => s.assistWidth);
+  const assistWidth = useShellStore(s => s.assistWidth);
+  const wideAssistWidth = useShellStore(s => s.wideAssistWidth);
   const setWidth = useShellStore(s => s.setAssistWidth);
+  const setWideWidth = useShellStore(s => s.setWideAssistWidth);
   const [resizing, setResizing] = useState(false);
   const sidebarWidth = useShellStore(s => s.sidebarWidth);
   const sidebarCollapsed = useShellStore(s => s.sidebarCollapsed);
@@ -46,47 +48,6 @@ export function AssistDock() {
   const backAssist = useShellStore(s => s.backAssist);
   const hideAssist = useShellStore(s => s.hideAssist);
   const dormant = useCoveredDormancy(stack);
-
-  const windowWidth = useWindowWidth();
-  const layout = resolveAssistLayout({
-    windowWidth,
-    sidebarWidth,
-    sidebarCollapsed,
-    assistWidth: width,
-  });
-
-  // 自动收起 / 还原侧栏只在「打开、关闭、窗口或栏宽变化」时裁决：
-  // 不随侧栏状态重跑——用户打开辅助栏后手动展开侧栏，尊重用户选择
-  useEffect(() => {
-    const shell = useShellStore.getState();
-    if (visible) {
-      const next = resolveAssistLayout({
-        windowWidth,
-        sidebarWidth: shell.sidebarWidth,
-        sidebarCollapsed: shell.sidebarCollapsed,
-        assistWidth: width,
-      });
-      if (next.collapseSidebar)
-        useShellStore.setState({
-          sidebarCollapsed: true,
-          sidebarAutoCollapsed: true,
-        });
-    } else if (shell.sidebarAutoCollapsed) {
-      useShellStore.setState({
-        sidebarCollapsed: false,
-        sidebarAutoCollapsed: false,
-      });
-    }
-  }, [visible, windowWidth, width]);
-
-  // 放大只覆盖当前页：换页即收回右栏
-  useEffect(() => {
-    if (useShellStore.getState().assistExpanded) useShellStore.getState().setAssistExpanded(false);
-  }, [topId]);
-
-  // 定位按布局模式、Esc 按可见：退场滑动期间保持原定位，不在覆盖 / 并排间跳变
-  const overlay = layout.mode === "overlay" && !expanded;
-  useOverlayDismiss(() => closeAssist(), visible && overlay);
 
   // 渲染期派生而非 effect：形变过渡在 flushSync 内一次提交就要拿到停靠栏。
   // shownEntry 在退场滑动期间仍指向刚关闭的项，内容不闪空
@@ -106,6 +67,59 @@ export function AssistDock() {
     return () => clearTimeout(timer);
   }, [visible]);
   const shown = getAssistView(shownEntry?.view);
+  const activeDef = view ?? shown;
+
+  const windowWidth = useWindowWidth();
+  const resolvedWidth = resolveAssistWidth({
+    windowWidth,
+    assistWidth,
+    wideAssistWidth,
+    defaultWidthRatio: activeDef?.defaultWidthRatio,
+    maxWidthRatio: activeDef?.maxWidthRatio,
+  });
+  const width = resolvedWidth.width;
+  const layout = resolveAssistLayout({
+    windowWidth,
+    sidebarWidth,
+    sidebarCollapsed,
+    assistWidth: width,
+    isWide: resolvedWidth.isWide,
+  });
+
+  // 自动收起 / 还原侧栏只在「打开、关闭、窗口或栏宽变化」时裁决：
+  // 不随侧栏状态重跑——用户打开辅助栏后手动展开侧栏，尊重用户选择
+  useEffect(() => {
+    const shell = useShellStore.getState();
+    if (visible) {
+      const next = resolveAssistLayout({
+        windowWidth,
+        sidebarWidth: shell.sidebarWidth,
+        sidebarCollapsed: shell.sidebarCollapsed,
+        assistWidth: width,
+        isWide: resolvedWidth.isWide,
+      });
+      if (next.collapseSidebar)
+        useShellStore.setState({
+          sidebarCollapsed: true,
+          sidebarAutoCollapsed: true,
+        });
+    } else if (shell.sidebarAutoCollapsed) {
+      useShellStore.setState({
+        sidebarCollapsed: false,
+        sidebarAutoCollapsed: false,
+      });
+    }
+  }, [visible, windowWidth, width, resolvedWidth.isWide]);
+
+  // 放大只覆盖当前页：换页即收回右栏
+  useEffect(() => {
+    if (useShellStore.getState().assistExpanded) useShellStore.getState().setAssistExpanded(false);
+  }, [topId]);
+
+  // 定位按布局模式、Esc 按可见：退场滑动期间保持原定位，不在覆盖 / 并排间跳变
+  const overlay = layout.mode === "overlay" && !expanded;
+  useOverlayDismiss(() => closeAssist(), visible && overlay);
+
   if (!shown && alive.length === 0) return null;
 
   const mounted = mountedItems(stack, alive, shownEntry, dormant, lastEntries.current);
@@ -140,9 +154,11 @@ export function AssistDock() {
       {!expanded && (
         <ResizeHandle
           value={width}
-          min={ASSIST_MIN_W}
-          max={ASSIST_MAX_W}
-          onChange={setWidth}
+          min={resolvedWidth.minWidth}
+          max={resolvedWidth.maxWidth}
+          onChange={next =>
+            resolvedWidth.isWide ? setWideWidth(next, resolvedWidth.maxWidth) : setWidth(next)
+          }
           onActiveChange={setResizing}
           side="right"
           label={t("assist.width")}

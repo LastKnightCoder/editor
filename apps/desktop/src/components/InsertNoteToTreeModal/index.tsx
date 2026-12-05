@@ -10,6 +10,11 @@ import {
   createSharedProjectItemFromContent,
 } from "@/commands/project";
 import { getContentById } from "@/commands";
+import { bindDatabaseCommands } from "@/services/command-context";
+import {
+  captureMaterialActionScope,
+  isMaterialActionActive,
+} from "@/services/material-action-scope";
 import { recordLineage } from "@/commands/lineage";
 import type { LineageNode } from "@/entity/lineage";
 import { getContentLength } from "@/utils";
@@ -182,6 +187,17 @@ const InsertNoteToTreeModal = memo<InsertNoteToTreeModalProps>(
     // 确认插入
     const handleConfirm = useCallback(async () => {
       if (!selectedEntityId) return;
+      const scope = captureMaterialActionScope();
+      const commands = bindDatabaseCommands(
+        {
+          getContentById,
+          createSharedProjectItemFromContent,
+          addChildProjectItem,
+          addRootProjectItem,
+          recordLineage,
+        },
+        scope
+      );
       setInserting(true);
       try {
         let created: ProjectItem | null;
@@ -192,18 +208,18 @@ const InsertNoteToTreeModal = memo<InsertNoteToTreeModalProps>(
 
           const title = noteTitle || `答案 #${sourceContentId}`;
 
-          created = await createSharedProjectItemFromContent({
+          created = await commands.createSharedProjectItemFromContent({
             sourceContentId,
             projectId: selectedEntityId,
             parentProjectItemId: selectedNodeId,
             title,
           });
-          toast.success(t("tree.mounted"));
+          if (isMaterialActionActive(scope)) toast.success(t("tree.mounted"));
         } else {
           let contentToInsert = noteContent;
           let sourceContracts = contracts;
           if (sourceContentId) {
-            const contentData = await getContentById(sourceContentId);
+            const contentData = await commands.getContentById(sourceContentId);
             if (contentData) {
               contentToInsert = contentData.content;
               sourceContracts = contentData.contracts;
@@ -223,23 +239,24 @@ const InsertNoteToTreeModal = memo<InsertNoteToTreeModalProps>(
             whiteboardContentId: 0,
           };
           [, created] = selectedNodeId
-            ? await addChildProjectItem(selectedNodeId, newItem)
-            : await addRootProjectItem(selectedEntityId, newItem);
+            ? await commands.addChildProjectItem(selectedNodeId, newItem)
+            : await commands.addRootProjectItem(selectedEntityId, newItem);
           if (source && created) {
-            await recordLineage({
+            await commands.recordLineage({
               src: source,
               dst: { kind: "project-item", id: created.id },
               relation: "derived",
             });
           }
-          toast.success(t("tree.inserted"));
+          if (isMaterialActionActive(scope)) toast.success(t("tree.inserted"));
         }
-        onSuccess(created);
+        if (isMaterialActionActive(scope)) onSuccess(created);
       } catch (error) {
         console.error("Failed to insert note:", error);
-        toast.error(
-          insertMode === "shared-content" ? t("tree.mountFailed") : t("tree.insertFailed")
-        );
+        if (isMaterialActionActive(scope))
+          toast.error(
+            insertMode === "shared-content" ? t("tree.mountFailed") : t("tree.insertFailed")
+          );
       } finally {
         setInserting(false);
       }

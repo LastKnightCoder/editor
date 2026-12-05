@@ -26,6 +26,9 @@ import { resolveWhiteboardEntity } from "@/commands/whiteboard-document";
 import { bindDatabaseCommands } from "@/services/command-context";
 import useSettingStore from "@/stores/useSettingStore";
 import { openPage } from "@/services/page-navigation";
+import LocalImage from "@/components/LocalImage";
+import { IResourceService } from "@tau/shared/host-services";
+import { getActivePageChatContext } from "@/services/active-page-chat-context";
 import { COLOR_SPECS } from "@/features/pdfs/reader/annotationModel";
 import { EHighlightColor } from "@/types";
 import { getDocumentReaderStore } from "./readerStore";
@@ -90,8 +93,21 @@ export async function openExcerptSource(board: Board, excerpt: ExcerptElement) {
   if (board.isDestroyed || database !== useSettingStore.getState().setting.database.active) return;
   const card = findSourceCard(board, excerpt, pdfId);
   if (!card) {
+    // 若左侧前台正打开着同一篇 PDF（如 WhiteboardDock 伴理场景），优先原地跳页闪烁而不跳离页面
+    const activePdf = getActivePageChatContext("pdf-detail");
+    if (
+      activePdf &&
+      activePdf.kind === "pdf" &&
+      activePdf.entityId === pdfId &&
+      (!activePdf.databaseName || activePdf.databaseName === database)
+    ) {
+      if (annotationId && activePdf.onNavigatePdfAnnotation?.(annotationId)) return;
+      if (source.page && activePdf.onNavigatePdfCitation?.({ pdfId, pageNumber: source.page }))
+        return;
+    }
     openPage("pdf-detail", {
       pdfId,
+      page: source.page,
       ...(annotationId ? { annotation: annotationId } : {}),
     });
     return;
@@ -142,9 +158,18 @@ export const ExcerptCard = memo(({ element }: { element: ExcerptElement; sketch:
     >
       <span aria-hidden className={cn("w-1 shrink-0", swatchOf(element.color))} />
       <div className="flex min-w-0 flex-1 flex-col px-3.5 pt-3 pb-2">
-        <p className="text-ink-1 line-clamp-5 min-h-0 flex-1 text-[14px] leading-relaxed">
-          {element.quote || t("excerpt.empty")}
-        </p>
+        {element.imageUrl ? (
+          <LocalImage
+            url={element.imageUrl}
+            resolveResource={board.tryGetService(IResourceService)?.remoteResourceToLocal}
+            alt={element.quote || element.sourceTitle}
+            className="min-h-0 w-full flex-1 object-contain"
+          />
+        ) : (
+          <p className="text-ink-1 line-clamp-5 min-h-0 flex-1 text-[14px] leading-relaxed">
+            {element.quote || t("excerpt.empty")}
+          </p>
+        )}
         {element.note && (
           <p className="text-ink-2 border-line-1 mt-1.5 line-clamp-2 border-l-2 pl-2 text-[12.5px]">
             {element.note}

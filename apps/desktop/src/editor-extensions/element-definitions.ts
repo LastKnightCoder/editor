@@ -11,6 +11,13 @@ export const contentLinkElementDefinition = {
   kind: "inline",
 } as const satisfies ElementContractDefinition;
 
+export const pdfRefElementDefinition = {
+  type: "pdf-ref",
+  dataVersion: 1,
+  kind: "inline",
+  isVoid: true,
+} as const satisfies ElementContractDefinition;
+
 export const chatRefElementDefinition = {
   type: "chat-ref",
   dataVersion: 1,
@@ -101,6 +108,7 @@ export const projectCardListElementDefinition = {
 /** 按扩展 id 分组：id 即契约 owner，须与对应 defineExtension 的 id 一致 */
 export const hostElementGroups = [
   { id: "host.content-link", elements: [contentLinkElementDefinition] },
+  { id: "host.pdf-ref", elements: [pdfRefElementDefinition] },
   { id: "host.chat-ref", elements: [chatRefElementDefinition, chatQuoteElementDefinition] },
   { id: "host.vl-citation", elements: [vlCitationElementDefinition] },
   { id: "host.file-attachment", elements: [fileAttachmentElementDefinition] },

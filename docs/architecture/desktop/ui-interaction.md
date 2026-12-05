@@ -34,13 +34,17 @@ Ctrl/⌘+F 由 `GlobalFindBar` 接收。独立查找界面通过 `useFindOwner` 
 
 挂载按声明：`keepAlive` 视图首次显示后常驻；`keepCovered` 视图被盖住仍挂载，同类超出保留数先收回盖得最久的，被盖住超时也收回，回到栈顶时按栈里的参数重建；其余视图被盖住即卸载。挂载顺序固定，切换栈顶不移动节点。离开插件页面栈顶前经它的守卫，栈顶换了即收回放大。持久化只记栈里有没有对话。
 
-空间不足时 `assistLayout.ts` 先临时收起侧栏，再将辅助栏退化为覆盖浮层。自动收起不覆盖用户手动选择。辅助栏放大复用原节点，正文隐藏但不卸载；换页、Esc 或后退先收回放大状态，不新增 Page entry。
+空间不足时 `assistLayout.ts` 先临时收起侧栏，再将辅助栏退化为覆盖浮层。自动收起不覆盖用户手动选择。视图可通过 `defaultWidthRatio` / `maxWidthRatio` 声明宽分屏占比，宽分屏拖拽宽度由 `shellStore.wideAssistWidth` 独立记忆，切回常规视图不覆盖 `assistWidth`。辅助栏放大复用原节点，正文隐藏但不卸载；换页、Esc 或后退先收回放大状态，不新增 Page entry。
 
 PDF、视频和音频阅读页共用唯一 ChatDock，不在纸面内另建对话栏。阅读页通过 `useActivePageChatContext` 按实例登记资料库和来源；隐藏或卸载时只撤销自身登记，嵌入抽屉优先于同页底层来源，关闭后恢复底层来源。切库清理全部待发引用和页面登记。全局对话页与停靠栏之间的交接遵循 [页面展示与阅读位置恢复](./page-protocol.md#页面展示与阅读位置恢复)。拖宽时辅助内容暂设为 inert，指针捕获留在手柄，结束后恢复交互。
 
 ### 正文视图
 
-`features/content-dock` 在右栏打开卡片、文章、项目文档与日记，入口为 `openContentInDock(ref, { at })`（对话里的内容引用、插件 `placement: "dock"`）；独立窗口改为打开页面。视图声明 `stackable`，读写复用 `editor-window/documentDrivers.ts` 的 DocumentDriver（日记驱动只供右栏），与正文页共用同一个正文会话。被盖住即卸载，回到栈顶按参数重建；「在页面中打开」放下这一项并交给 `openEntity`。
+`features/content-dock` 在右栏打开卡片、文章、项目文档与日记，入口为 `openContentInDock(ref, { at })`（对话里的内容引用、PDF 关联文档伴写、插件 `placement: "dock"`）；独立窗口改为打开页面。视图声明 `stackable`，读写复用 `editor-window/documentDrivers.ts` 的 DocumentDriver（日记驱动只供右栏），与正文页共用同一个正文会话。编辑器就绪、可写且在栈顶可见时经 `services/active-dock-target.ts` 登记当前编辑目标与插入回调，供左侧 PDF 浮条一键「摘入右侧」并写入谱系。插入复用编辑器提交守卫和历史；页码出处保存为 `pdf-ref` 行内节点，以 `:pdfref` 往返 Markdown，带来源库、PDF、页码及可选标注身份。隐藏、冻结、换源或连接更换后旧插入请求失效。PDF 关联创建与血缘命令固定发起时的资料库和连接，切库后的迟到返回不打开新库同号实体。被盖住即卸载，回到栈顶按参数重建；「在页面中打开」放下这一项并交给 `openEntity`。
+
+### 白板视图
+
+`features/whiteboards/assist/whiteboard.assist.tsx` 登记全局 `WhiteboardDock`（入口 `openWhiteboardInDock(whiteboardId, { pageId })`），声明宽分屏（默认 50%、最大 60%），在白板详情页自身让位。视图复用 `BoardCanvas` / `DocumentBoardCanvas` 并在可见期间以 `hostPriority = 10` 注册活跃白板工具宿主，同时向 `ActiveDockTargetStore` 登记直落摘录回调供 PDF 浮条「直落右侧白板」；隐藏或让位时释放宿主及其句柄。区域截图使用白板资源协议，图片随摘录保存、同步与导出。白板摘录卡回跳原文时若左侧前台正打开同一份 PDF，优先页内跳页闪烁，否则导航打开对应 PDF。
 
 ### 视频视图
 

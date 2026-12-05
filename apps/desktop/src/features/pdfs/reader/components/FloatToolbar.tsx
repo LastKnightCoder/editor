@@ -15,6 +15,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  CornerDownRight,
   FileText,
   Highlighter,
   Image as ImageIcon,
@@ -57,8 +58,13 @@ interface FloatToolbarProps {
   onCopy?: () => void;
   onDelete?: () => void;
   onSaveArea?: () => void;
-  /** 给出时显示「放到白板」（宿主是白板） */
+  /** 右侧开着 ContentDock 时显示高亮主按钮「摘入「标题…」」 */
+  insertToDocLabel?: string;
+  onInsertToDoc?: () => void;
+  /** 给出时显示「放到白板」（宿主是白板或右侧开着 WhiteboardDock） */
   onSendToBoard?: () => void;
+  sendToBoardLabel?: string;
+  sendToBoardAccent?: boolean;
   /** 「放到白板」也可以直接拖出纸面：宿主写入拖放数据 */
   onSendDragStart?: (event: React.DragEvent) => void;
   /** 删除之前的额外按钮 */
@@ -296,7 +302,11 @@ export function FloatToolbar({
   onCopy,
   onDelete,
   onSaveArea,
+  insertToDocLabel,
+  onInsertToDoc,
   onSendToBoard,
+  sendToBoardLabel,
+  sendToBoardAccent,
   onSendDragStart,
   extra,
   className,
@@ -386,6 +396,16 @@ export function FloatToolbar({
           onClick={onToCard}
         />
       )}
+      {onInsertToDoc && insertToDocLabel && (
+        <ToolButton
+          label={insertToDocLabel}
+          icon={<CornerDownRight {...ICON} />}
+          onClick={onInsertToDoc}
+          accent
+        >
+          <span className="max-w-[140px] truncate">{insertToDocLabel}</span>
+        </ToolButton>
+      )}
       {onSendToBoard && (
         <span
           {...(onSendDragStart ? { "data-drag-out": "" } : {})}
@@ -395,11 +415,12 @@ export function FloatToolbar({
           title={onSendDragStart ? pdfText("board.sendHint") : undefined}
         >
           <ToolButton
-            label={pdfText("board.send")}
+            label={sendToBoardLabel ?? pdfText("board.send")}
             icon={<SquareArrowOutUpRight {...ICON} />}
             onClick={onSendToBoard}
+            accent={sendToBoardAccent}
           >
-            {pdfText("board.send")}
+            {sendToBoardLabel ?? pdfText("board.send")}
           </ToolButton>
         </span>
       )}

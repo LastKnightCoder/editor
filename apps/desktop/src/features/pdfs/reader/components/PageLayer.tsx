@@ -193,9 +193,15 @@ export function PageLayer({ pageIndex, scale, width }: PageLayerProps) {
                   onColor={color => reader.recolor(record, color)}
                   onNote={() => reader.openNote(record)}
                   onToCard={() => reader.toCard(record)}
+                  insertToDocLabel={reader.insertToDocLabel}
+                  onInsertToDoc={
+                    reader.insertRecordToDoc ? () => reader.insertRecordToDoc?.(record) : undefined
+                  }
                   onSendToBoard={
                     reader.canSendToBoard ? () => reader.sendToBoard(record) : undefined
                   }
+                  sendToBoardLabel={reader.sendToBoardLabel}
+                  sendToBoardAccent={reader.sendToBoardAccent}
                   onSendDragStart={
                     reader.dragToBoard ? event => reader.dragToBoard?.(record, event) : undefined
                   }

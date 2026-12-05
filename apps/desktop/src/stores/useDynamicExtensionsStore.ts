@@ -21,6 +21,7 @@ const useDynamicExtensionsStore = create<IDynamicExtensionsStore>(set => ({
     const [
       { default: contentLinkExtension },
       { default: chatRefExtension },
+      { default: pdfRefExtension },
       { default: vlCitationExtension },
       { default: fileAttachmentExtension },
       { default: whiteboardExtension },
@@ -30,6 +31,7 @@ const useDynamicExtensionsStore = create<IDynamicExtensionsStore>(set => ({
     ] = await Promise.all([
       import("@/editor-extensions/content-link"),
       import("@/editor-extensions/chat-ref"),
+      import("@/editor-extensions/pdf-ref"),
       import("@/editor-extensions/vl-citation"),
       import("@/editor-extensions/file-attachment"),
       import("@/editor-extensions/whiteboard"),
@@ -41,6 +43,7 @@ const useDynamicExtensionsStore = create<IDynamicExtensionsStore>(set => ({
       extensions: [
         contentLinkExtension,
         chatRefExtension,
+        pdfRefExtension,
         vlCitationExtension,
         fileAttachmentExtension,
         whiteboardExtension,

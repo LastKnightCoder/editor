@@ -82,7 +82,12 @@ export async function convertPdfSelectionToCard(
   assertMaterialActionActive(scope);
   const [first] = await createMarkup();
   assertMaterialActionActive(scope);
-  if (first) await convertMaterialToCard({ kind: "pdf-annotation", id: first.id }, scope);
+  if (first) {
+    await convertMaterialToCard(
+      { kind: "pdf-annotation", id: first.id },
+      { ...scope, preferDock: true }
+    );
+  }
 }
 
 export async function uploadPdfBlob(blob: Blob, scope: MaterialActionScope): Promise<string> {

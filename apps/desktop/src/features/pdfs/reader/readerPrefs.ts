@@ -5,7 +5,7 @@ import { persist } from "zustand/middleware";
 import { EHighlightColor } from "@/types";
 import type { MarkupStyle } from "./annotationModel";
 
-export type LeftTab = "toc" | "thumbs" | "anns" | "marks";
+export type LeftTab = "toc" | "thumbs" | "anns" | "marks" | "links";
 export type NewMarkupStyle = MarkupStyle;
 export type SplitDirection = "vertical" | "horizontal";
 

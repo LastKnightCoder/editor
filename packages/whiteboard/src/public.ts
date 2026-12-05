@@ -194,7 +194,7 @@ export function placeDocuments(
  */
 export function placeExcerpt(
   api: WhiteboardAPI,
-  excerpt: Pick<ExcerptElement, "source" | "quote" | "note" | "color" | "sourceTitle">,
+  excerpt: Pick<ExcerptElement, "source" | "quote" | "note" | "color" | "sourceTitle" | "imageUrl">,
   options: { at: Point; align?: "start" | "center"; linkFrom?: string }
 ): ExcerptElement {
   const board = resolveBoardAccess(api);

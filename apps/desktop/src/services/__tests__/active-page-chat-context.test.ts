@@ -1,6 +1,7 @@
 import { act, createElement, Activity } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { queryClient } from "@/queryClient";
 import { getChatDatabase, setChatDatabase } from "../chatDatabase";
 import { rememberDatabaseConnection } from "../command-context";
 import type { ChatMessage } from "@/types";
@@ -343,4 +344,25 @@ it("旧库回执只向原连接记录，原连接失效时提交预检拒绝", a
       { toolDatabaseName: "library-a", toolDatabaseConnection: "connection-a" },
     ],
   });
+});
+
+it("新对话血缘落库后立即失效来源 PDF 关联查询，不污染其他库的缓存", async () => {
+  const key = ["pdf-related", "library-a", 42, "connection-a"];
+  const other = ["pdf-related", "library-b", 42, "connection-b"];
+  queryClient.setQueryData(key, { chats: [] });
+  queryClient.setQueryData(other, { chats: [] });
+  try {
+    const submission = preparePageChatSubmission(
+      [{ type: "text", text: "问题" }],
+      chat("new-chat"),
+      source(42),
+      true,
+      {}
+    );
+    submission.onAccepted?.();
+    await vi.waitFor(() => expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true));
+    expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+  } finally {
+    queryClient.removeQueries({ queryKey: ["pdf-related"] });
+  }
 });
