@@ -10,10 +10,13 @@ import { dataTableToolsProvider } from "./data-table-tools";
 import { projectDocumentToolsProvider } from "./document-write-tools";
 import { fetchToolsProvider } from "./fetch-tools";
 import { filesystemToolsProvider } from "./filesystem-tools";
+import { mediaNoteToolsProvider } from "./media-note-tools";
 import { openAIImageToolsProvider } from "./openai-image-tools";
+import { pdfToolsProvider } from "./pdf-tools";
 import { sqlQueryToolsProvider } from "./sql-query-tools";
 import { taskAssistantToolsProvider } from "./task-assistant-tools";
 import type { MCPProviderDefinition } from "./types";
+import { whiteboardToolsProvider } from "./whiteboard-tools";
 
 export const MCP_PROVIDERS: MCPProviderDefinition[] = [
   articleToolsProvider,
@@ -23,6 +26,9 @@ export const MCP_PROVIDERS: MCPProviderDefinition[] = [
   contentLinkToolsProvider,
   contextToolsProvider,
   dataTableToolsProvider,
+  pdfToolsProvider,
+  mediaNoteToolsProvider,
+  whiteboardToolsProvider,
   fetchToolsProvider,
   filesystemToolsProvider,
   openAIImageToolsProvider,

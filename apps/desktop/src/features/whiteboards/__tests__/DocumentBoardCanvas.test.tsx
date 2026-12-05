@@ -10,8 +10,10 @@ import type { createWhiteboardBinding } from "@tau/whiteboard/collaboration";
 import { EProjectItemType } from "@/types";
 import EditProjectView from "@/features/projects/components/ProjectView/EditProjectView";
 import { ProjectContext } from "@/features/projects/components/ProjectView/ProjectContext";
-import toolRegistry from "@/tools/toolRegistry";
-import { currentWhiteboardToolScope } from "@/services/whiteboard-documents/agent-scope";
+import {
+  executeWhiteboardTool,
+  resolveActiveWhiteboardHost,
+} from "@/services/whiteboard-documents/agent-scope";
 import { queryClient } from "@/queryClient";
 import { desktopLocaleSource } from "@/app/i18n/runtime";
 import { whiteboardChromeTranslator } from "../i18n-chrome";
@@ -74,6 +76,9 @@ vi.mock("@/features/projects/components/ProjectView/EditProjectItem", () => ({
   default: () => null,
 }));
 vi.mock("@/features/projects/components/ProjectView/VideoNoteView", () => ({
+  default: () => null,
+}));
+vi.mock("@/features/projects/components/ProjectView/AudioNoteView", () => ({
   default: () => null,
 }));
 vi.mock("@/features/projects/components/ProjectView/WebViewProjectItemView", () => ({
@@ -262,7 +267,7 @@ it("项目关联的白板通过文档会话编辑，离页前确认增量保存"
   }
 });
 
-it("Activity 隐藏不释放会话或历史，重新显示复用；真正卸载才释放", async () => {
+it("Activity 隐藏释放工具句柄并保留会话与历史，恢复后签发新句柄", async () => {
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -275,6 +280,7 @@ it("Activity 隐藏不释放会话或历史，重新显示复用；真正卸载�
             contentId={1}
             documentId={mocks.docId}
             pageId={mocks.pageId}
+            standalone
             ref={ref}
           />
         </Activity>
@@ -284,6 +290,21 @@ it("Activity 隐藏不释放会话或历史，重新显示复用；真正卸载�
   await act(async () => root!.render(render("visible")));
   // 打开会话后还要读取共享状态，按就绪条件等待，不依赖固定延时。
   await vi.waitFor(() => expect(ref.current?.document).toBeTruthy());
+  const context = {
+    toolCallId: "activity",
+    toolName: "get_whiteboard_context",
+    source: "whiteboard-tools",
+    databaseName: "A",
+    conversationKey: "main-chat:activity",
+  };
+  const readTarget = async () => {
+    const result = await executeWhiteboardTool("get_whiteboard_context", {}, context);
+    if (!result || typeof result === "string") throw new Error("缺少白板上下文");
+    return (JSON.parse(result.content) as { target: string }).target;
+  };
+  const firstHost = resolveActiveWhiteboardHost("A");
+  expect(firstHost?.pageId).toBe(mocks.pageId);
+  const firstTarget = await readTarget();
   await act(async () => {
     await ref.current!.document!.submit([
       { type: "edit_title", edit: { offset: 0, remove: 0, text: "历史" } },
@@ -308,20 +329,25 @@ it("Activity 隐藏不释放会话或历史，重新显示复用；真正卸载�
     await act(async () => desktopLocaleSource.setLocale(originalLocale));
   }
   await act(async () => root!.render(render("hidden")));
-  await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 30));
-  });
+  expect(firstHost?.lifetime.aborted).toBe(true);
+  expect(resolveActiveWhiteboardHost("A")).toBeNull();
+  await expect(
+    executeWhiteboardTool("read_whiteboard_elements", { target: firstTarget }, context)
+  ).rejects.toThrow("目标句柄已失效");
   expect(mocks.release).not.toHaveBeenCalled();
   await act(async () => root!.render(render("visible")));
-  await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 25));
-  });
+  await vi.waitFor(() => expect(resolveActiveWhiteboardHost("A")?.pageId).toBe(mocks.pageId));
+  expect(await readTarget()).not.toBe(firstTarget);
+  await expect(
+    executeWhiteboardTool("read_whiteboard_elements", { target: firstTarget }, context)
+  ).rejects.toThrow("目标句柄已失效");
   expect(ref.current?.document).toBeTruthy();
   expect(mocks.binding).toBe(binding);
   expect(binding.history.undoStack).toHaveLength(1);
   expect(mocks.open).toHaveBeenCalledTimes(1);
   await act(async () => root!.unmount());
   root = undefined;
+  expect(resolveActiveWhiteboardHost("A")).toBeNull();
   await vi.waitFor(() => expect(mocks.release).toHaveBeenCalledTimes(1));
 });
 it("同一白板切页保持绑定与历史，不重复建立主进程租约", async () => {
@@ -352,22 +378,52 @@ it("同一白板切页保持绑定与历史，不重复建立主进程租约", a
     ]);
   });
   const binding = mocks.binding;
-  const scope = currentWhiteboardToolScope();
-  const [contextTool] = toolRegistry.getScopedTools(scope);
+  expect(resolveActiveWhiteboardHost("A")?.pageId).toBe(mocks.pageId);
   const context = {
     toolCallId: "turn",
-    toolName: contextTool.name,
-    source: contextTool.source,
+    toolName: "get_whiteboard_context",
+    source: "whiteboard-tools",
     databaseName: "A",
     conversationKey: "main-chat:turn",
   };
-  expect(await contextTool.executor({}, context)).toMatchObject({
+  const otherConversation = { ...context, conversationKey: "main-chat:other" };
+  const [firstRes, concurrentRes, otherRes] = await Promise.all([
+    executeWhiteboardTool("get_whiteboard_context", {}, context),
+    executeWhiteboardTool("get_whiteboard_context", {}, context),
+    executeWhiteboardTool("get_whiteboard_context", {}, otherConversation),
+  ]);
+  expect(firstRes).toMatchObject({
     content: expect.stringContaining(mocks.pageId),
   });
+  const firstContent =
+    typeof firstRes === "string"
+      ? firstRes
+      : firstRes && typeof firstRes === "object"
+        ? firstRes.content
+        : "";
+  const firstTarget = (JSON.parse(firstContent) as { target: string }).target;
+  if (!concurrentRes || typeof concurrentRes === "string")
+    throw new Error("缺少并发读取的白板上下文");
+  expect(JSON.parse(concurrentRes.content).target).toBe(firstTarget);
+  if (!otherRes || typeof otherRes === "string") throw new Error("缺少另一对话的白板上下文");
+  expect(JSON.parse(otherRes.content).target).not.toBe(firstTarget);
+  await expect(
+    executeWhiteboardTool("read_whiteboard_elements", { target: firstTarget }, otherConversation)
+  ).rejects.toThrow("目标句柄已失效");
+  await expect(
+    executeWhiteboardTool(
+      "read_whiteboard_elements",
+      { target: firstTarget },
+      { ...context, databaseName: "B" }
+    )
+  ).rejects.toThrow("当前白板页已失效");
   await act(async () => root!.render(render(next)));
-  await expect(contextTool.executor({}, context)).rejects.toThrow();
-  const [nextContext] = toolRegistry.getScopedTools(currentWhiteboardToolScope());
-  expect(await nextContext.executor({}, context)).toMatchObject({
+  // 切页后旧句柄立即失效，必须重新读取上下文，且整个过程不触碰动态 toolRegistry
+  await expect(
+    executeWhiteboardTool("read_whiteboard_elements", { target: firstTarget }, context)
+  ).rejects.toThrow();
+  expect(resolveActiveWhiteboardHost("A")?.pageId).toBe(next);
+  expect(await executeWhiteboardTool("get_whiteboard_context", {}, context)).toMatchObject({
     content: expect.stringContaining(next),
   });
   expect(mocks.binding).toBe(binding);

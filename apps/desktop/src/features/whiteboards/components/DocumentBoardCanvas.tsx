@@ -1,7 +1,8 @@
-import { mcpMetadataT } from "@/features/mcp/metadata.binding";
 import { useWhiteboardChromeI18n } from "../i18n-chrome";
-import toolRegistry from "@/tools/toolRegistry";
-import { retainWhiteboardToolScope } from "@/services/whiteboard-documents/agent-scope";
+import {
+  createWhiteboardHostExecutors,
+  registerActiveWhiteboardHost,
+} from "@/services/whiteboard-documents/agent-scope";
 import { whiteboardAgentTools } from "@/services/whiteboard-documents/agent-tools";
 import { getWhiteboardBodyKit } from "@/features/shared/whiteboard/editorKit";
 import { prepareContentContract } from "@tau/db-schema/content-contracts";
@@ -276,22 +277,23 @@ function BoundDocumentCanvas({
   const remoteSync = whiteboardRemoteSync(client);
   useLayoutEffect(() => {
     if (!standalone) return;
-    const scope = "whiteboard-" + crypto.randomUUID();
+    const hostId = "whiteboard-" + crypto.randomUUID();
     const lifetime = new AbortController();
-    toolRegistry.registerScopedTools(
-      scope,
-      "当前白板",
-      whiteboardAgentTools(scope, binding, client, remoteSync, lifetime.signal),
-      { getLabel: () => mcpMetadataT("source.whiteboard") }
-    );
-    const release = retainWhiteboardToolScope(scope);
+    const tools = whiteboardAgentTools(hostId, binding, client, remoteSync, lifetime.signal);
+    const release = registerActiveWhiteboardHost({
+      hostId,
+      documentId,
+      pageId,
+      databaseName: client.target.databaseName,
+      lifetime: lifetime.signal,
+      executors: createWhiteboardHostExecutors(tools),
+    });
     return () => {
       lifetime.abort();
       remoteSync?.reportAgent(null);
       release();
-      toolRegistry.unregisterSource(scope);
     };
-  }, [binding, client, standalone, pageId, remoteSync]);
+  }, [binding, client, documentId, standalone, pageId, remoteSync]);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <WhiteboardCollaborationBoundary resetKey={client.viewId}>

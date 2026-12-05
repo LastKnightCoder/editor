@@ -17,6 +17,7 @@ import {
   Locate,
   PenLine,
   Plug,
+  Presentation,
   Terminal,
   Video,
   AudioLines,
@@ -31,8 +32,11 @@ const BUILTIN_ICONS: Record<string, LucideIcon> = {
   "context-tools": Locate,
   "fetch-tools": Globe,
   "filesystem-tools": FolderOpen,
+  "media-note-tools": Video,
   "openai-image-tools": Image,
+  "pdf-tools": BookMarked,
   "sql-query-tools": Database,
+  "whiteboard-tools": Presentation,
 };
 
 /** 功能工具分组 → 图标（与侧栏导航同一套视觉语言；id 见 scopedToolCatalog） */

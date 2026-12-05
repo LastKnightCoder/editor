@@ -10,7 +10,6 @@ import { createChatMessageClientId } from "@/services/chatMessageSchema";
 import { createAssistantMessage } from "@/services/assistantMessageBlocks";
 import { piChatSessionManager } from "@/services/piChatSession";
 import { piChatRuntime } from "@/services/piChatRuntime";
-import { currentWhiteboardToolScope } from "@/services/whiteboard-documents/agent-scope";
 import useChatSessionStore, {
   bucketOfChatScope,
   createDraftChat,
@@ -77,13 +76,9 @@ export default function QuickChatInput({
     let accepted = false;
     try {
       target.beforeSend?.();
-      const tools =
-        target.toolScope ??
-        (target.chatScope === "main-chat" ? currentWhiteboardToolScope() : undefined);
       const session = await prepareChatSession(draft, {
         ...model,
         ...target,
-        toolScope: tools,
       });
       prepared = true;
       if (!stillHere()) return;

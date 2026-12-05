@@ -1,6 +1,5 @@
 import { sidebarT, sidebarNumber } from "../sidebar.binding";
 import { SidebarError, sidebarErrorText } from "../sidebar-errors";
-import { currentWhiteboardToolScope } from "@/services/whiteboard-documents/agent-scope";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useMemoizedFn } from "ahooks";
 import { toast } from "@tau/ui";
@@ -169,8 +168,7 @@ export function useChatSending({
         message.error(sidebarT("config.required"), { action: configureLlmAction("chat") });
         return false;
       }
-      const capturedScope =
-        toolScope ?? (chatScope === "main-chat" ? currentWhiteboardToolScope() : undefined);
+      const capturedScope = toolScope;
       const shouldClearInput = options?.shouldClearInput ?? true;
       const persistedRequestMessage = options?.persistedRequestMessage ?? requestMessage;
       const perf = measurePerformance("sendMessage");
@@ -473,8 +471,7 @@ export function useChatSending({
         sessionId = (
           await prepareChatSession(chat, {
             ...sessionSetup,
-            toolScope:
-              toolScope ?? (chatScope === "main-chat" ? currentWhiteboardToolScope() : undefined),
+            toolScope,
           })
         ).sessionId;
         result = await run(sessionId);

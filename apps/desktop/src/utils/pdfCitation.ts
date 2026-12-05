@@ -1,4 +1,6 @@
 export interface PdfCitationTarget {
+  /** 跨页 / 全局对话引用时携带来源 PDF ID；缺省时回落当前打开的 PDF */
+  pdfId?: number;
   pageNumber: number;
   charStart?: number;
   charEnd?: number;
@@ -16,7 +18,11 @@ export const buildPdfCitationMarkerLabel = (target: PdfCitationTarget): string =
   `[${target.pageNumber}]`;
 
 const buildPdfCitationAttributeString = (target: PdfCitationTarget): string => {
-  const attributes = [`page=${target.pageNumber}`];
+  const attributes: string[] = [];
+  if (typeof target.pdfId === "number" && Number.isSafeInteger(target.pdfId) && target.pdfId > 0) {
+    attributes.push(`pdfId=${target.pdfId}`);
+  }
+  attributes.push(`page=${target.pageNumber}`);
   if (typeof target.charStart === "number") {
     attributes.push(`charStart=${target.charStart}`);
   }

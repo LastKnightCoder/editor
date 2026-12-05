@@ -3,7 +3,7 @@ import type { WhiteboardDocumentClient } from "./client";
 import type { WhiteboardRemoteSync } from "./remote";
 import { agentIdentity } from "../agent-identity";
 import type { ToolDefinition, ToolExecutionContext, ToolParameterSchema } from "@/types/tool";
-import { mindmapAgentTools } from "./mindmap-tools";
+import { MINDMAP_TOOL_SPECS, mindmapAgentTools } from "./mindmap-tools";
 import { mindCapabilities, mindError, mindIndex } from "../../../shared/whiteboard-mindmap";
 import {
   applyWhiteboardAgentOperations,
@@ -48,6 +48,52 @@ const parameters = (properties: Record<string, ToolParameterSchema>, required: s
   required,
   additionalProperties: false,
 });
+
+const CORE_WHITEBOARD_TOOL_SPECS = [
+  {
+    name: "get_whiteboard_context",
+    displayName: "读取当前白板",
+    risk: "read" as const,
+    description: "读取左侧当前白板页、视口、选区和写入目标。操作白板前先调用。",
+    parameters: parameters({}),
+  },
+  {
+    name: "read_whiteboard_elements",
+    displayName: "读取白板元素",
+    risk: "read" as const,
+    description:
+      "分页读取当前页的元素 ID、位置、简单标签和连线。可指定元素或画布范围。导图节点的完整结构与编辑前提使用 read_whiteboard_mindmap 读取。删除前读取 revision。",
+    parameters: parameters(
+      {
+        target: string,
+        ids: { type: "array", items: string, maxItems: 64 },
+        region: geometry,
+        offset: { type: "integer", minimum: 0 },
+      },
+      ["target"]
+    ),
+  },
+  {
+    name: "apply_whiteboard_operations",
+    displayName: "修改当前白板",
+    risk: "write" as const,
+    description:
+      "原子提交普通白板操作。思维导图的父子节点、布局与分支必须使用 apply_whiteboard_mindmap_operations，不能用 text+connect 模拟导图节点。shape/text 填 geometry 和 text，connect 的 from/to 可指向本批先创建的临时 ID。move 带读取的 before 和新 geometry；label 带 beforeText 和 text；delete 单独提交并带 beforeRevision。重试复用 requestId。",
+    parameters: parameters(
+      {
+        target: string,
+        requestId: string,
+        operations: { type: "array", items: op, minItems: 1, maxItems: 256 },
+      },
+      ["target", "requestId", "operations"]
+    ),
+  },
+] as const;
+
+export const WHITEBOARD_AGENT_TOOL_SPECS = [
+  ...CORE_WHITEBOARD_TOOL_SPECS,
+  ...MINDMAP_TOOL_SPECS,
+] as const;
 
 export function whiteboardAgentTools(
   scope: string,
@@ -112,11 +158,7 @@ export function whiteboardAgentTools(
   };
   const tools: ToolDefinition[] = [
     {
-      name: "get_whiteboard_context",
-      displayName: "读取当前白板",
-      risk: "read",
-      description: "读取左侧当前白板页、视口、选区和写入目标。操作白板前先调用。",
-      parameters: parameters({}),
+      ...CORE_WHITEBOARD_TOOL_SPECS[0],
       async executor(_args, ctx) {
         const board = check(ctx),
           selected = board.selection?.selectedElements.map(e => e.id).slice(0, 64) ?? [];
@@ -143,20 +185,7 @@ export function whiteboardAgentTools(
       },
     },
     {
-      name: "read_whiteboard_elements",
-      displayName: "读取白板元素",
-      risk: "read",
-      description:
-        "分页读取当前页的元素 ID、位置、简单标签和连线。可指定元素或画布范围。导图节点的完整结构与编辑前提使用 read_whiteboard_mindmap 读取。删除前读取 revision。",
-      parameters: parameters(
-        {
-          target: string,
-          ids: { type: "array", items: string, maxItems: 64 },
-          region: geometry,
-          offset: { type: "integer", minimum: 0 },
-        },
-        ["target"]
-      ),
+      ...CORE_WHITEBOARD_TOOL_SPECS[1],
       async executor(args, ctx) {
         check(ctx);
         target(args, ctx);
@@ -213,19 +242,7 @@ export function whiteboardAgentTools(
       },
     },
     {
-      name: "apply_whiteboard_operations",
-      displayName: "修改当前白板",
-      risk: "write",
-      description:
-        "原子提交普通白板操作。思维导图的父子节点、布局与分支必须使用 apply_whiteboard_mindmap_operations，不能用 text+connect 模拟导图节点。shape/text 填 geometry 和 text，connect 的 from/to 可指向本批先创建的临时 ID。move 带读取的 before 和新 geometry；label 带 beforeText 和 text；delete 单独提交并带 beforeRevision。重试复用 requestId。",
-      parameters: parameters(
-        {
-          target: string,
-          requestId: string,
-          operations: { type: "array", items: op, minItems: 1, maxItems: 256 },
-        },
-        ["target", "requestId", "operations"]
-      ),
+      ...CORE_WHITEBOARD_TOOL_SPECS[2],
       async executor(args, ctx) {
         const board = check(ctx);
         target(args, ctx);
