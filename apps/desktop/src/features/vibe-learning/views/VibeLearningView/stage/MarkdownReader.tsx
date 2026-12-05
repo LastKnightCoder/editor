@@ -5,7 +5,16 @@ import { notebookTranslator, useNotebookI18n } from "@/features/vibe-learning/i1
  * 通过 @tau/markdown 的 positionMap 实现 :vlref 毫秒级直达定位，并接入 GlobalFindBar 全文档 ⌘F 查找。
  */
 
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Loader2 } from "lucide-react";
 import { useMemoizedFn } from "ahooks";
 import { Editor as SlateEditor, type Descendant } from "slate";
@@ -16,6 +25,12 @@ import { ErrorBoundary, FadeScroll } from "@tau/ui";
 import { cancelVLResourceDocument, readVLResourceDocument } from "@/commands/vibe-learning";
 import { getMarkdownFileKit } from "@/services/editorKit";
 import { useFindSource, type FindSource } from "@/components/GlobalFindBar/findOwner";
+import {
+  ContentOutlineRail,
+  extractContentHeaders,
+  resolveEditorHeaderAnchor,
+  type OutlineHeader,
+} from "@/components/ContentOutline";
 import {
   MarkdownViewportSurface,
   createMarkdownContentPreparer,
@@ -41,10 +56,15 @@ interface MarkdownReaderProps {
   projectId: number;
   mainDbName: string;
   jumpTarget?: CitationJumpRequest | null;
+  /** 随正文一起滚动的顶部插槽（如可折叠资料导读卡） */
+  topSlot?: ReactNode;
+  /** 提取到文档标题树后通知外层（供阶段头部目录弹层消费） */
+  onHeadersChange?: (headers: OutlineHeader[]) => void;
 }
 
 export interface MarkdownReaderRef {
   getSelectedText(): string | null;
+  scrollToHeading(headingIndex: number): void;
 }
 
 interface LoadedMarkdownDocument {
@@ -58,11 +78,15 @@ interface LoadedMarkdownDocument {
 }
 
 export const MarkdownReader = forwardRef<MarkdownReaderRef, MarkdownReaderProps>(
-  function MarkdownReader({ resource, projectId, mainDbName, jumpTarget }, ref) {
+  function MarkdownReader(
+    { resource, projectId, mainDbName, jumpTarget, topSlot, onHeadersChange },
+    ref
+  ) {
     useNotebookI18n();
     const kit = useMemo(() => getMarkdownFileKit(), []);
     const prepareContent = useMemo(() => createMarkdownContentPreparer(kit), [kit]);
     const editorRef = useRef<EditorRef>(null);
+    const topSlotRef = useRef<HTMLDivElement>(null);
     const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
     const [docState, setDocState] = useState<LoadedMarkdownDocument | null>(null);
     const [loading, setLoading] = useState(true);
@@ -72,8 +96,128 @@ export const MarkdownReader = forwardRef<MarkdownReaderRef, MarkdownReaderProps>
     const requestSeqRef = useRef(0);
     const highlightedElRef = useRef<HTMLElement | null>(null);
     const releasePinnedRef = useRef<(() => void) | undefined>(undefined);
+    const cancelNavigationRef = useRef<(() => void) | undefined>(undefined);
     const appliedJumpSeqRef = useRef<number>(0);
     const findListenersRef = useRef(new Set<() => void>());
+
+    const viewport = docState?.viewport;
+    const richReady = Boolean(docState && (!docState.useViewport || viewportReady));
+
+    const headers = useMemo(() => extractContentHeaders(docState?.content), [docState?.content]);
+    const headingIndexes = useMemo(
+      () =>
+        docState?.content.flatMap((node, index) => (node.type === "header" ? [index] : [])) ?? [],
+      [docState?.content]
+    );
+    const resolveOutlineAnchor = useCallback(
+      (_header: OutlineHeader, index: number): HTMLElement | null => {
+        const editor = editorRef.current?.getEditor();
+        const blockIndex = headingIndexes[index];
+        const node = blockIndex !== undefined ? editor?.children[blockIndex] : undefined;
+        return (
+          (editor && node && docState?.useViewport ? viewport?.anchor(editor, node) : null) ??
+          resolveEditorHeaderAnchor(editor, index)
+        );
+      },
+      [docState?.useViewport, headingIndexes, viewport]
+    );
+
+    useEffect(() => {
+      onHeadersChange?.(headers);
+    }, [headers, onHeadersChange]);
+
+    useEffect(() => () => onHeadersChange?.([]), [onHeadersChange]);
+
+    const notifyFindSubscribers = useMemoizedFn(() => {
+      for (const listener of findListenersRef.current) listener();
+    });
+
+    const clearHighlight = useMemoizedFn(() => {
+      cancelNavigationRef.current?.();
+      const prev = highlightedElRef.current;
+      if (prev) {
+        prev.removeAttribute("data-vl-cited");
+        prev.style.backgroundColor = "";
+        prev.style.borderLeft = "";
+        prev.style.paddingLeft = "";
+        prev.style.borderRadius = "";
+        highlightedElRef.current = null;
+      }
+      releasePinnedRef.current?.();
+      releasePinnedRef.current = undefined;
+    });
+
+    const scrollToHeading = useMemoizedFn((headingIndex: number) => {
+      const editor = editorRef.current?.getEditor();
+      const blockIndex = headingIndexes[headingIndex];
+      if (!editor || !scrollEl || !richReady || blockIndex === undefined) return;
+      clearHighlight();
+      const release = docState?.useViewport
+        ? viewport?.retainPinnedTarget(editor, blockIndex)
+        : undefined;
+      releasePinnedRef.current = release;
+      const request = requestSeqRef.current;
+      let active = true;
+      let frame = 0;
+      let observer: ResizeObserver | undefined;
+      const stop = () => {
+        if (!active) return;
+        active = false;
+        cancelAnimationFrame(frame);
+        observer?.disconnect();
+        for (const event of ["wheel", "touchstart", "pointerdown", "keydown"])
+          scrollEl.removeEventListener(event, stop);
+        release?.();
+        if (releasePinnedRef.current === release) releasePinnedRef.current = undefined;
+        if (cancelNavigationRef.current === stop) cancelNavigationRef.current = undefined;
+      };
+      const align = () => {
+        frame = 0;
+        if (!active) return;
+        if (request !== requestSeqRef.current || editorRef.current?.getEditor() !== editor) {
+          stop();
+          return;
+        }
+        const node = editor.children[blockIndex];
+        if (!node) return;
+        try {
+          const target = docState?.useViewport
+            ? viewport?.anchor(editor, node)
+            : ReactEditor.toDOMNode(editor, node);
+          if (!target) return;
+          if (docState?.useViewport) {
+            // 远距离定位不用平滑动画，邻块挂载改变高度后继续按真实几何校正。
+            const delta =
+              target.getBoundingClientRect().top -
+              scrollEl.getBoundingClientRect().top -
+              scrollEl.clientTop;
+            if (Math.abs(delta) > 1)
+              scrollEl.scrollTo({
+                top: Math.max(0, scrollEl.scrollTop + delta),
+                behavior: "instant",
+              });
+          } else {
+            target.scrollIntoView({ behavior: "smooth", block: "start" });
+          }
+        } catch {
+          stop();
+        }
+      };
+      const schedule = () => {
+        if (active && !frame) frame = requestAnimationFrame(align);
+      };
+      cancelNavigationRef.current = stop;
+      for (const event of ["wheel", "touchstart", "pointerdown", "keydown"])
+        scrollEl.addEventListener(event, stop, { passive: true });
+      const root = editorRef.current?.getEditableElement();
+      if (docState?.useViewport && root) {
+        observer = new ResizeObserver(schedule);
+        observer.observe(root);
+        observer.observe(scrollEl);
+        if (topSlotRef.current) observer.observe(topSlotRef.current);
+      }
+      schedule();
+    });
 
     useImperativeHandle(
       ref,
@@ -99,30 +243,10 @@ export const MarkdownReader = forwardRef<MarkdownReaderRef, MarkdownReaderProps>
             ? SlateEditor.fragment(editor, range).map(markdownNodeText).join("\n\n")
             : null;
         },
+        scrollToHeading,
       }),
-      []
+      [scrollToHeading]
     );
-
-    const viewport = docState?.viewport;
-    const richReady = Boolean(docState && (!docState.useViewport || viewportReady));
-
-    const notifyFindSubscribers = useMemoizedFn(() => {
-      for (const listener of findListenersRef.current) listener();
-    });
-
-    const clearHighlight = useMemoizedFn(() => {
-      const prev = highlightedElRef.current;
-      if (prev) {
-        prev.removeAttribute("data-vl-cited");
-        prev.style.backgroundColor = "";
-        prev.style.borderLeft = "";
-        prev.style.paddingLeft = "";
-        prev.style.borderRadius = "";
-        highlightedElRef.current = null;
-      }
-      releasePinnedRef.current?.();
-      releasePinnedRef.current = undefined;
-    });
 
     const applyHighlight = useMemoizedFn((el: HTMLElement) => {
       el.setAttribute("data-vl-cited", "true");
@@ -212,6 +336,7 @@ export const MarkdownReader = forwardRef<MarkdownReaderRef, MarkdownReaderProps>
     const findSource = useMemo<FindSource>(
       () => ({
         search(query) {
+          cancelNavigationRef.current?.();
           const editor = editorRef.current?.getEditor();
           return richReady && editor
             ? findRichText(editor, query, docState?.useViewport ? viewport : undefined, scrollEl)
@@ -289,7 +414,20 @@ export const MarkdownReader = forwardRef<MarkdownReaderRef, MarkdownReaderProps>
     ]);
 
     return (
-      <FadeScroll scrollRef={setScrollEl} className="min-h-0 flex-1">
+      <FadeScroll scrollRef={setScrollEl} className="@container min-h-0 flex-1">
+        {richReady && headers.length > 0 && (
+          <div className="hidden @[360px]:contents">
+            <ContentOutlineRail
+              headers={headers}
+              scrollEl={scrollEl}
+              resolveAnchor={resolveOutlineAnchor}
+              onNavigate={(_header, index) => scrollToHeading(index)}
+              gutterWidth="max(40px, calc((100cqi - 680px) / 2))"
+              top={16}
+            />
+          </div>
+        )}
+        <div ref={topSlotRef}>{topSlot}</div>
         <div className="mx-auto max-w-[760px] px-10 pt-2 pb-16">
           {error ? (
             <p className="text-tau-meta text-danger py-6 text-center">

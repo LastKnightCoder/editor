@@ -1,6 +1,6 @@
 # Notebook 阅读底座统一与学习闭环多阶段演进方案
 
-状态：Phase 1 已完成并通过自动验证，Phase 2–4 待排期
+状态：Phase 1–2 已完成并通过自动验证，Phase 3–4 待排期
 
 目标：基于 Notebook 已落地的「目录大纲 + 资料名片 + 混合检索 + `:vlref` 全链路溯源」资产，通过四个独立阶段完成 **长文档阅读器统一（复用 `MarkdownViewportSurface`）→ 资料名片与目录透出 → 跨资料主动检索 → 划词摘录与错题入闪卡**，消除重复渲染栈并打通完整的自主阅读与复习闭环。
 
@@ -170,7 +170,7 @@
 ## 五、执行进度与收尾条件
 
 - [x] **Phase 1**：统一 Notebook 长文档阅读底座（下沉 `MarkdownViewportSurface` + 只读模式 + `positionMap` 跳转 + `GlobalFindBar`）
-- [ ] **Phase 2**：资料名片导读卡 + 文档/音视频目录（TOC）+ 左栏资料名片悬停预览
+- [x] **Phase 2**：资料名片导读卡 + 文档/音视频目录（TOC）+ 左栏资料名片悬停预览
 - [ ] **Phase 3**：Notebook 跨资料检索面板（精确 `grep` + 语义混合 + 点击直达）
 - [ ] **Phase 4**：阅读划词带 `:vlref` 摘录 + 测验错题一键导入 FSRS 闪卡
 

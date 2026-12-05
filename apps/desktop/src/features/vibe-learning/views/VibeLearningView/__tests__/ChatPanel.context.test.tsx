@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { VLResource, VLResourceCardSummary } from "@/types/vibe-learning";
 import type { NotebookChatScope } from "../useNotebookChatScope";
 import ChatPanel from "../ChatPanel";
+import { useResourceCards } from "../useResourceCards";
+import { ResourceBriefCard } from "../stage/ResourceBriefCard";
 
 interface CapturedProps {
   customSystemPrompt: string;
@@ -210,6 +212,64 @@ it("名片异步到达只更新选中资料的回合上下文，系统提示和�
   expect(getContext()).not.toContain("排除资料的摘要");
   expect(props().customSystemPrompt).toBe(system);
   expect(props().getTurnContext).toBe(getContext);
+});
+
+it("宿主接管时加载和失败都不触发内部请求，刷新保留展示但不向 AI 提交旧名片", async () => {
+  const first = pendingCards();
+  const refresh = pendingCards();
+  boundary.cards.mockReturnValueOnce(first.promise).mockReturnValueOnce(refresh.promise);
+  function Owner() {
+    const { cards, status } = useResourceCards("main.db", 1, "1,2", true);
+    return (
+      <>
+        <section data-brief>
+          <ResourceBriefCard
+            card={cards?.get(1)}
+            canGenerateCard={status === "ready"}
+            onGenerateCard={() => undefined}
+          />
+        </section>
+        <ChatPanel
+          isVisible
+          projectId={1}
+          mainDbName="main.db"
+          title="Notebook"
+          resources={resources}
+          scope={scope(resources)}
+          resourceCardMap={status === "ready" ? cards : null}
+          onCitationClick={() => undefined}
+        />
+      </>
+    );
+  }
+  await act(async () => root.render(<Owner />));
+  expect(boundary.cards).toHaveBeenCalledTimes(1);
+  const brief = host.querySelector("[data-brief]");
+  expect(brief?.querySelector("button")).toBeNull();
+  await act(async () =>
+    first.resolve({ success: true, cards: [{ resourceId: 1, summary: "Original summary" }] })
+  );
+  expect(brief?.textContent).toContain("Original summary");
+  expect(props().getTurnContext()).toContain("Original summary");
+  await act(async () => {
+    updated();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(boundary.cards).toHaveBeenCalledTimes(2);
+  expect(brief?.textContent).toContain("Original summary");
+  expect(brief?.querySelector("button:not([aria-expanded])")).toBeNull();
+  expect(props().getTurnContext()).not.toContain("Original summary");
+  await act(async () => refresh.resolve({ success: false, cards: [], error: "unavailable" }));
+  expect(boundary.cards).toHaveBeenCalledTimes(2);
+  expect(brief?.textContent).toContain("Original summary");
+  expect(props().getTurnContext()).not.toContain("Original summary");
+  boundary.cards.mockResolvedValueOnce({ success: true, cards: [] });
+  await act(async () => {
+    updated();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(brief?.textContent).not.toContain("Original summary");
+  expect(brief?.querySelector("button:not([aria-expanded])")).not.toBeNull();
 });
 
 it("跨库切换立即屏蔽旧名片，失败和迟到旧请求都不能污染新库", async () => {

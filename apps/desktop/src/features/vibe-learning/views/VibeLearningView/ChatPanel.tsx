@@ -267,6 +267,8 @@ interface ChatPanelProps {
   projectId: number;
   mainDbName: string;
   resources: VLResource[];
+  /** null 表示宿主已接管但当前快照未就绪；省略时由组件读取。 */
+  resourceCardMap?: Map<number, VLResourceCardSummary> | null;
   scope: NotebookChatScope;
   activeReading?: ActiveReadingContext | null;
   quote?: NotebookChatQuote | null;
@@ -286,6 +288,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
   projectId,
   mainDbName,
   resources,
+  resourceCardMap: externalResourceCardMap,
   scope,
   activeReading,
   quote,
@@ -327,7 +330,18 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
         .join(","),
     [scope.readyResources]
   );
-  const resourceCardMap = useResourceCards(mainDbName, projectId, readyIdsKey, isConnected);
+  const localResourceCards = useResourceCards(
+    mainDbName,
+    projectId,
+    readyIdsKey,
+    isConnected && externalResourceCardMap === undefined
+  );
+  const resourceCardMap =
+    externalResourceCardMap === undefined
+      ? localResourceCards.status === "ready"
+        ? localResourceCards.cards
+        : undefined
+      : (externalResourceCardMap ?? undefined);
 
   const goalSection = useMemo(() => buildVLGoalSection(title, desc), [title, desc]);
   const systemPrompt = useMemo(() => buildVLSystemPrompt(goalSection), [goalSection]);

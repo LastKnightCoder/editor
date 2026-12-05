@@ -616,5 +616,12 @@
   "quiz.quoteUserAnswer": "我的作答：{{answer}}",
   "quiz.quoteCorrectAnswer": "參考答案：{{answer}}",
   "quiz.quoteExplanation": "解析：{{explanation}}",
-  "quiz.quoteLocation": "第 {{number}} 題"
+  "quiz.quoteLocation": "第 {{number}} 題",
+  "brief.title": "資料導讀",
+  "brief.chars": "{{count}} 字",
+  "brief.charsK": "{{count}}k 字",
+  "brief.missingHint": "尚未產生資料名片，補齊後可檢視導讀摘要與關鍵字",
+  "brief.generateAction": "補齊名片",
+  "toc.title": "章節目錄",
+  "toc.timelineTitle": "時間軸目錄"
 }

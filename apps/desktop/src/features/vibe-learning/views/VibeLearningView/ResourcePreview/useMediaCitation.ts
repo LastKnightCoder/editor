@@ -74,7 +74,13 @@ export function useMediaCitation({
   );
 
   useEffect(() => {
-    if (!target || citedIndex !== null || !target.databaseName || target.projectId === undefined)
+    if (
+      !target ||
+      Number.isFinite(target.timeMs) ||
+      citedIndex !== null ||
+      !target.databaseName ||
+      target.projectId === undefined
+    )
       return;
     const databaseName = target.databaseName;
     const projectId = target.projectId;

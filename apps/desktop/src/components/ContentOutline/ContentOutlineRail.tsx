@@ -23,6 +23,9 @@ interface ContentOutlineRailProps {
   headers: OutlineHeader[];
   scrollEl?: HTMLElement | null;
   resolveAnchor?: ResolveOutlineAnchor;
+  onNavigate?: (header: OutlineHeader, index: number) => void;
+  /** 宿主正文使用自有宽度时，刻度条须落在同一套右留白内。 */
+  gutterWidth?: CSSProperties["width"];
   /** 刻度条顶边距滚动视口顶边（px），与宿主常驻大纲列的吸顶偏移一致 */
   top?: number;
 }
@@ -31,6 +34,8 @@ export function ContentOutlineRail({
   headers: incomingHeaders,
   scrollEl,
   resolveAnchor,
+  onNavigate,
+  gutterWidth = PAGE_MARGIN_CSS,
   top = 16,
 }: ContentOutlineRailProps) {
   const { t } = useContentOutlineI18n();
@@ -40,6 +45,7 @@ export function ContentOutlineRail({
     resolveAnchor
   );
   const railRef = useRef<HTMLDivElement>(null);
+  const navigate = onNavigate ?? scrollToHeader;
   const panelScrollRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef(0);
   const [open, setOpen] = useState(false);
@@ -95,10 +101,7 @@ export function ContentOutlineRail({
 
   return (
     <div className="pointer-events-none sticky top-0 z-10 h-0">
-      <div
-        className="ml-auto flex justify-center"
-        style={{ width: PAGE_MARGIN_CSS, paddingTop: top }}
-      >
+      <div className="ml-auto flex justify-center" style={{ width: gutterWidth, paddingTop: top }}>
         <nav
           aria-label={t("title")}
           className="pointer-events-auto relative"
@@ -132,7 +135,7 @@ export function ContentOutlineRail({
                   tabIndex={-1}
                   aria-hidden
                   data-active={active || undefined}
-                  onClick={() => scrollToHeader(header, index)}
+                  onClick={() => navigate(header, index)}
                   style={{ height: tickHeight } as CSSProperties}
                   className="group/tick flex w-6 shrink-0 cursor-pointer items-center justify-end"
                 >
@@ -165,7 +168,7 @@ export function ContentOutlineRail({
               scrollRef={panelScrollRef}
               className="min-h-0 flex-1 pt-1 pr-0.5 pb-2.5 pl-2"
             >
-              <OutlineItems headers={headers} activeId={activeId} onSelect={scrollToHeader} />
+              <OutlineItems headers={headers} activeId={activeId} onSelect={navigate} />
             </FadeScroll>
           </div>
         </nav>

@@ -4,10 +4,18 @@ import { notebookTranslator, useNotebookI18n } from "@/features/vibe-learning/i1
  * 文档（转换后的文本）。底部一行「基于这份资料」直接起生成，只预选当前这份。
  */
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CornerUpLeft, ExternalLink, Loader2, MoreHorizontal, Sparkles, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  CornerUpLeft,
+  ExternalLink,
+  ListTree,
+  Loader2,
+  MoreHorizontal,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type { Descendant } from "slate";
-import { Button, IconButton, Menu, Tooltip, toast } from "@tau/ui";
+import { Button, IconButton, Menu, Popover, Tooltip, toast } from "@tau/ui";
 
 import Editor from "@/components/ContentEditor";
 import { ErrorBoundary } from "@tau/ui";
@@ -21,7 +29,12 @@ import {
   isOnlineVideoSourceType,
   type NoteSourceMeta,
   type VLResource,
+  type VLResourceCardSummary,
 } from "@/types/vibe-learning";
+import { formatVLCitationTime, type VLCitationTarget } from "@/utils/vlCitation";
+import type { OutlineHeader } from "@/components/ContentOutline";
+import { ResourceBriefCard } from "./ResourceBriefCard";
+import { useResourceOutline } from "./useResourceOutline";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 
 import VideoPreview from "../ResourcePreview/VideoPreview";
@@ -265,16 +278,46 @@ interface ResourceStageProps {
   jumpTarget?: CitationJumpRequest | null;
   returnNotice?: JumpReturnNotice | null;
   onAskQuote?: (quote: NotebookChatQuote) => void;
+  /** 该资料的轻量名片（供顶部可折叠导读卡渲染） */
+  card?: VLResourceCardSummary;
+  cardsReady?: boolean;
+  /** 老资料尚无名片时打开索引与名片升级弹窗 */
+  onOpenUpgrade?: () => void;
+  /** 音视频点击时间轴目录分段时跳转到对应位置 */
+  onJumpSection?: (target: VLCitationTarget) => void;
 }
 
 export function ResourceStage(props: ResourceStageProps) {
   useNotebookI18n();
-  const { resource, projectId, mainDbName, jumpTarget, returnNotice, onAskQuote } = props;
+  const {
+    resource,
+    projectId,
+    mainDbName,
+    jumpTarget,
+    returnNotice,
+    onAskQuote,
+    card,
+    cardsReady = false,
+    onOpenUpgrade,
+    onJumpSection,
+  } = props;
   const Icon = resourceIcon(resource);
   const noteMeta = parseNoteMeta(resource);
   const { providers } = useVideoProviders();
   const { status, failure, refresh } = useResourceStatus(resource, mainDbName);
   const [retrying, setRetrying] = useState(false);
+  const [docHeaders, setDocHeaders] = useState<OutlineHeader[]>([]);
+  const [tocOpen, setTocOpen] = useState(false);
+  const handleDocHeadersChange = useCallback((next: OutlineHeader[]) => {
+    setDocHeaders(next);
+  }, []);
+  const isMediaResource = resource.resourceType === "video" || resource.resourceType === "audio";
+  const { outline: mediaOutline } = useResourceOutline({
+    mainDbName,
+    projectId,
+    resourceId: resource.id,
+    enabled: isMediaResource && Boolean(resource.markdownPath),
+  });
   const pillRef = useRef<HTMLDivElement>(null);
   const bodyHostRef = useRef<HTMLDivElement>(null);
   const markdownReaderRef = useRef<MarkdownReaderRef>(null);
@@ -287,6 +330,8 @@ export function ResourceStage(props: ResourceStageProps) {
 
   useEffect(() => {
     setSelectionPill(null);
+    setTocOpen(false);
+    setDocHeaders([]);
   }, [resource.id]);
 
   // 阅读区划词浮出「问 AI」：只在选中非空文本时出现，点击外部或滚动即收起
@@ -380,6 +425,22 @@ export function ResourceStage(props: ResourceStageProps) {
     }
   };
 
+  const briefCard =
+    resource.markdownPath || isMediaResource ? (
+      <ResourceBriefCard
+        card={card}
+        canGenerateCard={cardsReady && status === "completed" && Boolean(resource.markdownPath)}
+        durationSec={resource.duration ?? undefined}
+        onGenerateCard={onOpenUpgrade}
+      />
+    ) : null;
+
+  const isMarkdownBody =
+    (Boolean(jumpTarget) && Boolean(resource.markdownPath) && !isMediaResource) ||
+    (resource.sourceType !== "note" &&
+      !["video", "audio", "html", "image"].includes(resource.resourceType) &&
+      !(status === "failed" && !resource.markdownPath));
+
   const markdownReader = (
     <MarkdownReader
       ref={markdownReaderRef}
@@ -387,8 +448,20 @@ export function ResourceStage(props: ResourceStageProps) {
       projectId={projectId}
       mainDbName={mainDbName}
       jumpTarget={jumpTarget}
+      topSlot={briefCard}
+      onHeadersChange={handleDocHeadersChange}
     />
   );
+
+  const mediaSections =
+    mediaOutline?.sections.filter(
+      section =>
+        typeof section.timeMs === "number" && Number.isFinite(section.timeMs) && section.timeMs >= 0
+    ) ?? [];
+  const hasToc = isMarkdownBody
+    ? docHeaders.length > 0
+    : isMediaResource && Boolean(onJumpSection) && mediaSections.length > 0;
+  const minHeaderLevel = docHeaders.reduce((min, h) => Math.min(min, h.level), 6);
   const body = (() => {
     if (
       jumpTarget &&
@@ -450,16 +523,99 @@ export function ResourceStage(props: ResourceStageProps) {
         onToggleChat={props.onToggleChat}
         onClose={props.onClose}
         actions={
-          isDocument(resource) && (
-            <Tooltip content={t("resource.openOriginal")} placement="bottom">
-              <IconButton
-                aria-label={t("resource.openOriginal")}
-                onClick={() => void openResourceExternally(resource)}
+          <>
+            {hasToc && (
+              <Popover
+                open={tocOpen}
+                onOpenChange={setTocOpen}
+                placement="bottom-end"
+                arrow={false}
+                trigger={
+                  <IconButton
+                    aria-label={isMediaResource ? t("toc.timelineTitle") : t("toc.title")}
+                    title={isMediaResource ? t("toc.timelineTitle") : t("toc.title")}
+                  >
+                    <ListTree className="size-4" strokeWidth={1.75} />
+                  </IconButton>
+                }
               >
-                <ExternalLink className="size-4" strokeWidth={1.75} />
-              </IconButton>
-            </Tooltip>
-          )
+                <div className="flex max-h-[360px] w-[272px] flex-col p-1.5">
+                  <div className="text-tau-micro text-ink-3 flex shrink-0 items-center justify-between px-2 pt-1 pb-1.5">
+                    <span className="font-medium">
+                      {isMediaResource ? t("toc.timelineTitle") : t("toc.title")}
+                    </span>
+                    <span className="tabular-nums">
+                      {isMediaResource ? mediaSections.length : docHeaders.length}
+                    </span>
+                  </div>
+                  <FadeScroll className="min-h-0 flex-1">
+                    {isMediaResource ? (
+                      <div className="flex flex-col gap-0.5 pr-1">
+                        {mediaSections.map((section, idx) => (
+                          <button
+                            key={`${section.startLine}-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              onJumpSection?.({
+                                databaseName: mainDbName,
+                                projectId,
+                                resourceId: resource.id,
+                                resourceName: resource.name,
+                                startLine: section.startLine,
+                                endLine: section.endLine,
+                                startOffset: section.startOffset,
+                                endOffset: section.endOffset,
+                                timeMs: section.timeMs,
+                                previewText: section.title,
+                              });
+                              setTocOpen(false);
+                            }}
+                            className="hover:bg-hover text-tau-sm text-ink-2 hover:text-ink-1 flex w-full cursor-pointer items-start gap-2 rounded-[6px] px-2 py-1.5 text-left transition-colors"
+                          >
+                            {typeof section.timeMs === "number" && (
+                              <span className="bg-accent-soft text-accent-text mt-0.5 shrink-0 rounded px-1 py-px font-mono text-[11px] tabular-nums">
+                                {formatVLCitationTime(section.timeMs)}
+                              </span>
+                            )}
+                            <span className="line-clamp-2 min-w-0 flex-1">{section.title}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-0.5 pr-1">
+                        {docHeaders.map((header, idx) => (
+                          <button
+                            key={header.id}
+                            type="button"
+                            onClick={() => {
+                              markdownReaderRef.current?.scrollToHeading(idx);
+                              setTocOpen(false);
+                            }}
+                            style={{
+                              paddingLeft: `${8 + Math.max(0, header.level - minHeaderLevel) * 12}px`,
+                            }}
+                            className="hover:bg-hover text-tau-sm text-ink-2 hover:text-ink-1 w-full cursor-pointer truncate rounded-[6px] py-1 pr-2 text-left transition-colors"
+                          >
+                            {header.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </FadeScroll>
+                </div>
+              </Popover>
+            )}
+            {isDocument(resource) && (
+              <Tooltip content={t("resource.openOriginal")} placement="bottom">
+                <IconButton
+                  aria-label={t("resource.openOriginal")}
+                  onClick={() => void openResourceExternally(resource)}
+                >
+                  <ExternalLink className="size-4" strokeWidth={1.75} />
+                </IconButton>
+              </Tooltip>
+            )}
+          </>
         }
       />
       {returnNotice && (
@@ -506,6 +662,7 @@ export function ResourceStage(props: ResourceStageProps) {
         </div>
       )}
       <div ref={bodyHostRef} onMouseUp={handleBodyMouseUp} className="flex min-h-0 flex-1 flex-col">
+        {!isMarkdownBody && briefCard}
         {body}
       </div>
       {selectionPill && onAskQuote && (

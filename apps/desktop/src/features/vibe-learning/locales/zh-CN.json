@@ -616,5 +616,12 @@
   "quiz.quoteUserAnswer": "我的作答：{{answer}}",
   "quiz.quoteCorrectAnswer": "参考答案：{{answer}}",
   "quiz.quoteExplanation": "解析：{{explanation}}",
-  "quiz.quoteLocation": "第 {{number}} 题"
+  "quiz.quoteLocation": "第 {{number}} 题",
+  "brief.title": "资料导读",
+  "brief.chars": "{{count}} 字",
+  "brief.charsK": "{{count}}k 字",
+  "brief.missingHint": "尚未生成资料名片，补齐后可查看导读摘要与关键词",
+  "brief.generateAction": "补齐名片",
+  "toc.title": "章节目录",
+  "toc.timelineTitle": "时间轴目录"
 }

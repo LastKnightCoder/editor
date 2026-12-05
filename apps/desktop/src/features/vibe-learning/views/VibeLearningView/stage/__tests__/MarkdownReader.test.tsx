@@ -43,6 +43,10 @@ let host: HTMLDivElement;
 const scroll = vi.fn();
 const frames = new Map<number, FrameRequestCallback>();
 let frameSeq = 0;
+const resizeObservers = new Set<{
+  callback: ResizeObserverCallback;
+  targets: Set<Element>;
+}>();
 const resource = { id: 7, markdownPath: "source.md" } as VLResource;
 const readerRef = createRef<MarkdownReaderRef>();
 const documentResult = (source: string) => {
@@ -81,6 +85,7 @@ beforeEach(() => {
   cancel.mockClear();
   frames.clear();
   scroll.mockClear();
+  resizeObservers.clear();
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     frames.set(++frameSeq, callback);
     return frameSeq;
@@ -94,8 +99,26 @@ beforeEach(() => {
       disconnect = vi.fn();
     }
   );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      targets = new Set<Element>();
+      constructor(public callback: ResizeObserverCallback) {
+        resizeObservers.add(this);
+      }
+      observe = (target: Element) => this.targets.add(target);
+      unobserve = (target: Element) => this.targets.delete(target);
+      disconnect = () => this.targets.clear();
+    }
+  );
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(scroll);
-  Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+    configurable: true,
+    value: vi.fn(function (this: HTMLElement, options: ScrollToOptions) {
+      this.scrollTop = options.top ?? this.scrollTop;
+      this.dispatchEvent(new Event("scroll"));
+    }),
+  });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -212,4 +235,98 @@ it("越界引用坐标不会误指文末，代码与表格摘要仍可唯一定�
   expect(resolve({ previewText: "row value" })).toBe(2);
   expect(resolve({ startLine: 4 })).toBe(1);
   expect(resolve({ startLine: 9 })).toBe(2);
+});
+
+// 目录自身也含标题文本，回归断言必须定位正文块，而不是整个宿主的 textContent。
+it("大文档两种目录入口挂载目标并保留，邻块高度变化后校正且新导航释放旧目标", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const blocks = [
+      "# Overview",
+      ...Array.from(
+        { length: 140 },
+        (_, idx) => `Body ${idx}. ${"Replicated log details. ".repeat(100)}`
+      ),
+      "## Tail Chapter",
+      "Closing notes.",
+    ];
+    read.mockResolvedValue(documentResult(blocks.join("\n\n")));
+    await render();
+    await flushFrames(5);
+    const wrappers = host.querySelectorAll<HTMLElement>("[data-markdown-viewport-block]");
+    const target = wrappers[wrappers.length - 2];
+    const scroller = host.firstElementChild;
+    const editable = host.querySelector<HTMLElement>("[data-slate-editor]");
+    const tick = host.querySelectorAll<HTMLButtonElement>("nav button[aria-hidden]")[1];
+    if (!(scroller instanceof HTMLElement) || !editable || !target || !tick)
+      throw new Error("阅读器未就绪");
+    let targetTop = 10000;
+    vi.spyOn(scroller, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 10, 760, 500)
+    );
+    vi.spyOn(target, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 10 + targetTop - scroller.scrollTop, 680, 64)
+    );
+    vi.spyOn(wrappers[0], "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 10 - scroller.scrollTop, 680, 64)
+    );
+    expect(target.querySelector("h2")).toBeNull();
+    await act(async () => tick.click());
+    await flushFrames(2);
+    expect(target.querySelector("h2")?.textContent).toBe("Tail Chapter");
+    expect(scroller.scrollTop).toBe(10000);
+    await act(async () => vi.advanceTimersByTime(401));
+    expect(target.querySelector("h2")?.textContent).toBe("Tail Chapter");
+
+    targetTop = 10480;
+    await act(async () => {
+      for (const observer of resizeObservers)
+        if (observer.targets.has(editable)) observer.callback([], {} as ResizeObserver);
+    });
+    await flushFrames(2);
+    expect(scroller.scrollTop).toBe(10480);
+
+    await act(async () => readerRef.current?.scrollToHeading(0));
+    await flushFrames(2);
+    expect(scroller.scrollTop).toBe(0);
+    expect(target.querySelector("h2")).toBeNull();
+    await act(async () => readerRef.current?.scrollToHeading(1));
+    await flushFrames(2);
+    expect(target.querySelector("h2")?.textContent).toBe("Tail Chapter");
+    await act(async () => scroller.dispatchEvent(new Event("wheel")));
+    expect(target.querySelector("h2")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("换成无标题资料会清空目录并取消尚未执行的旧目录导航", async () => {
+  const headers = vi.fn();
+  const renderResource = async (id: number) =>
+    act(async () =>
+      root.render(
+        <DndProvider backend={HTML5Backend}>
+          <MarkdownReader
+            ref={readerRef}
+            resource={{ ...resource, id }}
+            projectId={1}
+            mainDbName="a"
+            onHeadersChange={headers}
+          />
+        </DndProvider>
+      )
+    );
+  read.mockResolvedValueOnce(documentResult("# Old heading"));
+  await renderResource(7);
+  await flushFrames();
+  expect(headers.mock.lastCall?.[0].map((header: { title: string }) => header.title)).toEqual([
+    "Old heading",
+  ]);
+  await act(async () => readerRef.current?.scrollToHeading(0));
+  read.mockResolvedValueOnce(documentResult("A document without headings."));
+  await renderResource(8);
+  scroll.mockClear();
+  await flushFrames();
+  expect(headers.mock.lastCall?.[0]).toEqual([]);
+  expect(scroll).not.toHaveBeenCalled();
 });

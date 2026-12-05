@@ -3,18 +3,26 @@ import { getVLResourceCards } from "@/commands/vibe-learning";
 import { on, off } from "@/electron";
 import type { VLResourceCardSummary } from "@/types/vibe-learning";
 
+interface ResourceCardsState {
+  cards: Map<number, VLResourceCardSummary> | undefined;
+  status: "loading" | "ready" | "error";
+}
+
+const EMPTY_CARDS = new Map<number, VLResourceCardSummary>();
+
 export function useResourceCards(
   mainDbName: string,
   projectId: number,
   readyIdsKey: string,
   connected: boolean
-): Map<number, VLResourceCardSummary> | undefined {
+): ResourceCardsState {
   const database = mainDbName.replace(/\.db$/, "");
   const key = JSON.stringify([database, projectId, readyIdsKey]);
-  const enabled = connected && Boolean(database && readyIdsKey);
+  const enabled = connected && Boolean(database && projectId && readyIdsKey);
   const [snapshot, setSnapshot] = useState<{
     key: string;
     cards: Map<number, VLResourceCardSummary>;
+    status: ResourceCardsState["status"];
   }>();
 
   useEffect(() => {
@@ -48,13 +56,21 @@ export function useResourceCards(
           resourceIds: readyIdsKey.split(",").map(Number),
         });
         if (cancelled || dirty) return;
-        if (!result.success) {
-          console.warn("[Notebook] 获取资料名片失败", result.error);
-          return;
-        }
-        setSnapshot({ key, cards: new Map(result.cards.map(card => [card.resourceId, card])) });
+        if (!result.success) throw new Error(result.error || "获取资料名片失败");
+        setSnapshot({
+          key,
+          cards: new Map(result.cards.map(card => [card.resourceId, card])),
+          status: "ready",
+        });
       } catch (error) {
-        if (!cancelled) console.warn("[Notebook] 获取资料名片失败", error);
+        if (!cancelled && !dirty) {
+          console.warn("[Notebook] 获取资料名片失败", error);
+          setSnapshot(current => ({
+            key,
+            cards: current?.key === key ? current.cards : EMPTY_CARDS,
+            status: "error",
+          }));
+        }
       } finally {
         loading = false;
         if (dirty) schedule();
@@ -66,7 +82,7 @@ export function useResourceCards(
         (payload.mainDbName && payload.mainDbName.replace(/\.db$/, "") !== database)
       )
         return;
-      setSnapshot(current => (current?.key === key ? undefined : current));
+      setSnapshot(current => (current?.key === key ? { ...current, status: "loading" } : current));
       dirty = true;
       schedule();
     };
@@ -79,5 +95,9 @@ export function useResourceCards(
     };
   }, [database, projectId, readyIdsKey, enabled, key]);
 
-  return enabled && snapshot?.key === key ? snapshot.cards : undefined;
+  if (!connected || !database || !projectId) return { cards: undefined, status: "loading" };
+  if (!readyIdsKey) return { cards: EMPTY_CARDS, status: "ready" };
+  return snapshot?.key === key
+    ? { cards: snapshot.cards, status: snapshot.status }
+    : { cards: undefined, status: "loading" };
 }

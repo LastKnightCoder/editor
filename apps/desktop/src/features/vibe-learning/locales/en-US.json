@@ -628,5 +628,12 @@
   "quiz.quoteUserAnswer": "My answer: {{answer}}",
   "quiz.quoteCorrectAnswer": "Reference answer: {{answer}}",
   "quiz.quoteExplanation": "Explanation: {{explanation}}",
-  "quiz.quoteLocation": "Question {{number}}"
+  "quiz.quoteLocation": "Question {{number}}",
+  "brief.title": "Resource brief",
+  "brief.chars": "{{count}} chars",
+  "brief.charsK": "{{count}}k chars",
+  "brief.missingHint": "No resource card yet — generate one for a brief summary and keywords",
+  "brief.generateAction": "Generate card",
+  "toc.title": "Table of contents",
+  "toc.timelineTitle": "Timeline chapters"
 }

@@ -6,7 +6,7 @@ import { notebookTranslator, useNotebookI18n } from "@/features/vibe-learning/i1
 
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
-import { ContextMenu, Menu, cn } from "@tau/ui";
+import { ContextMenu, Menu, Tooltip, cn } from "@tau/ui";
 const t = notebookTranslator.t;
 
 interface TreeRowProps {
@@ -15,6 +15,8 @@ interface TreeRowProps {
   active?: boolean;
   /** 名称后的状态（处理中 / 失败 / 生成中） */
   flag?: ReactNode;
+  /** 悬停行标题时展示的富文本预览（传入后替代浏览器原生 title 提示） */
+  tooltip?: ReactNode;
   /** Menu.Item 等菜单内容；不传则无「更多」槽位 */
   menu?: ReactNode;
   onClick: () => void;
@@ -22,14 +24,15 @@ interface TreeRowProps {
 }
 
 export const TreeRow = forwardRef<HTMLDivElement, TreeRowProps>(
-  ({ icon, title, active, flag, menu, onClick, className }, ref) => {
+  ({ icon, title, active, flag, tooltip, menu, onClick, className }, ref) => {
     useNotebookI18n();
+    const titleNode = <span className="min-w-0 flex-1 truncate">{title}</span>;
     const row = (
       <div
         ref={ref}
         role="button"
         tabIndex={0}
-        title={title}
+        title={tooltip ? undefined : title}
         onClick={onClick}
         onKeyDown={e => {
           if (e.key === "Enter" && e.target === e.currentTarget) onClick();
@@ -46,7 +49,7 @@ export const TreeRow = forwardRef<HTMLDivElement, TreeRowProps>(
         >
           {icon}
         </span>
-        <span className="min-w-0 flex-1 truncate">{title}</span>
+        {titleNode}
         {flag && <span className="text-tau-micro shrink-0 tabular-nums">{flag}</span>}
         {menu && (
           <span className="size-[22px] shrink-0" onClick={e => e.stopPropagation()}>
@@ -71,7 +74,14 @@ export const TreeRow = forwardRef<HTMLDivElement, TreeRowProps>(
         )}
       </div>
     );
-    return menu ? <ContextMenu content={menu}>{row}</ContextMenu> : row;
+    const trigger = tooltip ? (
+      <Tooltip content={tooltip} placement="right" delay={450}>
+        {row}
+      </Tooltip>
+    ) : (
+      row
+    );
+    return menu ? <ContextMenu content={menu}>{trigger}</ContextMenu> : trigger;
   }
 );
 
