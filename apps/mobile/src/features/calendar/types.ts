@@ -23,6 +23,25 @@ export interface Calendar {
   eventCount: number;
 }
 
+export type CalendarEventRecurrenceType = "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
+
+export interface CalendarEventRecurrence {
+  id?: number | null;
+  eventId?: number | null;
+  type: CalendarEventRecurrenceType;
+  interval: number;
+  weekdays?: number[] | null;
+  monthDay?: number | null;
+  monthNth?: number | null;
+  monthWeekday?: number | null;
+  yearMonth?: number | null;
+  yearDay?: number | null;
+  endDate?: number | null;
+  maxOccurrences?: number | null;
+}
+
+export type CalendarRecurrenceScope = "this" | "following" | "all";
+
 export interface CalendarEvent {
   id: number;
   calendarId: number;
@@ -49,6 +68,10 @@ export interface CalendarEvent {
   updateTime?: number;
   startTimeZone?: string | null;
   endTimeZone?: string | null;
+  recurrence?: CalendarEventRecurrence | null;
+  recurringMasterId?: number | null;
+  occurrenceDate?: number | null;
+  isRecurringOverride?: boolean;
 }
 
 export interface CreateCalendarEventInput {
@@ -66,6 +89,7 @@ export interface CreateCalendarEventInput {
   allDay: boolean;
   /** 更新时缺省 = 不改，null = 清除 */
   location?: string | null;
+  recurrence?: CalendarEventRecurrence | null;
 }
 
 export interface UpdateCalendarEventInput extends CreateCalendarEventInput {

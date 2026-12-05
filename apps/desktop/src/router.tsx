@@ -3,6 +3,7 @@ import loadable from "@loadable/component";
 import { RouteErrorPage } from "@/components/ErrorState/RouteErrorPage";
 
 const QuickCardWindow = loadable(() => import("@/features/cards/windows/QuickCardWindow"));
+const QuickTodoWindow = loadable(() => import("@/features/todos/windows/QuickTodoWindow"));
 const EditorWindowPage = loadable(() => import("@/features/editor-window/EditorWindowPage"));
 const MarkdownWindowPage = loadable(() => import("@/features/markdown-window/MarkdownWindowPage"));
 
@@ -23,6 +24,11 @@ const routes = [
     // 快捷卡片窗口（全局快捷键唤起；自带标题栏与主题，下同）
     path: "/quick-card",
     element: <QuickCardWindow />,
+  },
+  {
+    // 全局快录待办辅助窗（Cmd/Ctrl+Shift+T）
+    path: "/quick-todo",
+    element: <QuickTodoWindow />,
   },
   {
     // 卡片 / 文章 / 项目文档的独立编辑窗口

@@ -81,7 +81,15 @@ describe("删除项目", () => {
     expect(count(db, "todo_recurrence_completion")).toBe(0);
     expect(count(db, "todo_note_link")).toBe(0);
     expect(count(db, "todo_calendar_mapping")).toBe(0);
-    expect(count(db, "contents WHERE id = ?", contentId)).toBe(0);
+    // 正文最后一个持有释放后保留快照，避免删除待办时丢失可恢复内容。
+    expect(db.prepare("SELECT ref_count FROM contents WHERE id=?").get(contentId)).toEqual({
+      ref_count: 0,
+    });
+    expect(
+      db
+        .prepare("SELECT content_id FROM content_pending_releases WHERE content_id=?")
+        .get(contentId)
+    ).toEqual({ content_id: contentId });
     expect(count(db, "todo_item WHERE id = ?", kept.id)).toBe(1);
   });
 

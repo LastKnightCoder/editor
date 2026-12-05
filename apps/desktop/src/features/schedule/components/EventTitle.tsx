@@ -5,7 +5,7 @@
 
 import { scheduleText, useScheduleI18n } from "../i18n";
 import { useCallback } from "react";
-import { Check, Timer } from "lucide-react";
+import { Check, Repeat, Timer } from "lucide-react";
 import { cn } from "@tau/ui";
 import type { CalendarEvent, TodoCalendarEventSource } from "@/types";
 import { displayTitle, type EventSourceKind } from "../eventTone";
@@ -72,6 +72,16 @@ export function EventTitle({ event, decor, className }: EventTitleProps) {
         >
           {done && <Check className="text-ink-inverse size-2" strokeWidth={3.5} />}
         </button>
+      )}
+      {(event.recurrence != null || event.recurringMasterId != null) && (
+        <Repeat
+          aria-label={scheduleText("field.recurrence")}
+          className={cn(
+            "text-ink-3 size-[11px] shrink-0",
+            event.isRecurringOverride && "opacity-50"
+          )}
+          strokeWidth={2}
+        />
       )}
       <span className={cn("truncate", done && "text-ink-3 line-through")}>
         {displayTitle(event, decor.kind)}

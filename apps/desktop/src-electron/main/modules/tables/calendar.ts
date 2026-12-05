@@ -196,33 +196,24 @@ export default class CalendarTable {
       throw new Error("Cannot delete calendar in system group");
     }
 
-    // 删除所有关联的事件（直接执行 SQL）
-    const eventStmt = db.prepare(
-      "SELECT id, detail_content_id FROM calendar_event WHERE calendar_id = ?"
-    );
-    const events = eventStmt.all(id) as Array<{
-      id: number;
-      detail_content_id: number;
-    }>;
-
-    for (const event of events) {
-      // 删除事件的详情内容
-      if (event.detail_content_id) {
-        ContentTable.deleteContent(db, event.detail_content_id);
+    return db.transaction(() => {
+      const events = db
+        .prepare("SELECT id FROM calendar_event WHERE calendar_id=?")
+        .all(id) as Array<{ id: number }>;
+      for (const event of events) {
+        if (db.prepare("SELECT 1 FROM calendar_event WHERE id=?").get(event.id))
+          CalendarEventTable.deleteEvent(db, event.id);
       }
-    }
 
-    // 删除所有事件
-    db.prepare("DELETE FROM calendar_event WHERE calendar_id = ?").run(id);
+      // 删除日历描述内容
+      if (calendar && calendar.descriptionContentId) {
+        ContentTable.deleteContent(db, calendar.descriptionContentId);
+      }
 
-    // 删除日历描述内容
-    if (calendar && calendar.descriptionContentId) {
-      ContentTable.deleteContent(db, calendar.descriptionContentId);
-    }
-
-    const stmt = db.prepare("DELETE FROM calendar WHERE id = ?");
-    Operation.insertOperation(db, "calendar", "delete", id, Date.now());
-    return stmt.run(id).changes;
+      const stmt = db.prepare("DELETE FROM calendar WHERE id = ?");
+      Operation.insertOperation(db, "calendar", "delete", id, Date.now());
+      return stmt.run(id).changes;
+    })();
   }
 
   private static directoryItem(row: CalendarDirectoryRow): CalendarDirectory {

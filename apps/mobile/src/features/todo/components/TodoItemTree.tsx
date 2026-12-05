@@ -1,5 +1,5 @@
 import { useTodoI18n } from "../i18n";
-import { CalendarDays, Clock, MoreHorizontal, RefreshCw } from "lucide-react";
+import { CalendarDays, Clock, GripVertical, MoreHorizontal, RefreshCw } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type {
@@ -33,11 +33,19 @@ type TodoItemTreeProps = {
   onOpenActions: (item: TodoItem) => void;
   onMoveAndReorder?: (payload: MoveAndReorderTodoItemPayload) => Promise<void>;
   enableDragSort?: boolean;
+  selectedIds?: ReadonlySet<number>;
+  selectionMode?: boolean;
+  onToggleSelection?: (item: TodoItem) => void;
+  onLongPress?: (item: TodoItem) => void;
 };
 
 type TodoItemRowProps = {
   item: TodoItem;
   depth: number;
+  selectionMode?: boolean;
+  selected?: boolean;
+  onToggleSelection?: (item: TodoItem) => void;
+  showDragHandle?: boolean;
   isCompleted: boolean;
   isTodaySkipped: boolean;
   activeTags?: string[];
@@ -278,6 +286,10 @@ function performAutoScroll(scrollElement: HTMLElement | null, clientY: number): 
 const TodoItemRow = memo(function TodoItemRow({
   item,
   depth,
+  selectionMode,
+  selected,
+  onToggleSelection,
+  showDragHandle,
   isCompleted,
   isTodaySkipped,
   activeTags,
@@ -335,11 +347,19 @@ const TodoItemRow = memo(function TodoItemRow({
       >
         <div className="mt-0.5">
           <TodoCheck
-            checked={isCompleted}
+            checked={selectionMode ? !!selected : isCompleted}
             recurring={isRecurring}
             overdue={isOverdue}
-            aria-label={isCompleted ? translate("action.uncomplete") : translate("action.complete")}
-            onToggle={next => onToggleComplete(item, next)}
+            aria-label={
+              selectionMode
+                ? translate("batch.toggleItem", { title: item.title })
+                : isCompleted
+                  ? translate("action.uncomplete")
+                  : translate("action.complete")
+            }
+            onToggle={next =>
+              selectionMode ? onToggleSelection?.(item) : onToggleComplete(item, next)
+            }
           />
         </div>
 
@@ -349,8 +369,10 @@ const TodoItemRow = memo(function TodoItemRow({
             if (suppressTapRef.current) {
               return;
             }
-            onOpenDetail(item);
+            if (selectionMode) onToggleSelection?.(item);
+            else onOpenDetail(item);
           }}
+          aria-pressed={selectionMode ? !!selected : undefined}
           className="min-w-0 flex-1 text-left"
         >
           <div className="flex items-center gap-1.5">
@@ -398,20 +420,32 @@ const TodoItemRow = memo(function TodoItemRow({
           ) : null}
         </button>
 
-        <button
-          data-no-drag="true"
-          type="button"
-          onClick={() => {
-            if (suppressTapRef.current) {
-              return;
-            }
-            onOpenActions(item);
-          }}
-          className="text-ink-3 active:bg-hover -mr-1 rounded-full p-2"
-          aria-label={translate("action.taskActions")}
-        >
-          <MoreHorizontal size={16} aria-hidden="true" />
-        </button>
+        {showDragHandle && !selectionMode && (
+          <button
+            type="button"
+            data-drag-handle="true"
+            aria-label={translate("action.reorder")}
+            className="text-ink-3 rounded-full p-2"
+          >
+            <GripVertical size={16} />
+          </button>
+        )}
+        {!selectionMode && (
+          <button
+            data-no-drag="true"
+            type="button"
+            onClick={() => {
+              if (suppressTapRef.current) {
+                return;
+              }
+              onOpenActions(item);
+            }}
+            className="text-ink-3 active:bg-hover -mr-1 rounded-full p-2"
+            aria-label={translate("action.taskActions")}
+          >
+            <MoreHorizontal size={16} aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {isDropAfter ? (
@@ -433,9 +467,15 @@ export function TodoItemTree({
   onOpenActions,
   onMoveAndReorder,
   enableDragSort = true,
+  selectedIds,
+  selectionMode,
+  onToggleSelection,
+  onLongPress,
 }: TodoItemTreeProps) {
   const { t: translate } = useTodoI18n();
   const sourceItems = allItems ?? items;
+  const onLongPressRef = useRef(onLongPress);
+  onLongPressRef.current = onLongPress;
 
   // 上层常传内联回调：经 ref 转发为稳定引用，保证行级 memo 生效
   const onOpenDetailRef = useRef(onOpenDetail);
@@ -670,7 +710,7 @@ export function TodoItemTree({
   // 保证引用恒定——否则拖拽期间每次 setDropHint 都会重建全部可见行
   const handleRowTouchStart = useCallback(
     (item: TodoItem, event: ReactTouchEvent<HTMLDivElement>) => {
-      if (!dragEnabledRef.current) {
+      if (!dragEnabledRef.current && !onLongPressRef.current) {
         return;
       }
       if (event.touches.length !== 1) {
@@ -693,7 +733,9 @@ export function TodoItemTree({
       longPressTimerRef.current = window.setTimeout(() => {
         const nextDraggedId = pressItemIdRef.current;
         if (nextDraggedId != null) {
-          setDraggedId(nextDraggedId);
+          if (onLongPressRef.current && !target.closest("[data-drag-handle='true']"))
+            onLongPressRef.current(item);
+          else if (dragEnabledRef.current) setDraggedId(nextDraggedId);
           armTapGuard();
         }
         clearLongPressTimer();
@@ -746,7 +788,7 @@ export function TodoItemTree({
       if (event.pointerType === "touch") {
         return;
       }
-      if (!dragEnabledRef.current) {
+      if (!dragEnabledRef.current && !onLongPressRef.current) {
         return;
       }
       if (event.pointerType === "mouse" && event.button !== 0) {
@@ -769,7 +811,9 @@ export function TodoItemTree({
       longPressTimerRef.current = window.setTimeout(() => {
         const nextDraggedId = pressItemIdRef.current;
         if (nextDraggedId != null) {
-          setDraggedId(nextDraggedId);
+          if (onLongPressRef.current && !target.closest("[data-drag-handle='true']"))
+            onLongPressRef.current(item);
+          else if (dragEnabledRef.current) setDraggedId(nextDraggedId);
           armTapGuard();
         }
         clearLongPressTimer();
@@ -879,6 +923,10 @@ export function TodoItemTree({
                   onOpenDetail={handleOpenDetail}
                   onToggleComplete={handleToggleComplete}
                   onOpenActions={handleOpenActions}
+                  selectionMode={selectionMode}
+                  selected={selectedIds?.has(row.item.id)}
+                  onToggleSelection={onToggleSelection}
+                  showDragHandle={!!onLongPress && enableDragSort}
                   onRowTouchStart={handleRowTouchStart}
                   onRowTouchMove={handleRowTouchMove}
                   onRowTouchEnd={handleRowTouchEnd}

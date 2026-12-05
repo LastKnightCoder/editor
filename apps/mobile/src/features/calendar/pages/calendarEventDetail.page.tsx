@@ -25,9 +25,11 @@ function CalendarEventDetailScreen() {
       onEdit={event =>
         navigator.push("calendarEventEdit", { eventId: event.id, prefillDate: null })
       }
-      onDelete={eventId => {
-        tauri
-          .calendarEventDelete(eventId)
+      onDelete={(eventId, recurring) => {
+        (recurring
+          ? tauri.calendarDeleteRecurringEvent(recurring)
+          : tauri.calendarEventDelete(eventId)
+        )
           .then(() => {
             invalidateCalendarQueries();
             navigator.goBack("ui");

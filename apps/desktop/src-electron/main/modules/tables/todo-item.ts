@@ -4,8 +4,12 @@ import {
   TodoItem,
   TodoPriority,
   CreateTodoItem,
+  CreateRecurringTodoItem,
   UpdateTodoItem,
   MoveAndReorderPayload,
+  TodoBatchUpdatePayload,
+  TodoBatchUpdateResult,
+  TodoBatchUndoSnapshotItem,
   TodoItemType,
   CalendarEvent,
   TodoScheduleSlot,
@@ -38,6 +42,7 @@ export default class TodoItemTable {
         this.createItem(db, payload),
       "todo:create-item-relative": this.createItemRelative.bind(this),
       "todo:create-with-schedule": this.createWithSchedule.bind(this),
+      "todo:create-with-recurrence": this.createWithRecurrence.bind(this),
       "todo:undo-create-with-schedule": this.undoCreateWithSchedule.bind(this),
       "todo:get-event-conversion-block": this.getEventConversionBlock.bind(this),
       "todo:convert-event": this.convertEventToTodo.bind(this),
@@ -47,6 +52,7 @@ export default class TodoItemTable {
       "todo:update-item": this.updateItem.bind(this),
       "todo:toggle-complete-cascade": this.toggleCompleteCascade.bind(this),
       "todo:move-and-reorder": this.moveAndReorder.bind(this),
+      "todo:batch-update": this.batchUpdate.bind(this),
       "todo:archive-item": this.archiveItem.bind(this),
       "todo:delete-item": this.deleteItem.bind(this),
       "todo:delete-item-cascade": this.deleteItemCascade.bind(this),
@@ -136,6 +142,21 @@ export default class TodoItemTable {
   private static assertActiveGroup(db: Database.Database, groupId: number) {
     if (!db.prepare("SELECT id FROM todo_group WHERE id=? AND is_archived=0").get(groupId))
       throw new Error("GROUP_NOT_FOUND: 项目已删除或归档");
+  }
+
+  static createWithRecurrence(db: Database.Database, payload: CreateRecurringTodoItem): TodoItem {
+    return db.transaction(() => {
+      const { recurrence, ...item } = payload;
+      this.assertActiveGroup(db, item.groupId);
+      const created = this.createItem(db, {
+        ...item,
+        type: "recurring",
+        dueAt: null,
+        startAt: null,
+      });
+      TodoRecurrenceTable.createRecurrence(db, { ...recurrence, todoItemId: created.id });
+      return created;
+    })();
   }
 
   static undoCreateWithSchedule(db: Database.Database, { token }: TodoScheduleUndo): number {
@@ -338,10 +359,10 @@ export default class TodoItemTable {
     return (stmt.all(params.groupId) as SqliteRow[]).map(this.parse);
   }
 
-  // 按任务类型列出所有任务（用于系统组）
+  // 按任务类型列出所有任务（用于系统组，含收件箱）
   static listItemsByType(
     db: Database.Database,
-    params: { type: TodoItemType | "all" }
+    params: { type: TodoItemType | "all" | "inbox" }
   ): TodoItem[] {
     let sql = `
       SELECT
@@ -352,14 +373,22 @@ export default class TodoItemTable {
       WHERE ti.is_archived = 0
     `;
 
-    if (params.type !== "all") {
-      sql += ` AND ti.type = ?`;
+    let rows: unknown[];
+    if (params.type === "inbox") {
+      const inbox = db
+        .prepare(`SELECT id FROM todo_group WHERE is_system = 1 AND system_type = 'inbox' LIMIT 1`)
+        .get() as { id: number } | undefined;
+      if (!inbox) return [];
+      sql += ` AND ti.group_id = ? ORDER BY ti.group_id, ti.parent_id IS NOT NULL, ti.parent_id, ti.sort_index`;
+      rows = db.prepare(sql).all(inbox.id);
+    } else {
+      if (params.type !== "all") {
+        sql += ` AND ti.type = ?`;
+      }
+      sql += ` ORDER BY ti.group_id, ti.parent_id IS NOT NULL, ti.parent_id, ti.sort_index`;
+      const stmt = db.prepare(sql);
+      rows = params.type === "all" ? stmt.all() : stmt.all(params.type);
     }
-
-    sql += ` ORDER BY ti.group_id, ti.parent_id IS NOT NULL, ti.parent_id, ti.sort_index`;
-
-    const stmt = db.prepare(sql);
-    const rows = params.type === "all" ? stmt.all() : stmt.all(params.type);
     const extras = ItemReminderTable.extrasByOwner(db, "todo");
     return (rows as SqliteRow[]).map(row => {
       const item = this.parse(row);
@@ -412,9 +441,9 @@ export default class TodoItemTable {
       });
     }
 
-    // 确定任务类型、优先级与标签
+    // 确定任务类型、优先级与标签：未显式指定类型时，带截止时间自动推导为 deadline
     this.assertType(payload.type);
-    const type = payload.type || "normal";
+    const type = payload.type ?? (payload.dueAt != null ? "deadline" : "normal");
     const priority = this.assertPriority(payload.priority);
     const tags = JSON.stringify(this.normalizeTags(payload.tags));
 
@@ -504,13 +533,22 @@ export default class TodoItemTable {
 
     this.assertType(payload.type);
     const title = payload.title ?? cur.title;
-    const type = payload.type ?? cur.type;
+    const dueAt = (payload.dueAt === undefined ? cur.due_at : payload.dueAt) ?? null;
+    // 未显式指定 type 时，非周期任务按 dueAt 是否存在自动推导 deadline / normal
+    const type =
+      payload.type ??
+      (cur.type === "recurring"
+        ? "recurring"
+        : payload.dueAt !== undefined
+          ? dueAt != null
+            ? "deadline"
+            : "normal"
+          : cur.type);
     const descriptionContentId =
       payload.descriptionContentId === undefined
         ? cur.description_content_id
         : payload.descriptionContentId;
     const startAt = (payload.startAt === undefined ? cur.start_at : payload.startAt) ?? null;
-    const dueAt = (payload.dueAt === undefined ? cur.due_at : payload.dueAt) ?? null;
     const remindBefore =
       (payload.remindBefore === undefined ? cur.remind_before : payload.remindBefore) ?? null;
     const priority =
@@ -807,6 +845,144 @@ export default class TodoItemTable {
       }
     }
     return changes;
+  }
+
+  /** 批量更新待办（单事务：逾期顺延 / 改优先级 / 追加标签 / 移动项目 / 删除 / 快照恢复） */
+  static batchUpdate(
+    db: Database.Database,
+    payload: TodoBatchUpdatePayload
+  ): TodoBatchUpdateResult {
+    return db.transaction(() => {
+      const updatedIds: number[] = [];
+      const undoSnapshot: TodoBatchUndoSnapshotItem[] = [];
+
+      if (payload.action === "restoreSnapshot") {
+        for (const snap of payload.snapshot) {
+          const cur = db.prepare(`SELECT id, group_id FROM todo_item WHERE id = ?`).get(snap.id) as
+            | { id: number; group_id: number }
+            | undefined;
+          if (!cur) continue;
+          this.assertActiveGroup(db, snap.groupId);
+          if (
+            snap.parentId != null &&
+            !db
+              .prepare("SELECT 1 FROM todo_item WHERE id=? AND group_id=?")
+              .get(snap.parentId, snap.groupId)
+          ) {
+            throw new Error("TODO_PARENT_CHANGED: 原父任务已变化，无法撤销移动");
+          }
+          this.moveAndReorder(db, {
+            id: snap.id,
+            toGroupId: snap.groupId,
+            toParentId: snap.parentId,
+          });
+          db.prepare("UPDATE todo_item SET sort_index=? WHERE id=?").run(snap.sortIndex, snap.id);
+          this.updateItem(db, {
+            id: snap.id,
+            type: snap.type,
+            dueAt: snap.dueAt,
+            priority: snap.priority,
+            tags: snap.tags,
+          });
+          ItemReminderTable.setTodoReminders(db, snap.id, snap.reminders);
+          updatedIds.push(snap.id);
+        }
+        return { updatedIds, undoSnapshot };
+      }
+
+      const selectedIds = new Set(payload.ids);
+      const uniqueIds = [...selectedIds].filter(
+        id =>
+          payload.action !== "moveGroup" ||
+          !(
+            db
+              .prepare(`WITH RECURSIVE ancestors(id) AS (
+          SELECT parent_id FROM todo_item WHERE id=? AND parent_id IS NOT NULL
+          UNION SELECT t.parent_id FROM todo_item t JOIN ancestors a ON a.id=t.id WHERE t.parent_id IS NOT NULL
+        ) SELECT id FROM ancestors`)
+              .all(id) as Array<{ id: number }>
+          ).some(ancestor => selectedIds.has(ancestor.id))
+      );
+      if (payload.action === "moveGroup") {
+        this.assertActiveGroup(db, payload.groupId);
+      }
+
+      if (payload.action === "delete") {
+        const deleted = this.deleteItemsWithRelations(db, uniqueIds);
+        return { updatedIds: deleted > 0 ? uniqueIds : [], undoSnapshot };
+      }
+
+      for (const id of uniqueIds) {
+        const cur = db
+          .prepare(
+            `SELECT id, group_id, parent_id, sort_index, type, due_at, priority, tags FROM todo_item WHERE id = ?`
+          )
+          .get(id) as
+          | {
+              id: number;
+              group_id: number;
+              parent_id: number | null;
+              sort_index: number;
+              type: TodoItemType;
+              due_at: number | null;
+              priority: string | null;
+              tags: string | null;
+            }
+          | undefined;
+        if (!cur) continue;
+
+        const curTags = this.parseTags(cur.tags);
+        const curPriority = this.assertPriority(cur.priority ?? undefined);
+        undoSnapshot.push({
+          id: cur.id,
+          dueAt: cur.due_at,
+          type: cur.type,
+          priority: curPriority,
+          groupId: cur.group_id,
+          tags: curTags,
+          parentId: cur.parent_id,
+          sortIndex: cur.sort_index,
+          reminders: ItemReminderTable.getTodoReminders(db, cur.id),
+        });
+
+        if (payload.action === "reschedule") {
+          if (cur.type === "recurring") {
+            undoSnapshot.pop();
+            continue;
+          }
+          let nextDueAt = payload.dueAt;
+          if (nextDueAt != null && payload.preserveTime && cur.due_at != null) {
+            const orig = new Date(cur.due_at);
+            const hasClock = orig.getHours() !== 0 || orig.getMinutes() !== 0;
+            if (hasClock) {
+              const shifted = new Date(nextDueAt);
+              shifted.setHours(orig.getHours(), orig.getMinutes(), 0, 0);
+              nextDueAt = shifted.getTime();
+            }
+          }
+          this.updateItem(db, {
+            id,
+            dueAt: nextDueAt,
+            type: nextDueAt != null ? "deadline" : "normal",
+          });
+          updatedIds.push(id);
+        } else if (payload.action === "setPriority") {
+          this.updateItem(db, { id, priority: payload.priority });
+          updatedIds.push(id);
+        } else if (payload.action === "addTags") {
+          const merged = this.normalizeTags([...curTags, ...payload.tags]);
+          this.updateItem(db, { id, tags: merged });
+          updatedIds.push(id);
+        } else if (payload.action === "moveGroup") {
+          if (cur.group_id !== payload.groupId) {
+            this.moveAndReorder(db, { id, toGroupId: payload.groupId, toParentId: null });
+          }
+          updatedIds.push(id);
+        }
+      }
+
+      return { updatedIds, undoSnapshot };
+    })();
   }
 
   /** 批量重命名待办标签（目标名已存在即合并去重），返回受影响的条数 */

@@ -18,5 +18,13 @@
   "feedback.waiting_user.title": "開發者需要你補充資訊",
   "feedback.done.title": "你的回饋已處理",
   "feedback.clickReply": "點擊查看並回覆",
-  "feedback.clickView": "點擊查看"
+  "feedback.clickView": "點擊查看",
+  "action.complete": "完成",
+  "action.completed": "已完成",
+  "action.snooze": "延後",
+  "snooze.10m": "10 分鐘",
+  "snooze.30m": "30 分鐘",
+  "snooze.1h": "1 小時",
+  "snooze.tomorrow9": "明早 9:00",
+  "snooze.done": "已延後 {{label}}"
 }

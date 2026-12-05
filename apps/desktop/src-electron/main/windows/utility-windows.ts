@@ -12,6 +12,8 @@ import { hasRememberedBounds, initialBounds, rememberBounds } from "./window-sta
 /** 零散的工具窗口：快捷卡片、反馈 */
 
 const QUICK_CARD_KEY = "quick-card";
+const QUICK_TODO_KEY = "quick-todo";
+const QUICK_TODO_SIZE = { width: 560, height: 184 };
 const FEEDBACK_KEY = "feedback";
 const FEEDBACK_SIZE = { width: 440, height: 640 };
 
@@ -81,6 +83,63 @@ export function showFeedbackWindow(anchor: BrowserWindow | null): BrowserWindow 
 
 export function hideFeedbackWindow() {
   const win = findFeedbackWindow();
+  if (!win) return;
+  hideAuxiliaryWindow(win);
+  quitIfNoVisibleWindow();
+}
+
+function quickTodoBounds() {
+  const cursor = screen.getCursorScreenPoint();
+  const area = screen.getDisplayNearestPoint(cursor).workArea;
+  const { width, height } = QUICK_TODO_SIZE;
+  return {
+    width,
+    height,
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + area.height * 0.26),
+  };
+}
+
+/** 全局快录待办辅助窗（Cmd/Ctrl+Shift+T）：常驻隐藏零冷启动，居中偏上弹出，失焦或提交即隐 */
+function ensureQuickTodoWindow(): BrowserWindow {
+  const existing = findWindow(QUICK_TODO_KEY);
+  if (existing) return existing;
+  const win = createWindow({
+    route: "/quick-todo",
+    role: "utility",
+    ...quickTodoBounds(),
+    minWidth: 480,
+    minHeight: 150,
+    resizable: false,
+    alwaysOnTop: true,
+    show: false,
+    devTools: false,
+  });
+  registerWindow(QUICK_TODO_KEY, win);
+  win.on("close", event => {
+    if (isAppQuitting()) return;
+    event.preventDefault();
+    hideAuxiliaryWindow(win);
+  });
+  win.on("blur", () => {
+    if (isAppQuitting() || !win.isVisible()) return;
+    hideAuxiliaryWindow(win);
+  });
+  return win;
+}
+
+export function showQuickTodoWindow(): BrowserWindow {
+  const win = ensureQuickTodoWindow();
+  if (!win.isVisible()) {
+    win.setBounds(quickTodoBounds());
+  }
+  revealWindow(win);
+  win.webContents.send("quick-todo:focus");
+  return win;
+}
+
+export function hideQuickTodoWindow() {
+  const win = findWindow(QUICK_TODO_KEY);
   if (!win) return;
   hideAuxiliaryWindow(win);
   quitIfNoVisibleWindow();

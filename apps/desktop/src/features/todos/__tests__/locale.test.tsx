@@ -11,6 +11,9 @@ import type { TodoGroup } from "@/types";
 import type { TodoEntry, TodoSnapshot } from "../types";
 import type { TodoMutations } from "../queries";
 import { todosTranslator } from "../i18n";
+import useSettingStore from "@/stores/useSettingStore";
+import QuickTodoWindow from "../windows/QuickTodoWindow";
+import { AgendaPanel } from "../components/AgendaPanel";
 import { TodoDrawer } from "../components/TodoDrawer";
 import { TodosNavGroups } from "../components/TodosNav";
 
@@ -20,8 +23,11 @@ const mocks = vi.hoisted(() => ({
   initialized: vi.fn(),
   descriptionChanged: vi.fn(),
   filter: vi.fn(),
+  ensureDatabaseReady: vi.fn(),
   snapshot: undefined as TodoSnapshot | undefined,
 }));
+vi.mock("@/app/databaseReady", () => ({ ensureDatabaseReady: mocks.ensureDatabaseReady }));
+vi.mock("@/app/useThemeRuntime", () => ({ useThemeRuntime: () => undefined }));
 vi.mock("@/page/PageProvider", () => ({
   useOverlayDismiss: () => undefined,
   usePage: () => ({ navigator: { push: vi.fn() } }),
@@ -125,6 +131,8 @@ const mutations: TodoMutations = {
   updateRecurrence: vi.fn(),
   attachDescription: mocks.attachDescription,
   moveToGroup: vi.fn(),
+  moveAndReorder: vi.fn(),
+  batchUpdate: vi.fn(),
   remove: vi.fn(),
   renameTag: vi.fn(),
   removeTag: vi.fn(),
@@ -145,6 +153,7 @@ beforeEach(() => {
   mocks.updateItem.mockResolvedValue(undefined);
   mocks.attachDescription.mockResolvedValue(undefined);
   mocks.snapshot = snapshot;
+  mocks.ensureDatabaseReady.mockReset();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -280,4 +289,109 @@ it("换语保留项目过滤与原项目名称，点击后仍提交原始项目I
   await act(async () => target.click());
   expect(mocks.filter).toHaveBeenCalledExactlyOnceWith("2");
   expect(target.getAttribute("aria-current")).toBe("page");
+});
+
+it.each(["pointercancel", "Escape"])(
+  "拖拽途中 %s 取消后不提交移动，重新拖拽仍可提交",
+  async cancel => {
+    const reorder = vi.fn();
+    const open = vi.fn();
+    await act(async () =>
+      root.render(
+        <AgendaPanel
+          entries={[first, second]}
+          snapshot={snapshot}
+          groups={groups}
+          mode="group"
+          now={1}
+          showGroup={false}
+          selectedId={null}
+          onOpen={open}
+          onToggle={vi.fn()}
+          renderMenu={() => null}
+          onDragReorder={reorder}
+        />
+      )
+    );
+    const source = host.querySelector<HTMLElement>(`[data-row-id="${first.id}"] [role="button"]`);
+    const target = host.querySelector<HTMLElement>(`[data-row-id="${second.id}"]`);
+    if (!source || !target) throw new Error("待办行未挂载");
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 40, 300, 40));
+    const start = async () => {
+      await act(async () =>
+        source.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 })
+        )
+      );
+      await act(async () =>
+        window.dispatchEvent(
+          new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 65 })
+        )
+      );
+    };
+    await start();
+    await act(async () =>
+      window.dispatchEvent(
+        cancel === "Escape"
+          ? new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+          : new Event("pointercancel")
+      )
+    );
+    await act(async () => window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })));
+    expect(reorder).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    await start();
+    await act(async () => window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })));
+    expect(reorder).toHaveBeenCalledWith(first, first.groupId, undefined, second.id);
+  }
+);
+
+it("快录等待配置和当前库连接，丢弃旧库回包并允许连接失败后重试", async () => {
+  const initial = useSettingStore.getState();
+  const selectDatabase = (active: string, inited = true) =>
+    useSettingStore.setState(state => ({
+      inited,
+      setting: { ...state.setting, database: { ...state.setting.database, active } },
+    }));
+  let finishOld: (ready: boolean) => void = () => undefined;
+  let finishCurrent: (ready: boolean) => void = () => undefined;
+  mocks.ensureDatabaseReady
+    .mockResolvedValue(false)
+    .mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          finishOld = resolve;
+        })
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          finishCurrent = resolve;
+        })
+    )
+    .mockResolvedValueOnce(true);
+  try {
+    selectDatabase("A", false);
+    await act(async () => root.render(<QuickTodoWindow />));
+    expect(mocks.ensureDatabaseReady).not.toHaveBeenCalled();
+    expect(host.querySelector("input")).toBeNull();
+    await act(async () => selectDatabase("A"));
+    await act(async () => selectDatabase("B"));
+    expect(mocks.ensureDatabaseReady).toHaveBeenCalledTimes(2);
+    await act(async () => finishOld(true));
+    expect(host.querySelector("input")).toBeNull();
+    await act(async () => finishCurrent(false));
+    expect(host.querySelector("input")).toBeNull();
+    const retry = host.querySelector("button");
+    if (!retry) throw new Error("连接失败后没有重试入口");
+    await act(async () => retry.click());
+    expect(host.querySelector("input")).not.toBeNull();
+    expect(mocks.ensureDatabaseReady).toHaveBeenCalledTimes(3);
+    await act(async () => selectDatabase("C"));
+    expect(host.querySelector("input")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    useSettingStore.setState({ inited: initial.inited, setting: initial.setting });
+  }
 });

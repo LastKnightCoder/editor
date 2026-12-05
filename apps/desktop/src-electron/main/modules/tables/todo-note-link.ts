@@ -76,39 +76,56 @@ export default class TodoNoteLinkTable {
     return row?.max_idx ?? 0;
   }
 
+  private static assertAttachable(db: Database.Database, todoId: number) {
+    if (
+      !db
+        .prepare(
+          "SELECT 1 FROM todo_item t JOIN todo_group g ON g.id=t.group_id WHERE t.id=? AND t.is_archived=0 AND g.is_archived=0"
+        )
+        .get(todoId)
+    )
+      throw new Error("NOTE_LINK_OWNER_UNAVAILABLE: 待办不存在或不可编辑");
+  }
+
   static attachExisting(
     db: Database.Database,
     payload: AttachExistingNotePayload,
     increaseRef = true
   ): TodoNoteLink {
-    const now = Date.now();
-    const sortIndex = this.getMaxSortIndex(db, payload.todoId) + 1024;
-    const res = db
-      .prepare(
-        `INSERT INTO todo_note_link (todo_id, content_id, title, type, sort_index, create_time, update_time)
+    return db.transaction(() => {
+      this.assertAttachable(db, payload.todoId);
+      if (!db.prepare("SELECT 1 FROM contents WHERE id=?").get(payload.contentId))
+        throw new Error("CONTENT_NOT_FOUND: 内容不存在");
+      const now = Date.now();
+      const sortIndex = this.getMaxSortIndex(db, payload.todoId) + 1024;
+      const res = db
+        .prepare(
+          `INSERT INTO todo_note_link (todo_id, content_id, title, type, sort_index, create_time, update_time)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        payload.todoId,
-        payload.contentId,
-        payload.title ?? null,
-        payload.type ?? null,
-        sortIndex,
-        now,
-        now
-      );
-    const id = Number(res.lastInsertRowid);
-    if (increaseRef) {
-      ContentTable.incrementRefCount(db, payload.contentId);
-    }
-    const row = db.prepare(`SELECT * FROM todo_note_link WHERE id = ?`).get(id) as SqliteRow;
-    return this.parse(row);
+        )
+        .run(
+          payload.todoId,
+          payload.contentId,
+          payload.title ?? null,
+          payload.type ?? null,
+          sortIndex,
+          now,
+          now
+        );
+      const id = Number(res.lastInsertRowid);
+      if (increaseRef) {
+        ContentTable.incrementRefCount(db, payload.contentId);
+      }
+      const row = db.prepare(`SELECT * FROM todo_note_link WHERE id = ?`).get(id) as SqliteRow;
+      return this.parse(row);
+    })();
   }
 
   static createAndAttach(
     db: Database.Database,
     params: { todoId: number; initialTitle?: string }
   ): { link: TodoNoteLink; contentId: number } {
+    this.assertAttachable(db, params.todoId);
     const emptyContent = [
       { type: "paragraph", children: [{ type: "formatted", text: "" }] },
     ] satisfies Descendant[];
@@ -138,7 +155,7 @@ export default class TodoNoteLinkTable {
     if (!row) return 0;
     const del = db.prepare(`DELETE FROM todo_note_link WHERE id = ?`).run(params.linkId).changes;
     // 减少引用计数/可能删除
-    ContentTable.deleteContent(db, row.content_id);
+    ContentTable.releaseDeferred(db, row.content_id);
     return del;
   }
 

@@ -14,11 +14,13 @@ import type { SqliteRow } from "../../types/table";
 const SYSTEM_GROUPS: Array<{
   systemType: Exclude<TodoSystemGroupType, null>;
   title: string;
+  sortIndex: number;
 }> = [
-  { systemType: "all", title: "全部任务" },
-  { systemType: "normal", title: "普通任务" },
-  { systemType: "deadline", title: "截止任务" },
-  { systemType: "recurring", title: "周期任务" },
+  { systemType: "inbox", title: "收件箱", sortIndex: -1024 },
+  { systemType: "all", title: "全部任务", sortIndex: 0 },
+  { systemType: "normal", title: "普通任务", sortIndex: 1024 },
+  { systemType: "deadline", title: "截止任务", sortIndex: 2048 },
+  { systemType: "recurring", title: "周期任务", sortIndex: 3072 },
 ];
 
 const GROUP_DIRECTORY_SQL =
@@ -42,13 +44,12 @@ export default class TodoGroupTable {
       .all() as Array<{ system_type: string }>;
     const existingSet = new Set(existingSystemTypes.map(r => r.system_type));
 
-    for (let i = 0; i < SYSTEM_GROUPS.length; i++) {
-      const { systemType, title } = SYSTEM_GROUPS[i];
+    for (const { systemType, title, sortIndex } of SYSTEM_GROUPS) {
       if (!existingSet.has(systemType)) {
         db.prepare(
           `INSERT INTO todo_group (title, is_system, system_type, sort_index, is_archived, create_time, update_time)
            VALUES (?, 1, ?, ?, 0, ?, ?)`
-        ).run(title, systemType, i * 1024, now, now);
+        ).run(title, systemType, sortIndex, now, now);
       }
     }
   }
@@ -90,9 +91,18 @@ export default class TodoGroupTable {
 
   static listGroups(db: Database.Database): TodoGroup[] {
     const stmt = db.prepare(
-      `SELECT * FROM todo_group WHERE is_archived = 0 AND is_system = 0 ORDER BY sort_index ASC, create_time ASC`
+      `SELECT * FROM todo_group
+       WHERE is_archived = 0 AND (is_system = 0 OR system_type = 'inbox')
+       ORDER BY CASE WHEN system_type = 'inbox' THEN 0 ELSE 1 END, sort_index ASC, create_time ASC`
     );
     return (stmt.all() as SqliteRow[]).map(this.parse);
+  }
+
+  static getInboxGroup(db: Database.Database): TodoGroup | null {
+    const row = db
+      .prepare(`SELECT * FROM todo_group WHERE is_system = 1 AND system_type = 'inbox' LIMIT 1`)
+      .get() as SqliteRow | undefined;
+    return row ? this.parse(row) : null;
   }
 
   // 已归档的用户分组（新版待办页的「已归档」恢复入口；系统组不参与归档）
@@ -389,6 +399,29 @@ export default class TodoGroupTable {
         total: Number(allStats?.total || 0),
         uncompleted: Number(allStats?.uncompleted || 0),
         overdue: Number(allStats?.overdue || 0),
+      });
+    }
+
+    // 收件箱（实体分组，按 group_id 统计）
+    const inboxGroupId = typeToGroupId.get("inbox" as TodoSystemGroupType);
+    if (inboxGroupId) {
+      const inboxStats = db
+        .prepare(
+          `SELECT
+             COUNT(*) as total,
+             SUM(CASE WHEN is_completed = 0 THEN 1 ELSE 0 END) as uncompleted,
+             SUM(CASE WHEN is_completed = 0 AND due_at IS NOT NULL AND due_at < ? THEN 1 ELSE 0 END) as overdue
+           FROM todo_item
+           WHERE group_id = ? AND is_archived = 0`
+        )
+        .get(now, inboxGroupId) as
+        | { total: number; uncompleted: number | null; overdue: number | null }
+        | undefined;
+      result.push({
+        groupId: inboxGroupId,
+        total: Number(inboxStats?.total || 0),
+        uncompleted: Number(inboxStats?.uncompleted || 0),
+        overdue: Number(inboxStats?.overdue || 0),
       });
     }
 

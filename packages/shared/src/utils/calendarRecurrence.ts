@@ -6,6 +6,10 @@ export interface CalendarRecurrenceRule {
   maxOccurrences?: number | null;
   weekdays?: number[] | null;
   monthDay?: number | null;
+  /** 每月第 N 个周几（1..4）或最后一个周几（-1），与 monthWeekday 配合使用 */
+  monthNth?: number | null;
+  /** 0=周日..6=周六，与 monthNth 配合使用 */
+  monthWeekday?: number | null;
   yearMonth?: number | null;
   yearDay?: number | null;
   excludeHolidays?: boolean;
@@ -14,6 +18,83 @@ export interface CalendarRecurrenceRule {
 const dayOrdinal = (date: Date) =>
   Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
 const lastDay = (date: Date) => new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+
+export function calendarDayDifference(from: number, to: number): number {
+  return dayOrdinal(new Date(to)) - dayOrdinal(new Date(from));
+}
+
+export function addCalendarDays(timestamp: number, days: number): number {
+  const date = new Date(timestamp);
+  date.setDate(date.getDate() + days);
+  date.setHours(0, 0, 0, 0);
+  return date.getTime();
+}
+
+type EventRecurrencePattern = Omit<CalendarRecurrenceRule, "startDate">;
+
+export function sameCalendarRecurrencePattern(
+  a: EventRecurrencePattern,
+  b: EventRecurrencePattern
+): boolean {
+  const pattern = (rule: EventRecurrencePattern) =>
+    JSON.stringify([
+      rule.type,
+      [...(rule.weekdays ?? [])].sort((x, y) => x - y),
+      rule.monthDay ?? null,
+      rule.monthNth ?? null,
+      rule.monthWeekday ?? null,
+      rule.yearMonth ?? null,
+      rule.yearDay ?? null,
+    ]);
+  return pattern(a) === pattern(b);
+}
+
+/** 改期保留频率与间隔，将未手工改变的日期选择条件移到目标实例。 */
+export function shiftCalendarRecurrence<T extends EventRecurrencePattern>(
+  rule: T,
+  from: number,
+  to: number
+): T {
+  const next = { ...rule };
+  const date = new Date(to);
+  const delta = calendarDayDifference(from, to);
+  if (!delta) return next;
+  if (rule.type === "weekly") {
+    next.weekdays = (rule.weekdays?.length ? rule.weekdays : [new Date(from).getDay()]).map(
+      day => (((day + delta) % 7) + 7) % 7
+    );
+  } else if (rule.type === "monthly") {
+    if (rule.monthNth != null && rule.monthWeekday != null) {
+      next.monthWeekday = date.getDay();
+      next.monthNth =
+        rule.monthNth === -1 && date.getDate() + 7 > lastDay(date)
+          ? -1
+          : Math.ceil(date.getDate() / 7) > 4
+            ? -1
+            : Math.ceil(date.getDate() / 7);
+    } else next.monthDay = date.getDate();
+  } else if (rule.type === "yearly") {
+    next.yearMonth = date.getMonth() + 1;
+    next.yearDay = date.getDate();
+  } else if (rule.type === "weekdays" && [0, 6].includes(date.getDay())) {
+    throw new Error(
+      "CALENDAR_RECURRENCE_DATE_CONFLICT: 工作日规则不能移到周末，请选择仅此日程或修改重复规则"
+    );
+  }
+  return next;
+}
+
+function matchesMonthlyNth(date: Date, monthNth: number, monthWeekday: number): boolean {
+  if (date.getDay() !== monthWeekday) return false;
+  const dom = date.getDate();
+  if (monthNth === -1) {
+    return dom + 7 > lastDay(date);
+  }
+  if (monthNth >= 1 && monthNth <= 4) {
+    return Math.ceil(dom / 7) === monthNth;
+  }
+  return false;
+}
 
 /** 规则锚定起始日；节假日顺延不改变后续节奏，次数上限按原始 occurrence 计数。 */
 export function calendarOccurrencesInRange(
@@ -54,9 +135,11 @@ export function calendarOccurrencesInRange(
       case "monthly": {
         const months =
           (date.getFullYear() - start.getFullYear()) * 12 + date.getMonth() - start.getMonth();
-        matches =
-          months % interval === 0 &&
-          date.getDate() === Math.min(rule.monthDay ?? start.getDate(), lastDay(date));
+        const dayMatches =
+          rule.monthNth != null && rule.monthWeekday != null
+            ? matchesMonthlyNth(date, rule.monthNth, rule.monthWeekday)
+            : date.getDate() === Math.min(rule.monthDay ?? start.getDate(), lastDay(date));
+        matches = months % interval === 0 && dayMatches;
         break;
       }
       case "yearly":

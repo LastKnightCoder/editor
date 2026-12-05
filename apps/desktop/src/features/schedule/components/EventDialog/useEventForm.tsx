@@ -22,8 +22,10 @@ import {
   CalendarDays,
   ChevronDown,
   Folder,
+  Link2,
   MapPin,
   NotebookText,
+  Repeat,
   SignalHigh,
   Palette,
   Sun,
@@ -43,11 +45,15 @@ import { promptAppUpgradeFromError } from "@/app/upgradePromptStore";
 import { PROJECT_COLORS, type ProjectColorName } from "@/constants/project-colors";
 import type {
   CalendarEvent,
+  CalendarEventRecurrence,
+  CalendarRecurrenceScope,
   CreateCalendarEvent,
   TodoPriority,
   TodoScheduleSlot,
   UpdateCalendarEvent,
 } from "@/types";
+import { EventRecurrenceField, RecurrenceScopeDialog } from "./EventRecurrenceField";
+import { EventNoteLinksSection } from "./EventNoteLinksSection";
 import { richTextPlainText } from "@tau/shared/rich-text-text";
 import { summarizeReminders } from "@tau/shared/reminders";
 import { ReminderMenu } from "@/components/ReminderMenu";
@@ -79,6 +85,7 @@ interface FormValues {
   startTime: string;
   endTime: string;
   allDay: boolean;
+  recurrence: CalendarEventRecurrence | null;
   location: string;
   color: ProjectColorName | null;
   description: Descendant[];
@@ -97,6 +104,7 @@ function formSnapshot(value: FormValues) {
     value.allDay ? "" : value.startTime,
     value.allDay ? "" : value.endTime,
     value.allDay,
+    value.recurrence,
     value.location.trim(),
     value.color,
     richTextPlainText(value.description),
@@ -134,7 +142,15 @@ export function useEventForm(
 
   const { calendars } = useCalendarCatalog();
   const mutations = useScheduleMutations();
-  const { createEvent, updateEvent, deleteEvent, setEventReminders, createTodoEvent } = mutations;
+  const {
+    createEvent,
+    updateEvent,
+    updateRecurringEvent,
+    deleteEvent,
+    deleteRecurringEvent,
+    setEventReminders,
+    createTodoEvent,
+  } = mutations;
   const { t: todoText } = useTodosI18n();
   const { commands, assertCurrentDatabase } = useScheduleCommands();
   const needsContent = !!editingEvent?.detailContentId && !editingEvent.detailContent;
@@ -148,6 +164,8 @@ export function useEventForm(
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("10:00");
   const [allDay, setAllDay] = useState(false);
+  const [recurrence, setRecurrence] = useState<CalendarEventRecurrence | null>(null);
+  const [scopePrompt, setScopePrompt] = useState<"edit" | "delete" | null>(null);
   const [location, setLocation] = useState("");
   const [color, setColor] = useState<ProjectColorName | null>(null);
   const [description, setDescription] = useState<Descendant[]>(DEFAULT_CONTENT);
@@ -174,6 +192,7 @@ export function useEventForm(
     startTime,
     endTime,
     allDay,
+    recurrence,
     location,
     color,
     description,
@@ -219,7 +238,13 @@ export function useEventForm(
   // 待办的日程跟随待办自身的提醒，系统日历（番茄钟记录等）不设提醒
   const remindable = !isTodoEvent && !isSystemCalendarEvent;
   const singleDayOnly = asTodo || (!isSystemCalendarEvent && editingEvent?.todoItemId != null);
-  const remindersQuery = useEventReminders(editingEvent?.id ?? 0, remindable);
+  const reminderTargetId =
+    editingEvent && editingEvent.id !== 0
+      ? editingEvent.isRecurringOverride
+        ? editingEvent.id
+        : (editingEvent.recurringMasterId ?? editingEvent.id)
+      : 0;
+  const remindersQuery = useEventReminders(reminderTargetId, remindable);
 
   useEffect(() => {
     if (!editingEvent || keepDraft) return;
@@ -233,6 +258,7 @@ export function useEventForm(
       startDate: dayjs(editingEvent.startDate).format("YYYY-MM-DD"),
       endDate: editingEvent.endDate ? dayjs(editingEvent.endDate).format("YYYY-MM-DD") : "",
       allDay: editingEvent.allDay,
+      recurrence: editingEvent.recurrence ?? null,
       location: editingEvent.location ?? "",
       color: editingEvent.color,
       startTime: editingEvent.startTime !== null ? toHHmm(editingEvent.startTime) : "09:00",
@@ -255,6 +281,8 @@ export function useEventForm(
     setStartDate(values.startDate);
     setEndDate(values.endDate);
     setAllDay(values.allDay);
+    setRecurrence(values.recurrence);
+    setScopePrompt(null);
     setLocation(values.location);
     setColor(values.color);
     setStartTime(values.startTime);
@@ -334,7 +362,14 @@ export function useEventForm(
     [calendars, calendarId]
   );
 
-  const handleSave = async () => {
+  const isExistingRecurringSeries = Boolean(
+    editingEvent &&
+    editingEvent.id !== 0 &&
+    !editingEvent.isRecurringOverride &&
+    (editingEvent.recurrence != null || editingEvent.recurringMasterId != null)
+  );
+
+  const performSave = async (scope?: CalendarRecurrenceScope) => {
     if (!canSave || !startDate) return;
     if (asTodo) return saveTodo();
 
@@ -363,12 +398,17 @@ export function useEventForm(
       return;
     }
 
+    if (isExistingRecurringSeries && !scope) {
+      setScopePrompt("edit");
+      return;
+    }
+
     setSaving(true);
     try {
       assertCurrentDatabase();
       const hasContent = JSON.stringify(description) !== JSON.stringify(DEFAULT_CONTENT);
       let detailContentId = editingEvent?.detailContentId || 0;
-      if (hasContent) {
+      if (hasContent && isNew) {
         if (detailContentId) {
           await commands.updateContent(detailContentId, description);
         } else {
@@ -389,12 +429,32 @@ export function useEventForm(
         allDay,
         color,
         location: location.trim() || null,
+        recurrence,
       };
-      const saved =
-        editingEvent && editingEvent.id !== 0
-          ? await updateEvent({ ...editingEvent, ...fields } satisfies UpdateCalendarEvent)
-          : await createEvent(fields satisfies CreateCalendarEvent);
-      if (remindable && saved) await setEventReminders(saved.id, reminders);
+      if (isExistingRecurringSeries && editingEvent && scope) {
+        await updateRecurringEvent({
+          masterId: editingEvent.recurringMasterId ?? editingEvent.id,
+          occurrenceDate: editingEvent.occurrenceDate ?? editingEvent.startDate,
+          scope,
+          expectedUpdateTime: editingEvent.updateTime,
+          event: {
+            ...fields,
+            ...(descriptionEdited.current ? { detailContent: description } : {}),
+          },
+          recurrence,
+          reminders: remindable ? reminders : undefined,
+        });
+      } else {
+        const saved =
+          editingEvent && editingEvent.id !== 0
+            ? await updateEvent({
+                ...editingEvent,
+                ...fields,
+                ...(descriptionEdited.current ? { detailContentPatch: description } : {}),
+              } satisfies UpdateCalendarEvent)
+            : await createEvent(fields satisfies CreateCalendarEvent);
+        if (remindable && saved) await setEventReminders(saved.id, reminders);
+      }
       setBaseline(snapshot);
       onDone();
     } catch (error) {
@@ -430,6 +490,8 @@ export function useEventForm(
       setSaving(false);
     }
   };
+
+  const handleSave = () => performSave();
 
   const singleDay = !endDate || dayjs(endDate).isSame(dayjs(startDate), "day");
 
@@ -516,13 +578,43 @@ export function useEventForm(
       .join(" ");
   })();
 
-  /** 删除不二次确认：先隐藏 + Toast 撤销，到时才落库（pendingDeleteStore） */
+  /** 删除：重复日程弹三作用域选择；单次日程保持延时撤销 */
   const remove = () => {
     if (!editingEvent || editingEvent.id === 0) return;
+    if (isExistingRecurringSeries) {
+      setScopePrompt("delete");
+      return;
+    }
     const target = editingEvent;
     scheduleEventDelete(target, () => deleteEvent(target.id));
     setBaseline(snapshot);
     onDone();
+  };
+
+  const handleScopeSelect = async (scope: CalendarRecurrenceScope) => {
+    const mode = scopePrompt;
+    setScopePrompt(null);
+    if (!mode || !editingEvent) return;
+    if (mode === "edit") {
+      await performSave(scope);
+    } else {
+      setSaving(true);
+      try {
+        await deleteRecurringEvent({
+          masterId: editingEvent.recurringMasterId ?? editingEvent.id,
+          occurrenceDate: editingEvent.occurrenceDate ?? editingEvent.startDate,
+          expectedUpdateTime: editingEvent.updateTime,
+          scope,
+        });
+        setBaseline(snapshot);
+        onDone();
+      } catch (error) {
+        console.error("Failed to delete recurring event:", error);
+        toast.error(scheduleText("feedback.deleteFailed"));
+      } finally {
+        setSaving(false);
+      }
+    }
   };
 
   const fields = (
@@ -623,6 +715,21 @@ export function useEventForm(
           aria-label={scheduleText("time.allDay")}
         />
       </FieldRow>
+
+      {!asTodo && !isSystemCalendarEvent && !isTodoEvent && (
+        <FieldRow icon={Repeat} label={scheduleText("field.recurrence")}>
+          {editingEvent?.isRecurringOverride ? (
+            <span className="text-ink-3 text-[12px]">{scheduleText("recurrence.detached")}</span>
+          ) : (
+            <EventRecurrenceField
+              value={recurrence}
+              anchorDate={startDate}
+              disabled={isSystemCalendarEvent}
+              onChange={setRecurrence}
+            />
+          )}
+        </FieldRow>
+      )}
 
       {!asTodo && !isSystemCalendarEvent && (
         <FieldRow icon={MapPin} label={scheduleText("field.location")}>
@@ -758,6 +865,20 @@ export function useEventForm(
         </FieldRow>
       )}
 
+      {!asTodo && editingEvent && editingEvent.id !== 0 && (
+        <FieldRow icon={Link2} label={scheduleText("notes.linkedTitle")} alignTop>
+          <EventNoteLinksSection
+            eventId={
+              editingEvent.isRecurringOverride
+                ? editingEvent.id
+                : (editingEvent.recurringMasterId ?? editingEvent.id)
+            }
+            eventTitle={title || editingEvent.title}
+            readonly={isSystemCalendarEvent}
+          />
+        </FieldRow>
+      )}
+
       {!asTodo && (
         <FieldRow icon={NotebookText} label={scheduleText("field.notes")} alignTop>
           <div
@@ -786,6 +907,13 @@ export function useEventForm(
           </div>
         </FieldRow>
       )}
+      <RecurrenceScopeDialog
+        open={scopePrompt !== null}
+        mode={scopePrompt ?? "edit"}
+        title={title.trim() || editingEvent?.title}
+        onClose={() => setScopePrompt(null)}
+        onSelect={scope => void handleScopeSelect(scope)}
+      />
     </div>
   );
 

@@ -339,12 +339,9 @@ it("列表按 systemType 展示且保留新建草稿，语言不重置分组或�
       `input[placeholder="${todoTranslator.t("task.placeholder")}"]`
     );
     if (!field) throw new Error("新建任务输入未挂载");
-    const type = byText(todoTranslator.t("type.short.normal"));
-    if (!type) throw new Error("类型入口未挂载");
-    await act(async () => type.click());
-    const deadline = byText(todoTranslator.t("type.short.deadline"));
-    if (!deadline) throw new Error("截止类型未挂载");
-    await act(async () => deadline.click());
+    const repeatToggle = byText(todoTranslator.t("repeat.toggle"));
+    if (!repeatToggle) throw new Error("重复开关入口未挂载");
+    await act(async () => repeatToggle.click());
     await act(async () => {
       await vi.advanceTimersByTimeAsync(350);
     });
@@ -397,7 +394,7 @@ it("列表按 systemType 展示且保留新建草稿，语言不重置分组或�
     if (!confirm) throw new Error("创建确认未挂载");
     await act(async () => confirm.click());
     expect(harness.createItem).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ title: "创建草稿", groupId: 7, type: "deadline" })
+      expect.objectContaining({ title: "创建草稿", groupId: 7, type: "recurring" })
     );
   } finally {
     await act(async () => root.unmount());

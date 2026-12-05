@@ -1,12 +1,15 @@
 import { useTodoI18n, todoTranslator } from "./i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowUp,
   Check,
+  CheckSquare,
   ChevronDown,
   Clock,
   Eye,
+  FileText,
   Folder,
   FolderPlus,
   GitBranch,
@@ -17,11 +20,16 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { PageHeader, PageHeaderButton } from "../../components/PageHeader";
+import { getNavigator } from "../../router";
+import { PageHeader, PageHeaderButton, PageHeaderTextButton } from "../../components/PageHeader";
 import { PageHeaderSearch } from "../../components/PageHeaderSearch";
+import * as tauri from "../../services/tauri";
+import { activeDatabase, databaseReplacementState } from "../../services/database-runtime";
+import { toast } from "../../components/toast";
 import type {
   MoveAndReorderTodoItemPayload,
   TodoGroup,
+  TodoBatchUpdatePayload,
   TodoItem,
   TodoItemType,
   TodoPriority,
@@ -78,6 +86,9 @@ const SYSTEM_GROUP_LABELS: Record<Exclude<TodoGroup["systemType"], null>, string
   get all() {
     return todoTranslator.t("group.system.all");
   },
+  get inbox() {
+    return todoTranslator.t("group.system.inbox");
+  },
   get normal() {
     return todoTranslator.t("type.full.normal");
   },
@@ -91,6 +102,7 @@ const SYSTEM_GROUP_LABELS: Record<Exclude<TodoGroup["systemType"], null>, string
 
 const SYSTEM_GROUP_ORDER: Exclude<TodoGroup["systemType"], null>[] = [
   "all",
+  "inbox",
   "normal",
   "deadline",
   "recurring",
@@ -198,7 +210,10 @@ export function TodoPage({
   const statsQuery = useTodoGroupStats();
   const groups = groupsQuery.data ?? [];
   const systemGroups = systemGroupsQuery.data ?? [];
-  const allGroups = useMemo(() => [...systemGroups, ...groups], [systemGroups, groups]);
+  const allGroups = useMemo(
+    () => [...new Map([...systemGroups, ...groups].map(g => [g.id, g])).values()],
+    [systemGroups, groups]
+  );
   const customGroups = groups;
   const activeItemsKey = getTodoItemsCacheKey(store.activeGroupId, systemGroups);
   const itemsQuery = useTodoItemsByCacheKey(activeItemsKey, systemGroups);
@@ -263,9 +278,175 @@ export function TodoPage({
     }
   };
 
+  const queryClient = useQueryClient();
+  const [docTasksView, setDocTasksView] = useState(false);
+  const docTasksQuery = useQuery({
+    queryKey: ["todo", "docTasks", databaseName],
+    queryFn: () => tauri.docTasksList(),
+    staleTime: 15_000,
+  });
+  const docTaskGroups = useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        contentId: number;
+        sourceKind: string;
+        sourceTitle: string;
+        items: tauri.MobileDocTaskItem[];
+      }
+    >();
+    for (const item of docTasksQuery.data ?? []) {
+      let group = map.get(item.contentId);
+      if (!group) {
+        group = {
+          contentId: item.contentId,
+          sourceKind: item.sourceKind,
+          sourceTitle:
+            item.sourceTitle ||
+            translate(
+              `notes.kind.${item.sourceKind as "card" | "article" | "document" | "diary"}`
+            ) + ` #${item.sourceId}`,
+          items: [],
+        };
+        map.set(item.contentId, group);
+      }
+      group.items.push(item);
+    }
+    return Array.from(map.values());
+  }, [docTasksQuery.data, translate]);
+  const openDocTaskCount = useMemo(
+    () => (docTasksQuery.data ?? []).filter(i => !i.checked).length,
+    [docTasksQuery.data]
+  );
+
+  const [overdueSheetOpen, setOverdueSheetOpen] = useState(false);
+
+  const overdueItems = useMemo(() => {
+    const nowMs = Date.now();
+    return activeItems.filter(
+      item =>
+        !isItemCompletedToday(item, todayCompletions) &&
+        item.type !== "recurring" &&
+        item.dueAt != null &&
+        item.dueAt < nowMs
+    );
+  }, [activeItems, todayCompletions]);
+
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [batchSheet, setBatchSheet] = useState<
+    "date" | "priority" | "tags" | "group" | "delete" | null
+  >(null);
+  const [batchTags, setBatchTags] = useState("");
+  const [batchBusy, setBatchBusy] = useState(false);
+  const batchPending = useRef(false);
+  const selectionScope = useRef({});
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    selectionScope.current = {};
+    setSelectedIds(new Set());
+    setSelectionMode(false);
+    setBatchSheet(null);
+  }, [databaseName, store.activeGroupId, docTasksView]);
+  const toggleSelection = (item: TodoItem) => {
+    if (batchPending.current) return;
+    setSelectedIds(previous => {
+      const next = new Set(previous);
+      if (next.has(item.id)) next.delete(item.id);
+      else next.add(item.id);
+      return next;
+    });
+  };
+  const exitSelection = () => {
+    if (batchPending.current) return;
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setBatchSheet(null);
+  };
+  const runBatch = async (payload: TodoBatchUpdatePayload) => {
+    if (batchPending.current) return false;
+    batchPending.current = true;
+    setBatchBusy(true);
+    const view = selectionScope.current;
+    const name = activeDatabase();
+    const replacement = databaseReplacementState(name);
+    const isCurrent = () =>
+      mounted.current &&
+      selectionScope.current === view &&
+      activeDatabase() === name &&
+      databaseReplacementState(name).version === replacement.version;
+    try {
+      const context = await tauri.todoBatchContext();
+      if (!isCurrent()) return false;
+      const result = await tauri.todoBatchUpdateItems(payload, context);
+      if (!isCurrent()) return false;
+      if (result.updatedIds.length === 0) throw new Error(translate("batch.noChanges"));
+      await store.reloadAfterDatabaseChange(name);
+      if (!isCurrent()) return false;
+      setSelectedIds(new Set());
+      setSelectionMode(false);
+      setBatchSheet(null);
+      toast({
+        type: "success",
+        text: translate("batch.updated", { count: result.updatedIds.length }),
+        duration: 6000,
+        action: result.undoSnapshot.length
+          ? {
+              label: translate("batch.undo"),
+              onClick: () => {
+                if (!isCurrent()) {
+                  toast.info(translate("batch.contextExpired"));
+                  return;
+                }
+                void tauri
+                  .todoBatchUpdateItems(
+                    { action: "restoreSnapshot", snapshot: result.undoSnapshot },
+                    context
+                  )
+                  .then(async () => {
+                    if (isCurrent()) await store.reloadAfterDatabaseChange(name);
+                  })
+                  .catch(error => {
+                    if (isCurrent()) onError(error, translate("error.action"));
+                  });
+              },
+            }
+          : undefined,
+      });
+      return true;
+    } catch (error) {
+      if (isCurrent()) onError(error, translate("error.action"));
+      return false;
+    } finally {
+      batchPending.current = false;
+      if (mounted.current) setBatchBusy(false);
+    }
+  };
+  const handleRescheduleOverdue = async (offsetDays: number) => {
+    if (overdueItems.length === 0) return;
+    const target = new Date();
+    target.setHours(0, 0, 0, 0);
+    target.setDate(target.getDate() + offsetDays);
+    await runBatch({
+      action: "reschedule",
+      ids: overdueItems.map(i => i.id),
+      dueAt: target.getTime(),
+      preserveTime: true,
+    });
+  };
+
   const openCreateItemSheet = () => {
     const active = allGroups.find(group => group.id === store.activeGroupId);
-    const defaultGroupId = active && !active.isSystem ? active.id : (groups[0]?.id ?? null);
+    const defaultGroupId =
+      active && (!active.isSystem || active.systemType === "inbox")
+        ? active.id
+        : (groups[0]?.id ?? null);
     setNewTitle("");
     setNewType("normal");
     setNewPriority("none");
@@ -564,7 +745,24 @@ export function TodoPage({
 
   return (
     <div className="mobile-kb-screen bg-page fixed inset-0 z-50 flex flex-col">
-      {searchBarOpen ? (
+      {selectionMode ? (
+        <PageHeader
+          title={translate("batch.selected", { count: selectedIds.size })}
+          leading={
+            <PageHeaderTextButton tone="muted" disabled={batchBusy} onClick={exitSelection}>
+              {translate("batch.cancel")}
+            </PageHeaderTextButton>
+          }
+          actions={
+            <PageHeaderTextButton
+              disabled={batchBusy}
+              onClick={() => setSelectedIds(new Set(filteredItems.map(i => i.id)))}
+            >
+              {translate("batch.selectAll")}
+            </PageHeaderTextButton>
+          }
+        />
+      ) : searchBarOpen ? (
         <PageHeader>
           <PageHeaderSearch
             value={searchInput}
@@ -586,6 +784,13 @@ export function TodoPage({
           onBack={onBack}
           actions={
             <>
+              {!docTasksView && (
+                <PageHeaderButton
+                  icon={<CheckSquare size={17} />}
+                  aria-label={translate("batch.manage")}
+                  onClick={() => setSelectionMode(true)}
+                />
+              )}
               <PageHeaderButton
                 icon={<Search size={17} strokeWidth={2} />}
                 aria-label={translate("search")}
@@ -610,8 +815,13 @@ export function TodoPage({
       <div className="flex items-center gap-2 px-4 pt-1 pb-2.5">
         <button
           type="button"
-          onClick={() => setGroupPickerOpen(true)}
-          className="border-line-1 bg-surface shadow-card flex min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 transition-transform active:scale-[0.97]"
+          onClick={() => {
+            setDocTasksView(false);
+            setGroupPickerOpen(true);
+          }}
+          className={`border-line-1 shadow-card flex min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 transition-transform active:scale-[0.97] ${
+            !docTasksView ? "bg-surface text-ink-1" : "bg-page text-ink-2"
+          }`}
         >
           <span className="text-ink-1 max-w-[7em] truncate text-[13px] font-extrabold">
             {activeGroup
@@ -629,15 +839,30 @@ export function TodoPage({
         </button>
         <button
           type="button"
-          onClick={() => setFilterSheetOpen(true)}
-          className="border-line-1 bg-surface text-ink-2 shadow-card relative flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-[12.5px] font-extrabold transition-transform active:scale-[0.97]"
+          onClick={() => setDocTasksView(prev => !prev)}
+          className={`border-line-1 flex shrink-0 items-center gap-1 rounded-full border px-3 py-2 text-[12.5px] font-extrabold transition-transform active:scale-[0.97] ${
+            docTasksView ? "border-accent bg-accent text-ink-inverse" : "bg-surface text-ink-2"
+          }`}
         >
-          <ListFilter size={14} />
-          {translate("filter.title")}
-          {stateFilterActive ? (
-            <span className="border-page bg-accent absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2" />
+          <FileText size={13} strokeWidth={2} />
+          <span>{translate("docs.tab")}</span>
+          {openDocTaskCount > 0 ? (
+            <span className="text-[11px] opacity-80">{openDocTaskCount}</span>
           ) : null}
         </button>
+        {!docTasksView ? (
+          <button
+            type="button"
+            onClick={() => setFilterSheetOpen(true)}
+            className="border-line-1 bg-surface text-ink-2 shadow-card relative flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-[12.5px] font-extrabold transition-transform active:scale-[0.97]"
+          >
+            <ListFilter size={14} />
+            {translate("filter.title")}
+            {stateFilterActive ? (
+              <span className="border-page bg-accent absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2" />
+            ) : null}
+          </button>
+        ) : null}
         <span className="text-ink-3 ml-auto min-w-0 shrink-0 text-[11.5px] font-bold tabular-nums">
           {scopeCountLabel}
         </span>
@@ -692,6 +917,17 @@ export function TodoPage({
               #{tag} ×
             </button>
           ))}
+          {overdueItems.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setOverdueSheetOpen(true)}
+              disabled={batchBusy}
+              aria-label={translate("overdue.rescheduleAll")}
+              className="bg-danger-soft text-danger rounded-full px-2.5 py-1 text-[11px] font-bold"
+            >
+              {translate("overdue.rescheduleAll")} ({overdueItems.length})
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => store.clearFilters()}
@@ -707,7 +943,97 @@ export function TodoPage({
           ref={listScrollRef}
           className="edge-fade-scroll mobile-page-scroll flex-1 overflow-y-auto"
         >
-          {itemsQuery.isLoading ? (
+          {docTasksView ? (
+            <div className="flex flex-col gap-3 px-4 pb-8">
+              {docTaskGroups.length === 0 ? (
+                <div className="text-ink-3 py-12 text-center text-sm">
+                  {translate("docs.empty")}
+                </div>
+              ) : (
+                docTaskGroups.map(group => (
+                  <div
+                    key={group.contentId}
+                    className="bg-surface shadow-card rounded-[18px] px-4 py-3"
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-ink-1 min-w-0 truncate text-[13px] font-extrabold">
+                        {group.sourceTitle}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await tauri.docTasksExcludeDocument(group.contentId);
+                          void queryClient.invalidateQueries({ queryKey: ["todo", "docTasks"] });
+                        }}
+                        className="border-line-1 bg-surface text-ink-3 shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold"
+                      >
+                        {translate("docs.exclude")}
+                      </button>
+                    </div>
+                    <div className="divide-line-2 divide-y">
+                      {group.items.map(item => (
+                        <div
+                          key={`${item.contentId}:${item.taskId}`}
+                          className="flex items-start gap-2.5 py-2.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await tauri.docTasksToggle(
+                                item.contentId,
+                                item.taskId,
+                                !item.checked
+                              );
+                              void queryClient.invalidateQueries({
+                                queryKey: ["todo", "docTasks", databaseName],
+                              });
+                            }}
+                            className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border ${
+                              item.checked
+                                ? "border-accent bg-accent text-ink-inverse"
+                                : "border-ink-3/70 bg-surface"
+                            }`}
+                          >
+                            {item.checked ? <Check size={11} strokeWidth={3} /> : null}
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                getNavigator().push("contentDetail", {
+                                  contentId: item.contentId,
+                                  taskId: item.taskId,
+                                  contentTitle: group.sourceTitle,
+                                })
+                              }
+                              className={`text-left text-[13.5px] font-medium ${
+                                item.checked ? "text-ink-3 line-through" : "text-ink-1"
+                              }`}
+                            >
+                              {item.title}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await tauri.docTasksPromote(item.contentId, item.taskId);
+                                await store.reloadAfterDatabaseChange(databaseName ?? null);
+                                void queryClient.invalidateQueries({
+                                  queryKey: ["todo", "docTasks", databaseName],
+                                });
+                              }}
+                              className="border-line-1 bg-surface text-ink-2 mt-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold"
+                            >
+                              {translate("docs.promote")}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : itemsQuery.isLoading ? (
             <div className="text-ink-3 px-4 py-8 text-center text-sm">{translate("loading")}</div>
           ) : (
             <TodoItemTree
@@ -727,11 +1053,114 @@ export function TodoPage({
                 handleOpenActions(item);
               }}
               onMoveAndReorder={handleMoveAndReorder}
-              enableDragSort={dragSortEnabled}
+              enableDragSort={dragSortEnabled && !selectionMode && !batchBusy}
+              selectionMode={selectionMode}
+              selectedIds={selectedIds}
+              onToggleSelection={toggleSelection}
+              onLongPress={
+                selectionMode || batchBusy
+                  ? undefined
+                  : item => {
+                      setSelectionMode(true);
+                      setSelectedIds(new Set([item.id]));
+                    }
+              }
             />
           )}
         </div>
       </div>
+
+      {selectionMode && (
+        <div className="bg-surface border-line-1 flex flex-wrap justify-center gap-2 border-t px-3 py-3 pb-[calc(12px+var(--mobile-safe-bottom,0px))]">
+          {(["date", "priority", "tags", "group", "delete"] as const).map(action => (
+            <PageHeaderTextButton
+              key={action}
+              disabled={batchBusy || selectedIds.size === 0}
+              onClick={() => {
+                setBatchTags("");
+                setBatchSheet(action);
+              }}
+            >
+              {translate(`batch.${action}`)}
+            </PageHeaderTextButton>
+          ))}
+        </div>
+      )}
+      <DateTimePickerSheet
+        open={batchSheet === "date"}
+        title={translate("batch.date")}
+        value={null}
+        dateOnly
+        onClose={() => setBatchSheet(null)}
+        onConfirm={dueAt => {
+          void runBatch({ action: "reschedule", ids: [...selectedIds], dueAt, preserveTime: true });
+        }}
+        onClear={() => {
+          void runBatch({ action: "reschedule", ids: [...selectedIds], dueAt: null });
+        }}
+      />
+      <ActionSheet
+        open={batchSheet === "priority"}
+        title={translate("batch.priority")}
+        items={TODO_PRIORITIES.map(priority => ({
+          label: translate(`priority.full.${priority}`),
+          onClick: () => {
+            void runBatch({ action: "setPriority", ids: [...selectedIds], priority });
+          },
+        }))}
+        onClose={() => setBatchSheet(null)}
+      />
+      <ActionSheet
+        open={batchSheet === "group"}
+        title={translate("batch.group")}
+        items={customGroups.map(g => ({
+          label: g.systemType === "inbox" ? translate("group.system.inbox") : g.title,
+          onClick: () => {
+            void runBatch({ action: "moveGroup", ids: [...selectedIds], groupId: g.id });
+          },
+        }))}
+        onClose={() => setBatchSheet(null)}
+      />
+      <BottomSheet
+        open={batchSheet === "tags"}
+        title={translate("batch.tags")}
+        onClose={() => {
+          if (!batchBusy) setBatchSheet(null);
+        }}
+      >
+        <input
+          value={batchTags}
+          onChange={event => setBatchTags(event.target.value)}
+          aria-label={translate("batch.tags")}
+          placeholder={translate("batch.tagsPlaceholder")}
+          className="bg-field text-ink-1 w-full rounded-xl px-3 py-3"
+        />
+        <PageHeaderTextButton
+          disabled={batchBusy || !batchTags.trim()}
+          onClick={() => {
+            void runBatch({
+              action: "addTags",
+              ids: [...selectedIds],
+              tags: normalizeTagList(batchTags.split(/[,，]/)),
+            });
+          }}
+        >
+          {translate("batch.apply")}
+        </PageHeaderTextButton>
+      </BottomSheet>
+      <MobileConfirmDialog
+        open={batchSheet === "delete"}
+        title={translate("batch.delete")}
+        description={translate("batch.deleteConfirm", { count: selectedIds.size })}
+        danger
+        loading={batchBusy}
+        onCancel={() => {
+          if (!batchBusy) setBatchSheet(null);
+        }}
+        onConfirm={() => {
+          void runBatch({ action: "delete", ids: [...selectedIds] });
+        }}
+      />
 
       {/* 新增分组 Sheet */}
       <BottomSheet
@@ -982,10 +1411,16 @@ export function TodoPage({
           </button>
           <button
             type="button"
-            onClick={() => setTypeSheetOpen(true)}
-            className="bg-tag-4-soft text-tag-4 inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold"
+            onClick={() =>
+              setNewType(prev =>
+                prev === "recurring" ? (newDueAt != null ? "deadline" : "normal") : "recurring"
+              )
+            }
+            className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${
+              newType === "recurring" ? "bg-tag-4-soft text-tag-4" : "bg-page text-ink-3"
+            }`}
           >
-            {TYPE_LABELS[newType]}
+            {newType === "recurring" ? TYPE_LABELS.recurring : translate("repeat.toggle")}
           </button>
         </div>
         <button
@@ -997,6 +1432,23 @@ export function TodoPage({
           {translate("create")}
         </button>
       </BottomSheet>
+
+      {/* 逾期一键顺延 */}
+      <ActionSheet
+        open={overdueSheetOpen}
+        title={translate("overdue.rescheduleAll")}
+        items={[
+          {
+            label: translate("overdue.toToday"),
+            onClick: () => void handleRescheduleOverdue(0),
+          },
+          {
+            label: translate("overdue.toTomorrow"),
+            onClick: () => void handleRescheduleOverdue(1),
+          },
+        ]}
+        onClose={() => setOverdueSheetOpen(false)}
+      />
 
       {/* 新建任务：分组选择 */}
       <ActionSheet

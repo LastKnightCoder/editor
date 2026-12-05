@@ -8,19 +8,31 @@ import { dayWord, monthDay, recurrenceText, weekday } from "@/utils/date-format"
  * 时其余行与段头平滑让位，跨段移动也连续；滚动容器 layoutScroll 校正滚动位移。
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 import { motion, type Transition } from "motion/react";
 import {
   Bell,
   CalendarClock,
+  Check,
   ChevronDown,
   CornerDownRight,
   Flame,
+  Inbox,
   Link2,
   ListTree,
   Repeat,
+  Sun,
+  Sunrise,
 } from "lucide-react";
-import { ContextMenu, cn } from "@tau/ui";
+import { ContextMenu, Menu, cn } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import type { TodoGroup } from "@/types";
 import type { DocTaskItem, DocTaskSource } from "@/types/doc-tasks";
@@ -127,6 +139,14 @@ export interface AgendaDocTasks {
   onOpen(task: DocTaskItem): void;
 }
 
+export interface DragPreviewState {
+  id: number;
+  targetGroupId?: number;
+  targetBucket?: BucketKey;
+  beforeId?: number;
+  afterId?: number;
+}
+
 export function AgendaPanel({
   entries,
   snapshot,
@@ -142,6 +162,13 @@ export function AgendaPanel({
   activeTagFilters,
   onToggleTagFilter,
   filtered = false,
+  batchMode = false,
+  batchSelectedIds,
+  onToggleBatchSelect,
+  onRescheduleOverdue,
+  onDragReorder,
+  onDragReschedule,
+  onDragMoveToGroup,
 }: {
   /** 议程条目：按日期/按优先级 = 顶层任务 + 带日期的子任务；按项目 = 顶层任务 */
   entries: TodoEntry[];
@@ -159,11 +186,241 @@ export function AgendaPanel({
   activeTagFilters?: ReadonlySet<string>;
   onToggleTagFilter?(tag: string): void;
   filtered?: boolean;
+  batchMode?: boolean;
+  batchSelectedIds?: ReadonlySet<number>;
+  onToggleBatchSelect?(id: number): void;
+  onRescheduleOverdue?(ids: number[], preset: "today" | "tomorrow" | "monday"): void;
+  onDragReorder?(
+    entry: TodoEntry,
+    targetGroupId: number,
+    beforeId?: number,
+    afterId?: number
+  ): void;
+  onDragReschedule?(entry: TodoEntry, targetBucket: Exclude<BucketKey, "overdue">): void;
+  onDragMoveToGroup?(entry: TodoEntry, targetGroupId: number): void;
 }) {
   const { locale } = useTodosI18n();
   const [foldOpen, setFoldOpen] = useState<Set<string>>(() => new Set());
   const [doneShown, setDoneShown] = useState<Record<string, number>>({});
+  const [dragPreview, setDragPreview] = useState<DragPreviewState | null>(null);
+  const [ghostInfo, setGhostInfo] = useState<{
+    entry: TodoEntry;
+    left: number;
+    top: number;
+    width: number;
+  } | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const suppressClickRef = useRef(false);
+  const dragSessionRef = useRef<{
+    entry: TodoEntry;
+    startX: number;
+    startY: number;
+    rect: DOMRect;
+    active: boolean;
+    hoverSidebarGroupId: number | null;
+    preview: DragPreviewState | null;
+  } | null>(null);
   const docItems = docTasks?.items;
+
+  useEffect(() => {
+    const clearSidebarHighlights = () => {
+      document
+        .querySelectorAll<HTMLElement>("[data-drop-group-id][data-drop-over='true']")
+        .forEach(el => {
+          delete el.dataset.dropOver;
+        });
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const s = dragSessionRef.current;
+      if (!s) return;
+      const dx = e.clientX - s.startX;
+      const dy = e.clientY - s.startY;
+      if (!s.active) {
+        if (Math.hypot(dx, dy) < 5) return;
+        s.active = true;
+        suppressClickRef.current = true;
+        document.body.style.userSelect = "none";
+        document.body.style.cursor = "grabbing";
+        setGhostInfo({
+          entry: s.entry,
+          left: s.rect.left,
+          top: s.rect.top,
+          width: s.rect.width,
+        });
+        setDragPreview({ id: s.entry.id });
+      }
+
+      if (ghostRef.current) {
+        ghostRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.01)`;
+      }
+
+      // 1. 检测侧栏项目（跨项目迁移）
+      let hitSidebarGroup: number | null = null;
+      document.querySelectorAll<HTMLElement>("[data-drop-group-id]").forEach(el => {
+        const r = el.getBoundingClientRect();
+        const hit =
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom;
+        if (hit) {
+          el.dataset.dropOver = "true";
+          hitSidebarGroup = Number(el.dataset.dropGroupId);
+        } else {
+          delete el.dataset.dropOver;
+        }
+      });
+      s.hoverSidebarGroupId = hitSidebarGroup;
+      if (hitSidebarGroup != null) return;
+
+      // 2. 列表内实时重排 / 跨日期桶预览（驱动 motion layoutId 实时让位动画）
+      if (mode === "group") {
+        const rowEls = Array.from(
+          document.querySelectorAll<HTMLElement>("[data-row-id][data-reorderable='true']")
+        );
+        for (const el of rowEls) {
+          const rid = Number(el.dataset.rowId);
+          if (rid === s.entry.id) continue;
+          const r = el.getBoundingClientRect();
+          if (
+            e.clientX >= r.left &&
+            e.clientX <= r.right &&
+            e.clientY >= r.top &&
+            e.clientY <= r.bottom
+          ) {
+            const after = e.clientY > r.top + r.height / 2;
+            const sec = el.closest<HTMLElement>("[data-group-id]");
+            const targetGroupId = sec ? Number(sec.dataset.groupId) : s.entry.groupId;
+            const next: DragPreviewState = {
+              id: s.entry.id,
+              targetGroupId,
+              beforeId: after ? undefined : rid,
+              afterId: after ? rid : undefined,
+            };
+            if (
+              s.preview?.targetGroupId !== next.targetGroupId ||
+              s.preview?.beforeId !== next.beforeId ||
+              s.preview?.afterId !== next.afterId
+            ) {
+              s.preview = next;
+              setDragPreview(next);
+            }
+            return;
+          }
+        }
+        const secEls = Array.from(document.querySelectorAll<HTMLElement>("[data-group-id]"));
+        for (const sec of secEls) {
+          const r = sec.getBoundingClientRect();
+          if (e.clientY >= r.top && e.clientY <= r.bottom) {
+            const targetGroupId = Number(sec.dataset.groupId);
+            if (s.preview?.targetGroupId !== targetGroupId) {
+              const next: DragPreviewState = { id: s.entry.id, targetGroupId };
+              s.preview = next;
+              setDragPreview(next);
+            }
+            return;
+          }
+        }
+      } else if (mode === "date" && s.entry.type !== "recurring") {
+        const bucketEls = Array.from(document.querySelectorAll<HTMLElement>("[data-bucket]"));
+        for (const sec of bucketEls) {
+          const b = sec.dataset.bucket as BucketKey | undefined;
+          if (!b || b === "overdue") continue;
+          const r = sec.getBoundingClientRect();
+          if (e.clientY >= r.top && e.clientY <= r.bottom) {
+            if (s.preview?.targetBucket !== b) {
+              const next: DragPreviewState = { id: s.entry.id, targetBucket: b };
+              s.preview = next;
+              setDragPreview(next);
+            }
+            return;
+          }
+        }
+      }
+      if (s.preview) {
+        s.preview = null;
+        setDragPreview({ id: s.entry.id });
+      }
+    };
+
+    const finishDrag = (commit: boolean) => {
+      const s = dragSessionRef.current;
+      if (!s) return;
+      dragSessionRef.current = null;
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      clearSidebarHighlights();
+      setGhostInfo(null);
+      setDragPreview(null);
+      if (!s.active || !commit) return;
+
+      if (s.hoverSidebarGroupId != null) {
+        if (s.hoverSidebarGroupId !== s.entry.groupId)
+          onDragMoveToGroup?.(s.entry, s.hoverSidebarGroupId);
+        return;
+      }
+      if (mode === "group" && s.preview?.targetGroupId != null) {
+        onDragReorder?.(s.entry, s.preview.targetGroupId, s.preview.beforeId, s.preview.afterId);
+      } else if (
+        mode === "date" &&
+        s.entry.type !== "recurring" &&
+        s.preview?.targetBucket &&
+        s.preview.targetBucket !== "overdue" &&
+        s.preview.targetBucket !== bucketOf(s.entry, now)
+      ) {
+        onDragReschedule?.(s.entry, s.preview.targetBucket);
+      }
+    };
+
+    const onUp = () => finishDrag(true);
+    const onCancel = () => finishDrag(false);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !dragSessionRef.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onCancel();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [mode, now, onDragMoveToGroup, onDragReorder, onDragReschedule]);
+
+  useEffect(
+    () => () => {
+      if (!dragSessionRef.current) return;
+      dragSessionRef.current = null;
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      document.querySelectorAll<HTMLElement>("[data-drop-over='true']").forEach(element => {
+        delete element.dataset.dropOver;
+      });
+    },
+    []
+  );
+
+  const startRowDrag = (e: ReactPointerEvent, entry: TodoEntry) => {
+    if (e.button !== 0 || batchMode || entry.isCompleted) return;
+    if ((e.target as HTMLElement).closest("button")) return;
+    suppressClickRef.current = false;
+    const rowEl = e.currentTarget as HTMLElement;
+    dragSessionRef.current = {
+      entry,
+      startX: e.clientX,
+      startY: e.clientY,
+      rect: rowEl.getBoundingClientRect(),
+      active: false,
+      hoverSidebarGroupId: null,
+      preview: null,
+    };
+  };
 
   const sections = useMemo<Section[]>(() => {
     const byTime = (a: TodoEntry, b: TodoEntry) =>
@@ -177,8 +434,12 @@ export function AgendaPanel({
       (a.dueAt ?? 0) - (b.dueAt ?? 0) || a.contentId - b.contentId || a.sortIndex - b.sortIndex;
 
     if (mode === "date") {
+      const bucketOfWithDrag = (e: TodoEntry) =>
+        dragPreview?.id === e.id && dragPreview.targetBucket
+          ? dragPreview.targetBucket
+          : bucketOf(e, now);
       return BUCKETS.map(({ key, label, hint }): Section => {
-        const inBucket = entries.filter(e => bucketOf(e, now) === key);
+        const inBucket = entries.filter(e => bucketOfWithDrag(e) === key);
         return {
           key,
           bucket: key,
@@ -190,7 +451,12 @@ export function AgendaPanel({
           docs: docs.filter(t => docTaskBucket(t, now) === key).sort(byDue),
         };
       }).filter(
-        s => (s.key === "today" && !filtered) || s.open.length || s.done.length || s.docs.length
+        s =>
+          (s.key === "today" && !filtered) ||
+          (dragPreview != null && s.key !== "overdue") ||
+          s.open.length ||
+          s.done.length ||
+          s.docs.length
       );
     }
 
@@ -221,18 +487,47 @@ export function AgendaPanel({
 
     return groups
       .map((group): Section => {
-        const own = entries.filter(e => e.groupId === group.id);
+        const groupOfWithDrag = (e: TodoEntry) =>
+          dragPreview?.id === e.id && dragPreview.targetGroupId != null
+            ? dragPreview.targetGroupId
+            : e.groupId;
+        const own = entries.filter(e => groupOfWithDrag(e) === group.id);
+        const openSorted = own
+          .filter(e => isOpen(e, now))
+          .sort((a, b) => a.sortIndex - b.sortIndex);
+        if (dragPreview && dragPreview.targetGroupId === group.id) {
+          const dragIdx = openSorted.findIndex(e => e.id === dragPreview.id);
+          if (dragIdx !== -1) {
+            const [dragged] = openSorted.splice(dragIdx, 1);
+            if (dragPreview.beforeId != null) {
+              const targetIdx = openSorted.findIndex(e => e.id === dragPreview.beforeId);
+              if (targetIdx !== -1) openSorted.splice(targetIdx, 0, dragged);
+              else openSorted.push(dragged);
+            } else if (dragPreview.afterId != null) {
+              const targetIdx = openSorted.findIndex(e => e.id === dragPreview.afterId);
+              if (targetIdx !== -1) openSorted.splice(targetIdx + 1, 0, dragged);
+              else openSorted.push(dragged);
+            } else {
+              openSorted.push(dragged);
+            }
+          }
+        }
+        const displayTitle = group.systemType === "inbox" ? t("nav.inbox") : group.title;
         return {
           key: `g${group.id}`,
           groupId: group.id,
           label: (
             <span className="flex items-center gap-2">
-              <GroupDot color={group.color} className="size-2.5 rounded-[3.5px]" />
-              {group.title}
+              {group.systemType === "inbox" ? (
+                <Inbox className="text-accent-text size-3.5" strokeWidth={1.85} />
+              ) : (
+                <GroupDot color={group.color} className="size-2.5 rounded-[3.5px]" />
+              )}
+              {displayTitle}
             </span>
           ),
           // 按项目 = 手动序
-          open: own.filter(e => isOpen(e, now)).sort((a, b) => a.sortIndex - b.sortIndex),
+          open: openSorted,
           done: own
             .filter(e => e.type !== "recurring" && e.isCompleted)
             .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0)),
@@ -240,9 +535,14 @@ export function AgendaPanel({
         };
       })
       .filter(
-        s => s.open.length || s.done.length || s.docs.length || (groups.length <= 1 && !filtered)
+        s =>
+          s.open.length ||
+          s.done.length ||
+          s.docs.length ||
+          dragPreview != null ||
+          (groups.length <= 1 && !filtered)
       );
-  }, [entries, groups, mode, now, docItems, locale, filtered]);
+  }, [entries, groups, mode, now, docItems, locale, filtered, dragPreview]);
 
   const toggleFold = (key: string) =>
     setFoldOpen(prev => {
@@ -259,6 +559,7 @@ export function AgendaPanel({
       layout="position"
       transition={LAYOUT_TRANSITION}
       data-row-id={entry.id}
+      data-reorderable={!entry.isCompleted}
     >
       <AgendaRow
         entry={entry}
@@ -268,9 +569,29 @@ export function AgendaPanel({
         noSlot={noSlot}
         snapshot={snapshot}
         group={showGroup ? groups.find(g => g.id === entry.groupId) : undefined}
-        selected={selectedId === entry.id}
-        onOpen={onOpen}
-        onToggle={onToggle}
+        selected={batchMode ? Boolean(batchSelectedIds?.has(entry.id)) : selectedId === entry.id}
+        batchMode={batchMode}
+        batchChecked={Boolean(batchSelectedIds?.has(entry.id))}
+        dragging={dragPreview?.id === entry.id}
+        onPointerDown={e => startRowDrag(e, entry)}
+        onOpen={(item, metaKey) => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            return;
+          }
+          if (batchMode || metaKey) {
+            onToggleBatchSelect?.(item.id);
+            return;
+          }
+          onOpen(item);
+        }}
+        onToggle={item => {
+          if (batchMode) {
+            onToggleBatchSelect?.(item.id);
+            return;
+          }
+          onToggle(item);
+        }}
         menu={renderMenu(entry)}
         activeTagFilters={activeTagFilters}
         onToggleTagFilter={onToggleTagFilter}
@@ -306,6 +627,7 @@ export function AgendaPanel({
             layout="position"
             transition={LAYOUT_TRANSITION}
             data-bucket={section.bucket}
+            data-group-id={section.groupId}
             className="relative mb-[18px]"
           >
             {/* 段头与行同宽（-mx-1.5）：吸顶时完整盖住下面行的 hover 底色 */}
@@ -319,6 +641,56 @@ export function AgendaPanel({
                 {section.label}
               </span>
               {section.hint && <span className="text-ink-3 text-[11.5px]">{section.hint}</span>}
+              {section.bucket === "overdue" &&
+                onRescheduleOverdue &&
+                section.open.some(e => e.type !== "recurring") && (
+                  <Menu
+                    align="start"
+                    trigger={
+                      <button
+                        type="button"
+                        className="bg-danger-soft text-danger inline-flex h-[22px] items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium transition hover:brightness-95"
+                      >
+                        {t("overdue.rescheduleAll")}
+                        <ChevronDown className="size-3" strokeWidth={1.75} />
+                      </button>
+                    }
+                  >
+                    <Menu.Item
+                      icon={<Sun className="size-[14px]" strokeWidth={1.75} />}
+                      onSelect={() =>
+                        onRescheduleOverdue(
+                          section.open.filter(e => e.type !== "recurring").map(e => e.id),
+                          "today"
+                        )
+                      }
+                    >
+                      {t("overdue.toToday")}
+                    </Menu.Item>
+                    <Menu.Item
+                      icon={<Sunrise className="size-[14px]" strokeWidth={1.75} />}
+                      onSelect={() =>
+                        onRescheduleOverdue(
+                          section.open.filter(e => e.type !== "recurring").map(e => e.id),
+                          "tomorrow"
+                        )
+                      }
+                    >
+                      {t("overdue.toTomorrow")}
+                    </Menu.Item>
+                    <Menu.Item
+                      icon={<CalendarClock className="size-[14px]" strokeWidth={1.75} />}
+                      onSelect={() =>
+                        onRescheduleOverdue(
+                          section.open.filter(e => e.type !== "recurring").map(e => e.id),
+                          "monday"
+                        )
+                      }
+                    >
+                      {t("overdue.toNextMonday")}
+                    </Menu.Item>
+                  </Menu>
+                )}
               <span className="text-ink-3 ml-auto text-[11.5px] tabular-nums">
                 {todosCount("count.tasks", section.open.length + section.docs.length)}
                 {section.done.length > 0 && ` · ${todosCount("count.done", section.done.length)}`}
@@ -421,6 +793,25 @@ export function AgendaPanel({
           </motion.section>
         );
       })}
+      {ghostInfo &&
+        createPortal(
+          <div
+            ref={ghostRef}
+            style={{
+              position: "fixed",
+              left: ghostInfo.left,
+              top: ghostInfo.top,
+              width: ghostInfo.width,
+              zIndex: 280,
+              pointerEvents: "none",
+            }}
+            className="bg-surface border-line-1 shadow-float flex h-[42px] items-center gap-2.5 rounded-[9px] border px-3 text-[13px] font-medium"
+          >
+            <PriorityBadge priority={priorityOf(ghostInfo.entry)} />
+            <span className="truncate">{ghostInfo.entry.title || t("common.untitled")}</span>
+          </div>,
+          document.body
+        )}
     </FadeScroll>
   );
 }
@@ -450,6 +841,10 @@ function AgendaRow({
   snapshot,
   group,
   selected,
+  batchMode = false,
+  batchChecked = false,
+  dragging = false,
+  onPointerDown,
   onOpen,
   onToggle,
   menu,
@@ -465,7 +860,11 @@ function AgendaRow({
   snapshot: TodoSnapshot;
   group?: TodoGroup;
   selected: boolean;
-  onOpen(entry: TodoEntry): void;
+  batchMode?: boolean;
+  batchChecked?: boolean;
+  dragging?: boolean;
+  onPointerDown?(e: ReactPointerEvent): void;
+  onOpen(entry: TodoEntry, metaKey?: boolean): void;
   onToggle(entry: TodoEntry): void;
   menu: ReactNode;
   activeTagFilters?: ReadonlySet<string>;
@@ -492,7 +891,8 @@ function AgendaRow({
         role="button"
         tabIndex={0}
         aria-current={selected || undefined}
-        onClick={() => onOpen(entry)}
+        onPointerDown={onPointerDown}
+        onClick={e => onOpen(entry, e.metaKey || e.ctrlKey)}
         onKeyDown={e => {
           if (e.target !== e.currentTarget) return;
           if (e.key === "Enter") {
@@ -509,19 +909,42 @@ function AgendaRow({
           noSlot
             ? "grid-cols-[22px_minmax(0,1fr)_auto] pl-5"
             : "grid-cols-[74px_22px_minmax(0,1fr)_auto] pl-2",
-          selected ? "bg-selected" : "hover:bg-hover"
+          dragging
+            ? "border-line-1 bg-hover border border-dashed opacity-35"
+            : selected
+              ? "bg-selected"
+              : "hover:bg-hover"
         )}
       >
         {!noSlot && <Slot slot={slot} checked={checked} />}
-        <TodoCheck
-          checked={checked}
-          recurring={recurring}
-          overdue={overdue}
-          label={
-            recurring ? t("habit.today") : checked ? t("common.uncheck") : t("common.complete")
-          }
-          onToggle={() => onToggle(entry)}
-        />
+        {batchMode ? (
+          <button
+            type="button"
+            aria-pressed={batchChecked}
+            onClick={e => {
+              e.stopPropagation();
+              onToggle(entry);
+            }}
+            className={cn(
+              "inline-flex size-[17px] items-center justify-center rounded-[5px] border transition-colors",
+              batchChecked
+                ? "border-accent bg-accent text-white"
+                : "border-ink-3/70 bg-surface hover:border-accent"
+            )}
+          >
+            {batchChecked && <Check className="size-3" strokeWidth={2.5} />}
+          </button>
+        ) : (
+          <TodoCheck
+            checked={checked}
+            recurring={recurring}
+            overdue={overdue}
+            label={
+              recurring ? t("habit.today") : checked ? t("common.uncheck") : t("common.complete")
+            }
+            onToggle={() => onToggle(entry)}
+          />
+        )}
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
             {mode !== "priority" && (
@@ -608,8 +1031,12 @@ function AgendaRow({
         <span className="flex items-center gap-2.5">
           {group && (
             <span className="text-ink-2 flex items-center gap-1.5 text-[11.5px] whitespace-nowrap">
-              <GroupDot color={group.color} className="size-[7px] rounded-[2.5px]" />
-              {group.title}
+              {group.systemType === "inbox" ? (
+                <Inbox className="text-accent-text size-3" strokeWidth={1.85} />
+              ) : (
+                <GroupDot color={group.color} className="size-[7px] rounded-[2.5px]" />
+              )}
+              {group.systemType === "inbox" ? t("nav.inbox") : group.title}
             </span>
           )}
           <TypeIcon type={entry.type} />

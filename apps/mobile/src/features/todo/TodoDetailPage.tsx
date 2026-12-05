@@ -5,7 +5,6 @@ import {
   Bell,
   CalendarDays,
   Clock,
-  Flag,
   Folder,
   MoreHorizontal,
   Plus,
@@ -50,6 +49,7 @@ import { MobileConfirmDialog } from "../../components/MobileConfirmDialog";
 import { useContentMention } from "../cards/editorExtensions/useContentMention";
 import { useMobileEditorToolbarController } from "../cards/editorToolbar/useMobileEditorToolbarController";
 import { ContentLinkPickerSheet } from "../cards/editorExtensions/ContentLinkPickerSheet";
+import { MobileNoteLinksCard } from "../../components/MobileNoteLinksCard";
 import { useOptionalPageInstanceContext } from "../../router/pageLifecycle";
 import { useMobileEntityHostRevision } from "../../services/pluginEntities";
 import { useI18n } from "@tau/i18n/react";
@@ -111,12 +111,7 @@ function recurrenceTypeLabel(type: RecurrenceType): string {
   return todoTranslator.t("recurrence.custom");
 }
 
-export function TodoDetailPage({
-  todoId,
-  groupId: _groupId,
-  onBack,
-  onError,
-}: TodoDetailPageProps) {
+export function TodoDetailPage({ todoId, onBack, onError }: TodoDetailPageProps) {
   const { t: translate, locale } = useTodoI18n();
   const { t: reminderT } = useI18n(reminderMessages, mobileI18n);
   const contentKit = useMobileContentKit("edit");
@@ -608,14 +603,20 @@ export function TodoDetailPage({
                 {groups.find(g => g.id === current.groupId)?.title ?? translate("group.choose")}
               </button>
             ) : null}
-            <button
-              type="button"
-              onClick={() => setTypeSheetOpen(true)}
-              className={`${chipBaseClass} bg-tag-4-soft text-tag-4`}
-            >
-              <Flag size={12} />
-              {TYPE_LABELS[current.type]}
-            </button>
+            {current.type !== "recurring" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  void handleUpdateItemField({ type: "recurring" }).then(ok => {
+                    if (ok) setRecurrenceSheetOpen(true);
+                  });
+                }}
+                className={`${chipBaseClass} bg-page text-ink-3`}
+              >
+                <RefreshCw size={12} />
+                {translate("repeat.toggle")}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setPrioritySheetOpen(true)}
@@ -878,6 +879,28 @@ export function TodoDetailPage({
                 </div>
               )}
             </div>
+          </section>
+
+          <section className="px-4 pt-2 pb-6">
+            <MobileNoteLinksCard
+              ownerType="todo"
+              ownerId={todoId}
+              titleLabel={translate("notes.title")}
+              addLabel={translate("notes.add")}
+              emptyLabel={translate("notes.empty")}
+              removeLabel={translate("notes.remove")}
+              openErrorLabel={translate("notes.missing")}
+              kindLabels={{
+                card: translate("notes.kind.card"),
+                article: translate("notes.kind.article"),
+                document: translate("notes.kind.document"),
+                project_item: translate("notes.kind.document"),
+                "project-item": translate("notes.kind.document"),
+                diary: translate("notes.kind.diary"),
+                "diary-moment": translate("notes.kind.diary"),
+                content: translate("notes.kind.content"),
+              }}
+            />
           </section>
         </div>
       </div>

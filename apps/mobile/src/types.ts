@@ -442,7 +442,7 @@ export interface ListPomodoroSessionsPayload {
   offset?: number;
 }
 
-export type TodoSystemGroupType = "all" | "normal" | "deadline" | "recurring" | null;
+export type TodoSystemGroupType = "all" | "inbox" | "normal" | "deadline" | "recurring" | null;
 
 export type RecurrenceType = "daily" | "weekdays" | "weekly" | "monthly" | "yearly" | "custom";
 
@@ -594,6 +594,34 @@ export interface UpdateTodoItemPayload {
   remindBefore?: number | null;
   priority?: TodoPriority;
   tags?: string[];
+}
+
+export interface TodoBatchUndoSnapshotItem {
+  id: number;
+  dueAt: number | null;
+  type: TodoItemType;
+  priority: TodoPriority;
+  groupId: number;
+  tags: string[];
+  parentId: number | null;
+  sortIndex: number;
+  reminders: number[];
+}
+
+export interface TodoBatchUpdatePayload {
+  action: "reschedule" | "setPriority" | "addTags" | "moveGroup" | "delete" | "restoreSnapshot";
+  ids?: number[];
+  dueAt?: number | null;
+  preserveTime?: boolean;
+  priority?: TodoPriority;
+  tags?: string[];
+  groupId?: number;
+  snapshot?: TodoBatchUndoSnapshotItem[];
+}
+
+export interface TodoBatchUpdateResult {
+  updatedIds: number[];
+  undoSnapshot: TodoBatchUndoSnapshotItem[];
 }
 
 export interface ToggleTodoCompletePayload {

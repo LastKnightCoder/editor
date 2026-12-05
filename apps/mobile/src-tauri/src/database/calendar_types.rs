@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::calendar_recurrence::CalendarEventRecurrenceDto;
 use crate::database::common::present;
 
 // 日历域出参 DTO：字段名与桌面端 types/calendar.ts 对齐（serde camelCase）。
@@ -66,6 +67,10 @@ pub struct CalendarEventDto {
     pub update_time: i64,
     pub start_time_zone: Option<String>,
     pub end_time_zone: Option<String>,
+    pub recurrence: Option<CalendarEventRecurrenceDto>,
+    pub recurring_master_id: Option<i64>,
+    pub occurrence_date: Option<i64>,
+    pub is_recurring_override: bool,
 }
 
 // ── payload ──
@@ -127,6 +132,8 @@ pub struct CreateCalendarEventPayload {
     pub all_day: bool,
     #[serde(default)]
     pub location: Option<String>,
+    #[serde(default)]
+    pub recurrence: Option<CalendarEventRecurrenceDto>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -149,6 +156,8 @@ pub struct UpdateCalendarEventPayload {
     /// 缺省 = 不改；null = 清除
     #[serde(default, deserialize_with = "present")]
     pub location: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub recurrence: Option<Option<CalendarEventRecurrenceDto>>,
 }
 
 #[cfg(test)]

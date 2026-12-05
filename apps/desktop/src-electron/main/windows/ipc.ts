@@ -30,6 +30,7 @@ import {
   showPomodoroImmersiveWindow,
   showPomodoroMiniWindow,
 } from "./pomodoro-windows";
+import { hideQuickTodoWindow, showQuickTodoWindow } from "./utility-windows";
 
 /** 窗口相关 IPC 的唯一注册处；通道名与 @tau/platform 的 Electron 实现一一对应 */
 
@@ -56,6 +57,12 @@ export function registerWindowIpc() {
   ipcMain.handle("get-window-state", event => {
     const win = senderWindow(event);
     return { isMaximized: win?.isMaximized() ?? false, isFullScreen: win?.isFullScreen() ?? false };
+  });
+  ipcMain.handle("quick-todo:show", () => {
+    showQuickTodoWindow();
+  });
+  ipcMain.handle("quick-todo:hide", () => {
+    hideQuickTodoWindow();
   });
   ipcMain.handle("get-full-screen-status", event => senderWindow(event)?.fullScreen ?? false);
   ipcMain.handle("refresh-window-min-size", event => {

@@ -6,7 +6,7 @@ import { todosTranslator, todosNumber, todosCount, useTodosI18n } from "@/featur
  */
 
 import { useMemo, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, FileText, Pencil, Plus, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, FileText, Inbox, Pencil, Plus, Trash2 } from "lucide-react";
 import { ConfirmDialog, ContextMenu, Menu, cn, toast } from "@tau/ui";
 import { GroupDialog } from "@/components/GroupDialog";
 import type { TodoGroup } from "@/types";
@@ -61,46 +61,63 @@ export function TodosNavGroups({
 
   return (
     <div className="mt-0.5 mb-1 space-y-px" role="group" aria-label={t("nav.groups")}>
-      {snapshot.groups.map(group => (
-        <ContextMenu
-          key={group.id}
-          content={
-            <>
-              <Menu.Item
-                icon={<Pencil className="size-[15px]" strokeWidth={1.75} />}
-                onSelect={() => setDialog({ group })}
-              >
-                {t("nav.editGroup")}
-              </Menu.Item>
-              <Menu.Separator />
-              <Menu.Item
-                icon={<Archive className="size-[15px]" strokeWidth={1.75} />}
-                onSelect={() => archive(group)}
-              >
-                {t("nav.archiveGroup")}
-              </Menu.Item>
-              <Menu.Item
-                danger
-                icon={<Trash2 className="size-[15px]" strokeWidth={1.75} />}
-                onSelect={() => setDeleting(group)}
-              >
-                {t("nav.deleteGroup")}
-              </Menu.Item>
-            </>
-          }
-        >
+      {snapshot.groups.map(group => {
+        const isInbox = group.systemType === "inbox";
+        const displayTitle = isInbox ? t("nav.inbox") : group.title;
+        const item = (
           <NavChild
             active={current === group.id}
-            label={group.title}
+            label={displayTitle}
             count={openCounts.get(group.id) ?? 0}
-            glyph={<GroupDot color={group.color} className="size-[7px] rounded-[2.5px]" />}
+            dropGroupId={group.id}
+            glyph={
+              isInbox ? (
+                <Inbox className="text-accent-text size-[13px]" strokeWidth={1.85} />
+              ) : (
+                <GroupDot color={group.color} className="size-[7px] rounded-[2.5px]" />
+              )
+            }
             title={
-              current === group.id ? t("nav.returnAll") : t("nav.onlyGroup", { title: group.title })
+              current === group.id
+                ? t("nav.returnAll")
+                : t("nav.onlyGroup", { title: displayTitle })
             }
             onClick={() => select(group.id)}
           />
-        </ContextMenu>
-      ))}
+        );
+        if (group.isSystem) return <div key={group.id}>{item}</div>;
+        return (
+          <ContextMenu
+            key={group.id}
+            content={
+              <>
+                <Menu.Item
+                  icon={<Pencil className="size-[15px]" strokeWidth={1.75} />}
+                  onSelect={() => setDialog({ group })}
+                >
+                  {t("nav.editGroup")}
+                </Menu.Item>
+                <Menu.Separator />
+                <Menu.Item
+                  icon={<Archive className="size-[15px]" strokeWidth={1.75} />}
+                  onSelect={() => archive(group)}
+                >
+                  {t("nav.archiveGroup")}
+                </Menu.Item>
+                <Menu.Item
+                  danger
+                  icon={<Trash2 className="size-[15px]" strokeWidth={1.75} />}
+                  onSelect={() => setDeleting(group)}
+                >
+                  {t("nav.deleteGroup")}
+                </Menu.Item>
+              </>
+            }
+          >
+            {item}
+          </ContextMenu>
+        );
+      })}
       <NavChild
         active={false}
         label={t("nav.newGroup")}
@@ -204,6 +221,7 @@ function NavChild({
   glyph,
   title,
   className,
+  dropGroupId,
   onClick,
   ...rest
 }: {
@@ -213,6 +231,7 @@ function NavChild({
   glyph: ReactNode;
   title?: string;
   className?: string;
+  dropGroupId?: number;
   onClick?: () => void;
 }) {
   useTodosI18n();
@@ -224,10 +243,12 @@ function NavChild({
         type="button"
         onClick={onClick}
         {...rest}
+        data-drop-group-id={dropGroupId}
         aria-current={active ? "page" : undefined}
         title={title}
         className={cn(
           "text-tau-meta ease-tau-out flex h-[calc(1.5em+10px)] min-w-0 flex-1 items-center gap-2.5 rounded-[9px] px-2.5 text-left transition-[background,color] duration-[160ms]",
+          "data-[drop-over=true]:bg-accent-soft data-[drop-over=true]:text-accent-text data-[drop-over=true]:ring-accent data-[drop-over=true]:ring-1",
           active
             ? "bg-selected text-ink-1 font-medium"
             : "text-ink-2 hover:bg-hover hover:text-ink-1",

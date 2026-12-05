@@ -33,6 +33,8 @@ mod flashcard;
 mod home_stats;
 mod index_db;
 mod migrator;
+mod note_links;
+pub use note_links::*;
 mod plugin_app;
 mod query_database_migration;
 pub use plugin_app::*;

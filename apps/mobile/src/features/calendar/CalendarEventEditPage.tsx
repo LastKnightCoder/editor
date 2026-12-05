@@ -35,6 +35,12 @@ import * as tauri from "../../services/tauri";
 import { atLocalTime, dayStart } from "./utils";
 import { CalendarPickerSheet } from "./components/CalendarPickerSheet";
 import { ColorPickerSheet } from "./components/ColorPickerSheet";
+import {
+  EventRecurrenceSheet,
+  summarizeMobileEventRecurrence,
+} from "./components/EventRecurrenceSheet";
+import { ActionSheet } from "../../components/ActionSheet";
+import type { CalendarEvent, CalendarEventRecurrence, CalendarRecurrenceScope } from "./types";
 import { summarizeReminders } from "@tau/shared/reminders";
 import { ReminderSheet } from "../reminders/ReminderSheet";
 import { readReminderSettings } from "../reminders/settings";
@@ -58,6 +64,7 @@ interface EventDraft {
   endTime: number | null;
   color: string | null;
   location: string;
+  recurrence: CalendarEventRecurrence | null;
   detailContentId: number;
   detailContent: Descendant[];
   /** 开始前毫秒数（全天以当天零点为基准） */
@@ -86,14 +93,11 @@ export function CalendarEventEditPage({
   const locationComposing = useRef(false);
   const [pageContainer, setPageContainer] = useState<HTMLDivElement | null>(null);
   const toolbarController = useMobileEditorToolbarController({ editorRef });
-  const originalTimes = useRef<Pick<
-    EventDraft,
-    "allDay" | "startDate" | "startTime" | "endDate" | "endTime"
-  > | null>(null);
+  const originalTimes = useRef<CalendarEvent | null>(null);
   const draftZone = useRef(Intl.DateTimeFormat().resolvedOptions().timeZone);
   const initialDetail = useRef<string>(JSON.stringify(createEmptyEditorContent()));
   const { data: calendars = [] } = useCalendars();
-  const isEdit = eventId > 0;
+  const isEdit = eventId !== 0;
   const scrollRef = useRef<HTMLDivElement>(null);
   useEdgeFade(scrollRef);
 
@@ -107,6 +111,7 @@ export function CalendarEventEditPage({
     endTime: DEFAULT_END_MINUTE,
     color: null,
     location: "",
+    recurrence: null,
     detailContentId: 0,
     detailContent: createEmptyEditorContent(),
     // 新建日程套用设置里的默认提醒（编辑态加载后被服务端数据覆盖）
@@ -118,8 +123,9 @@ export function CalendarEventEditPage({
   const [confirmExit, setConfirmExit] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [picker, setPicker] = useState<
-    "none" | "calendar" | "color" | "start" | "end" | "reminder"
+    "none" | "calendar" | "color" | "start" | "end" | "reminder" | "recurrence"
   >("none");
+  const [scopePrompt, setScopePrompt] = useState<"edit" | "delete" | null>(null);
   const page = useOptionalPageInstanceContext();
   const hostRevision = useMobileEntityHostRevision();
   const mentionDocument = useMemo(
@@ -139,7 +145,18 @@ export function CalendarEventEditPage({
       return;
     }
     let cancelled = false;
-    Promise.all([tauri.calendarEventGetById(eventId), tauri.reminderList("event", eventId)])
+    tauri
+      .calendarEventGetById(eventId)
+      .then(
+        async event =>
+          [
+            event,
+            await tauri.reminderList(
+              "event",
+              event.isRecurringOverride ? event.id : (event.recurringMasterId ?? event.id)
+            ),
+          ] as const
+      )
       .then(([event, reminders]) => {
         if (cancelled) {
           return;
@@ -158,6 +175,7 @@ export function CalendarEventEditPage({
           endTime: event.endTime,
           color: event.color,
           location: event.location ?? "",
+          recurrence: event.recurrence ?? null,
           detailContentId: event.detailContentId,
           detailContent,
           reminders,
@@ -225,7 +243,7 @@ export function CalendarEventEditPage({
   const setValue = (patch: Partial<EventDraft>) =>
     setDraft(previous => ({ ...previous, ...patch }));
 
-  const handleSave = async () => {
+  const handleSave = async (scopeArg?: CalendarRecurrenceScope) => {
     if (!draft.title.trim() || draft.calendarId === null || saving) {
       return;
     }
@@ -255,11 +273,40 @@ export function CalendarEventEditPage({
         color: draft.color,
         allDay: draft.allDay,
         location: draft.location.trim() || null,
+        recurrence: draft.recurrence,
       };
-      const saved = isEdit
-        ? await tauri.calendarEventUpdate({ id: eventId, ...payload })
-        : await tauri.calendarEventCreate(payload);
-      await tauri.reminderSet("event", saved.id, draft.reminders);
+      const existingMaster = originalTimes.current;
+      const isRecurringSeries = Boolean(
+        isEdit &&
+        existingMaster &&
+        !existingMaster.isRecurringOverride &&
+        (existingMaster.recurrence != null || existingMaster.recurringMasterId != null)
+      );
+      if (isRecurringSeries && !scopeArg) {
+        setSaving(false);
+        setScopePrompt("edit");
+        return;
+      }
+      const saved =
+        isRecurringSeries && existingMaster && scopeArg
+          ? await tauri.calendarUpdateRecurringEvent({
+              masterId: existingMaster.recurringMasterId ?? eventId,
+              occurrenceDate: existingMaster.occurrenceDate ?? existingMaster.startDate,
+              scope: scopeArg,
+              event: {
+                id: existingMaster.recurringMasterId ?? eventId,
+                ...payload,
+                expectedUpdateTime: existingMaster.updateTime,
+              },
+              recurrence: draft.recurrence,
+              reminders: draft.reminders,
+            })
+          : isEdit
+            ? await tauri.calendarEventUpdate({ id: eventId, ...payload })
+            : await tauri.calendarEventCreate(payload);
+      if (!isRecurringSeries) {
+        await tauri.reminderSet("event", saved.id, draft.reminders);
+      }
       invalidateCalendarQueries();
       onSaved();
     } catch (error) {
@@ -301,10 +348,31 @@ export function CalendarEventEditPage({
     }
   };
 
-  const handleDelete = async () => {
+  const handleDelete = async (scopeArg?: CalendarRecurrenceScope) => {
+    const existingMaster = originalTimes.current;
+    const isRecurringSeries = Boolean(
+      isEdit &&
+      existingMaster &&
+      !existingMaster.isRecurringOverride &&
+      (existingMaster.recurrence != null || existingMaster.recurringMasterId != null)
+    );
+    if (isRecurringSeries && !scopeArg) {
+      setConfirmDelete(false);
+      setScopePrompt("delete");
+      return;
+    }
     setConfirmDelete(false);
     try {
-      await tauri.calendarEventDelete(eventId);
+      if (isRecurringSeries && existingMaster && scopeArg) {
+        await tauri.calendarDeleteRecurringEvent({
+          masterId: existingMaster.recurringMasterId ?? eventId,
+          occurrenceDate: existingMaster.occurrenceDate ?? existingMaster.startDate,
+          scope: scopeArg,
+          expectedUpdateTime: existingMaster.updateTime,
+        });
+      } else {
+        await tauri.calendarEventDelete(eventId);
+      }
       invalidateCalendarQueries();
       onSaved();
     } catch (error) {
@@ -520,6 +588,12 @@ export function CalendarEventEditPage({
               {translate("event.ownerAppearance")}
             </div>
             <FormRow
+              label={translate("event.recurrence")}
+              value={summarizeMobileEventRecurrence(draft.recurrence)}
+              placeholder={!draft.recurrence}
+              onClick={() => setPicker("recurrence")}
+            />
+            <FormRow
               label={translate("calendar")}
               value={selectedCalendar?.title ?? translate("event.chooseCalendar")}
               dotColor={
@@ -582,7 +656,7 @@ export function CalendarEventEditPage({
           <button
             type="button"
             disabled={!draft.title.trim() || draft.calendarId === null || saving || error}
-            onClick={handleSave}
+            onClick={() => void handleSave()}
             className="shadow-lift text-ink-inverse h-[50px] w-full rounded-[17px] text-[15.5px] font-extrabold disabled:opacity-50"
             style={{ background: "var(--tau-accent)" }}
           >
@@ -608,6 +682,47 @@ export function CalendarEventEditPage({
         calendarColor={selectedCalendar?.color ?? null}
         onSelect={color => setValue({ color })}
         onClose={() => setPicker("none")}
+      />
+      <EventRecurrenceSheet
+        open={picker === "recurrence"}
+        value={draft.recurrence}
+        anchorDate={draft.startDate}
+        onChange={recurrence => setValue({ recurrence })}
+        onClose={() => setPicker("none")}
+      />
+      <ActionSheet
+        open={scopePrompt !== null}
+        title={translate("recurrence.scopeTitle")}
+        items={[
+          {
+            label: translate("recurrence.scopeThis"),
+            onClick: () => {
+              const mode = scopePrompt;
+              setScopePrompt(null);
+              if (mode === "edit") void handleSave("this");
+              else if (mode === "delete") void handleDelete("this");
+            },
+          },
+          {
+            label: translate("recurrence.scopeFollowing"),
+            onClick: () => {
+              const mode = scopePrompt;
+              setScopePrompt(null);
+              if (mode === "edit") void handleSave("following");
+              else if (mode === "delete") void handleDelete("following");
+            },
+          },
+          {
+            label: translate("recurrence.scopeAll"),
+            onClick: () => {
+              const mode = scopePrompt;
+              setScopePrompt(null);
+              if (mode === "edit") void handleSave("all");
+              else if (mode === "delete") void handleDelete("all");
+            },
+          },
+        ]}
+        onClose={() => setScopePrompt(null)}
       />
       <ReminderSheet
         open={picker === "reminder"}

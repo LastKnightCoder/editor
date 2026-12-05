@@ -6,8 +6,11 @@ import {
   UpdateTodoGroup,
   TodoItem,
   CreateTodoItem,
+  CreateRecurringTodoItem,
   UpdateTodoItem,
   MoveAndReorderPayload,
+  TodoBatchUpdatePayload,
+  TodoBatchUpdateResult,
   TodoNoteLink,
   AttachExistingNotePayload,
   TodoItemType,
@@ -60,13 +63,27 @@ export const listTodoItems = async (groupId: number): Promise<TodoItem[]> => {
   return invoke("todo:list-items", { groupId });
 };
 
-// 按任务类型列出任务（用于系统组）
-export const listTodoItemsByType = async (type: TodoItemType | "all"): Promise<TodoItem[]> => {
+// 按任务类型列出任务（用于系统组，含收件箱）
+export const listTodoItemsByType = async (
+  type: TodoItemType | "all" | "inbox"
+): Promise<TodoItem[]> => {
   return invoke("todo:list-items-by-type", { type });
+};
+
+export const batchUpdateTodoItems = async (
+  payload: TodoBatchUpdatePayload
+): Promise<TodoBatchUpdateResult> => {
+  return invoke("todo:batch-update", payload);
 };
 
 export const createTodoItem = async (payload: CreateTodoItem): Promise<TodoItem> => {
   return invoke("todo:create-item", payload);
+};
+
+export const createTodoWithRecurrence = async (
+  payload: CreateRecurringTodoItem
+): Promise<TodoItem> => {
+  return invoke("todo:create-with-recurrence", payload);
 };
 
 /** 建普通待办并同时安排进某个时段（快速添加写了时段、日程页新建待办） */

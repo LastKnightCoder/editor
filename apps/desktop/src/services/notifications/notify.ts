@@ -53,7 +53,7 @@ function toPayload(options: AppNotifyOptions, id: string): SystemNotificationPay
     id,
     icon,
     timestamp: options.timestamp ?? Date.now(),
-    actions: actions?.map(({ onClick, ...action }) => action),
+    actions: actions?.map(({ onClick, menu, ...action }) => action),
   };
 }
 

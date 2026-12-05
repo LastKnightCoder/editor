@@ -143,7 +143,9 @@ export function promoteDocTask(
   if (
     groupId == null ||
     !mainDb
-      .prepare(`SELECT 1 FROM todo_group WHERE id = ? AND is_system = 0 AND is_archived = 0`)
+      .prepare(
+        `SELECT 1 FROM todo_group WHERE id = ? AND (is_system = 0 OR system_type = 'inbox') AND is_archived = 0`
+      )
       .get(groupId)
   )
     return { ok: false, reason: "no-group" };

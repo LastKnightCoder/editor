@@ -33,12 +33,18 @@ import {
   type CSSProperties,
 } from "react";
 import { create } from "zustand";
-import { Bell, Check, CircleAlert, X, type LucideIcon } from "lucide-react";
+import { Bell, Check, ChevronDown, CircleAlert, X, type LucideIcon } from "lucide-react";
 import { cn } from "../cn";
 import { Button } from "./Button";
 import { useUiI18n } from "../i18n";
 
 export type NotificationTone = "neutral" | "ok" | "danger";
+
+export interface NotificationActionMenuItem {
+  label: string;
+  onClick?: () => unknown;
+  resolvedText?: string;
+}
 
 export interface NotificationAction {
   label: string;
@@ -50,6 +56,8 @@ export interface NotificationAction {
   onClick?: () => unknown;
   /** 作答成功后的结果行文案（如「已同意林然加入协作」）；不给则直接退场 */
   resolvedText?: string;
+  /** 内联展开子选项（如「推迟 ▾」：10 分钟 / 30 分钟 / 1 小时 / 明早 9:00） */
+  menu?: NotificationActionMenuItem[];
 }
 
 export interface NotificationOptions {
@@ -146,10 +154,11 @@ function errorText(err: unknown) {
   return "操作失败，请重试";
 }
 
-function runAction(id: string, index: number) {
+function runAction(id: string, index: number, menuIndex?: number) {
   const store = useNotificationStore.getState();
   const item = store.items.find(i => i.id === id);
-  const action = item?.actions?.[index];
+  const baseAction = item?.actions?.[index];
+  const action = menuIndex !== undefined ? baseAction?.menu?.[menuIndex] : baseAction;
   if (
     !item ||
     !action ||
@@ -255,7 +264,7 @@ export interface NotificationCardProps extends Omit<ComponentProps<"div">, "chil
   item: NotificationItem;
   /** 相对时间的参照时刻（Host 每 30s 刷新；样板间标本可固定） */
   now?: number;
-  onAction?: (index: number) => void;
+  onAction?: (index: number, menuIndex?: number) => void;
   onClose?: () => void;
   /** 关闭钮常显（样板间悬停态标本用；产品里靠 hover / focus-within 出现） */
   showClose?: boolean;
@@ -275,11 +284,13 @@ export function NotificationCard({
   ...props
 }: NotificationCardProps) {
   const { t } = useUiI18n();
+  const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
   const tone = item.tone ?? "neutral";
   const resolved = item.resolvedText !== undefined;
   const Icon = resolved ? Check : (item.icon ?? TONE_ICON[tone]);
-  const actions = item.actions?.slice(0, 2) ?? [];
+  const actions = item.actions?.slice(0, 3) ?? [];
   const locked = item.busy !== undefined;
+  const activeMenu = openMenuIndex !== null ? actions[openMenuIndex]?.menu : undefined;
 
   return (
     <div
@@ -354,20 +365,65 @@ export function NotificationCard({
       )}
 
       {!resolved && actions.length > 0 && (
-        <div className="col-span-2 mt-[13px] flex gap-2">
-          {actions.map((action, index) => (
-            <Button
-              key={action.label}
-              size="sm"
-              variant={action.primary ? "primary" : "secondary"}
-              loading={item.busy === index}
-              disabled={locked && item.busy !== index}
-              className="h-[30px] flex-1 rounded-[9px] px-3"
-              onClick={() => onAction?.(index)}
-            >
-              {action.label}
-            </Button>
-          ))}
+        <div className="col-span-2 mt-[13px] flex flex-col gap-2">
+          <div className="flex gap-2">
+            {actions.map((action, index) => {
+              const hasMenu = Boolean(action.menu && action.menu.length > 0);
+              const expanded = hasMenu && openMenuIndex === index;
+              return (
+                <Button
+                  key={action.label}
+                  size="sm"
+                  variant={action.primary ? "primary" : expanded ? "soft" : "secondary"}
+                  loading={item.busy === index}
+                  disabled={locked && item.busy !== index}
+                  aria-expanded={hasMenu ? expanded : undefined}
+                  className="h-[30px] flex-1 rounded-[9px] px-2.5"
+                  onClick={() => {
+                    if (hasMenu) {
+                      setOpenMenuIndex(prev => (prev === index ? null : index));
+                    } else {
+                      setOpenMenuIndex(null);
+                      onAction?.(index);
+                    }
+                  }}
+                >
+                  <span className="inline-flex items-center gap-1">
+                    {action.label}
+                    {hasMenu && (
+                      <ChevronDown
+                        size={12}
+                        strokeWidth={2}
+                        className={cn(
+                          "transition-transform duration-150",
+                          expanded && "rotate-180"
+                        )}
+                      />
+                    )}
+                  </span>
+                </Button>
+              );
+            })}
+          </div>
+          {activeMenu && activeMenu.length > 0 && openMenuIndex !== null && (
+            <div className="border-line-2 flex flex-wrap gap-1.5 border-t pt-2">
+              {activeMenu.map((choice, menuIdx) => (
+                <button
+                  key={choice.label}
+                  type="button"
+                  disabled={locked}
+                  onClick={() => {
+                    const idx = openMenuIndex;
+                    setOpenMenuIndex(null);
+                    onAction?.(idx, menuIdx);
+                  }}
+                  className="border-line-1 bg-page text-ink-1 hover:border-accent hover:text-accent-text rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors disabled:opacity-50"
+                >
+                  {choice.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -506,7 +562,7 @@ function HostedCard({
               if (!(e.target as Element).closest("button,a")) clickBody();
             }
       }
-      onAction={i => runAction(item.id, i)}
+      onAction={(i, menuIdx) => runAction(item.id, i, menuIdx)}
       onClose={() => useNotificationStore.getState().leave(item.id)}
     />
   );

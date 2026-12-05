@@ -294,7 +294,9 @@ const buildBuckets = (
 
 const loadBaseContext = async (filter?: TodoQueryFilter): Promise<TodoBaseContext> => {
   const [groups, systemGroups] = await Promise.all([listTodoGroups(), getSystemGroups()]);
-  const allGroups = [...systemGroups, ...groups];
+  const allGroups = Array.from(
+    new Map([...systemGroups, ...groups].map(group => [group.id, group])).values()
+  );
 
   let items: TodoItem[];
   if (filter?.groupIds && filter.groupIds.length > 0) {

@@ -3,6 +3,10 @@ export * from "./src/utils/eventLayoutAlgorithm";
 export {
   calendarOccurrencesInRange,
   nextCalendarOccurrence,
+  calendarDayDifference,
+  addCalendarDays,
+  sameCalendarRecurrencePattern,
+  shiftCalendarRecurrence,
   type CalendarRecurrenceRule,
 } from "./src/utils/calendarRecurrence";
 export { localEventInstant } from "./src/utils/localEventInstant";

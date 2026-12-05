@@ -1,6 +1,9 @@
-import { act } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CalendarEventRecurrence } from "../types";
+import { EventRecurrenceSheet } from "../components/EventRecurrenceSheet";
+import { calendarTranslator } from "../i18n";
 import { CalendarEventEditPage } from "../CalendarEventEditPage";
 
 const content = (text: string) => [{ type: "paragraph", children: [{ type: "formatted", text }] }];
@@ -23,6 +26,10 @@ vi.mock("../../cards/editorToolbar/useMobileEditorToolbarController", () => ({
 }));
 vi.mock("../../cards/editorToolbar/MobileEditorBottomToolbar", () => ({
   MobileEditorBottomToolbar: () => null,
+}));
+vi.mock("../../../components/BottomSheet", () => ({
+  BottomSheet: ({ open, children }: { open: boolean; children: ReactNode }) =>
+    open ? <div>{children}</div> : null,
 }));
 vi.mock("../../../components/DateTimePickerSheet", () => ({ DateTimePickerSheet: () => null }));
 vi.mock("../components/CalendarPickerSheet", () => ({ CalendarPickerSheet: () => null }));
@@ -125,4 +132,56 @@ describe("日程详情编辑", () => {
       expect.objectContaining({ detailContent: content("修改后的详情"), detailContentCount: 6 })
     );
   });
+});
+
+it("切换重复频率保留间隔与次数上限", async () => {
+  const changed = vi.fn();
+  function Form() {
+    const [rule, setRule] = useState<CalendarEventRecurrence | null>({
+      type: "daily",
+      interval: 3,
+      maxOccurrences: 7,
+    });
+    return (
+      <EventRecurrenceSheet
+        open
+        value={rule}
+        anchorDate={new Date(2026, 5, 1).getTime()}
+        onClose={vi.fn()}
+        onChange={value => {
+          changed(value);
+          setRule(value);
+        }}
+      />
+    );
+  }
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Form />));
+    const weekly = [...host.querySelectorAll("button")].find(button =>
+      button.textContent?.startsWith(calendarTranslator.t("recurrence.weekly"))
+    );
+    if (!weekly) throw new Error("重复频率入口缺失");
+    await act(async () => weekly.click());
+    expect(changed).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "weekly", interval: 3, maxOccurrences: 7, endDate: null })
+    );
+    const interval = host.querySelector<HTMLInputElement>('input[type="number"]');
+    if (!interval) throw new Error("重复间隔入口缺失");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        interval,
+        "4"
+      );
+      interval.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(changed).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "weekly", interval: 4, maxOccurrences: 7 })
+    );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
 });

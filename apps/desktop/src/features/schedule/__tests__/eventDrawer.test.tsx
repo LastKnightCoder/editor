@@ -161,7 +161,11 @@ beforeEach(() => {
   transport.invoke.mockImplementation(async (channel: string, input?: unknown) => {
     if (channel === "calendar:get-all")
       return [{ id: 1, title: "工作", color: "blue", archived: false, isInSystemGroup: false }];
-    if (channel === "calendar-group:get-all" || channel === "calendar-event:get-reminders")
+    if (
+      channel === "calendar-group:get-all" ||
+      channel === "calendar-event:get-reminders" ||
+      channel === "calendarNote:list"
+    )
       return [];
     if (channel === "todo:get-event-conversion-block") return null;
     if (channel === "content:get-by-id")
@@ -257,15 +261,16 @@ it("撤销恢复备注和可编辑标题后保存，仍提交恢复的正文引�
   });
   expect(transport.confirmOpen).toBe(false);
   await act(async () => button("action.save").click());
-  expect(transport.invoke).toHaveBeenCalledWith(
-    "calendar-event:update",
+  const saved = transport.invoke.mock.calls.find(
+    ([channel]) => channel === "calendar-event:update"
+  );
+  expect(saved?.[1]).toEqual(
     expect.objectContaining({
       id: original.id,
       detailContentId: 9,
       todoItemId: null,
       expectedTodoItemId: null,
-    }),
-    expect.any(Object)
+    })
   );
 });
 

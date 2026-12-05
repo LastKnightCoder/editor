@@ -7,11 +7,12 @@ use super::common::insert_content_record;
 use super::schema;
 use super::todo_calendar_sync;
 
-const SYSTEM_GROUPS: [(&str, &str); 4] = [
-    ("all", "全部任务"),
-    ("normal", "普通任务"),
-    ("deadline", "截止任务"),
-    ("recurring", "周期任务"),
+const SYSTEM_GROUPS: [(&str, &str, i64); 5] = [
+    ("inbox", "收件箱", -1024),
+    ("all", "全部任务", 0),
+    ("normal", "普通任务", 1024),
+    ("deadline", "截止任务", 2048),
+    ("recurring", "周期任务", 3072),
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +81,43 @@ pub struct TodoRecurrenceCompletion {
     pub completed_at: Option<i64>,
     pub skipped: bool,
     pub create_time: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoBatchUndoSnapshotItem {
+    pub id: i64,
+    pub due_at: Option<i64>,
+    pub r#type: String,
+    pub priority: String,
+    pub group_id: i64,
+    pub tags: Vec<String>,
+    pub parent_id: Option<i64>,
+    pub sort_index: i64,
+    pub reminders: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoBatchUpdatePayload {
+    pub action: String,
+    #[serde(default)]
+    pub ids: Vec<i64>,
+    pub due_at: Option<i64>,
+    #[serde(default)]
+    pub preserve_time: bool,
+    pub priority: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub group_id: Option<i64>,
+    #[serde(default)]
+    pub snapshot: Vec<TodoBatchUndoSnapshotItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoBatchUpdateResult {
+    pub updated_ids: Vec<i64>,
+    pub undo_snapshot: Vec<TodoBatchUndoSnapshotItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

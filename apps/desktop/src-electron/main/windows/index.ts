@@ -8,6 +8,8 @@ export { openEditorWindow, closeEditorWindow } from "./editor-window";
 export { openMarkdownWindow } from "./markdown-window";
 export {
   createQuickCardWindow,
+  showQuickTodoWindow,
+  hideQuickTodoWindow,
   findFeedbackWindow,
   showFeedbackWindow,
   hideFeedbackWindow,

@@ -20,8 +20,10 @@ import {
   CalendarClock,
   CalendarDays,
   Check,
+  CheckSquare,
   Folder,
   Hash,
+  Inbox,
   ListChecks,
   PanelRightOpen,
   Plus,
@@ -31,7 +33,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { MotionConfig } from "motion/react";
-import { Button, Loading, Menu, Segmented, toast } from "@tau/ui";
+import { Button, ConfirmDialog, Loading, Menu, Segmented, toast } from "@tau/ui";
 import { usePage, usePageParams } from "@/page/PageProvider";
 import type { TodoGroup, TodoPriority } from "@/types";
 import { countTags } from "@/utils/tags";
@@ -50,7 +52,7 @@ import {
 } from "../model";
 import { useNow, useTodoMutations, useTodoSnapshot } from "../queries";
 import type { QuickAddResult } from "../quickAdd";
-import type { TodoEntry } from "../types";
+import type { BucketKey, TodoEntry } from "../types";
 import { AgendaPanel, type AgendaMode } from "../components/AgendaPanel";
 import { GroupDialog } from "@/components/GroupDialog";
 import { QuickAddBar } from "../components/QuickAddBar";
@@ -119,8 +121,118 @@ export function TodosView() {
   const [priorityFilters, setPriorityFilters] = useState<Set<TodoPriority>>(() => new Set());
   const [tagFilters, setTagFilters] = useState<Set<string>>(() => new Set());
   const [groupDialog, setGroupDialog] = useState<{ group: TodoGroup | null } | null>(null);
+  const [batchMode, setBatchMode] = useState(false);
+  const [batchSelectedIds, setBatchSelectedIds] = useState<Set<number>>(() => new Set());
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const quickAddRef = useRef<HTMLInputElement>(null);
   const agendaAnchor = useRef<HTMLDivElement>(null);
+
+  const toggleBatchSelect = (id: number) => {
+    setBatchMode(true);
+    setSelectedId(null);
+    setSelectedDocKey(null);
+    setBatchSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const exitBatchMode = () => {
+    setBatchMode(false);
+    setBatchSelectedIds(new Set());
+  };
+
+  const presetDueAt = (preset: "today" | "tomorrow" | "monday"): number => {
+    const todayStart = startOfDay(now);
+    if (preset === "today") return todayStart;
+    if (preset === "tomorrow") return todayStart + DAY_MS;
+    const d = new Date(todayStart);
+    const add = (8 - d.getDay()) % 7 || 7;
+    return todayStart + add * DAY_MS;
+  };
+
+  const handleRescheduleOverdue = async (
+    ids: number[],
+    preset: "today" | "tomorrow" | "monday"
+  ) => {
+    if (ids.length === 0) return;
+    const result = await mutations.batchUpdate({
+      action: "reschedule",
+      ids,
+      dueAt: presetDueAt(preset),
+      preserveTime: true,
+    });
+    if (result.updatedIds.length === 0) return;
+    toast.success(t("overdue.rescheduled", { count: result.updatedIds.length }), {
+      action:
+        result.undoSnapshot.length > 0
+          ? {
+              get label() {
+                return t("common.undo");
+              },
+              onClick: () =>
+                void mutations.batchUpdate({
+                  action: "restoreSnapshot",
+                  snapshot: result.undoSnapshot,
+                }),
+            }
+          : undefined,
+    });
+  };
+
+  const runBatchAction = async (
+    payload: Parameters<typeof mutations.batchUpdate>[0],
+    isDelete = false
+  ) => {
+    const result = await mutations.batchUpdate(payload);
+    exitBatchMode();
+    if (result.updatedIds.length === 0) return;
+    toast.success(
+      isDelete
+        ? t("batch.deleted", { count: result.updatedIds.length })
+        : t("batch.updated", { count: result.updatedIds.length }),
+      {
+        action:
+          !isDelete && result.undoSnapshot.length > 0
+            ? {
+                get label() {
+                  return t("common.undo");
+                },
+                onClick: () =>
+                  void mutations.batchUpdate({
+                    action: "restoreSnapshot",
+                    snapshot: result.undoSnapshot,
+                  }),
+              }
+            : undefined,
+      }
+    );
+  };
+
+  const handleDragReschedule = (entry: TodoEntry, targetBucket: Exclude<BucketKey, "overdue">) => {
+    const todayStart = startOfDay(now);
+    let targetDueAt: number | null = null;
+    if (targetBucket === "today") targetDueAt = todayStart;
+    else if (targetBucket === "tomorrow") targetDueAt = todayStart + DAY_MS;
+    else if (targetBucket === "week") targetDueAt = todayStart + 2 * DAY_MS;
+    else if (targetBucket === "later") targetDueAt = todayStart + 7 * DAY_MS;
+    else targetDueAt = null;
+
+    if (targetDueAt != null && entry.dueAt != null) {
+      const orig = new Date(entry.dueAt);
+      if (orig.getHours() !== 0 || orig.getMinutes() !== 0) {
+        const shifted = new Date(targetDueAt);
+        shifted.setHours(orig.getHours(), orig.getMinutes(), 0, 0);
+        targetDueAt = shifted.getTime();
+      }
+    }
+    void mutations.updateItem(entry, {
+      dueAt: targetDueAt,
+      type: targetDueAt != null ? "deadline" : "normal",
+    });
+  };
 
   const togglePriorityFilter = (priority: TodoPriority) =>
     setPriorityFilters(prev => {
@@ -583,7 +695,13 @@ export function TodosView() {
             {/* 工具栏：计数摘要在此（不注册状态栏）；分段方式切换 */}
             <div className="mb-3 flex h-10 flex-none items-center gap-3">
               <h1 className="text-tau-title-lg shrink-0 font-semibold tracking-[-0.01em] whitespace-nowrap">
-                {docView ? t("nav.docs") : currentGroup ? currentGroup.title : t("nav.todos")}
+                {docView
+                  ? t("nav.docs")
+                  : currentGroup
+                    ? currentGroup.systemType === "inbox"
+                      ? t("nav.inbox")
+                      : currentGroup.title
+                    : t("nav.todos")}
               </h1>
               <span className="text-ink-2 text-tau-meta w-0 flex-1 truncate whitespace-nowrap tabular-nums">
                 {docView ? (
@@ -613,6 +731,25 @@ export function TodosView() {
                   </>
                 )}
               </span>
+              {!docView && (
+                <Button
+                  variant={batchMode ? "soft" : "ghost"}
+                  size="sm"
+                  icon={CheckSquare}
+                  aria-pressed={batchMode}
+                  className="shrink-0 whitespace-nowrap"
+                  onClick={() => {
+                    if (batchMode) exitBatchMode();
+                    else {
+                      setBatchMode(true);
+                      setSelectedId(null);
+                      setSelectedDocKey(null);
+                    }
+                  }}
+                >
+                  {t("batch.toggle")}
+                </Button>
+              )}
               {!docView && (
                 <TodoFilterPopover
                   priorityFilters={priorityFilters}
@@ -739,6 +876,23 @@ export function TodosView() {
                   activeTagFilters={tagFilters}
                   onToggleTagFilter={toggleTagFilter}
                   filtered={hasFilters}
+                  batchMode={batchMode}
+                  batchSelectedIds={batchSelectedIds}
+                  onToggleBatchSelect={toggleBatchSelect}
+                  onRescheduleOverdue={(ids, preset) => void handleRescheduleOverdue(ids, preset)}
+                  onDragReorder={(entry, targetGroupId, beforeId, afterId) =>
+                    void mutations.moveAndReorder({
+                      id: entry.id,
+                      toGroupId: targetGroupId,
+                      toParentId: null,
+                      beforeId,
+                      afterId,
+                    })
+                  }
+                  onDragReschedule={handleDragReschedule}
+                  onDragMoveToGroup={(entry, targetGroupId) =>
+                    void mutations.moveToGroup(entry, targetGroupId)
+                  }
                   docTasks={{
                     items: filteredAgendaDocs,
                     sources: docSources,
@@ -772,6 +926,141 @@ export function TodosView() {
                 onToggle={toggle}
                 onDelete={scheduleDelete}
               />
+              {batchMode && (
+                <div className="bg-surface border-line-1 shadow-float absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-[14px] border px-3 py-2">
+                  <span className="text-accent-text px-1.5 text-[12.5px] font-medium tabular-nums">
+                    {t("batch.selected", { count: batchSelectedIds.size })}
+                  </span>
+                  <Menu
+                    trigger={
+                      <Button size="sm" variant="ghost" disabled={batchSelectedIds.size === 0}>
+                        {t("action.reschedule")}
+                      </Button>
+                    }
+                  >
+                    <Menu.Item
+                      icon={<Sun className="size-[14px]" strokeWidth={1.75} />}
+                      onSelect={() =>
+                        void runBatchAction({
+                          action: "reschedule",
+                          ids: [...batchSelectedIds],
+                          dueAt: presetDueAt("today"),
+                          preserveTime: true,
+                        })
+                      }
+                    >
+                      {t("action.today")}
+                    </Menu.Item>
+                    <Menu.Item
+                      icon={<Sunrise className="size-[14px]" strokeWidth={1.75} />}
+                      onSelect={() =>
+                        void runBatchAction({
+                          action: "reschedule",
+                          ids: [...batchSelectedIds],
+                          dueAt: presetDueAt("tomorrow"),
+                          preserveTime: true,
+                        })
+                      }
+                    >
+                      {t("action.tomorrow")}
+                    </Menu.Item>
+                    <Menu.Item
+                      icon={<CalendarClock className="size-[14px]" strokeWidth={1.75} />}
+                      onSelect={() =>
+                        void runBatchAction({
+                          action: "reschedule",
+                          ids: [...batchSelectedIds],
+                          dueAt: presetDueAt("monday"),
+                          preserveTime: true,
+                        })
+                      }
+                    >
+                      {t("action.nextMonday")}
+                    </Menu.Item>
+                    <Menu.Separator />
+                    <Menu.Item
+                      onSelect={() =>
+                        void runBatchAction({
+                          action: "reschedule",
+                          ids: [...batchSelectedIds],
+                          dueAt: null,
+                        })
+                      }
+                    >
+                      {t("batch.clearDue")}
+                    </Menu.Item>
+                  </Menu>
+                  <Menu
+                    trigger={
+                      <Button size="sm" variant="ghost" disabled={batchSelectedIds.size === 0}>
+                        {t("action.priority")}
+                      </Button>
+                    }
+                  >
+                    {TODO_PRIORITIES.map(level => (
+                      <Menu.Item
+                        key={level}
+                        icon={
+                          level !== "none" ? (
+                            <PriorityIcon priority={level} className={PRIORITY_TONE[level].text} />
+                          ) : undefined
+                        }
+                        onSelect={() =>
+                          void runBatchAction({
+                            action: "setPriority",
+                            ids: [...batchSelectedIds],
+                            priority: level,
+                          })
+                        }
+                      >
+                        {t(`priority.full.${level}`)}
+                      </Menu.Item>
+                    ))}
+                  </Menu>
+                  <Menu
+                    trigger={
+                      <Button size="sm" variant="ghost" disabled={batchSelectedIds.size === 0}>
+                        {t("action.move")}
+                      </Button>
+                    }
+                  >
+                    {groups.map(g => (
+                      <Menu.Item
+                        key={g.id}
+                        icon={
+                          g.systemType === "inbox" ? (
+                            <Inbox className="text-accent-text size-[14px]" strokeWidth={1.85} />
+                          ) : (
+                            <GroupDot color={g.color} className="size-[7px]" />
+                          )
+                        }
+                        onSelect={() =>
+                          void runBatchAction({
+                            action: "moveGroup",
+                            ids: [...batchSelectedIds],
+                            groupId: g.id,
+                          })
+                        }
+                      >
+                        {g.systemType === "inbox" ? t("nav.inbox") : g.title}
+                      </Menu.Item>
+                    ))}
+                  </Menu>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-danger"
+                    icon={Trash2}
+                    disabled={batchSelectedIds.size === 0}
+                    onClick={() => setBatchDeleteOpen(true)}
+                  >
+                    {t("common.delete")}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={exitBatchMode}>
+                    {t("batch.cancel")}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -789,6 +1078,17 @@ export function TodosView() {
               setGroupFilter(created.id);
               toast.success(t("toast.createdGroup", { title: title }));
             }
+          }}
+        />
+        <ConfirmDialog
+          open={batchDeleteOpen}
+          danger
+          onOpenChange={open => !open && setBatchDeleteOpen(false)}
+          title={t("batch.deleteTitle", { count: batchSelectedIds.size })}
+          description={t("batch.deleteDesc")}
+          confirmText={t("common.delete")}
+          onConfirm={async () => {
+            await runBatchAction({ action: "delete", ids: [...batchSelectedIds] }, true);
           }}
         />
       </div>

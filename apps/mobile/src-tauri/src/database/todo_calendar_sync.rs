@@ -914,6 +914,7 @@ mod tests {
         connection
             .execute_batch(
                 "
+            CREATE TABLE contents (id INTEGER PRIMARY KEY);
             CREATE TABLE calendar_group (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, is_system INTEGER,
                 order_index INTEGER, create_time INTEGER, update_time INTEGER,

@@ -40,8 +40,9 @@ import { useTimeSlotDrag } from "@/hooks/useTimeSlotDrag";
 import { useEventOverlap } from "@/hooks/useEventOverlap";
 import { getWeekStart, isToday, getDateStart } from "@/utils/calendar";
 import { assignWeekViewLevels } from "@/utils/eventLayoutAlgorithm";
-import type { Calendar, CalendarEvent } from "@/types";
+import type { Calendar, CalendarEvent, UpdateCalendarEvent } from "@/types";
 import { usePeekStore } from "../../peekStore";
+import { RecurrenceScopeDialog } from "../EventDialog/EventRecurrenceField";
 import { AllDayBar, TimedBlock } from "../EventChips";
 import { useEventDecor, type EventDecor } from "../EventTitle";
 import {
@@ -79,7 +80,11 @@ const WeekView = () => {
   const roles = useCalendarRoles();
 
   const [pendingEvent, setPendingEvent] = useState<PendingWeekEvent | null>(null);
-  const { updateEvent } = useScheduleMutations();
+  const { updateEvent, updateRecurringEvent } = useScheduleMutations();
+  const [recurringDrag, setRecurringDrag] = useState<{
+    event: CalendarEvent;
+    next: UpdateCalendarEvent;
+  } | null>(null);
   const scheduleTodo = useScheduleTodo();
   const gridRef = useRef<HTMLDivElement>(null);
   const nowMinutes = useNowMinutes();
@@ -164,13 +169,18 @@ const WeekView = () => {
       const event = events.find(e => e.id === eventId);
       if (!event) return;
       const startDate = getDateStart(weekDays[next.dayIndex].getTime());
-      void updateEvent({
+      const nextEvent = {
         ...event,
         startDate,
         endDate: event.endDate == null ? null : startDate,
         startTime: next.start,
         endTime: next.end,
-      }).catch(error => {
+      };
+      if (event.recurrence && !event.isRecurringOverride) {
+        setRecurringDrag({ event, next: nextEvent });
+        return;
+      }
+      void updateEvent(nextEvent).catch(error => {
         if (
           promptAppUpgradeFromError(error, {
             reason: "calendar-timezone-drag",
@@ -222,6 +232,24 @@ const WeekView = () => {
 
   return (
     <div className="flex h-full flex-col">
+      <RecurrenceScopeDialog
+        open={recurringDrag !== null}
+        mode="edit"
+        title={recurringDrag?.event.title}
+        onClose={() => setRecurringDrag(null)}
+        onSelect={scope => {
+          const pending = recurringDrag;
+          setRecurringDrag(null);
+          if (!pending) return;
+          void updateRecurringEvent({
+            masterId: pending.event.recurringMasterId ?? pending.event.id,
+            occurrenceDate: pending.event.occurrenceDate ?? pending.event.startDate,
+            expectedUpdateTime: pending.event.updateTime,
+            scope,
+            event: pending.next,
+          }).catch(() => toast.error(scheduleText("feedback.adjustFailed")));
+        }}
+      />
       {/* 日期头 */}
       <div className="flex flex-none pt-3 pr-3 pb-1.5">
         <div className={GUTTER} />
@@ -469,7 +497,7 @@ function WeekDayColumn({
             onClick={anchor => {
               if (!consumeClick()) onOpen(event, anchor);
             }}
-            compact={height < 36}
+            compact={height < 40}
             phase={eventPhaseOnDay(event, dayStart, nowMs)}
             focus={focus.get(event.id)}
             focusTone={focusTone}

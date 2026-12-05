@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Calendar, CalendarEvent } from "../types";
 import { CalendarHomePage } from "../CalendarHomePage";
+import { calendarTranslator } from "../i18n";
 import { CalendarEventDetailPage } from "../CalendarEventDetailPage";
 import { CalendarEventEditPage } from "../CalendarEventEditPage";
 
@@ -33,7 +34,24 @@ vi.mock("../../../services/tauri", () => ({
   reminderList: () => Promise.resolve([]),
 }));
 vi.mock("../../../router", () => ({ useBackHandler: () => () => {} }));
-vi.mock("../../../components/ActionSheet", () => ({ ActionSheet: () => null }));
+vi.mock("../../../components/ActionSheet", () => ({
+  ActionSheet: ({
+    open,
+    items,
+  }: {
+    open: boolean;
+    items: Array<{ label: string; onClick: () => void }>;
+  }) =>
+    open ? (
+      <div>
+        {items.map(item => (
+          <button key={item.label} onClick={item.onClick}>
+            {item.label}
+          </button>
+        ))}
+      </div>
+    ) : null,
+}));
 vi.mock("../../../components/MobileConfirmDialog", () => ({ MobileConfirmDialog: () => null }));
 vi.mock("../../cards/editorToolbar/MobileEditorBottomToolbar", () => ({
   MobileEditorBottomToolbar: () => null,
@@ -430,5 +448,54 @@ describe("日历页面回归", () => {
     expect(scroller).not.toBeNull();
     expect(scroller!.style.getPropertyValue("--edge-top-on")).toBe("0");
     expect(scroller!.style.getPropertyValue("--edge-bottom-on")).toBe("0");
+  });
+});
+
+it("重复日程详情删除必须先选择作用域", () => {
+  state.event = {
+    id: 1,
+    calendarId: 1,
+    title: "系列",
+    detailContentId: 0,
+    startDate: new Date(2026, 0, 31).getTime(),
+    endDate: null,
+    startTime: null,
+    endTime: null,
+    allDay: true,
+    color: null,
+    calendarTitle: "工作",
+    calendarColor: "blue",
+    isInSystemEvent: false,
+    createTime: 1,
+    updateTime: 8,
+    recurrence: { type: "daily", interval: 1 },
+    recurringMasterId: 1,
+  };
+  const remove = vi.fn();
+  render(
+    <CalendarEventDetailPage
+      eventId={1}
+      onBack={vi.fn()}
+      onEdit={vi.fn()}
+      onDelete={remove}
+      onOpenPomodoroHistory={vi.fn()}
+      onOpenTodo={vi.fn()}
+    />
+  );
+  const byText = (label: string) => {
+    const button = [...host.querySelectorAll("button")].find(
+      button => button.textContent?.trim() === label
+    );
+    if (!button) throw new Error("删除作用域入口缺失");
+    act(() => button.click());
+  };
+  byText(calendarTranslator.t("common.delete"));
+  expect(remove).not.toHaveBeenCalled();
+  byText(calendarTranslator.t("recurrence.scopeThis"));
+  expect(remove).toHaveBeenCalledWith(1, {
+    masterId: 1,
+    occurrenceDate: state.event.startDate,
+    scope: "this",
+    expectedUpdateTime: 8,
   });
 });

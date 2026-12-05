@@ -18,5 +18,13 @@
   "feedback.waiting_user.title": "The developer needs more information",
   "feedback.done.title": "Your feedback has been addressed",
   "feedback.clickReply": "Click to view and reply",
-  "feedback.clickView": "Click to view"
+  "feedback.clickView": "Click to view",
+  "action.complete": "Complete",
+  "action.completed": "Completed",
+  "action.snooze": "Snooze",
+  "snooze.10m": "10 min",
+  "snooze.30m": "30 min",
+  "snooze.1h": "1 hour",
+  "snooze.tomorrow9": "Tomorrow 9:00",
+  "snooze.done": "Snoozed for {{label}}"
 }

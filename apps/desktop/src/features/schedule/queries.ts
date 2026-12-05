@@ -31,7 +31,9 @@ import type {
   CreateCalendarGroup,
   CreateCalendarEvent,
   CreateTodoSchedule,
+  DeleteRecurringCalendarEventPayload,
   UpdateCalendarEvent,
+  UpdateRecurringCalendarEventPayload,
   PomodoroEventBinding,
   TodoCalendarEventSource,
   TodoScheduleSummary,
@@ -420,6 +422,18 @@ export function useScheduleMutations() {
           expectedTodoItemId: input.todoItemId ?? null,
         });
         refresh();
+        return result;
+      },
+      async updateRecurringEvent(input: UpdateRecurringCalendarEventPayload) {
+        assertCurrentDatabase();
+        const result = await commands.updateRecurringCalendarEvent(input);
+        refresh();
+        return result;
+      },
+      async deleteRecurringEvent(input: DeleteRecurringCalendarEventPayload) {
+        assertCurrentDatabase();
+        const result = await commands.deleteRecurringCalendarEvent(input);
+        await refresh();
         return result;
       },
       async setEventReminders(id: number, offsets: number[]) {

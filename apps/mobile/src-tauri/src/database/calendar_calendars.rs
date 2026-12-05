@@ -392,65 +392,29 @@ fn delete_calendar_in_tx(tx: &rusqlite::Transaction<'_>, id: i64) -> Result<(), 
         return Err("CALENDAR_SYSTEM_READONLY: 系统日历不可删除".to_string());
     }
 
-    let mut stmt = tx
-        .prepare("SELECT id, detail_content_id FROM calendar_event WHERE calendar_id = ?1")
-        .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "prepare events query", e))?;
-    let rows = stmt
-        .query_map(params![id], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-        })
-        .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "query events", e))?;
-    let mut event_ids = Vec::new();
-    for row in rows {
-        let (event_id, content_id) =
-            row.map_err(|e| db_err("CALENDAR_DELETE_FAILED", "parse event row", e))?;
-        if content_id > 0 {
-            release_content_reference(tx, content_id)?;
-        }
-        event_ids.push(event_id);
-    }
-    drop(stmt);
-    let now = now_millis();
+    let event_ids = {
+        let mut stmt = tx
+            .prepare("SELECT id FROM calendar_event WHERE calendar_id=?1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([id], |row| row.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
     for event_id in event_ids {
-        write_operation(tx, "calendar_event", "delete", event_id, now)?;
-        tx.execute(
-            "DELETE FROM todo_schedule_occurrence WHERE calendar_event_id = ?1",
-            params![event_id],
-        )
-        .map_err(|e| {
-            db_err(
-                "CALENDAR_DELETE_FAILED",
-                "delete todo schedule occurrence",
-                e,
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM calendar_event WHERE id=?1)",
+                [event_id],
+                |row| row.get(0),
             )
-        })?;
-        tx.execute(
-            "DELETE FROM doc_task_calendar_link WHERE calendar_event_id = ?1",
-            params![event_id],
-        )
-        .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "delete doc task calendar link", e))?;
-        tx.execute(
-            "DELETE FROM todo_calendar_mapping WHERE calendar_event_id = ?1",
-            params![event_id],
-        )
-        .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "delete todo calendar mapping", e))?;
-        tx.execute(
-            "DELETE FROM pomodoro_calendar_mapping WHERE calendar_event_id = ?1",
-            params![event_id],
-        )
-        .map_err(|e| {
-            db_err(
-                "CALENDAR_DELETE_FAILED",
-                "delete pomodoro calendar mapping",
-                e,
-            )
-        })?;
-        tx.execute(
-            "DELETE FROM calendar_event WHERE id = ?1",
-            params![event_id],
-        )
-        .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "delete event", e))?;
+            .map_err(|e| e.to_string())?;
+        if exists {
+            super::calendar_events::delete_event_in_tx(tx, event_id, None)?;
+        }
     }
+    let now = now_millis();
     if current.description_content_id > 0 {
         release_content_reference(tx, current.description_content_id)?;
     }
@@ -500,6 +464,7 @@ mod deletion_tests {
     #[test]
     fn deleting_a_calendar_removes_only_its_links_and_records_each_deleted_event() {
         let mut db = database();
+        db.execute_batch("INSERT INTO contents(id,content,ref_count,create_time,update_time) VALUES(4,'[]',3,1,1); INSERT INTO calendar_event_note_link(event_id,content_id,create_time,update_time) VALUES(1,4,1,1),(2,4,1,1);").unwrap();
         let tx = db.transaction().unwrap();
         delete_calendar_in_tx(&tx, 1).unwrap();
         tx.commit().unwrap();
@@ -526,6 +491,20 @@ mod deletion_tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(remaining, [2]);
+        assert_eq!(
+            db.query_row("SELECT event_id FROM calendar_event_note_link", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.query_row("SELECT ref_count FROM contents WHERE id=4", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
         let references: (i64,i64) = db.query_row("SELECT (SELECT ref_count FROM contents WHERE id=1),(SELECT ref_count FROM contents WHERE id=3)", [], |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
         assert_eq!(references, (1, 0));
         let operations: Vec<(String,i64)> = db.prepare("SELECT operation_content_type,operation_id FROM operation WHERE operation_action='delete' ORDER BY operation_content_type").unwrap().query_map([],|row|Ok((row.get(0)?,row.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();

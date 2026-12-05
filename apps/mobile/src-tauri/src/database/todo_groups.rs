@@ -220,7 +220,7 @@ pub(crate) fn ensure_system_groups(tx: &Transaction<'_>) -> Result<(), String> {
         }
     }
 
-    for (index, (system_type, title)) in SYSTEM_GROUPS.iter().enumerate() {
+    for (system_type, title, sort_index) in SYSTEM_GROUPS.iter() {
         if existing.contains(*system_type) {
             continue;
         }
@@ -229,7 +229,7 @@ pub(crate) fn ensure_system_groups(tx: &Transaction<'_>) -> Result<(), String> {
             INSERT INTO todo_group (title, color, sort_index, is_archived, is_system, system_type, create_time, update_time)
             VALUES (?1, NULL, ?2, 0, 1, ?3, ?4, ?4)
             ",
-            params![title, (index as i64) * 1024, system_type, now],
+            params![title, sort_index, system_type, now],
         )
         .map_err(|e| format_db_error("TODO_GROUP_INIT_FAILED", "insert system group", e))?;
     }
@@ -250,8 +250,8 @@ pub fn todo_list_groups(app: AppHandle) -> Result<Vec<TodoGroup>, String> {
                 "
                 SELECT id, title, color, sort_index, is_archived, is_system, system_type, create_time, update_time
                 FROM todo_group
-                WHERE is_archived = 0 AND is_system = 0
-                ORDER BY sort_index ASC, create_time ASC
+                WHERE is_archived = 0 AND (is_system = 0 OR system_type = 'inbox')
+                ORDER BY CASE WHEN system_type = 'inbox' THEN 0 ELSE 1 END, sort_index ASC, create_time ASC
                 ",
             )
             .map_err(|e| format_db_error("TODO_QUERY_FAILED", "prepare list groups", e))?;
@@ -478,6 +478,35 @@ pub fn todo_get_system_group_stats(app: AppHandle) -> Result<Vec<TodoGroupStats>
             total: all_row.0,
             uncompleted: all_row.1,
             overdue: all_row.2,
+        });
+    }
+
+    if let Some(inbox_id) = type_to_group.get("inbox") {
+        let inbox_row = tx
+            .query_row(
+                "
+                SELECT
+                  COUNT(1) AS total,
+                  SUM(CASE WHEN is_completed = 0 THEN 1 ELSE 0 END) AS uncompleted,
+                  SUM(CASE WHEN is_completed = 0 AND due_at IS NOT NULL AND due_at < ?1 THEN 1 ELSE 0 END) AS overdue
+                FROM todo_item
+                WHERE group_id = ?2 AND is_archived = 0
+                ",
+                params![now, inbox_id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<i64>>(0)?.unwrap_or(0),
+                        row.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                        row.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                    ))
+                },
+            )
+            .map_err(|e| format_db_error("TODO_STATS_FAILED", "query inbox stats", e))?;
+        stats.push(TodoGroupStats {
+            group_id: *inbox_id,
+            total: inbox_row.0,
+            uncompleted: inbox_row.1,
+            overdue: inbox_row.2,
         });
     }
 

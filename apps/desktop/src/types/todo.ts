@@ -14,6 +14,7 @@ export type { TodoPriority };
 // 系统组类型
 export type TodoSystemGroupType =
   | "all" // 全部任务
+  | "inbox" // 收件箱
   | "normal" // 普通任务
   | "deadline" // 截止任务
   | "recurring" // 周期任务
@@ -102,6 +103,10 @@ export interface TodoRecurrenceCompletion {
   skipped: boolean; // 是否跳过
   createTime: number;
 }
+
+export type CreateRecurringTodoItem = CreateTodoItem & {
+  recurrence: Omit<CreateTodoRecurrence, "todoItemId">;
+};
 
 // 待办-日历映射（系统日历物化）
 export type TodoCalendarSyncType = "deadline" | "recurring";
@@ -205,6 +210,38 @@ export interface UpdateTodoRecurrence {
   startDate?: number;
   endDate?: number | null;
   maxOccurrences?: number | null;
+}
+
+export interface TodoBatchUndoSnapshotItem {
+  id: number;
+  dueAt: number | null;
+  type: TodoItemType;
+  priority: TodoPriority;
+  groupId: number;
+  tags: string[];
+  parentId: number | null;
+  sortIndex: number;
+  reminders: number[];
+}
+
+export type TodoBatchUpdatePayload =
+  | {
+      action: "reschedule";
+      ids: number[];
+      /** 目标日期当天 00:00 本地时间戳；传 null 表示清空截止日期 */
+      dueAt: number | null;
+      /** true 时若原截止时间含具体时刻（非 00:00），保留原时分并移至目标日 */
+      preserveTime?: boolean;
+    }
+  | { action: "setPriority"; ids: number[]; priority: TodoPriority }
+  | { action: "addTags"; ids: number[]; tags: string[] }
+  | { action: "moveGroup"; ids: number[]; groupId: number }
+  | { action: "delete"; ids: number[] }
+  | { action: "restoreSnapshot"; snapshot: TodoBatchUndoSnapshotItem[] };
+
+export interface TodoBatchUpdateResult {
+  updatedIds: number[];
+  undoSnapshot: TodoBatchUndoSnapshotItem[];
 }
 
 export interface MoveAndReorderPayload {

@@ -20,11 +20,12 @@ import {
   Flag,
   Folder,
   Hash,
-  List,
+  Inbox,
   Repeat,
   SignalHigh,
   Timer,
   CalendarClock,
+  X,
 } from "lucide-react";
 import { useTodoFocusSummary } from "@/features/pomodoro/queries";
 import { useTodoSchedules } from "@/features/schedule/queries";
@@ -47,7 +48,6 @@ import type {
   CalendarEvent,
   RecurrenceType,
   TodoGroup,
-  TodoItemType,
   TodoPriority,
   TodoRecurrence,
 } from "@/types";
@@ -130,8 +130,14 @@ export function DetailFields({
           <Menu
             trigger={
               <FieldButton>
-                <GroupDot color={group?.color} className="size-[7px]" />
-                {group?.title ?? t("field.chooseGroup")}
+                {group?.systemType === "inbox" ? (
+                  <Inbox className="text-accent-text size-[13px]" strokeWidth={1.85} />
+                ) : (
+                  <GroupDot color={group?.color} className="size-[7px]" />
+                )}
+                {group?.systemType === "inbox"
+                  ? t("nav.inbox")
+                  : (group?.title ?? t("field.chooseGroup"))}
                 <ChevronDown className="text-ink-3 size-[13px]" strokeWidth={1.75} />
               </FieldButton>
             }
@@ -145,9 +151,15 @@ export function DetailFields({
                 <Menu.RadioItem
                   key={g.id}
                   value={String(g.id)}
-                  icon={<GroupDot color={g.color} className="size-[7px]" />}
+                  icon={
+                    g.systemType === "inbox" ? (
+                      <Inbox className="text-accent-text size-[13px]" strokeWidth={1.85} />
+                    ) : (
+                      <GroupDot color={g.color} className="size-[7px]" />
+                    )
+                  }
                 >
-                  {g.title}
+                  {g.systemType === "inbox" ? t("nav.inbox") : g.title}
                 </Menu.RadioItem>
               ))}
             </Menu.RadioGroup>
@@ -202,51 +214,84 @@ export function DetailFields({
         />
       </Field>
 
-      <Field icon={List} label={t("field.type")}>
-        <Segmented
-          label={t("field.taskType")}
-          size="sm"
-          value={entry.type}
-          onValueChange={(type: TodoItemType) => {
-            void mutations.changeType(entry, type).catch(() => toast.error(t("field.typeFailed")));
-          }}
-        >
-          <Segmented.Item value="normal" label={t("kind.normal")} />
-          <Segmented.Item value="deadline" icon={Flag} label={t("kind.deadline")} />
-          <Segmented.Item value="recurring" icon={Repeat} label={t("kind.recurring")} />
-        </Segmented>
-      </Field>
-
-      {entry.type === "deadline" && (
+      {entry.type !== "recurring" && (
         <Field icon={Flag} label={t("kind.deadline")}>
           <DatePicker
             size="sm"
             precision="minute"
             presets={PRESETS}
+            placeholder={t("field.noDueDate")}
             value={toPicker(entry.dueAt)}
             onValueChange={v => {
               const dueAt = fromPicker(v);
-              if (dueAt != null) void mutations.updateItem(entry, { dueAt });
+              void mutations.updateItem(entry, {
+                dueAt,
+                type: dueAt != null ? "deadline" : "normal",
+              });
             }}
             className="w-[176px]"
           />
-          <span className="text-ink-3 text-[11.5px]">{t("field.midnight")}</span>
+          {entry.dueAt != null && (
+            <button
+              type="button"
+              title={t("field.clearDueDate")}
+              onClick={() =>
+                void mutations.updateItem(entry, {
+                  dueAt: null,
+                  type: "normal",
+                  remindBefore: null,
+                })
+              }
+              className="text-ink-3 hover:text-ink-1 hover:bg-hover inline-flex size-6 items-center justify-center rounded-[6px] transition-colors"
+            >
+              <X className="size-[13px]" strokeWidth={1.75} />
+            </button>
+          )}
+          {entry.dueAt != null && (
+            <span className="text-ink-3 text-[11.5px]">{t("field.midnight")}</span>
+          )}
         </Field>
       )}
 
-      {entry.type === "recurring" && entry.recurrence && (
-        <Field icon={Repeat} label={t("field.recurrence")}>
-          <RecurrenceEditor recurrence={entry.recurrence} mutations={mutations} />
-          <span className="text-ink-3 text-[11.5px]">
-            {t("repeat.start", { date: monthDay(entry.recurrence.startDate, locale) })}
-            {entry.recurrence.endDate
-              ? t("repeat.end", { date: monthDay(entry.recurrence.endDate, locale) })
-              : entry.recurrence.maxOccurrences
-                ? todosCount("count.occurrences", entry.recurrence.maxOccurrences)
-                : t("repeat.never")}
-          </span>
-        </Field>
-      )}
+      <Field icon={Repeat} label={t("field.recurrence")}>
+        {entry.type === "recurring" && entry.recurrence ? (
+          <>
+            <RecurrenceEditor recurrence={entry.recurrence} mutations={mutations} />
+            <button
+              type="button"
+              title={t("field.disableRepeat")}
+              onClick={() =>
+                void mutations
+                  .changeType(entry, entry.dueAt != null ? "deadline" : "normal")
+                  .catch(() => toast.error(t("field.typeFailed")))
+              }
+              className="text-ink-3 hover:text-ink-1 hover:bg-hover inline-flex size-6 items-center justify-center rounded-[6px] transition-colors"
+            >
+              <X className="size-[13px]" strokeWidth={1.75} />
+            </button>
+            <span className="text-ink-3 text-[11.5px]">
+              {t("repeat.start", { date: monthDay(entry.recurrence.startDate, locale) })}
+              {entry.recurrence.endDate
+                ? t("repeat.end", { date: monthDay(entry.recurrence.endDate, locale) })
+                : entry.recurrence.maxOccurrences
+                  ? todosCount("count.occurrences", entry.recurrence.maxOccurrences)
+                  : t("repeat.never")}
+            </span>
+          </>
+        ) : (
+          <FieldButton
+            muted
+            onClick={() =>
+              void mutations
+                .changeType(entry, "recurring")
+                .catch(() => toast.error(t("field.typeFailed")))
+            }
+          >
+            {t("field.noRepeat")}
+            <ChevronDown className="text-ink-3 size-[13px]" strokeWidth={1.75} />
+          </FieldButton>
+        )}
+      </Field>
 
       {entry.type === "deadline" && (
         <Field icon={Bell} label={t("field.reminder")}>
@@ -351,7 +396,7 @@ function FocusField({ todoId }: { todoId: number }) {
   return (
     <Field icon={Timer} label={t("drawer.focus")}>
       <span className="text-ink-2 text-[12px] tabular-nums">
-        {summary.count} 🍅 · {h ? `${h}h` : ""}
+        {summary.count} <Timer className="inline size-3" aria-hidden /> · {h ? `${h}h` : ""}
         {m || !h ? `${m}m` : ""}
       </span>
     </Field>

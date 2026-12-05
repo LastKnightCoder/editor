@@ -21,9 +21,12 @@ import {
   MapPin,
   MoreHorizontal,
   Pencil,
+  RefreshCw,
   Trash2,
   Video,
 } from "lucide-react";
+import { MobileNoteLinksCard } from "../../components/MobileNoteLinksCard";
+import { summarizeMobileEventRecurrence } from "./components/EventRecurrenceSheet";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { summarizeReminders } from "@tau/shared/reminders";
 import { toast } from "../../components/toast";
@@ -33,7 +36,7 @@ import { useReminders } from "../reminders/queries";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import { eventColorValue } from "./constants";
 import { useCalendarEventById, useCalendars } from "./queries";
-import type { CalendarEvent } from "./types";
+import type { CalendarEvent, CalendarRecurrenceScope } from "./types";
 import { dayStart } from "./utils";
 import { durationLabel, formatDateTimeLine } from "./format";
 
@@ -41,7 +44,15 @@ type CalendarEventDetailPageProps = {
   eventId: number;
   onBack: () => void;
   onEdit: (event: CalendarEvent) => void;
-  onDelete: (eventId: number) => void;
+  onDelete: (
+    eventId: number,
+    recurring?: {
+      masterId: number;
+      occurrenceDate: number;
+      scope: CalendarRecurrenceScope;
+      expectedUpdateTime?: number;
+    }
+  ) => void;
   onOpenPomodoroHistory: (day: number) => void;
   onOpenTodo: (todoId?: number | null) => void;
 };
@@ -59,9 +70,14 @@ export function CalendarEventDetailPage({
   const isDark = useThemeStore(s => s.mode === "dark");
   const { data: event, isError } = useCalendarEventById(eventId);
   const { data: calendars = [] } = useCalendars();
-  const remindersQuery = useReminders("event", eventId, event?.updateTime);
+  const remindersQuery = useReminders(
+    "event",
+    event?.isRecurringOverride ? event.id : (event?.recurringMasterId ?? eventId),
+    event?.updateTime
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [scopeDelete, setScopeDelete] = useState(false);
   const document = useMemo(
     () => createValueDocument((event?.detailContent ?? []) as Descendant[]),
     [event?.detailContent]
@@ -107,14 +123,16 @@ export function CalendarEventDetailPage({
 
   const linkedTodoId = event.todoItemId ?? null;
   const isPomodoroEvent = event.isInSystemEvent && calendarTitle === "番茄钟";
-  const isSystemTodoEvent = event.isInSystemEvent && ["截止任务", "周期任务"].includes(calendarTitle);
+  const isSystemTodoEvent =
+    event.isInSystemEvent && ["截止任务", "周期任务"].includes(calendarTitle);
   const isTodoEvent = linkedTodoId != null || isSystemTodoEvent;
   const calendarDisplayTitle = isPomodoroEvent
     ? translate("source.pomodoro")
     : isSystemTodoEvent
       ? translate(calendarTitle === "截止任务" ? "source.todoDeadline" : "source.todoRecurring")
       : calendarTitle;
-  const eventReminders = !event.isInSystemEvent && linkedTodoId == null ? (remindersQuery.data ?? []) : [];
+  const eventReminders =
+    !event.isInSystemEvent && linkedTodoId == null ? (remindersQuery.data ?? []) : [];
   const reminderSummary =
     eventReminders.length > 0 ? summarizeReminders(eventReminders, event.allDay, { locale }) : null;
   const hasDetail = !isEditorContentEmpty(event.detailContent);
@@ -219,6 +237,18 @@ export function CalendarEventDetailPage({
                 </span>
               </div>
             ) : null}
+            {event.recurrence ? (
+              <div className="flex items-center gap-[13px] border-b border-[var(--tau-line-2)] py-3.5 last:border-b-0">
+                <span className="bg-page text-ink-2 grid h-[34px] w-[34px] flex-none place-items-center rounded-[11px]">
+                  <RefreshCw size={16} strokeWidth={2} />
+                </span>
+                <span className="min-w-0">
+                  <span className="text-ink-1 block text-[13.5px] font-bold">
+                    {summarizeMobileEventRecurrence(event.recurrence)}
+                  </span>
+                </span>
+              </div>
+            ) : null}
             {location && (
               <div className="flex items-center gap-[13px] border-b border-[var(--tau-line-2)] py-3.5 last:border-b-0">
                 <span className="bg-page text-ink-2 grid h-[34px] w-[34px] flex-none place-items-center rounded-[11px]">
@@ -278,6 +308,33 @@ export function CalendarEventDetailPage({
             </div>
           ) : null}
 
+          {!event.isInSystemEvent ? (
+            <div className="px-[18px] pt-3">
+              <MobileNoteLinksCard
+                ownerType="event"
+                ownerId={
+                  event.isRecurringOverride ? event.id : (event.recurringMasterId ?? event.id)
+                }
+                titleLabel={translate("notes.title")}
+                addLabel={translate("notes.add")}
+                emptyLabel={translate("notes.empty")}
+                removeLabel={translate("notes.remove")}
+                openErrorLabel={translate("notes.missing")}
+                kindLabels={{
+                  card: translate("notes.kind.card"),
+                  article: translate("notes.kind.article"),
+                  document: translate("notes.kind.document"),
+                  project_item: translate("notes.kind.document"),
+                  "project-item": translate("notes.kind.document"),
+                  diary: translate("notes.kind.diary"),
+                  "diary-moment": translate("notes.kind.diary"),
+                  content: translate("notes.kind.content"),
+                }}
+                readonly={event.isInSystemEvent}
+              />
+            </div>
+          ) : null}
+
           {hasDetail || !event.isInSystemEvent ? (
             <>
               <div className="text-ink-3 px-[22px] pt-4 pb-2 text-[12px] font-extrabold tracking-[1px]">
@@ -310,7 +367,11 @@ export function CalendarEventDetailPage({
           >
             <button
               type="button"
-              onClick={() => setConfirmDelete(true)}
+              onClick={() =>
+                event.recurrence && !event.isRecurringOverride
+                  ? setScopeDelete(true)
+                  : setConfirmDelete(true)
+              }
               className="bg-surface shadow-card text-ink-1 h-12 flex-1 rounded-2xl text-[14.5px] font-extrabold"
             >
               {translate("common.delete")}
@@ -345,13 +406,38 @@ export function CalendarEventDetailPage({
             danger: true,
             onClick: () => {
               setMenuOpen(false);
-              setConfirmDelete(true);
+              if (event.recurrence && !event.isRecurringOverride) setScopeDelete(true);
+              else setConfirmDelete(true);
             },
           },
         ]}
         onClose={() => setMenuOpen(false)}
       />
 
+      <ActionSheet
+        open={scopeDelete}
+        title={translate("recurrence.scopeDeleteTitle")}
+        items={(["this", "following", "all"] as const).map(scope => ({
+          label: translate(
+            scope === "this"
+              ? "recurrence.scopeThis"
+              : scope === "following"
+                ? "recurrence.scopeFollowing"
+                : "recurrence.scopeAll"
+          ),
+          danger: true,
+          onClick: () => {
+            setScopeDelete(false);
+            onDelete(event.id, {
+              masterId: event.recurringMasterId ?? event.id,
+              occurrenceDate: event.occurrenceDate ?? event.startDate,
+              scope,
+              expectedUpdateTime: event.updateTime,
+            });
+          },
+        }))}
+        onClose={() => setScopeDelete(false)}
+      />
       <MobileConfirmDialog
         open={confirmDelete}
         title={translate("event.confirmDelete")}

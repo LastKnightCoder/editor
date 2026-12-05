@@ -57,6 +57,12 @@ export interface SystemNotificationAction {
   resolvedText?: string;
   /** 卡片正文也触发此动作，在独立通知窗口点击时先唤起来源窗口 */
   reveal?: boolean;
+  /** 可选内联二级选项（如提醒卡片「推迟 ▾」的 10 分钟 / 30 分钟 / 1 小时 / 明早 9:00），点击对应 handlers[actionIndex] */
+  menu?: Array<{
+    label: string;
+    actionIndex: number;
+    resolvedText?: string;
+  }>;
 }
 
 /** 通知载荷：主进程裁决路由后在系统通知窗口 / 应用内卡栈 / 原窗口之间传递 */
@@ -74,7 +80,7 @@ export interface SystemNotificationPayload {
   /** 头像取色种子（同人恒同色） */
   avatarSeed?: string;
   tone?: "neutral" | "ok" | "danger";
-  /** 至多 2 个 */
+  /** 至多 3 个 */
   actions?: SystemNotificationAction[];
   /** 需作答：常驻到有答案为止 */
   sticky?: boolean;

@@ -2,6 +2,7 @@ import type { ContentContractDictionary } from "@tau/db-schema/content-contracts
 import { countTextWords } from "@tau/db-schema/content-metrics";
 import { mobileContentMetrics, mobileContentPlugins } from "../app/plugins/content";
 import type { SettingCompat } from "../types";
+import { activeDatabase, databaseGeneration } from "./database-runtime";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { TodoRecurrenceDay } from "../types";
 import type {
@@ -55,6 +56,8 @@ import type {
   TodoItem,
   TodoRecurrence,
   TodoRecurrenceCompletion,
+  TodoBatchUpdatePayload,
+  TodoBatchUpdateResult,
   ToggleTodoCompletePayload,
   UpdateTodoGroupPayload,
   UpdateTodoItemPayload,
@@ -554,6 +557,105 @@ export function todoUpdateItem(payload: UpdateTodoItemPayload) {
     payload,
     timeZone: localTimeZone(),
   });
+}
+
+export async function todoBatchContext() {
+  const databaseName = activeDatabase();
+  const replacement = databaseReplacementState(databaseName);
+  if (!databaseName || replacement.active) throw new Error("DATABASE_REPLACED");
+  const generation = await databaseGeneration(databaseName);
+  if (databaseReplacementState(databaseName).version !== replacement.version)
+    throw new Error("DATABASE_REPLACED");
+  return { databaseName, generation };
+}
+
+export async function todoBatchUpdateItems(
+  payload: TodoBatchUpdatePayload,
+  context?: { databaseName: string; generation: string }
+) {
+  const scope = context ?? (await todoBatchContext());
+  return trackedInvoke<TodoBatchUpdateResult>("todo_batch_update_items", {
+    payload,
+    databaseName: scope.databaseName,
+    expectedGeneration: scope.generation,
+    timeZone: localTimeZone(),
+  });
+}
+
+export interface MobileNoteLink {
+  id: number;
+  ownerId: number;
+  contentId: number;
+  title?: string | null;
+  type?: string | null;
+  sortIndex: number;
+  createTime: number;
+  updateTime: number;
+}
+
+export interface MobileDocTaskItem {
+  contentId: number;
+  taskId: string;
+  title: string;
+  checked: boolean;
+  sourceKind: string;
+  sourceId: string;
+  sourceTitle: string;
+}
+
+export function todoNoteLinkList(todoId: number) {
+  return trackedInvoke<MobileNoteLink[]>("todo_note_link_list", { todoId });
+}
+
+export function todoNoteLinkAdd(payload: {
+  ownerId: number;
+  contentId: number;
+  title?: string | null;
+  type?: string | null;
+}) {
+  return trackedInvoke<MobileNoteLink>("todo_note_link_add", { payload });
+}
+
+export function todoNoteLinkRemove(linkId: number) {
+  return trackedInvoke<number>("todo_note_link_remove", { linkId });
+}
+
+export function calendarNoteLinkList(eventId: number) {
+  return trackedInvoke<MobileNoteLink[]>("calendar_note_link_list", { eventId });
+}
+
+export function calendarNoteLinkAdd(payload: {
+  ownerId: number;
+  contentId: number;
+  title?: string | null;
+  type?: string | null;
+}) {
+  return trackedInvoke<MobileNoteLink>("calendar_note_link_add", { payload });
+}
+
+export function calendarNoteLinkRemove(linkId: number) {
+  return trackedInvoke<number>("calendar_note_link_remove", { linkId });
+}
+
+export function docTasksList() {
+  return trackedInvoke<MobileDocTaskItem[]>("doc_tasks_list");
+}
+
+export function docTasksToggle(contentId: number, taskId: string, checked: boolean) {
+  return trackedInvoke<boolean>("doc_tasks_toggle", { contentId, taskId, checked });
+}
+
+export function docTasksPromote(contentId: number, taskId: string, groupId?: number | null) {
+  return trackedInvoke<number>("doc_tasks_promote", {
+    contentId,
+    taskId,
+    groupId: groupId ?? null,
+    timeZone: localTimeZone(),
+  });
+}
+
+export function docTasksExcludeDocument(contentId: number) {
+  return trackedInvoke<void>("doc_tasks_exclude_document", { contentId });
 }
 
 export function todoToggleCompleteCascade(payload: ToggleTodoCompletePayload) {
@@ -1527,6 +1629,48 @@ export async function calendarEventUpdate(payload: UpdateCalendarEventInput) {
 
 export function calendarEventDelete(id: number, expectedUpdateTime?: number) {
   return trackedInvoke<number>("calendar_event_delete", { payload: { id, expectedUpdateTime } });
+}
+
+export async function calendarUpdateRecurringEvent(payload: {
+  masterId: number;
+  occurrenceDate: number;
+  scope: "this" | "following" | "all";
+  event: UpdateCalendarEventInput;
+  recurrence?: CalendarEvent["recurrence"];
+  reminders?: number[];
+}) {
+  const timeZone = localTimeZone();
+  const document = payload.event.detailContent
+    ? await prepareCreatedContent(payload.event.detailContent, payload.event.contracts)
+    : undefined;
+  return trackedInvoke<CalendarEvent>("calendar_update_recurring_event", {
+    timeZone,
+    payload: {
+      ...payload,
+      event: {
+        ...payload.event,
+        ...(document
+          ? {
+              detailContent: document.content,
+              contracts: document.contracts,
+              detailContentCount: mobileContentMetrics.count(document.content),
+            }
+          : {}),
+      },
+    },
+  });
+}
+
+export function calendarDeleteRecurringEvent(payload: {
+  masterId: number;
+  occurrenceDate: number;
+  scope: "this" | "following" | "all";
+  expectedUpdateTime?: number;
+}) {
+  return trackedInvoke<number>("calendar_delete_recurring_event", {
+    timeZone: localTimeZone(),
+    payload,
+  });
 }
 
 export function collabInputDraft(payload: {

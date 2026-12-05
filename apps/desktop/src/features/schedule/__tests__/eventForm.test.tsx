@@ -17,6 +17,13 @@ const { fetchContent, updateContent, updateEvent, createTodoEvent, done, recentL
 const NO_REMINDERS = { data: [] as number[] };
 vi.mock("@tau/editor", () => ({ Editor: () => null }));
 vi.mock("@/services/editorKit", () => ({ getContentKit: () => ({}) }));
+vi.mock("@/page/PageProvider", () => ({
+  usePage: () => ({ navigator: { push: vi.fn() } }),
+}));
+vi.mock("@/commands/calendar", async () => ({
+  ...(await vi.importActual<typeof import("@/commands/calendar")>("@/commands/calendar")),
+  listCalendarEventNotes: vi.fn().mockResolvedValue([]),
+}));
 vi.mock("@/features/todos/queries", () => ({
   useTodoGroups: () => [{ id: 1, title: "工作", color: "blue" }],
 }));

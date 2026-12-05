@@ -14,6 +14,7 @@ app.commandLine.appendSwitch("enable-precise-memory-info");
 import {
   createMainWindow,
   createQuickCardWindow,
+  showQuickTodoWindow,
   initWindows,
   openMarkdownWindow,
   showOrCreateMainWindow,
@@ -307,6 +308,9 @@ if (!gotTheLock) {
       };
       registerShortcut("CommandOrControl+Shift+N", () => {
         createQuickCardWindow();
+      });
+      registerShortcut("CommandOrControl+Shift+T", () => {
+        showQuickTodoWindow();
       });
 
       // 注册DPR调整快捷键

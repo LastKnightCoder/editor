@@ -12,16 +12,18 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { queryClient as globalQueryClient } from "@/queryClient";
 import type { Descendant } from "slate";
+import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
 import {
   archiveTodoGroup,
   attachExistingNote,
+  batchUpdateTodoItems,
   changeTodoItemType,
   completeRecurrence,
   createAndAttachNote,
-  createRecurrence,
   createTodoGroup,
   createTodoItem,
   createTodoWithSchedule,
+  createTodoWithRecurrence,
   deleteTodoGroup,
   deleteTodoItemCascade,
   detachNote,
@@ -51,6 +53,8 @@ import { getContentLength } from "@/utils/helper";
 import { emitTodoMutation, TODO_MUTATION_ACTIONS } from "@/mcp/todo/mutation";
 import { subscribeTodoMutationEvent } from "@/mcp/todo/events";
 import type {
+  MoveAndReorderPayload,
+  TodoBatchUpdatePayload,
   TodoGroup,
   TodoItemType,
   TodoMutationEntityType,
@@ -232,6 +236,10 @@ const DEFAULT_RECURRENCE = (startDate: number) => ({
  * 写了时段的同时安排进日历（主进程同一事务）。
  */
 export async function createTodoFromQuickAdd(parsed: QuickAddResult, groupId: number) {
+  const commands = bindDatabaseCommands(
+    { createTodoItem, createTodoWithSchedule, createTodoWithRecurrence },
+    currentCommandScope()
+  );
   const base = {
     groupId,
     title: parsed.title,
@@ -240,18 +248,20 @@ export async function createTodoFromQuickAdd(parsed: QuickAddResult, groupId: nu
     priority: parsed.priority,
     tags: parsed.tags,
   };
-  const item = parsed.schedule
-    ? (await createTodoWithSchedule({ ...base, schedule: parsed.schedule })).item
-    : await createTodoItem({ ...base, startAt: parsed.startAt });
-  if (parsed.type === "recurring" && parsed.recurrence) {
-    await createRecurrence({
-      todoItemId: item.id,
-      ...DEFAULT_RECURRENCE(startOfDay(Date.now())),
-      type: parsed.recurrence.type,
-      weekdays: parsed.recurrence.weekdays ?? null,
-      monthDay: parsed.recurrence.monthDay ?? null,
-    });
-  }
+  const item =
+    parsed.type === "recurring" && parsed.recurrence
+      ? await commands.createTodoWithRecurrence({
+          ...base,
+          recurrence: {
+            ...DEFAULT_RECURRENCE(startOfDay(Date.now())),
+            type: parsed.recurrence.type,
+            weekdays: parsed.recurrence.weekdays ?? null,
+            monthDay: parsed.recurrence.monthDay ?? null,
+          },
+        })
+      : parsed.schedule
+        ? (await commands.createTodoWithSchedule({ ...base, schedule: parsed.schedule })).item
+        : await commands.createTodoItem({ ...base, startAt: parsed.startAt });
   emit("item", TODO_MUTATION_ACTIONS.CREATE_ITEM, { entityId: item.id, groupId });
   return item;
 }
@@ -381,6 +391,22 @@ export function useTodoMutations() {
     async moveToGroup(entry: TodoEntry, groupId: number) {
       await moveAndReorderTodoItem({ id: entry.id, toGroupId: groupId, toParentId: null });
       emit("item", TODO_MUTATION_ACTIONS.MOVE_ITEM, { entityId: entry.id, groupId });
+    },
+
+    /** 拖拽重排 / 跨项目落位（支持精确 beforeId / afterId） */
+    async moveAndReorder(payload: MoveAndReorderPayload) {
+      await moveAndReorderTodoItem(payload);
+      emit("item", TODO_MUTATION_ACTIONS.MOVE_ITEM, {
+        entityId: payload.id,
+        groupId: payload.toGroupId,
+      });
+    },
+
+    /** 批量更新（逾期顺延 / 改优先级 / 追加标签 / 移动项目 / 删除 / 快照撤销） */
+    async batchUpdate(payload: TodoBatchUpdatePayload) {
+      const result = await batchUpdateTodoItems(payload);
+      emit("item", TODO_MUTATION_ACTIONS.UPDATE_ITEM);
+      return result;
     },
 
     async remove(id: number) {

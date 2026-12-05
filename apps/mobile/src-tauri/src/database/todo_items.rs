@@ -194,7 +194,7 @@ fn query_max_sort_index(
     }
 }
 
-fn create_item_with_payload(
+pub(crate) fn create_item_with_payload(
     tx: &Transaction<'_>,
     payload: &CreateTodoItemPayload,
     time_zone: crate::database::calendar_time::CalendarTimeZone,
@@ -203,7 +203,11 @@ fn create_item_with_payload(
     if payload.description_count < 0 || payload.description_count > 9_007_199_254_740_991 {
         return Err("TODO_INVALID_WORD_COUNT: invalid word count".to_string());
     }
-    let item_type = normalize_item_type(payload.item_type.clone());
+    let item_type = match payload.item_type.clone() {
+        Some(value) => normalize_item_type(Some(value)),
+        None if payload.due_at.is_some() => "deadline".to_string(),
+        None => "normal".to_string(),
+    };
     let priority = match payload.priority.as_deref() {
         Some(value) => normalize_todo_priority(value)?,
         None => "none",
@@ -387,6 +391,14 @@ pub(crate) fn move_and_reorder_in_tx(
     )
     .map_err(|e| format_db_error("TODO_REORDER_FAILED", "update todo order", e))?;
 
+    tx.execute(
+        "WITH RECURSIVE descendants(id) AS (
+        SELECT id FROM todo_item WHERE parent_id=?1
+        UNION SELECT t.id FROM todo_item t JOIN descendants d ON t.parent_id=d.id
+      ) UPDATE todo_item SET group_id=?2,update_time=?3 WHERE id IN (SELECT id FROM descendants)",
+        params![payload.id, payload.to_group_id, now],
+    )
+    .map_err(|e| e.to_string())?;
     normalize_order_for_siblings(tx, payload.to_group_id, payload.to_parent_id)?;
     get_item_by_id(tx, payload.id)?.ok_or_else(|| "TODO_NOT_FOUND: todo item not found".to_string())
 }
@@ -482,6 +494,28 @@ pub fn todo_list_items_by_type(
             ),
             &[],
         )?
+    } else if payload.item_type.trim().eq_ignore_ascii_case("inbox") {
+        let inbox_id: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM todo_group WHERE is_system = 1 AND system_type = 'inbox' LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format_db_error("TODO_QUERY_FAILED", "query inbox group", e))?;
+        if let Some(group_id) = inbox_id {
+            query_items_with_sql(
+                &tx,
+                &format!(
+                    "{TODO_ITEM_SELECT}
+                     WHERE {archive_clause} AND ti.group_id = ?1
+                     ORDER BY ti.parent_id IS NOT NULL, ti.parent_id, ti.sort_index ASC"
+                ),
+                &[&group_id],
+            )?
+        } else {
+            Vec::new()
+        }
     } else {
         query_items_with_sql(
             &tx,
@@ -615,12 +649,18 @@ pub(crate) fn update_item_in_tx(
         .ok_or_else(|| "TODO_NOT_FOUND: todo item does not exist".to_string())?;
     let now = now_millis();
     reject_retired_type(&payload.item_type)?;
-    let next_type = normalize_item_type(
-        payload
-            .item_type
-            .clone()
-            .or_else(|| Some(current.r#type.clone())),
-    );
+    let next_due_at = payload.due_at.unwrap_or(current.due_at);
+    let next_type = if let Some(ref explicit) = payload.item_type {
+        normalize_item_type(Some(explicit.clone()))
+    } else if current.r#type != "recurring" && payload.due_at.is_some() {
+        if next_due_at.is_some() {
+            "deadline".to_string()
+        } else {
+            "normal".to_string()
+        }
+    } else {
+        normalize_item_type(Some(current.r#type.clone()))
+    };
     let next_priority = match payload.priority.as_deref() {
         Some(value) => normalize_todo_priority(value)?,
         None => current.priority.as_str(),
@@ -640,7 +680,6 @@ pub(crate) fn update_item_in_tx(
         .description_content_id
         .unwrap_or(current.description_content_id);
     let next_start_at = payload.start_at.unwrap_or(current.start_at);
-    let next_due_at = payload.due_at.unwrap_or(current.due_at);
     tx.execute(
         "
         UPDATE todo_item
@@ -880,4 +919,364 @@ pub fn todo_delete_item_cascade(app: AppHandle, payload: TodoIdPayload) -> Resul
         .map_err(|e| format_db_error("TODO_DELETE_FAILED", "commit transaction", e))?;
     trigger_reconcile(&app);
     Ok(changed)
+}
+
+#[tauri::command]
+pub fn todo_batch_update_items(
+    app: AppHandle,
+    payload: TodoBatchUpdatePayload,
+    database_name: String,
+    expected_generation: String,
+    time_zone: crate::database::calendar_time::CalendarTimeZone,
+) -> Result<TodoBatchUpdateResult, String> {
+    let mut conn = schema::open_database_by_name(&app, &database_name)?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| format_db_error("TODO_BATCH_UPDATE_FAILED", "begin transaction", e))?;
+    if expected_generation != schema::database_generation(&tx)? {
+        return Err("DATABASE_REPLACED: 批量操作上下文已失效".into());
+    }
+    let result = batch_update_items_in_tx(&tx, &payload, time_zone)?;
+    tx.commit()
+        .map_err(|e| format_db_error("TODO_BATCH_UPDATE_FAILED", "commit transaction", e))?;
+    trigger_reconcile(&app);
+    Ok(result)
+}
+
+pub(crate) fn batch_update_items_in_tx(
+    tx: &Transaction<'_>,
+    payload: &TodoBatchUpdatePayload,
+    time_zone: crate::database::calendar_time::CalendarTimeZone,
+) -> Result<TodoBatchUpdateResult, String> {
+    use chrono::Timelike;
+    let mut updated_ids = Vec::new();
+    let mut undo_snapshot = Vec::new();
+
+    if payload.action == "restoreSnapshot" {
+        for snap in &payload.snapshot {
+            let Some(current) = get_item_by_id(tx, snap.id)? else {
+                continue;
+            };
+            if current.group_id != snap.group_id {
+                move_and_reorder_in_tx(
+                    tx,
+                    &MoveAndReorderPayload {
+                        id: snap.id,
+                        to_group_id: snap.group_id,
+                        to_parent_id: snap.parent_id,
+                        before_id: None,
+                        after_id: None,
+                    },
+                )?;
+            }
+            if let Some(parent) = snap.parent_id {
+                let valid: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM todo_item WHERE id=?1 AND group_id=?2)",
+                        params![parent, snap.group_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                if !valid {
+                    return Err("TODO_PARENT_CHANGED: 原父任务已变化，无法撤销移动".into());
+                }
+            }
+            tx.execute(
+                "UPDATE todo_item SET parent_id=?1,sort_index=?2 WHERE id=?3",
+                params![snap.parent_id, snap.sort_index, snap.id],
+            )
+            .map_err(|e| e.to_string())?;
+            update_item_in_tx(
+                tx,
+                &UpdateTodoItemPayload {
+                    id: snap.id,
+                    title: None,
+                    item_type: Some(snap.r#type.clone()),
+                    description_content_id: None,
+                    start_at: None,
+                    due_at: Some(snap.due_at),
+                    remind_before: None,
+                    priority: Some(snap.priority.clone()),
+                    tags: Some(snap.tags.clone()),
+                },
+                time_zone,
+            )?;
+            super::super::reminders::set_todo_reminders(tx, snap.id, &snap.reminders)?;
+            updated_ids.push(snap.id);
+        }
+        return Ok(TodoBatchUpdateResult {
+            updated_ids,
+            undo_snapshot,
+        });
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let selected: std::collections::HashSet<i64> = payload.ids.iter().copied().collect();
+    let mut unique_ids = Vec::new();
+    for id in payload.ids.iter().copied().filter(|id| seen.insert(*id)) {
+        if payload.action == "moveGroup" {
+            let mut stmt = tx.prepare("WITH RECURSIVE ancestors(id) AS (
+              SELECT parent_id FROM todo_item WHERE id=?1 AND parent_id IS NOT NULL
+              UNION SELECT t.parent_id FROM todo_item t JOIN ancestors a ON t.id=a.id WHERE t.parent_id IS NOT NULL
+            ) SELECT id FROM ancestors").map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([id], |row| row.get::<_, i64>(0))
+                .map_err(|e| e.to_string())?;
+            if rows
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+                .iter()
+                .any(|parent| selected.contains(parent))
+            {
+                continue;
+            }
+        }
+        unique_ids.push(id);
+    }
+
+    if payload.action == "delete" {
+        for id in unique_ids {
+            if get_item_by_id(tx, id)?.is_none() {
+                continue;
+            }
+            let mut todo_ids = Vec::new();
+            let mut content_ids = std::collections::HashSet::new();
+            {
+                let mut stmt = tx
+                    .prepare(
+                        "WITH RECURSIVE descendants(id) AS (
+                          SELECT id FROM todo_item WHERE id = ?1
+                          UNION
+                          SELECT ti.id FROM todo_item ti JOIN descendants d ON ti.parent_id = d.id
+                        )
+                        SELECT id, description_content_id FROM todo_item WHERE id IN (SELECT id FROM descendants)",
+                    )
+                    .map_err(|e| format_db_error("TODO_BATCH_UPDATE_FAILED", "prepare delete", e))?;
+                let rows = stmt
+                    .query_map(params![id], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
+                    })
+                    .map_err(|e| format_db_error("TODO_BATCH_UPDATE_FAILED", "query delete", e))?;
+                for row in rows {
+                    let (tid, cid) = row.map_err(|e| {
+                        format_db_error("TODO_BATCH_UPDATE_FAILED", "parse delete row", e)
+                    })?;
+                    todo_ids.push(tid);
+                    if let Some(c) = cid {
+                        content_ids.insert(c);
+                    }
+                }
+            }
+            for tid in &todo_ids {
+                cleanup_todo_dependencies_in_tx(tx, *tid)?;
+            }
+            tx.execute(
+                "WITH RECURSIVE descendants(id) AS (
+                  SELECT id FROM todo_item WHERE id = ?1
+                  UNION
+                  SELECT ti.id FROM todo_item ti JOIN descendants d ON ti.parent_id = d.id
+                )
+                DELETE FROM todo_item WHERE id IN (SELECT id FROM descendants)",
+                params![id],
+            )
+            .map_err(|e| format_db_error("TODO_BATCH_UPDATE_FAILED", "delete todo", e))?;
+            for cid in content_ids {
+                release_content_reference(tx, cid)?;
+            }
+            updated_ids.push(id);
+        }
+        super::super::common::write_operation(tx, "todo", "update", 0, now_millis())?;
+        return Ok(TodoBatchUpdateResult {
+            updated_ids,
+            undo_snapshot,
+        });
+    }
+
+    for id in unique_ids {
+        let Some(current) = get_item_by_id(tx, id)? else {
+            continue;
+        };
+        if payload.action == "reschedule" && current.r#type == "recurring" {
+            continue;
+        }
+        undo_snapshot.push(TodoBatchUndoSnapshotItem {
+            id: current.id,
+            due_at: current.due_at,
+            r#type: current.r#type.clone(),
+            priority: current.priority.clone(),
+            group_id: current.group_id,
+            tags: current.tags.clone(),
+            parent_id: current.parent_id,
+            sort_index: current.sort_index,
+            reminders: super::super::reminders::stored_todo_reminders(tx, current.id)?,
+        });
+
+        match payload.action.as_str() {
+            "reschedule" => {
+                let mut next_due = payload.due_at;
+                if let (Some(target), true, Some(orig_ms)) =
+                    (next_due, payload.preserve_time, current.due_at)
+                {
+                    if let (Some(orig_dt), Some(target_dt)) = (
+                        chrono::DateTime::from_timestamp_millis(orig_ms)
+                            .map(|dt| dt.with_timezone(&time_zone.0)),
+                        chrono::DateTime::from_timestamp_millis(target)
+                            .map(|dt| dt.with_timezone(&time_zone.0)),
+                    ) {
+                        if orig_dt.hour() != 0 || orig_dt.minute() != 0 {
+                            if let Some(shifted) = target_dt
+                                .with_hour(orig_dt.hour())
+                                .and_then(|d| d.with_minute(orig_dt.minute()))
+                                .and_then(|d| d.with_second(0))
+                                .and_then(|d| d.with_nanosecond(0))
+                            {
+                                next_due = Some(shifted.timestamp_millis());
+                            }
+                        }
+                    }
+                }
+                let next_type = if next_due.is_some() {
+                    "deadline"
+                } else {
+                    "normal"
+                };
+                update_item_in_tx(
+                    tx,
+                    &UpdateTodoItemPayload {
+                        id,
+                        title: None,
+                        item_type: Some(next_type.to_string()),
+                        description_content_id: None,
+                        start_at: None,
+                        due_at: Some(next_due),
+                        remind_before: None,
+                        priority: None,
+                        tags: None,
+                    },
+                    time_zone,
+                )?;
+                updated_ids.push(id);
+            }
+            "setPriority" => {
+                let prio = payload
+                    .priority
+                    .as_deref()
+                    .ok_or_else(|| "TODO_PRIORITY_REQUIRED: 缺少优先级".to_string())?;
+                update_item_in_tx(
+                    tx,
+                    &UpdateTodoItemPayload {
+                        id,
+                        title: None,
+                        item_type: None,
+                        description_content_id: None,
+                        start_at: None,
+                        due_at: None,
+                        remind_before: None,
+                        priority: Some(prio.to_string()),
+                        tags: None,
+                    },
+                    time_zone,
+                )?;
+                updated_ids.push(id);
+            }
+            "addTags" => {
+                let mut merged = current.tags.clone();
+                if let Some(add) = &payload.tags {
+                    merged.extend(add.iter().cloned());
+                }
+                update_item_in_tx(
+                    tx,
+                    &UpdateTodoItemPayload {
+                        id,
+                        title: None,
+                        item_type: None,
+                        description_content_id: None,
+                        start_at: None,
+                        due_at: None,
+                        remind_before: None,
+                        priority: None,
+                        tags: Some(merged),
+                    },
+                    time_zone,
+                )?;
+                updated_ids.push(id);
+            }
+            "moveGroup" => {
+                let gid = payload
+                    .group_id
+                    .ok_or_else(|| "TODO_GROUP_REQUIRED: 缺少目标项目".to_string())?;
+                if current.group_id != gid {
+                    move_and_reorder_in_tx(
+                        tx,
+                        &MoveAndReorderPayload {
+                            id,
+                            to_group_id: gid,
+                            to_parent_id: None,
+                            before_id: None,
+                            after_id: None,
+                        },
+                    )?;
+                }
+                updated_ids.push(id);
+            }
+            _ => {
+                return Err(format!("TODO_BATCH_ACTION_INVALID: {}", payload.action));
+            }
+        }
+    }
+
+    super::super::common::write_operation(tx, "todo", "update", 0, now_millis())?;
+    Ok(TodoBatchUpdateResult {
+        updated_ids,
+        undo_snapshot,
+    })
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    #[test]
+    fn undo_move_restores_child_parent_order_and_reminders() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::database::migrator::ensure_main_schema(&db).unwrap();
+        db.execute_batch("INSERT INTO todo_group(id,title,sort_index,is_archived,is_system,create_time,update_time) VALUES(1,'原项目',0,0,0,1,1),(2,'目标',1024,0,0,1,1);").unwrap();
+        let zone = crate::database::calendar_time::CalendarTimeZone(chrono_tz::UTC);
+        let tx = db.transaction().unwrap();
+        let parent = create_item_with_payload(
+            &tx,
+            &serde_json::from_value(
+                serde_json::json!({"groupId":1,"title":"父任务","descriptionCount":0}),
+            )
+            .unwrap(),
+            zone,
+        )
+        .unwrap();
+        let child = create_item_with_payload(&tx,&serde_json::from_value(serde_json::json!({"groupId":1,"parentId":parent.id,"title":"子任务","descriptionCount":0,"dueAt":1780272000000_i64})).unwrap(),zone).unwrap();
+        crate::database::reminders::set_todo_reminders(&tx, child.id, &[0, 60_000]).unwrap();
+        let moved = batch_update_items_in_tx(
+            &tx,
+            &serde_json::from_value(
+                serde_json::json!({"action":"moveGroup","ids":[child.id],"groupId":2}),
+            )
+            .unwrap(),
+            zone,
+        )
+        .unwrap();
+        let restore: TodoBatchUpdatePayload = serde_json::from_value(
+            serde_json::json!({"action":"restoreSnapshot","snapshot":moved.undo_snapshot}),
+        )
+        .unwrap();
+        batch_update_items_in_tx(&tx, &restore, zone).unwrap();
+        let restored = get_item_by_id(&tx, child.id).unwrap().unwrap();
+        assert_eq!(
+            (restored.group_id, restored.parent_id, restored.sort_index),
+            (1, Some(parent.id), child.sort_index)
+        );
+        assert_eq!(
+            crate::database::reminders::stored_todo_reminders(&tx, child.id).unwrap(),
+            vec![0, 60_000]
+        );
+        tx.commit().unwrap();
+    }
 }

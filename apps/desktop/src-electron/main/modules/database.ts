@@ -65,6 +65,7 @@ import PomodoroCalendarMappingTable from "./tables/pomodoro-calendar-mapping";
 import CalendarGroupTable from "./tables/calendar-group";
 import CalendarTable from "./tables/calendar";
 import CalendarEventTable from "./tables/calendar-event";
+import CalendarEventNoteLinkTable from "./tables/calendar-event-note-link";
 import ItemReminderTable from "./tables/item-reminder";
 import WebLinkTable from "./tables/web-link";
 import WebClipTable from "./tables/web-clip";
@@ -419,6 +420,7 @@ class DatabaseModule implements Module {
       CalendarGroupTable, // 必须在 TodoCalendarSyncTable 和 PomodoroSessionTable 之前
       CalendarTable,
       CalendarEventTable,
+      CalendarEventNoteLinkTable,
       ItemReminderTable,
       TodoCalendarSyncTable, // 移到 CalendarGroupTable 之后
       WebLinkTable,

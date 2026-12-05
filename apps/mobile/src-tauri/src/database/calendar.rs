@@ -6,12 +6,16 @@ mod calendar_calendars;
 mod calendar_events;
 #[path = "calendar_pomodoro.rs"]
 mod calendar_pomodoro;
+#[path = "calendar_recurrence.rs"]
+mod calendar_recurrence;
 #[path = "calendar_types.rs"]
 pub(super) mod calendar_types;
 
 pub use calendar_calendars::*;
 pub(crate) use calendar_events::normalize_location;
 pub use calendar_events::*;
+pub(crate) use calendar_recurrence::expand_recurring_events_in_tx;
+pub use calendar_recurrence::*;
 
 // 番茄钟桥不暴露 command，仅供 pomodoro 域在事务内调用
 pub(crate) use calendar_pomodoro::{

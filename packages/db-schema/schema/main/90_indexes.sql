@@ -123,3 +123,12 @@ CREATE INDEX IF NOT EXISTS idx_content_history_recent ON content_history_version
 
 CREATE INDEX IF NOT EXISTS idx_diary_entries_content_id ON diary_entries(content_id);
 CREATE INDEX IF NOT EXISTS idx_pdfs_content_hash ON pdfs(content_hash) WHERE content_hash IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_cal_recur_event ON calendar_event_recurrence(event_id);
+CREATE INDEX IF NOT EXISTS idx_cal_exc_event_date ON calendar_event_exception(event_id, occurrence_date);
+CREATE INDEX IF NOT EXISTS idx_cal_exc_override ON calendar_event_exception(override_event_id);
+CREATE INDEX IF NOT EXISTS idx_cal_note_event ON calendar_event_note_link(event_id, sort_index);
+CREATE INDEX IF NOT EXISTS idx_cal_note_content ON calendar_event_note_link(content_id);
+CREATE INDEX IF NOT EXISTS idx_reminder_delivery_owner ON reminder_delivery(owner_type, owner_id);
+CREATE INDEX IF NOT EXISTS idx_reminder_delivery_snooze ON reminder_delivery(status, snooze_until);
+CREATE INDEX IF NOT EXISTS idx_document_reminder_delivery_owner ON document_reminder_delivery(owner_id);
+CREATE INDEX IF NOT EXISTS idx_document_reminder_delivery_snooze ON document_reminder_delivery(status, snooze_until);

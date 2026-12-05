@@ -24,6 +24,11 @@ export function toNotifyOptions(
       reveal: action.reveal,
       resolvedText: action.resolvedText,
       onClick: () => onAction(index),
+      menu: action.menu?.map(item => ({
+        label: item.label,
+        resolvedText: item.resolvedText,
+        onClick: () => onAction(item.actionIndex),
+      })),
     })),
   };
 }

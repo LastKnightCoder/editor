@@ -420,7 +420,8 @@ fn events(
         .prepare(
             "SELECT e.id, e.title, e.start_date, e.start_time, e.end_date, e.end_time, e.all_day, r.offset_ms,e.start_utc_ms,e.end_utc_ms
              FROM item_reminder r JOIN calendar_event e ON r.owner_type = 'event' AND r.owner_id = e.id
-             WHERE e.todo_item_id IS NULL",
+             WHERE e.todo_item_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM calendar_event_recurrence r WHERE r.event_id=e.id)",
         )
         .map_err(|e| db_err("REMINDER_QUERY_FAILED", "prepare events", e))?;
     let rows = stmt
@@ -490,6 +491,89 @@ fn events(
 
 /// 正文里的单次提醒按绝对时间送达；周期提醒按每个未完成实例当日的钟点送达。
 /// 排除的文档与已提升为独立待办的条目不提醒（与桌面文档待办口径一致）。
+fn recurring_events(
+    tx: &Transaction<'_>,
+    window: &Window,
+    zone: CalendarTimeZone,
+    list: &mut Vec<UpcomingReminder>,
+    owners: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let mut offsets = std::collections::HashMap::<i64, Vec<i64>>::new();
+    let mut stmt = tx.prepare("SELECT r.owner_id,r.offset_ms FROM item_reminder r JOIN calendar_event e ON e.id=r.owner_id JOIN calendar_event_recurrence c ON c.event_id=e.id WHERE r.owner_type='event' AND e.todo_item_id IS NULL")
+        .map_err(|e| db_err("REMINDER_QUERY_FAILED", "prepare event offsets", e))?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+        .map_err(|e| db_err("REMINDER_QUERY_FAILED", "query event offsets", e))?;
+    for row in rows {
+        let (id, offset) =
+            row.map_err(|e| db_err("REMINDER_QUERY_FAILED", "read event offset", e))?;
+        offsets.entry(id).or_default().push(offset);
+    }
+    if offsets.is_empty() {
+        return Ok(());
+    }
+    let low = offsets.values().flatten().min().copied().unwrap_or(0);
+    let high = offsets.values().flatten().max().copied().unwrap_or(0);
+    let events = super::calendar::expand_recurring_events_in_tx(
+        tx,
+        zone.day_start(zone.day(window.from.saturating_add(low)) - 1),
+        zone.day_start(zone.day(window.to.saturating_add(high)) + 1),
+        None,
+        zone,
+    )?;
+    for event in events {
+        if event.todo_item_id.is_some() {
+            continue;
+        }
+        let master = event.recurring_master_id.unwrap_or(event.id);
+        let Some(offsets) = offsets.get(&master) else {
+            continue;
+        };
+        owners.insert(format!("event:{}", event.id));
+        let all_day = event.all_day || event.start_time.is_none();
+        let anchor = if all_day {
+            event.start_date
+        } else {
+            let Ok(time) =
+                zone.event_instant(event.start_date, event.start_time.unwrap_or(0), None)
+            else {
+                continue;
+            };
+            time
+        };
+        let end_at = if all_day {
+            None
+        } else {
+            event.end_time.and_then(|minute| {
+                zone.event_instant(event.end_date.unwrap_or(event.start_date), minute, None)
+                    .ok()
+            })
+        };
+        for offset in offsets {
+            window.push(
+                list,
+                UpcomingReminder {
+                    key: format!(
+                        "event:{master}:{offset}:{}",
+                        event.occurrence_date.unwrap_or(event.start_date)
+                    ),
+                    owner: format!("event:{}", event.id),
+                    kind: "event".into(),
+                    owner_id: event.id,
+                    task_id: None,
+                    title: event.title.clone(),
+                    anchor: Some(anchor),
+                    remind_at: anchor - offset,
+                    all_day,
+                    end_at,
+                    recurring: true,
+                },
+            );
+        }
+    }
+    Ok(())
+}
+
 fn document_tasks(
     conn: &Connection,
     window: &Window,
@@ -642,6 +726,7 @@ pub(crate) fn upcoming(
     deadline_todos(tx, &window, &mut list, &mut owners)?;
     recurring_todos(tx, &window, zone, holidays, &mut list, &mut owners)?;
     events(tx, &window, &mut list, &mut owners)?;
+    recurring_events(tx, &window, zone, &mut list, &mut owners)?;
     document_tasks(tx, &window, zone, holidays, &mut list, &mut owners)?;
     list.sort_by(|a, b| {
         a.remind_at
@@ -721,6 +806,22 @@ mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn recurring_event_reminders_expand_exceptions_and_link_to_the_actual_instance() {
+        let mut db = db();
+        db.execute_batch("UPDATE calendar_event SET start_date=86400000,start_time=540,end_time=600 WHERE id=1; INSERT INTO calendar_event_recurrence(event_id,type,interval,create_time,update_time) VALUES(1,'daily',1,1,1); INSERT INTO item_reminder(owner_type,owner_id,offset_ms) VALUES('event',1,900000); INSERT INTO calendar_event_exception(event_id,occurrence_date,is_deleted,create_time,update_time) VALUES(1,172800000,1,1,1);").unwrap();
+        let result = run(&mut db, DAY, 4 * DAY, 50);
+        let events: Vec<_> = result.items.iter().filter(|r| r.kind == "event").collect();
+        assert_eq!(
+            events.iter().map(|r| r.remind_at).collect::<Vec<_>>(),
+            vec![DAY + 31_500_000, 3 * DAY + 31_500_000]
+        );
+        assert!(events.iter().all(|r| r.recurring));
+        assert_eq!(events[1].owner, "event:-100002");
+        assert!(result.owners.contains(&"event:-100002".to_string()));
+        assert!(!result.owners.contains(&"event:-100001".to_string()));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { Descendant } from "slate";
+import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import { ProjectColorName } from "@/constants/project-colors";
 
 export interface CalendarGroup {
@@ -41,6 +42,25 @@ export type CreateCalendar = Omit<
 >;
 export type UpdateCalendar = Omit<Calendar, "createTime" | "updateTime" | "isInSystemGroup">;
 
+export type CalendarEventRecurrenceType = "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
+
+export interface CalendarEventRecurrence {
+  id?: number;
+  eventId?: number;
+  type: CalendarEventRecurrenceType;
+  interval: number;
+  weekdays?: number[] | null;
+  monthDay?: number | null;
+  monthNth?: number | null;
+  monthWeekday?: number | null;
+  yearMonth?: number | null;
+  yearDay?: number | null;
+  endDate?: number | null;
+  maxOccurrences?: number | null;
+}
+
+export type CalendarRecurrenceScope = "this" | "following" | "all";
+
 export interface CalendarEvent {
   id: number;
   createTime: number;
@@ -64,13 +84,58 @@ export interface CalendarEvent {
   todoItemId?: number | null;
   /** 地点：自由文字，也可能是会议链接；更新时缺省表示不改 */
   location?: string | null;
+  /** 原生重复规则（主事件及其展开实例携带） */
+  recurrence?: CalendarEventRecurrence | null;
+  /** 重复序列主事件 ID（虚拟展开实例或已偏离单次例外携带） */
+  recurringMasterId?: number | null;
+  /** 当前实例原定日期零点时间戳（ms） */
+  occurrenceDate?: number | null;
+  /** 是否为「仅此日程」编辑拆出的独立例外实例 */
+  isRecurringOverride?: boolean;
 }
 
 export type CreateCalendarEvent = Omit<CalendarEvent, "id" | "createTime" | "updateTime">;
 export type UpdateCalendarEvent = Omit<CalendarEvent, "createTime" | "updateTime"> & {
   /** 整行写入的关联前置条件；todoItemId 本身仍不是可写字段。 */
   expectedTodoItemId?: number | null;
+  detailContentPatch?: Descendant[];
+  contracts?: ContentContractDictionary;
 };
+
+export interface UpdateRecurringCalendarEventPayload {
+  masterId: number;
+  occurrenceDate: number;
+  expectedUpdateTime?: number;
+  scope: CalendarRecurrenceScope;
+  event: Omit<UpdateCalendarEvent, "id">;
+  recurrence?: CalendarEventRecurrence | null;
+  reminders?: number[];
+}
+
+export interface DeleteRecurringCalendarEventPayload {
+  masterId: number;
+  occurrenceDate: number;
+  expectedUpdateTime?: number;
+  scope: CalendarRecurrenceScope;
+}
+
+export interface CalendarEventNoteLink {
+  id: number;
+  eventId: number;
+  contentId: number;
+  title?: string;
+  type?: string;
+  sortIndex: number;
+  createTime: number;
+  updateTime: number;
+}
+
+export interface AttachCalendarEventNotePayload {
+  eventId: number;
+  contentId: number;
+  title?: string;
+  type?: string;
+}
 
 /** 安排时段：全天只指定日期，定时指定起止分钟；日历缺省为默认用户日历。 */
 export type TodoScheduleSlot = { startDate: number; calendarId?: number } & (

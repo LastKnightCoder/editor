@@ -1,11 +1,17 @@
 import { invoke } from "@/electron";
+import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
+import { getContentById } from "./content";
 import {
+  AttachCalendarEventNotePayload,
   Calendar,
   CalendarEvent,
+  CalendarEventNoteLink,
   CreateCalendar,
   UpdateCalendar,
   CreateCalendarEvent,
   UpdateCalendarEvent,
+  UpdateRecurringCalendarEventPayload,
+  DeleteRecurringCalendarEventPayload,
   CreateTodoSchedule,
 } from "@/types/calendar";
 import type { TodoScheduleSummary } from "@/types/todo";
@@ -56,11 +62,65 @@ export const getTodoSchedules = async (
 };
 
 export const updateCalendarEvent = async (event: UpdateCalendarEvent): Promise<CalendarEvent> => {
-  return await invoke("calendar-event:update", event);
+  const commands = bindDatabaseCommands({ invoke, getContentById }, currentCommandScope());
+  if (event.detailContentPatch === undefined)
+    return commands.invoke("calendar-event:update", event);
+  const original = event.detailContentId
+    ? await commands.getContentById(event.detailContentId)
+    : null;
+  const document = await (
+    await import("@/services/editorKit")
+  ).prepareNewContent(event.detailContentPatch, { ...original?.contracts, ...event.contracts });
+  return commands.invoke("calendar-event:update", {
+    ...event,
+    detailContentPatch: document.content,
+    contracts: document.contracts,
+  });
+};
+
+export const updateRecurringCalendarEvent = async (
+  payload: UpdateRecurringCalendarEventPayload
+): Promise<CalendarEvent> => {
+  const commands = bindDatabaseCommands({ invoke, getContentById }, currentCommandScope());
+  if (payload.event.detailContent === undefined)
+    return commands.invoke("calendar-event:update-recurring", payload);
+  const original = payload.event.detailContentId
+    ? await commands.getContentById(payload.event.detailContentId)
+    : null;
+  const document = await (
+    await import("@/services/editorKit")
+  ).prepareNewContent(payload.event.detailContent, {
+    ...original?.contracts,
+    ...payload.event.contracts,
+  });
+  return commands.invoke("calendar-event:update-recurring", {
+    ...payload,
+    event: { ...payload.event, detailContent: document.content, contracts: document.contracts },
+  });
 };
 
 export const deleteCalendarEvent = async (id: number): Promise<number> => {
   return await invoke("calendar-event:delete", id);
+};
+
+export const deleteRecurringCalendarEvent = async (
+  payload: DeleteRecurringCalendarEventPayload
+): Promise<number> => {
+  return await invoke("calendar-event:delete-recurring", payload);
+};
+
+export const listCalendarEventNotes = async (eventId: number): Promise<CalendarEventNoteLink[]> => {
+  return await invoke("calendarNote:list", { eventId });
+};
+
+export const attachCalendarEventNote = async (
+  payload: AttachCalendarEventNotePayload
+): Promise<CalendarEventNoteLink> => {
+  return await invoke("calendarNote:attachExisting", payload);
+};
+
+export const detachCalendarEventNote = async (linkId: number): Promise<number> => {
+  return await invoke("calendarNote:detach", { linkId });
 };
 
 export const getCalendarEventById = async (id: number): Promise<CalendarEvent> => {

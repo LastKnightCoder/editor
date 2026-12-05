@@ -350,3 +350,48 @@ BEGIN
   INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id IN (SELECT id FROM calendar_event WHERE detail_content_id=OLD.content_id);
   INSERT INTO data_change_log(domain,entity_id,operation,action) SELECT 'todo','todo:'||t.id||':'||t.create_time,'upsert','updated' FROM todo_item t WHERE t.description_content_id=OLD.content_id;
 END;
+
+CREATE TRIGGER IF NOT EXISTS dc_calendar_event_recurrence_insert AFTER INSERT ON calendar_event_recurrence
+BEGIN
+  INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id=NEW.event_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS dc_calendar_event_recurrence_update AFTER UPDATE ON calendar_event_recurrence WHEN OLD.event_id IS NOT NEW.event_id OR OLD.type IS NOT NEW.type OR OLD.interval IS NOT NEW.interval OR OLD.weekdays IS NOT NEW.weekdays OR OLD.month_day IS NOT NEW.month_day OR OLD.month_nth IS NOT NEW.month_nth OR OLD.month_weekday IS NOT NEW.month_weekday OR OLD.year_month IS NOT NEW.year_month OR OLD.year_day IS NOT NEW.year_day OR OLD.end_date IS NOT NEW.end_date OR OLD.max_occurrences IS NOT NEW.max_occurrences
+BEGIN
+  INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id IN (OLD.event_id,NEW.event_id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS dc_calendar_event_recurrence_delete AFTER DELETE ON calendar_event_recurrence
+BEGIN
+  INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id=OLD.event_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS dc_calendar_event_exception_insert AFTER INSERT ON calendar_event_exception
+BEGIN
+  INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id=NEW.event_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS dc_calendar_event_exception_update AFTER UPDATE ON calendar_event_exception WHEN OLD.event_id IS NOT NEW.event_id OR OLD.occurrence_date IS NOT NEW.occurrence_date OR OLD.is_deleted IS NOT NEW.is_deleted OR OLD.override_event_id IS NOT NEW.override_event_id
+BEGIN
+  INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id IN (OLD.event_id,NEW.event_id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS dc_calendar_event_exception_delete AFTER DELETE ON calendar_event_exception
+BEGIN
+  INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id=OLD.event_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS dc_calendar_event_note_link_insert AFTER INSERT ON calendar_event_note_link
+BEGIN
+  INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id=NEW.event_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS dc_calendar_event_note_link_update AFTER UPDATE ON calendar_event_note_link WHEN OLD.event_id IS NOT NEW.event_id OR OLD.content_id IS NOT NEW.content_id OR OLD.title IS NOT NEW.title OR OLD.type IS NOT NEW.type OR OLD.sort_index IS NOT NEW.sort_index
+BEGIN
+  INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id IN (OLD.event_id,NEW.event_id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS dc_calendar_event_note_link_delete AFTER DELETE ON calendar_event_note_link
+BEGIN
+  INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id=OLD.event_id;
+END;

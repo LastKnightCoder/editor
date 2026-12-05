@@ -18,6 +18,7 @@ use crate::database::todo_calendar_sync::{
     ensure_todo_calendars, sync_recurring_tasks_with_calendars,
 };
 
+pub(crate) const EVENT_JOIN_COLUMNS_PUB: &str = EVENT_JOIN_COLUMNS;
 const EVENT_JOIN_COLUMNS: &str =
     "e.id, e.calendar_id, e.title, e.detail_content_id, e.start_date, \
      e.end_date, e.start_time, e.end_time, e.color, e.all_day, \
@@ -41,6 +42,14 @@ type EventRow = (
     Option<String>,
     Option<i64>,
 );
+
+pub(crate) fn parse_event_row_pub(
+    row: &rusqlite::Row,
+    groups: &std::collections::HashMap<i64, (bool, Option<i64>)>,
+    zone: CalendarTimeZone,
+) -> Result<CalendarEventDto, rusqlite::Error> {
+    parse_event_row(row, groups, zone)
+}
 
 fn parse_event_row(
     row: &rusqlite::Row,
@@ -123,6 +132,10 @@ fn parse_event_row(
         update_time: row.get(18)?,
         start_time_zone: row.get(19)?,
         end_time_zone: row.get(20)?,
+        recurrence: None,
+        recurring_master_id: None,
+        occurrence_date: None,
+        is_recurring_override: false,
     })
 }
 
@@ -154,6 +167,10 @@ fn parse_plain_event_row(
         update_time: row.get(12)?,
         start_time_zone: None,
         end_time_zone: None,
+        recurrence: None,
+        recurring_master_id: None,
+        occurrence_date: None,
+        is_recurring_override: false,
     })
 }
 
@@ -174,11 +191,14 @@ pub fn calendar_event_get_by_id(
 
 // 供 create/update 在同一连接（同一连接锁临界区）内回读：command 直呼 command 会
 // 同线程重入 open_active_database 的 Mutex 导致死锁，必须复用连接
-fn get_event_by_id_with_conn(
+pub(crate) fn get_event_by_id_with_conn(
     conn: &Connection,
     id: i64,
     zone: CalendarTimeZone,
 ) -> Result<CalendarEventDto, String> {
+    if id < 0 {
+        return super::calendar_recurrence::get_virtual_event(conn, id, zone);
+    }
     let groups = load_group_map(conn)?;
     let mut event = conn
         .query_row(
@@ -193,6 +213,19 @@ fn get_event_by_id_with_conn(
         .map_err(|e| db_err("CALENDAR_EVENT_QUERY_FAILED", "get event by id", e))?
         .ok_or_else(|| "CALENDAR_EVENT_NOT_FOUND: 日程不存在".to_string())?;
     event.detail_content = content_by_id(conn, event.detail_content_id)?;
+    if let Some(rec) = super::calendar_recurrence::get_recurrence_by_event_id(conn, event.id)? {
+        event.recurrence = Some(rec);
+        event.recurring_master_id = Some(event.id);
+        event.occurrence_date = Some(event.start_date);
+    }
+    if let Some((master_id, date)) = conn.query_row(
+        "SELECT event_id,occurrence_date FROM calendar_event_exception WHERE override_event_id=?1",
+        [event.id], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+    ).optional().map_err(|e| e.to_string())? {
+        event.recurring_master_id = Some(master_id);
+        event.occurrence_date = Some(date);
+        event.is_recurring_override = true;
+    }
     Ok(event)
 }
 
@@ -262,6 +295,7 @@ pub async fn calendar_event_get_by_date_range(
             "SELECT {EVENT_JOIN_COLUMNS} FROM calendar_event e \
              JOIN calendar c ON c.id = e.calendar_id \
              WHERE (COALESCE(e.start_utc_ms,e.start_date) < ? AND COALESCE(e.end_utc_ms,e.start_utc_ms,e.end_date,e.start_date) >= ?) \
+               AND NOT EXISTS (SELECT 1 FROM calendar_event_recurrence r WHERE r.event_id = e.id) \
                AND c.archived = 0 \
                AND {id_filter} \
              ORDER BY COALESCE(e.start_utc_ms,e.start_date+COALESCE(e.start_time,0)*60000),e.id"
@@ -289,6 +323,14 @@ pub async fn calendar_event_get_by_date_range(
 
     // 整个范围查询原子物化：任何一条失败都回滚，避免向用户呈现部分成功的空日程。
     let mut events = static_events;
+    let recurring_expanded = super::calendar_recurrence::expand_recurring_events_in_tx(
+        &tx,
+        payload.start_date,
+        payload.end_date,
+        static_ids.as_deref(),
+        payload.time_zone,
+    )?;
+    events.extend(recurring_expanded);
     let should_materialize = filter_ids
         .as_ref()
         .map_or(true, |ids| ids.contains(&recurring_id));
@@ -472,6 +514,9 @@ pub fn calendar_event_create(
     assert_user_calendar(&tx, payload.calendar_id)?;
     insert_event_in_tx(&tx, &payload, time_zone)?;
     let id = tx.last_insert_rowid();
+    if let Some(ref rec) = payload.recurrence {
+        super::calendar_recurrence::upsert_recurrence_in_tx(&tx, id, Some(rec))?;
+    }
     write_operation(&tx, "calendar_event", "insert", id, now_millis())?;
     tx.commit()
         .map_err(|e| db_err("CALENDAR_EVENT_CREATE_FAILED", "commit event", e))?;
@@ -719,6 +764,9 @@ pub(crate) fn update_event_in_tx(
     if old_content_id > 0 && old_content_id != new_content_id {
         release_content_reference(tx, old_content_id)?;
     }
+    if let Some(ref rec) = payload.recurrence {
+        super::calendar_recurrence::upsert_recurrence_in_tx(tx, payload.id, rec.as_ref())?;
+    }
     write_operation(tx, "calendar_event", "update", payload.id, now)?;
     Ok(())
 }
@@ -779,8 +827,41 @@ pub(crate) fn delete_event_in_tx(
         .ok_or_else(|| "CALENDAR_EVENT_NOT_FOUND: 日程不存在".to_string())?;
     assert_user_calendar(tx, calendar_id)?;
     check_event_revision(expected_update_time, update_time)?;
+    let overrides = {
+        let mut stmt = tx.prepare("SELECT override_event_id FROM calendar_event_exception WHERE event_id=?1 AND override_event_id IS NOT NULL").map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([event_id], |row| row.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+    for id in overrides {
+        delete_event_in_tx(tx, id, None)?;
+    }
     if content_id > 0 {
         release_content_reference(tx, content_id)?;
+    }
+    let linked_content_ids: Vec<i64> = {
+        let mut stmt = tx
+            .prepare("SELECT content_id FROM calendar_event_note_link WHERE event_id = ?1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![event_id], |row| row.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+    if !linked_content_ids.is_empty() {
+        tx.execute(
+            "DELETE FROM calendar_event_note_link WHERE event_id = ?1",
+            params![event_id],
+        )
+        .map_err(|e| e.to_string())?;
+        for cid in linked_content_ids {
+            if cid > 0 {
+                release_content_reference(tx, cid)?;
+            }
+        }
     }
     write_operation(tx, "calendar_event", "delete", event_id, now_millis())?;
     tx.execute(
@@ -793,6 +874,13 @@ pub(crate) fn delete_event_in_tx(
         [event_id],
     )
     .map_err(|e| e.to_string())?;
+    for table in ["todo_calendar_mapping", "pomodoro_calendar_mapping"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE calendar_event_id=?1"),
+            [event_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     tx.execute(
         "DELETE FROM calendar_event WHERE id = ?1",
         params![event_id],
