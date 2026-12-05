@@ -36,7 +36,6 @@
   "overwrite.remoteEmpty": "雲端還沒有數據",
   "overwrite.remoteNewerWarning": "雲端版本比本機新，其他設備上傳的修改會丟失。",
   "overwrite.localNewerWarning": "本機版本比雲端新，本機未上傳的修改會丟失。",
-  "service.mobileHint": "同一時間只同步到一個服務。點選切換，點 ⓘ 修改設定。",
   "service.installed": "已安裝",
   "service.current": "當前",
   "provider.connecting": "正在連接…",

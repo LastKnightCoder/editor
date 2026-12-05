@@ -36,7 +36,6 @@
   "overwrite.remoteEmpty": "云端还没有数据",
   "overwrite.remoteNewerWarning": "云端版本比本机新，其他设备上传的修改会丢失。",
   "overwrite.localNewerWarning": "本机版本比云端新，本机未上传的修改会丢失。",
-  "service.mobileHint": "同一时间只同步到一个服务。点选切换，点 ⓘ 修改配置。",
   "service.installed": "已安装",
   "service.current": "当前",
   "provider.connecting": "正在连接…",

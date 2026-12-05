@@ -36,7 +36,6 @@
   "overwrite.remoteEmpty": "The cloud has no data yet",
   "overwrite.remoteNewerWarning": "The cloud version is newer. Changes uploaded by other devices will be lost.",
   "overwrite.localNewerWarning": "The local version is newer. Local changes that have not been uploaded will be lost.",
-  "service.mobileHint": "Use one sync service at a time. Tap to switch or ⓘ to edit its configuration.",
   "service.installed": "Installed",
   "service.current": "Current",
   "provider.connecting": "Connecting…",

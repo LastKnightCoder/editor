@@ -37,9 +37,6 @@ export function SyncProvidersPage() {
           className="edge-fade-scroll mobile-page-scroll flex-1 overflow-y-auto px-4"
         >
           <div className="page-enter space-y-1">
-            <p className="text-ink-3 text-tau-sm px-[15px] pt-2 leading-relaxed">
-              {syncTranslator.t("service.mobileHint")}
-            </p>
             <GroupLabel>{syncTranslator.t("service.installed")}</GroupLabel>
             <GroupCard>
               {setting &&
