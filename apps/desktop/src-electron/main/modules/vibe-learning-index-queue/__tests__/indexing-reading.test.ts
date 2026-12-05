@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { existsSync } from "node:fs";
 import Database from "better-sqlite3";
 
 const boundary = vi.hoisted(() => ({
@@ -35,7 +36,8 @@ vi.mock("../../../utils/sqlite-vec-loader", async () => {
 vi.mock("../../database", () => ({ default: { getDatabase: () => ({}) } }));
 vi.mock("../../tables/vibe-learning-resource", () => ({
   default: {
-    getResourcesByProjectId: () => boundary.resources,
+    getResourcesByProjectId: (_db: unknown, projectId: number) =>
+      boundary.resources.filter(r => r.projectId === projectId),
     getResourceById: (_db: unknown, id: number) =>
       boundary.resources.find(resource => resource.id === id),
   },
@@ -46,9 +48,10 @@ vi.mock("../markdown-store", () => ({
 }));
 vi.mock("../../embedding-service", () => ({ default: { embedTexts: boundary.embed } }));
 
-import manager from "../../vibe-learning-db";
+import manager, { computeResourceContentHash } from "../../vibe-learning-db";
 import { createEmbeddingOnly, createIndex } from "../indexing";
 import {
+  getResourceCards,
   getResourceOutlines,
   readMarkdownContent,
   readResourceLines,
@@ -97,6 +100,76 @@ afterEach(async () => {
 });
 
 describe("Notebook 索引与读取契约", () => {
+  it("名片仅返回请求与允许范围的交集，排除其他项目和未转换资源且不读正文", async () => {
+    const content = "# 主题\n正文";
+    await resource(1, content);
+    await resource(2, content);
+    await resource(3, content);
+    boundary.resources[2].markdownPath = null;
+    boundary.resources.push({ ...boundary.resources[0], id: 4, projectId: 2 });
+    for (const id of [1, 2, 3, 4]) {
+      expect(
+        manager.createIndex(
+          "main",
+          1,
+          id,
+          content,
+          [{ text: content }],
+          0,
+          extractMarkdownOutline(content)
+        )
+      ).toBe(true);
+      expect(
+        manager.upsertResourceCard("main", 1, id, {
+          summary: `summary${id}`,
+          keywords: ["topic"],
+          model: "test",
+          contentHash: computeResourceContentHash(content),
+        })
+      ).toBe(true);
+    }
+    const read = vi.spyOn(fs, "readFile");
+    try {
+      expect(
+        (
+          await getResourceCards({
+            ...params,
+            allowedResourceIds: [1, 3, 4],
+            resourceIds: [1, 2, 3, 4],
+          })
+        ).cards
+      ).toEqual([
+        expect.objectContaining({ resourceId: 1, summary: "summary1", totalChars: content.length }),
+      ]);
+      expect((await getResourceCards({ ...params, allowedResourceIds: [] })).cards).toEqual([]);
+      expect((await getResourceCards({ ...params, resourceIds: [] })).cards).toEqual([]);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("没有缓存的名片查询不创建索引库，正文变更后的目录不携带旧摘要", async () => {
+    const path = await resource(1, "# 旧主题\n旧正文");
+    expect((await getResourceCards(params)).cards).toEqual([]);
+    expect(existsSync(join(boundary.dir, "main-project-1.db"))).toBe(false);
+    await getResourceOutlines(params);
+    expect(
+      manager.upsertResourceCard("main", 1, 1, {
+        summary: "old summary",
+        keywords: [],
+        model: "test",
+        contentHash: computeResourceContentHash("# 旧主题\n旧正文"),
+      })
+    ).toBe(true);
+    await writeFile(path, "# 新主题\n完全不同的正文内容");
+    const result = await getResourceOutlines(params);
+    expect(result.success).toBe(true);
+    expect(result.resources[0]?.summary).toBeUndefined();
+    expect(manager.getResourceCards("main", 1).size).toBe(0);
+    manager.getDatabase("main", 1).exec("DROP TABLE vl_resource_card");
+    expect(await getResourceCards(params)).toMatchObject({ success: false, cards: [] });
+  });
   it("并发首次查询复用同一份胜出缓存，各自保留资料范围和完整规模", async () => {
     const firstSource = "# 资料一\n完整正文";
     const secondSource = "# 资料二\n另一份资料的完整正文";
@@ -142,7 +215,10 @@ describe("Notebook 索引与读取契约", () => {
       const result = await pending;
       expect(result.success).toBe(false);
       expect(result.error).toContain("重新获取大纲");
-      expect(manager.getResourceOutlines("main.db", 1, [1]).get(1)?.outline).toEqual(fresh);
+      expect(manager.getResourceOutlines("main.db", 1, [1]).get(1)?.outline).toEqual({
+        ...fresh,
+        contentHash: computeResourceContentHash(newSource),
+      });
     } finally {
       release();
       statSpy.mockRestore();

@@ -10,6 +10,7 @@ import { registerPPTWorkspace } from "./ppt-workspace";
 import { ipcMain, BrowserWindow } from "electron";
 import Database from "better-sqlite3";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { existsSync, unlinkSync, readFileSync } from "node:fs";
 import log from "electron-log";
 import PathUtil from "../utils/PathUtil";
@@ -19,9 +20,29 @@ import { ensureIndexDbDir, getIndexDbDir, normalizeMainDbBase } from "./utils/in
 import { resolveEmbeddingConfig } from "../utils/embedding-config";
 import type { MarkdownOutlineResult } from "../utils/markdown-outline";
 
+export interface VLStoredResourceCard {
+  resourceId: number;
+  summary: string;
+  keywords: string[];
+  model: string;
+  contentHash: string;
+  updatedAt: number;
+}
+
+export interface VLIndexInvalidation {
+  mainDbName: string;
+  projectId?: number;
+  resourceId?: number;
+  contentHash?: string;
+}
+
+export const computeResourceContentHash = (content: string): string =>
+  createHash("sha256").update(content).digest("hex");
+
 class VibeLearningDBManager implements Module {
   name: string;
   private databases: Map<string, Database.Database> = new Map();
+  private invalidationListeners = new Set<(scope: VLIndexInvalidation) => void>();
   private currentVecDimensions = 3072; // 默认维度，会在初始化时从配置读取
 
   constructor() {
@@ -80,7 +101,46 @@ class VibeLearningDBManager implements Module {
    * 获取项目索引数据库（自动创建）
    */
   getDatabase(mainDbName: string, projectId: number): Database.Database {
-    ensureIndexDbDir(mainDbName);
+    return this.openDatabase(mainDbName, projectId, true);
+  }
+
+  getExistingDatabase(mainDbName: string, projectId: number): Database.Database | undefined {
+    const existing = this.databases.get(this.getDatabaseKey(mainDbName, projectId));
+    if (existing) return existing;
+    if (!existsSync(this.getDatabasePath(mainDbName, projectId))) return undefined;
+    return this.openDatabase(mainDbName, projectId, false);
+  }
+
+  onIndexInvalidated(listener: (scope: VLIndexInvalidation) => void): () => void {
+    this.invalidationListeners.add(listener);
+    return () => this.invalidationListeners.delete(listener);
+  }
+
+  private invalidate(scope: VLIndexInvalidation): void {
+    for (const listener of this.invalidationListeners) listener(scope);
+  }
+
+  invalidateResourceCard(
+    mainDbName: string,
+    projectId: number,
+    resourceId: number,
+    contentHash?: string
+  ): void {
+    const db = this.getExistingDatabase(mainDbName, projectId);
+    const current = this.getResourceOutlines(mainDbName, projectId, [resourceId]).get(resourceId);
+    if (contentHash && current?.outline?.contentHash === contentHash) return;
+    this.invalidate({ mainDbName, projectId, resourceId });
+    if (!db) return;
+    db.transaction(() => {
+      db.prepare("DELETE FROM vl_resource_card WHERE resource_id = ?").run(resourceId);
+      db.prepare(
+        "UPDATE vl_resource_outline SET outline_json = json_remove(outline_json, '$.contentHash') WHERE resource_id = ? AND json_valid(outline_json)"
+      ).run(resourceId);
+    })();
+  }
+
+  private openDatabase(mainDbName: string, projectId: number, create: boolean): Database.Database {
+    if (create) ensureIndexDbDir(mainDbName);
 
     const key = this.getDatabaseKey(mainDbName, projectId);
 
@@ -92,7 +152,7 @@ class VibeLearningDBManager implements Module {
     const dbPath = this.getDatabasePath(mainDbName, projectId);
     log.info(`[VibeLearningDBManager] Opening database: ${dbPath}`);
 
-    const db = new Database(dbPath);
+    const db = new Database(dbPath, { fileMustExist: !create });
     loadSqliteVecExtension(db);
 
     // 设置 WAL 模式
@@ -148,6 +208,17 @@ class VibeLearningDBManager implements Module {
         total_lines INTEGER NOT NULL,
         total_chars INTEGER NOT NULL,
         outline_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    `);
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS vl_resource_card (
+        resource_id INTEGER PRIMARY KEY,
+        summary TEXT NOT NULL,
+        keywords_json TEXT NOT NULL,
+        model TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
         updated_at INTEGER NOT NULL
       )
     `);
@@ -263,6 +334,7 @@ class VibeLearningDBManager implements Module {
    * 关闭项目索引数据库
    */
   closeDatabase(mainDbName: string, projectId: number): void {
+    this.invalidate({ mainDbName, projectId });
     const key = this.getDatabaseKey(mainDbName, projectId);
 
     const db = this.databases.get(key);
@@ -281,6 +353,7 @@ class VibeLearningDBManager implements Module {
    * 关闭某主数据库下所有项目索引数据库
    */
   closeAllForMainDB(mainDbName: string): void {
+    this.invalidate({ mainDbName });
     const prefix = mainDbName.replace(/\.db$/, "") + "-project-";
 
     for (const [key, db] of this.databases.entries()) {
@@ -463,7 +536,7 @@ class VibeLearningDBManager implements Module {
     mainDbName: string,
     projectId: number,
     resourceId: number,
-    _content: string,
+    content: string,
     chunks: Array<{
       text: string;
       embedding?: number[] | undefined;
@@ -492,6 +565,7 @@ class VibeLearningDBManager implements Module {
 
       const bigIntResourceId = BigInt(resourceId);
       const offset = chunkIndexOffset || 0;
+      const contentHash = computeResourceContentHash(content);
 
       // 使用事务确保原子性：删除旧索引和插入新索引要么全部成功，要么全部失败
       const transaction = db.transaction(() => {
@@ -572,7 +646,7 @@ class VibeLearningDBManager implements Module {
             resourceId,
             outline.totalLines,
             outline.totalChars,
-            JSON.stringify(outline),
+            JSON.stringify({ ...outline, contentHash }),
             Date.now()
           );
         }
@@ -580,6 +654,14 @@ class VibeLearningDBManager implements Module {
 
       // 执行事务
       transaction();
+      if (offset === 0) {
+        this.invalidate({
+          mainDbName,
+          projectId,
+          resourceId,
+          contentHash,
+        });
+      }
 
       log.info(
         `[VibeLearningDBManager] Created index for resource ${resourceId}: ${chunks.length} chunks`
@@ -596,8 +678,10 @@ class VibeLearningDBManager implements Module {
    * 删除资源索引
    */
   removeIndex(mainDbName: string, projectId: number, resourceId: number): boolean {
+    this.invalidate({ mainDbName, projectId, resourceId });
     try {
-      const db = this.getDatabase(mainDbName, projectId);
+      const db = this.getExistingDatabase(mainDbName, projectId);
+      if (!db) return true;
 
       // 确保 resourceId 是整数
       const intResourceId = Math.floor(resourceId);
@@ -608,6 +692,7 @@ class VibeLearningDBManager implements Module {
       db.prepare("DELETE FROM vl_chunk_metadata WHERE resource_id = ?").run(intResourceId);
       db.prepare("DELETE FROM vl_vec_documents WHERE resource_id = ?").run(bigIntResourceId);
       db.prepare("DELETE FROM vl_resource_outline WHERE resource_id = ?").run(intResourceId);
+      db.prepare("DELETE FROM vl_resource_card WHERE resource_id = ?").run(intResourceId);
 
       log.info(`[VibeLearningDBManager] Removed index for resource ${intResourceId}`);
       return true;
@@ -700,6 +785,8 @@ class VibeLearningDBManager implements Module {
         expectedSerialized === null
           ? statement.run(Math.floor(resourceId), ...values)
           : statement.run(...values, Math.floor(resourceId), expectedSerialized);
+      if (result.changes > 0)
+        this.invalidate({ mainDbName, projectId, resourceId, contentHash: outline.contentHash });
       return result.changes > 0;
     } catch (error) {
       log.error(`[VibeLearningDBManager] Error upserting resource outline: ${error}`);
@@ -715,7 +802,8 @@ class VibeLearningDBManager implements Module {
     const map = new Map<number, { outline: MarkdownOutlineResult | null; serialized: string }>();
     try {
       if (resourceIds && resourceIds.length === 0) return map;
-      const db = this.getDatabase(mainDbName, projectId);
+      const db = this.getExistingDatabase(mainDbName, projectId);
+      if (!db) return map;
       const scopedIds = resourceIds
         ? Array.from(new Set(resourceIds.filter(id => Number.isInteger(id) && id > 0)))
         : null;
@@ -750,6 +838,109 @@ class VibeLearningDBManager implements Module {
     } catch (error) {
       log.error(`[VibeLearningDBManager] Error getting resource outlines: ${error}`);
       return map;
+    }
+  }
+
+  upsertResourceCard(
+    mainDbName: string,
+    projectId: number,
+    resourceId: number,
+    card: Omit<VLStoredResourceCard, "resourceId" | "updatedAt"> & { updatedAt?: number }
+  ): boolean {
+    try {
+      if (!Number.isSafeInteger(resourceId) || resourceId <= 0) return false;
+      const db = this.getExistingDatabase(mainDbName, projectId);
+      if (!db) return false;
+      return (
+        db
+          .prepare(
+            `INSERT OR REPLACE INTO vl_resource_card
+          (resource_id, summary, keywords_json, model, content_hash, updated_at)
+         SELECT ?, ?, ?, ?, ?, ? FROM vl_resource_outline
+         WHERE resource_id = ? AND json_valid(outline_json)
+           AND json_extract(outline_json, '$.contentHash') = ?`
+          )
+          .run(
+            resourceId,
+            card.summary,
+            JSON.stringify(card.keywords),
+            card.model,
+            card.contentHash,
+            card.updatedAt ?? Date.now(),
+            resourceId,
+            card.contentHash
+          ).changes > 0
+      );
+    } catch (error) {
+      log.error(`[VibeLearningDBManager] Error upserting resource card: ${error}`);
+      return false;
+    }
+  }
+
+  getResourceCards(
+    mainDbName: string,
+    projectId: number,
+    resourceIds?: number[]
+  ): Map<number, VLStoredResourceCard> {
+    const map = new Map<number, VLStoredResourceCard>();
+    try {
+      if (resourceIds && resourceIds.length === 0) return map;
+      const scopedIds = resourceIds
+        ? Array.from(new Set(resourceIds.filter(id => Number.isSafeInteger(id) && id > 0)))
+        : null;
+      if (scopedIds && scopedIds.length === 0) return map;
+      const db = this.getExistingDatabase(mainDbName, projectId);
+      if (!db) return map;
+
+      const rows = (
+        scopedIds
+          ? db
+              .prepare(
+                `SELECT c.* FROM vl_resource_card c JOIN vl_resource_outline o USING (resource_id)
+                 WHERE json_valid(o.outline_json)
+                   AND c.content_hash = json_extract(o.outline_json, '$.contentHash')
+                   AND resource_id IN (${scopedIds.map(() => "?").join(", ")})`
+              )
+              .all(...scopedIds)
+          : db
+              .prepare(
+                `SELECT c.* FROM vl_resource_card c JOIN vl_resource_outline o USING (resource_id)
+                 WHERE json_valid(o.outline_json)
+                   AND c.content_hash = json_extract(o.outline_json, '$.contentHash')`
+              )
+              .all()
+      ) as Array<{
+        resource_id: number;
+        summary: string;
+        keywords_json: string;
+        model: string;
+        content_hash: string;
+        updated_at: number;
+      }>;
+
+      for (const row of rows) {
+        let keywords: string[] = [];
+        try {
+          const parsed = JSON.parse(row.keywords_json);
+          if (Array.isArray(parsed)) {
+            keywords = parsed.filter((item): item is string => typeof item === "string");
+          }
+        } catch {
+          keywords = [];
+        }
+        map.set(row.resource_id, {
+          resourceId: row.resource_id,
+          summary: row.summary,
+          keywords,
+          model: row.model,
+          contentHash: row.content_hash,
+          updatedAt: row.updated_at,
+        });
+      }
+      return map;
+    } catch (error) {
+      log.error(`[VibeLearningDBManager] Error getting resource cards: ${error}`);
+      throw error;
     }
   }
 

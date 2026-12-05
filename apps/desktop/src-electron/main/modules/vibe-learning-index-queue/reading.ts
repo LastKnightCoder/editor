@@ -2,7 +2,7 @@ import { promises as fs } from "fs";
 import log from "electron-log";
 import databaseModule from "../database";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
-import vibeLearningDBManager from "../vibe-learning-db";
+import vibeLearningDBManager, { computeResourceContentHash } from "../vibe-learning-db";
 import { readMarkdownLines } from "../vibe-learning-resource-read-utils";
 import {
   compactMarkdownOutline,
@@ -17,7 +17,7 @@ import {
   MAX_RESOURCE_READ_CHARS,
   MAX_TOOL_READ_CHARS,
 } from "./utils";
-import type { VLResourceOutlineItem } from "@/types/vibe-learning";
+import type { VLResourceCardSummary, VLResourceOutlineItem } from "@/types/vibe-learning";
 
 const MAX_HIT_CONTEXT_RADIUS = 3;
 
@@ -486,6 +486,11 @@ export async function getResourceOutlines(params: {
       params.projectId,
       candidates.map(r => r.id)
     );
+    const cachedCards = vibeLearningDBManager.getResourceCards(
+      params.mainDbName,
+      params.projectId,
+      candidates.map(r => r.id)
+    );
 
     const items: VLResourceOutlineItem[] = [];
     let totalChars = 0;
@@ -497,13 +502,17 @@ export async function getResourceOutlines(params: {
       const absolutePath = getAbsoluteMarkdownPath(resource.markdownPath, params.mainDbName);
       const stat = await fs.stat(absolutePath);
       const fingerprint = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-      if (!outline || outline.sourceFingerprint !== fingerprint) {
+      if (!outline || !outline.contentHash || outline.sourceFingerprint !== fingerprint) {
         const content = await fs.readFile(absolutePath, "utf-8");
         const afterRead = await fs.stat(absolutePath);
         if (`${afterRead.size}:${afterRead.mtimeMs}:${afterRead.ctimeMs}` !== fingerprint) {
           throw new Error("资料已更新，请重新获取大纲");
         }
-        outline = { ...extractMarkdownOutline(content), sourceFingerprint: fingerprint };
+        outline = {
+          ...extractMarkdownOutline(content),
+          sourceFingerprint: fingerprint,
+          contentHash: computeResourceContentHash(content),
+        };
         const saved = vibeLearningDBManager.upsertResourceOutline(
           params.mainDbName,
           params.projectId,
@@ -528,6 +537,8 @@ export async function getResourceOutlines(params: {
         startSection: params.startSection,
       });
       totalChars += compacted.totalChars;
+      const cachedCard = cachedCards.get(resource.id);
+      const card = cachedCard?.contentHash === outline.contentHash ? cachedCard : undefined;
       items.push({
         resourceId: resource.id,
         resourceName: resource.name,
@@ -538,6 +549,8 @@ export async function getResourceOutlines(params: {
         sections: compacted.sections,
         ...(compacted.truncated ? { truncated: true } : {}),
         ...(compacted.nextSection !== undefined ? { nextSection: compacted.nextSection } : {}),
+        ...(card?.summary ? { summary: card.summary } : {}),
+        ...(card?.keywords.length ? { keywords: card.keywords } : {}),
       });
     }
 
@@ -554,6 +567,81 @@ export async function getResourceOutlines(params: {
       totalChars: 0,
       resources: [],
       error: `获取资料大纲失败: ${(error as Error).message}`,
+    };
+  }
+}
+
+/** 快速读取项目内资料的轻量名片与已缓存规模统计（纯本地索引库查询，不读磁盘原文） */
+export async function getResourceCards(params: {
+  projectId: number;
+  mainDbName: string;
+  resourceIds?: number[];
+  allowedResourceIds?: number[];
+}): Promise<{
+  success: boolean;
+  cards: VLResourceCardSummary[];
+  error?: string;
+}> {
+  try {
+    const db = databaseModule.getDatabase(params.mainDbName);
+    if (!db) {
+      return { success: false, cards: [], error: "Database not found" };
+    }
+
+    const allowedSet =
+      params.allowedResourceIds !== undefined ? new Set(params.allowedResourceIds) : null;
+    if (allowedSet && allowedSet.size === 0) {
+      return { success: true, cards: [] };
+    }
+    const requestedSet = params.resourceIds !== undefined ? new Set(params.resourceIds) : null;
+    if (requestedSet && requestedSet.size === 0) {
+      return { success: true, cards: [] };
+    }
+
+    const ids = VibeLearningResourceTable.getResourcesByProjectId(db, params.projectId)
+      .filter(
+        resource =>
+          Boolean(resource.markdownPath) &&
+          (!allowedSet || allowedSet.has(resource.id)) &&
+          (!requestedSet || requestedSet.has(resource.id))
+      )
+      .map(resource => resource.id);
+
+    if (ids.length === 0) {
+      return { success: true, cards: [] };
+    }
+
+    const cardMap = vibeLearningDBManager.getResourceCards(
+      params.mainDbName,
+      params.projectId,
+      ids
+    );
+    const outlineMap = vibeLearningDBManager.getResourceOutlines(
+      params.mainDbName,
+      params.projectId,
+      ids
+    );
+
+    const cards: VLResourceCardSummary[] = [];
+    for (const resourceId of ids) {
+      const card = cardMap.get(resourceId);
+      const outline = outlineMap.get(resourceId)?.outline;
+      if (!card && !outline) continue;
+      cards.push({
+        resourceId,
+        ...(card?.summary ? { summary: card.summary } : {}),
+        ...(card?.keywords.length ? { keywords: card.keywords } : {}),
+        ...(outline ? { totalLines: outline.totalLines, totalChars: outline.totalChars } : {}),
+      });
+    }
+
+    return { success: true, cards };
+  } catch (error) {
+    log.error(`[VibeLearningIndexQueue] Error getting resource cards: ${error}`);
+    return {
+      success: false,
+      cards: [],
+      error: `获取资料名片失败: ${(error as Error).message}`,
     };
   }
 }

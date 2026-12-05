@@ -168,6 +168,8 @@ export const createListResourcesTool = (
           fileSize: r.fileSize,
           duration: r.duration,
           ...(stats ? { totalLines: stats.totalLines, totalChars: stats.totalChars } : {}),
+          ...(stats?.summary ? { summary: stats.summary } : {}),
+          ...(stats?.keywords?.length ? { keywords: stats.keywords } : {}),
         };
       });
 

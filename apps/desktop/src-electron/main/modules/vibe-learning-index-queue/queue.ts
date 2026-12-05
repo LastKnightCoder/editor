@@ -6,7 +6,7 @@ import log from "electron-log";
 import { ASRError } from "@tau/asr";
 import databaseModule from "../database";
 import markitdownModule from "../markitdown";
-import vibeLearningDBManager from "../vibe-learning-db";
+import vibeLearningDBManager, { computeResourceContentHash } from "../vibe-learning-db";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
 import { isOnlineVideoSourceType } from "@/types/vibe-learning";
 import type { VLResourceProcessingStatus } from "@/types/vibe-learning";
@@ -30,6 +30,7 @@ import {
   getAbsoluteMarkdownPath,
 } from "./markdown-store";
 import { sendToAllWindows, resourceTaskStatus } from "./broadcast";
+import { scheduleResourceCardGeneration, cancelResourceCardGeneration } from "./resource-card";
 
 export function isTaskStale(
   manager: VibeLearningIndexQueue,
@@ -79,6 +80,7 @@ export function isTaskStaleError(error: unknown): boolean {
 export function clearQueueForNewGeneration(manager: VibeLearningIndexQueue): {
   droppedPending: number;
 } {
+  cancelResourceCardGeneration();
   const droppedPending = manager.queue.filter(task => task.status === "pending").length;
 
   for (const task of manager.queue)
@@ -459,6 +461,12 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
       }
 
       manager.throwIfTaskStale(task, "before_markdown_save");
+      vibeLearningDBManager.invalidateResourceCard(
+        mainDbName,
+        projectId,
+        resourceId,
+        computeResourceContentHash(markdownContent)
+      );
       // 始终保存完整 Markdown；长文档不再经过 LLM 分章/摘要。
       markdownPath = await saveMarkdown(
         mainDbName,
@@ -494,9 +502,16 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
       }
 
       if (!markdownContent) {
+        vibeLearningDBManager.invalidateResourceCard(mainDbName, projectId, resourceId);
         throw new Error("No markdown content to index");
       }
 
+      vibeLearningDBManager.invalidateResourceCard(
+        mainDbName,
+        projectId,
+        resourceId,
+        computeResourceContentHash(markdownContent)
+      );
       await manager.createIndex(mainDbName, projectId, resourceId, markdownContent, task);
 
       log.info(`[VibeLearningIndexQueue] Indexed resource ${resourceId}`);
@@ -528,6 +543,17 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
       projectId,
       mainDbName,
     });
+
+    if ((type === "full" || type === "index_only") && markdownContent) {
+      scheduleResourceCardGeneration({
+        mainDbName,
+        projectId,
+        resourceId,
+        resourceName,
+        content: markdownContent,
+        isCurrent: () => !manager.isTaskStale(task),
+      });
+    }
 
     log.info(`[VibeLearningIndexQueue] Completed task for resource ${resourceId}`);
   } catch (error) {

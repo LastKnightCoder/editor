@@ -43,12 +43,13 @@ import type { ChatContainerHandle } from "@/components/ChatSidebar/ChatContainer
 
 import type { Descendant } from "slate";
 import type { MessageContentItem } from "@tau/shared";
-import type { VLResource } from "@/types/vibe-learning";
+import type { VLResource, VLResourceCardSummary } from "@/types/vibe-learning";
 import { formatVLCitationLocation, type VLCitationTarget } from "@/utils/vlCitation";
 import { buildVLGoalSection } from "./chatGoal";
 import type { NotebookChatScope } from "./useNotebookChatScope";
 
 import { useVibeLearningChat } from "./useVibeLearningChat";
+import { useResourceCards } from "./useResourceCards";
 import { IconButton, Loading, Popover, Tooltip, cn, toast } from "@tau/ui";
 const t = notebookTranslator.t;
 
@@ -139,7 +140,10 @@ const buildVLSystemPrompt = (goalSection: string): string => {
 1. **小总量资料**（list/outline 返回 smallScopeDirectRead=true，即范围内总字数 ≤ 15,000 字）：可直接用 read 通读；若返回 truncated，再按 nextOffset 或目录范围分段补齐，避免漏读。
 2. **局部事实 / 术语 / 精确数字**：先用 search 或 grep 定位，看准 headingPath 与行号后用 read_lines / read_range 补读完整上下文。
 3. **单篇结构 / 指定章节 / 表格公式定位**：先调用 outline 查看标题树与起止行号，再用 read_lines 按章节读取，不要盲猜关键词。
-4. **跨多份资料总结 / 横向对比**：先调用 outline 摸清各资料相关章节，再分批 batch_search / read_lines 覆盖每份关键资料；若涉及大量资料或长链路查证，优先用 spawn_agent 分流调研，主 Agent 负责汇总整合。
+4. **跨多份资料总结 / 横向对比**：
+   - 先结合 \`<notebook_context>\` 中的资料名片与字数规模（或调用 \`outline\`）锁定相关资料；
+   - 资料较少（≤ 3 份）时可直接在主会话用 \`outline\` + \`batch_search\` / \`read_lines\` 逐份覆盖；
+   - 资料较多或总字数较大（≥ 4 份长资料）时，按 \`resourceId\` 分成 2–3 批并发调用 \`spawn_agent(mode="async")\`（子 Agent 自动继承当前只读资料范围），明确要求子 Agent 仅调研分配的 \`resourceIds\` 并原样带回 \`:vlref[...]{...}\` 证据，随后 \`wait_agent\` 收集结果并在主会话统一整合回答。
 5. 遵循工具返回中的 budgetHint 提示，避免无节制堆砌原文；每轮消息前置的 <notebook_context> 声明了当前勾选的资料范围与正在阅读的资料，请严格仅基于当前勾选范围作答。
 
 ## 证据等级与引用规范
@@ -161,34 +165,88 @@ const buildVLSystemPrompt = (goalSection: string): string => {
   return basePrompt + goalSection;
 };
 
-/** 构造回合级动态上下文（当前阅读焦点 + 已勾选资料范围），随当轮用户消息隐式送达模型 */
+const formatCharScale = (chars: number): string =>
+  chars >= 1000 ? `${(chars / 1000).toFixed(1)}k字` : `${chars}字`;
+
+const MAX_NOTEBOOK_CONTEXT_CHARS = 6_000;
+const shorten = (text: string, length: number): string =>
+  text.length > length ? `${text.slice(0, Math.max(0, length - 1))}…` : text;
+
+/** 构造回合级动态上下文（当前阅读焦点 + 已勾选资料范围与轻量名片），随当轮用户消息隐式送达模型 */
 const buildVLTurnContext = (params: {
   resources: VLResource[];
   isScoped: boolean;
   totalReadyCount: number;
   activeReading: ActiveReadingContext | null;
+  cardMap?: Map<number, VLResourceCardSummary>;
 }): string | null => {
-  const { resources, isScoped, totalReadyCount, activeReading } = params;
+  const { resources, isScoped, totalReadyCount, activeReading, cardMap } = params;
   const blocks: string[] = [];
 
   if (activeReading) {
     if (activeReading.kind === "resource") {
       blocks.push(
-        `当前正在阅读：资料「${activeReading.title}」（resourceId: ${activeReading.id}${activeReading.resourceType ? `, 类型: ${activeReading.resourceType}` : ""}）。当用户提到「这份资料 / 这一篇 / 当前文档」时，默认指向该资料。`
+        `当前正在阅读：资料「${shorten(activeReading.title, 160)}」（resourceId: ${activeReading.id}${activeReading.resourceType ? `, 类型: ${activeReading.resourceType}` : ""}）。当用户提到「这份资料 / 这一篇 / 当前文档」时，默认指向该资料。`
       );
     } else {
-      blocks.push(`当前正在阅读：Notebook 产物笔记「${activeReading.title}」。`);
+      blocks.push(`当前正在阅读：Notebook 产物笔记「${shorten(activeReading.title, 160)}」。`);
     }
   }
 
   if (resources.length > 0) {
+    let totalChars = 0;
+    let statsCount = 0;
+    const resourceLines = resources.map(r => {
+      const card = cardMap?.get(r.id);
+      if (typeof card?.totalChars === "number") {
+        totalChars += card.totalChars;
+        statsCount += 1;
+      }
+      const metaParts = [
+        r.resourceType,
+        `resourceId: ${r.id}`,
+        ...(typeof card?.totalChars === "number" ? [formatCharScale(card.totalChars)] : []),
+      ];
+      return `- "${shorten(r.name, 80)}" (${metaParts.join(", ")})`;
+    });
+
+    const statsComplete = statsCount === resources.length && totalChars > 0;
+    const scaleHint = statsComplete
+      ? totalChars <= 15_000
+        ? `（总规模约 ${formatCharScale(totalChars)}，可直接 read 通读）`
+        : resources.length >= 4 && totalChars >= 40_000
+          ? `（总规模约 ${formatCharScale(totalChars)}，跨多资料综合题可按 resourceId 分片调用 spawn_agent 并行只读调研）`
+          : `（总规模约 ${formatCharScale(totalChars)}）`
+      : "";
     const scopeHeader = isScoped
-      ? `当前勾选范围（限定 ${resources.length}/${totalReadyCount} 份，请严格仅基于这些资料作答）：`
-      : `当前资料清单（共 ${resources.length} 份）：`;
-    const resourceLines = resources.map(
-      r => `- "${r.name}" (${r.resourceType}, resourceId: ${r.id})`
+      ? `当前勾选范围（限定 ${resources.length}/${totalReadyCount} 份${scaleHint}，请严格仅基于这些资料作答）：`
+      : `当前资料清单（共 ${resources.length} 份${scaleHint}）：`;
+    const baseLength =
+      blocks.join("\n\n").length + scopeHeader.length + resourceLines.join("\n").length + 100;
+    const cardBudget = Math.max(
+      0,
+      Math.floor((MAX_NOTEBOOK_CONTEXT_CHARS - baseLength) / resources.length) - 3
     );
-    blocks.push(`${scopeHeader}\n${resourceLines.join("\n")}`);
+    const lines = resourceLines.map((base, index) => {
+      const card = cardMap?.get(resources[index].id);
+      if (!card || cardBudget < 12) return base;
+      const text = [card.summary, card.keywords?.length ? `[${card.keywords.join(", ")}]` : ""]
+        .filter(Boolean)
+        .join(" ");
+      return text ? `${base} — ${shorten(text, cardBudget)}` : base;
+    });
+    const manifest = `${scopeHeader}\n${lines.join("\n")}`;
+    if (baseLength <= MAX_NOTEBOOK_CONTEXT_CHARS) {
+      blocks.push(manifest);
+    } else {
+      const ids = resources.map(r => r.id).join(",");
+      const hint = `${scopeHeader}\n资料清单较长，请调用 list 获取完整名称、规模和名片。`;
+      blocks.push(
+        ids.length + hint.length + blocks.join("\n\n").length + 100 <= MAX_NOTEBOOK_CONTEXT_CHARS
+          ? `${hint}\nresourceIds: ${ids}`
+          : hint
+      );
+    }
   }
 
   if (blocks.length === 0) return null;
@@ -248,6 +306,17 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
   // 注入提示词的资料清单：存在已就绪资料时严格用已勾选列表，否则回落到全部资料元信息
   const promptResources = scope.readyResources.length > 0 ? scope.selectedResources : resources;
 
+  // 拉取已就绪资料的轻量名片与字符规模缓存，注入回合级上下文；后台名片生成完毕时自动刷新
+  const readyIdsKey = useMemo(
+    () =>
+      scope.readyResources
+        .map(r => r.id)
+        .sort((a, b) => a - b)
+        .join(","),
+    [scope.readyResources]
+  );
+  const resourceCardMap = useResourceCards(mainDbName, projectId, readyIdsKey, isConnected);
+
   const goalSection = useMemo(() => buildVLGoalSection(title, desc), [title, desc]);
   const systemPrompt = useMemo(() => buildVLSystemPrompt(goalSection), [goalSection]);
   const getTurnContext = useMemoizedFn(() =>
@@ -256,6 +325,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
       isScoped: scope.isScoped,
       totalReadyCount: scope.readyResources.length,
       activeReading: includeReading ? (activeReading ?? null) : null,
+      cardMap: resourceCardMap,
     })
   );
 

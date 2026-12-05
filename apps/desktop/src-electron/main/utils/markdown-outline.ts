@@ -18,6 +18,7 @@ export interface MarkdownOutlineResult {
   truncated?: boolean;
   nextSection?: number;
   sourceFingerprint?: string;
+  contentHash?: string;
 }
 
 export interface MarkdownHeadingPosition {

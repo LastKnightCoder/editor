@@ -20,6 +20,8 @@ import type {
 import { must } from "../../test-support";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { localSessionControl } from "./pi-session-control.helper";
+import { piConversationKey } from "../../../../shared/pi-session-context";
+import type { PiHostToolDefinition } from "../pi-host-tool";
 
 type NativeHostedSession = HostedSession & {
   session: AgentSession;
@@ -32,7 +34,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-async function setup() {
+async function setup(extraTools: PiHostToolDefinition[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "pi-subagent-host-"));
   const faux = fauxProvider({});
   const modelRuntime = await createFauxModelRuntime(join(dir, "auth.json"), faux);
@@ -81,12 +83,15 @@ async function setup() {
       interactive: true,
       getMode: () => "manual",
       permissionScope: child?.permissionScope,
-      tools: native.map(tool => ({
-        name: tool.name,
-        description: tool.description,
-        parameters: {},
-        risk: "read",
-      })),
+      tools: [
+        ...(request.customTools ?? []),
+        ...native.map(tool => ({
+          name: tool.name,
+          description: tool.description,
+          parameters: {},
+          risk: "read" as const,
+        })),
+      ],
       send: snapshot => client.send("pi-session-interactions", snapshot),
     });
     const session = await assembleHostSession({
@@ -99,7 +104,15 @@ async function setup() {
         ? { sessionFile: join(child?.directory ?? dir, request.sessionFile) }
         : {}),
       sessionId: request.piSessionId,
-      customTools: [...native, ...interactions.hostTools()],
+      customTools: [
+        ...native,
+        ...interactions.hostTools(),
+        ...extraTools.filter(
+          tool =>
+            tool.name === "native_mutate" ||
+            request.customTools?.some(spec => spec.name === tool.name)
+        ),
+      ],
       retry: { maxRetries: 0 },
     });
     interactions.install(session);
@@ -109,7 +122,7 @@ async function setup() {
       control: localSessionControl(session, displayWriter),
       sender: client,
       interactions,
-      toolSpecs: [],
+      toolSpecs: request.customTools ?? [],
       operations: new Map(),
       databaseName: "data",
       scope: request.scope,
@@ -636,5 +649,114 @@ describe("子 Agent 真实 pi 会话接线", () => {
     runtime.idle("root");
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(parent.sessionManager.getEntries()).toHaveLength(before);
+  });
+
+  it("Notebook 对话派生的子 Agent 仅继承只读查询工具并屏蔽产物写入工具", async () => {
+    const read = vi.fn(async () => ({
+      content: [{ type: "text" as const, text: ":vlref[结论]{resourceId=1}" }],
+      details: {},
+    }));
+    const mutate = vi.fn(async () => ({
+      content: [{ type: "text" as const, text: "modified" }],
+      details: {},
+    }));
+    const { runtime, faux, sessions } = await setup([
+      {
+        name: "vibe_learning_query",
+        label: "Query",
+        description: "Query",
+        parameters: { type: "object", properties: {} },
+        execute: read,
+      },
+      {
+        name: "native_mutate",
+        label: "Mutate",
+        description: "Mutate",
+        parameters: { type: "object", properties: {} },
+        execute: mutate,
+      },
+    ]);
+    const parent = must(sessions.get("root"), "parent");
+    parent.scope = piConversationKey("data.db", "vibe-learning-chat:7", parent.session.sessionId);
+    parent.toolSpecs = [
+      {
+        name: "vibe_learning_query",
+        description: "查询项目资料",
+        parameters: { type: "object", properties: {} },
+        risk: "read",
+      },
+      {
+        name: "vibe_learning_generate",
+        description: "生成产物",
+        parameters: { type: "object", properties: {} },
+        risk: "write",
+      },
+      {
+        name: "vibe_learning_save_note",
+        description: "保存笔记",
+        parameters: { type: "object", properties: {} },
+        risk: "write",
+      },
+      { name: "unknown_mutate", description: "未声明风险", parameters: {} },
+      { name: "unscoped_read", description: "全库查询", parameters: {}, risk: "read" },
+    ];
+    parent.session.getActiveToolNames = () => [
+      "vibe_learning_query",
+      "vibe_learning_generate",
+      "vibe_learning_save_note",
+      "bash",
+      "native_mutate",
+      "unknown_mutate",
+      "unscoped_read",
+      "spawn_agent",
+    ];
+    const capturedRequests: PiSessionCreateRequest[] = [];
+    const originalCreate = runtime["access"].create;
+    runtime["access"].create = async (clientArg, request, childArg) => {
+      capturedRequests.push(request);
+      return originalCreate(clientArg, request, childArg);
+    };
+
+    const originalPrompt = runtime["access"].prompt;
+    runtime["access"].prompt = async (id, text) => {
+      const hosted = must(sessions.get(id), "child");
+      await hosted.control.setActiveTools([
+        ...hosted.session.getActiveToolNames(),
+        "native_mutate",
+      ]);
+      return originalPrompt(id, text);
+    };
+
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("native_mutate", {})]),
+      fauxAssistantMessage([fauxToolCall("vibe_learning_query", {})]),
+      fauxAssistantMessage([fauxText("调研完成 :vlref[结论]{resourceId=1}")]),
+    ]);
+    const run = runtime.service.submit("root", "nb-research", {
+      title: "资料调研",
+      message: "仅查阅 resourceId=1",
+      mode: "sync",
+    });
+    const outcome = await runtime.service.wait(run, "nb-research");
+    expect(outcome).toMatchObject({
+      runId: run.runId,
+      reason: "terminal",
+      outcome: { status: "completed" },
+    });
+
+    const childReq = must(capturedRequests[0], "capturedRequests[0]");
+    expect(childReq.customTools?.map(t => t.name)).toEqual(["vibe_learning_query"]);
+    expect(childReq.activeToolNames).toEqual(["vibe_learning_query"]);
+    expect(childReq.systemPrompt).toContain(":vlref");
+
+    const child = must(
+      [...sessions.values()].find(host => host.childAgent),
+      "child session"
+    );
+    expect(child.session.getActiveToolNames()).not.toContain("vibe_learning_generate");
+    expect(child.session.getActiveToolNames()).not.toContain("vibe_learning_save_note");
+    expect(child.session.getActiveToolNames()).not.toContain("bash");
+    expect(read).toHaveBeenCalledOnce();
+    expect(mutate).not.toHaveBeenCalled();
   });
 });

@@ -233,6 +233,7 @@ class DatabaseModule implements Module {
       throw new Error("DATABASE_CONNECTION_CHANGED: 原资料库连接已失效，请重新打开后再操作");
   }
   private databaseChangeCallbacks: Array<(dbName: string) => void> = [];
+  private databaseClosingCallbacks = new Set<(dbName: string) => void>();
   private hasConnectedDatabase = false;
   private databaseConnectedCallbacks: Array<
     (dbName: string, reason: DatabaseConnectReason) => void
@@ -317,6 +318,15 @@ class DatabaseModule implements Module {
     return () => {
       this.databaseChangeCallbacks = this.databaseChangeCallbacks.filter(cb => cb !== callback);
     };
+  }
+
+  onDatabaseClosing(callback: (dbName: string) => void): () => void {
+    this.databaseClosingCallbacks.add(callback);
+    return () => this.databaseClosingCallbacks.delete(callback);
+  }
+
+  private notifyDatabaseClosing(dbName: string): void {
+    for (const callback of this.databaseClosingCallbacks) callback(dbName);
   }
 
   onDatabaseConnected(
@@ -731,6 +741,7 @@ class DatabaseModule implements Module {
       if (source === "sync_download_reconnect") await getPluginRegistry().invalidateChanges(name);
       const existingSync = this.databases.get(name);
       if (existingSync) {
+        this.notifyDatabaseClosing(name);
         closeImportTables(existingSync);
         existingSync.close();
         this.databases.delete(name);
@@ -780,6 +791,7 @@ class DatabaseModule implements Module {
       }
       withLocalHistoryStore(store => captureLibraryHistory(db, store, undefined, replace), name);
       if (!this.forceCheckpoint(name)) throw new Error("数据库仍在使用，不能安全关闭和同步");
+      this.notifyDatabaseClosing(name);
       closeImportTables(db);
       db.close();
       this.databases.delete(name);
@@ -837,6 +849,7 @@ class DatabaseModule implements Module {
           if (this.databases.has(name)) {
             const existing = this.databases.get(name);
             if (existing) {
+              this.notifyDatabaseClosing(name);
               closeImportTables(existing);
               existing.close();
             }
@@ -1181,6 +1194,7 @@ class DatabaseModule implements Module {
     ipcMain.handle("close-all-database", async () =>
       withDurableDocuments({ reason: "database-change" }, async () => {
         for (const [name, database] of this.databases) {
+          this.notifyDatabaseClosing(name);
           closeImportTables(database);
           database.close();
           this.databases.delete(name);

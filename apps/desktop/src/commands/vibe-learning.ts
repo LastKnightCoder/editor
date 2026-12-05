@@ -11,6 +11,7 @@ import type {
   VLNoteType,
   VLResourceTaskStatus,
   VLResourceProcessingStatus,
+  VLResourceCardSummary,
   VLResourceOutlineItem,
 } from "@/types/vibe-learning";
 
@@ -301,6 +302,19 @@ export const getVLResourceOutlines = async (params: {
   error?: string;
 }> => {
   return await invoke("vl-get-resource-outlines", params);
+};
+
+export const getVLResourceCards = async (params: {
+  projectId: number;
+  mainDbName: string;
+  resourceIds?: number[];
+  allowedResourceIds?: number[];
+}): Promise<{
+  success: boolean;
+  cards: VLResourceCardSummary[];
+  error?: string;
+}> => {
+  return await invoke("vl-get-resource-cards", params);
 };
 
 export const grepVLResourceContent = async (params: {

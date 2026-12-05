@@ -52,7 +52,9 @@ import {
   reembeddingAllResources,
 } from "./recovery";
 import { checkMarkdownExists } from "./markdown-store";
+import { initializeResourceCardQueue } from "./resource-card";
 import {
+  getResourceCards,
   getResourceOutlines,
   readMarkdownContent,
   readMarkdownRange,
@@ -128,6 +130,7 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
   }
 
   async init() {
+    initializeResourceCardQueue();
     // 注册 IPC 处理器
     ipcMain.handle("vl-add-index-task", async (_event, params) => {
       return this.addTask(params);
@@ -285,6 +288,21 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
         }
       ) => {
         return this.getResourceOutlines(params);
+      }
+    );
+
+    ipcMain.handle(
+      "vl-get-resource-cards",
+      async (
+        _event,
+        params: {
+          projectId: number;
+          mainDbName: string;
+          resourceIds?: number[];
+          allowedResourceIds?: number[];
+        }
+      ) => {
+        return this.getResourceCards(params);
       }
     );
 
@@ -603,6 +621,15 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     startSection?: number;
   }) {
     return getResourceOutlines(params);
+  }
+
+  getResourceCards(params: {
+    projectId: number;
+    mainDbName: string;
+    resourceIds?: number[];
+    allowedResourceIds?: number[];
+  }) {
+    return getResourceCards(params);
   }
 
   readMarkdownRange(params: {

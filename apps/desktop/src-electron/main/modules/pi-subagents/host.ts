@@ -25,6 +25,7 @@ import { createSubagentTools } from "./tools";
 import { piEntriesToDesktopMessages } from "../pi-session-transcript";
 import { transcriptOf } from "../pi-session-host-core";
 import { readTranscript } from "../pi-session-store";
+import { parseSessionScope } from "../model-usage/trackers";
 
 interface HostAccess {
   get(id: string): HostedSession | undefined;
@@ -51,6 +52,19 @@ const summarizeArgs = (args: unknown): string | undefined => {
   if (!text) return undefined;
   const line = text.trim().replace(/\s+/g, " ");
   return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+};
+
+const isNotebookResearchParent = (owner: HostedSession): boolean =>
+  parseSessionScope(owner.scope).scope === "vibe-learning-chat";
+
+const isToolAllowedForChild = (
+  owner: HostedSession,
+  toolName: string,
+  risk?: "read" | "write" | "execute"
+): boolean => {
+  if (SUBAGENT_TOOL_NAMES.includes(toolName as never)) return false;
+  if (!isNotebookResearchParent(owner)) return true;
+  return toolName === "vibe_learning_query" && risk === "read";
 };
 
 /** 与 parent() 的 key 同构：库名（不含 .db）+ 父对话 pi 会话 ID */
@@ -304,11 +318,17 @@ export class PiSubagentHost {
       sourceId && parentGeneration
         ? { toolSetId: sourceId, parentSessionId: parent.hostId, parentGeneration }
         : undefined;
+    const notebookChild = isNotebookResearchParent(owner);
+    const childRolePrompt = notebookChild
+      ? "你是父 Agent 创建的 Notebook 只读资料调研子 Agent。仅基于父 Agent 分配的资料范围（resourceIds 或指定主题）做只读查证，优先按 outline → search/grep → read_lines 渐进阅读；检索片段和截断预览不是全文，重要结论须补读原文。证据不足时明确说明，不能凭记忆补全。汇报结论时必须原样保留 vibe_learning_query 返回的 :vlref[...]{...} 行内引用指令及库、项目和定位坐标，供父 Agent 汇总溯源。可用 send_parent 报告进度；最终结果和失败由运行时上报。不能修改资料、生成笔记产物或创建和操作其他 Agent。"
+      : "你是父 Agent 创建的子 Agent。执行收到的任务，保留上下文供后续任务使用。可用 send_parent 报告进度；最终结果和失败由运行时上报。不能创建或操作其他 Agent。";
     const source = {
-      extensions: owner.agentExtensions && [...owner.agentExtensions],
+      extensions: notebookChild ? [] : owner.agentExtensions && [...owner.agentExtensions],
       modelRef: { ...owner.modelRef },
       thinkingLevel: owner.thinkingLevel,
-      systemPrompt: `${owner.systemPromptRef.current}\n\n你是父 Agent 创建的子 Agent。执行收到的任务，保留上下文供后续任务使用。可用 send_parent 报告进度；最终结果和失败由运行时上报。不能创建或操作其他 Agent。`,
+      systemPrompt: notebookChild
+        ? childRolePrompt
+        : `${owner.systemPromptRef.current}\n\n${childRolePrompt}`,
       permissionScope: owner.interactions.permissions.scope,
     };
     const parentActive = () =>
@@ -320,8 +340,9 @@ export class PiSubagentHost {
     let hostId = this.childHosts.get(agent.agentId) ?? randomUUID();
     let child = this.access.get(hostId);
     const activeNames = owner.session.getActiveToolNames();
+    const specRiskByName = new Map(owner.toolSpecs.map(tool => [tool.name, tool.risk]));
     const tools = owner.toolSpecs.filter(
-      tool => activeNames.includes(tool.name) && !SUBAGENT_TOOL_NAMES.includes(tool.name as never)
+      tool => activeNames.includes(tool.name) && isToolAllowedForChild(owner, tool.name, tool.risk)
     );
     if (
       child &&
@@ -377,7 +398,7 @@ export class PiSubagentHost {
       throw new Error("父任务已结束，子执行未启动");
     }
     const allowed = [
-      ...activeNames.filter(name => !SUBAGENT_TOOL_NAMES.includes(name as never)),
+      ...activeNames.filter(name => isToolAllowedForChild(owner, name, specRiskByName.get(name))),
       "send_parent",
     ];
     if (owner.interactive && !allowed.includes("ask-question")) allowed.push("ask-question");
@@ -386,13 +407,15 @@ export class PiSubagentHost {
     await child.control.recover();
     const authorize = child.authorize;
     child.authorize = async (context, toolSignal) => {
+      const toolName = context.toolCall.name;
       const available = () =>
         parentActive() &&
         !signal.aborted &&
         !toolSignal?.aborted &&
-        (owner.session.getActiveToolNames().includes(context.toolCall.name) ||
-          context.toolCall.name === "send_parent" ||
-          (owner.interactive && context.toolCall.name === "ask-question"));
+        ((owner.session.getActiveToolNames().includes(toolName) &&
+          isToolAllowedForChild(owner, toolName, specRiskByName.get(toolName))) ||
+          toolName === "send_parent" ||
+          (owner.interactive && toolName === "ask-question"));
       if (!available()) {
         return { block: true, reason: "父会话已关闭或此工具已停用" };
       }

@@ -23,7 +23,10 @@ vi.mock("../../database", () => ({
 vi.mock("../../markitdown", () => ({
   default: { convertFile: vi.fn() },
 }));
-vi.mock("../../vibe-learning-db", () => ({ default: {} }));
+vi.mock("../../vibe-learning-db", () => ({
+  default: { invalidateResourceCard: vi.fn() },
+  computeResourceContentHash: (content: string) => content,
+}));
 vi.mock("../../tables/vibe-learning-resource", () => ({ default: {} }));
 vi.mock("../media-download", () => ({
   downloadRemoteFile: vi.fn(),

@@ -219,6 +219,16 @@ export interface VLResourceOutlineItem {
   sections: VLResourceOutlineSection[];
   truncated?: boolean;
   nextSection?: number;
+  summary?: string;
+  keywords?: string[];
+}
+
+export interface VLResourceCardSummary {
+  resourceId: number;
+  summary?: string;
+  keywords?: string[];
+  totalLines?: number;
+  totalChars?: number;
 }
 
 export interface VLSearchParams {
