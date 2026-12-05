@@ -23,7 +23,7 @@ const films: Record<string, () => Promise<{ events: Sfx[]; file: string }>> = {
     })),
   "database-promo": () =>
     Promise.all([import("../src/films/feature-films/shared/timeline.ts"), import("../src/films/feature-films/database/script.ts")]).then(([timeline, script]) => ({
-      events: timeline.sfxEvents(timeline.layout(script.DB_CHAPTERS, script.DB_ENDING_AT)),
+      events: timeline.sfxEvents(timeline.layout(script.DB_CHAPTERS)),
       file: "database-promo",
     })),
   "whiteboard-promo": () =>

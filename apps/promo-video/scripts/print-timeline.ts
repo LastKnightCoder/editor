@@ -6,7 +6,7 @@ const films: Record<string, () => Promise<{ chapters: unknown[]; ending?: unknow
   "video-notes": () => import("../src/films/feature-films/video-notes/script.ts").then(m => ({ chapters: m.CHAPTERS })),
   "video-notes-promo": () => import("../src/films/feature-films/video-notes/promo-script.ts").then(m => ({ chapters: m.PROMO_CHAPTERS, ending: m.PROMO_ENDING_AT })),
   "notebook-promo": () => import("../src/films/feature-films/notebook/script.ts").then(m => ({ chapters: m.NB_CHAPTERS, ending: m.NB_ENDING_AT })),
-  "database-promo": () => import("../src/films/feature-films/database/script.ts").then(m => ({ chapters: m.DB_CHAPTERS, ending: m.DB_ENDING_AT })),
+  "database-promo": () => import("../src/films/feature-films/database/script.ts").then(m => ({ chapters: m.DB_CHAPTERS })),
   "whiteboard-promo": () => import("../src/films/feature-films/whiteboard/script.ts").then(m => ({ chapters: m.WB_CHAPTERS, ending: m.WB_ENDING_AT })),
 };
 const { layout } = await import("../src/films/feature-films/shared/timeline.ts");

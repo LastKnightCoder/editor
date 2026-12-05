@@ -68,6 +68,16 @@ export const TRACKS = {
       112.199, 112.64, 113.104, 113.569, 114.033, 114.498, 114.962, 115.426, 115.891, 116.332,
     ],
   },
+  /** 数据库宣传片专用单轨无缝延展版 Cat Walk（44.1kHz 采样级在 corr=0.967 处无痕延展，全长 ~150.9s，单轨避免浏览器多 Audio 重叠） */
+  catWalkDbPromo: {
+    file: "music/database-promo-catwalk.mp3",
+    title: "Cat Walk (Extended)",
+    author: "Arulo",
+    source: "https://mixkit.co/free-stock-music/tag/corporate/（由 mixkit-cat-walk.mp3 在同相乐句处无缝延展）",
+    license: "Mixkit Stock Music Free License（可商用，无需署名；不得原样转售）",
+    offset: 0,
+    duration: 150.9,
+  },
   motivationalTechnology: {
     file: "music/motivational-technology.mp3",
     title: "Motivational Technology",

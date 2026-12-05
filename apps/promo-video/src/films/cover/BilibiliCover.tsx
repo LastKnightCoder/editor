@@ -16,6 +16,7 @@ import { GALLERY_PAGES } from "../gallery/Gallery";
 import { ArticleWindow } from "../product/scenes/WriteChapter";
 import { TutorialChapterWindow } from "./TutorialChapterWindow";
 import { WhiteboardCoverWindow } from "../feature-films/whiteboard/CoverWindow";
+import { DatabaseCoverWindow } from "../feature-films/database/CoverWindow";
 
 type CoverCopy = {
   kicker: string;
@@ -26,7 +27,7 @@ type CoverCopy = {
   badge: string;
 };
 
-export type CoverFilm = "product" | "videoNotes" | "tutorial" | "whiteboard";
+export type CoverFilm = "product" | "videoNotes" | "tutorial" | "whiteboard" | "database";
 
 export const COVERS: Record<CoverFilm, CoverCopy> = {
   product: {
@@ -49,6 +50,13 @@ export const COVERS: Record<CoverFilm, CoverCopy> = {
     accent: "理清思路",
     features: ["PDF 摘录", "思维导图", "AI 画图", "火柴人", "一键演示"],
     badge: "手绘风格 · 画完直接放映",
+  },
+  database: {
+    kicker: "Tau · 数据库",
+    lines: ["把你的笔记，", "变成数据库。"],
+    accent: "数据库",
+    features: ["Excel 导入", "六种视图", "图表下钻", "关联资料", "AI 写表"],
+    badge: "跨表关联 · AI 公式 · 实时查询",
   },
   tutorial: {
     kicker: "Tau · 编辑器教程",
@@ -213,6 +221,17 @@ const WB_VIEWS = {
 };
 
 function WideWindows({ film }: { film: CoverFilm }) {
+  if (film === "database")
+    return (
+      <>
+        <Tilted x={990} y={40} scale={0.54} rotate={3} z={1} size={FEATURE_WINDOW}>
+          <DatabaseCoverWindow kind="chart" />
+        </Tilted>
+        <Tilted x={940} y={450} scale={0.58} rotate={-3} z={2} size={FEATURE_WINDOW}>
+          <DatabaseCoverWindow kind="table" />
+        </Tilted>
+      </>
+    );
   if (film === "whiteboard")
     return (
       <>
@@ -263,6 +282,17 @@ function WideWindows({ film }: { film: CoverFilm }) {
 
 /** 4:3 的窗口：下方摊开（底部叠播放量的那条带只压到窗口） */
 function StandardWindows({ film }: { film: CoverFilm }) {
+  if (film === "database")
+    return (
+      <>
+        <Tilted x={-40} y={640} scale={0.5} rotate={-4} z={1} size={FEATURE_WINDOW}>
+          <DatabaseCoverWindow kind="chart" />
+        </Tilted>
+        <Tilted x={420} y={580} scale={0.56} rotate={2} z={2} size={FEATURE_WINDOW}>
+          <DatabaseCoverWindow kind="table" />
+        </Tilted>
+      </>
+    );
   if (film === "whiteboard")
     return (
       <>
@@ -314,19 +344,37 @@ function StandardWindows({ film }: { film: CoverFilm }) {
 /** 16:9：左侧两行大字，右侧窗口 */
 function WideCover({ film }: { film: CoverFilm }) {
   const copy = COVERS[film];
+  const isDatabase = film === "database";
   return (
     <>
       <WideWindows film={film} />
-      <Veil direction="90deg" from={36} to={48} />
-      <div style={{ position: "absolute", zIndex: 5, left: 110, top: 104, display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+      <Veil direction="90deg" from={isDatabase ? 38 : 36} to={isDatabase ? 49 : 48} />
+      <div
+        style={{
+          position: "absolute",
+          zIndex: 5,
+          left: isDatabase ? 96 : 110,
+          top: 104,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-start",
+        }}
+      >
         <Kicker copy={copy} />
         <div style={{ marginTop: 40 }}>
-          <Title copy={copy} size={168} oneLine={false} />
+          <Title copy={copy} size={isDatabase ? 128 : 168} oneLine={false} />
         </div>
-        <div style={{ marginTop: 44, display: "flex", gap: 14 }}>
+        <div
+          style={{
+            marginTop: isDatabase ? 40 : 44,
+            display: "flex",
+            gap: 14,
+            ...(isDatabase ? { flexWrap: "wrap", maxWidth: 740 } : null),
+          }}
+        >
           <Chips copy={copy} />
         </div>
-        <div style={{ marginTop: 26 }}>
+        <div style={{ marginTop: isDatabase ? 32 : 26 }}>
           <Badge copy={copy} />
         </div>
       </div>
@@ -344,7 +392,7 @@ function StandardCover({ film }: { film: CoverFilm }) {
       <div style={{ position: "absolute", zIndex: 5, left: 90, top: 80, display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
         <Kicker copy={copy} />
         <div style={{ marginTop: 34 }}>
-          <Title copy={copy} size={film === "tutorial" || film === "whiteboard" ? 116 : 140} oneLine />
+          <Title copy={copy} size={film === "tutorial" || film === "whiteboard" || film === "database" ? 112 : 140} oneLine />
         </div>
         <div style={{ marginTop: 36, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", maxWidth: 1260 }}>
           <Chips copy={copy} />
