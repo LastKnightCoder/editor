@@ -1,19 +1,23 @@
 import { useMarkdownImportI18n } from "../i18n";
-import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore, type UIEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FolderOpen, Layers, Newspaper } from "lucide-react";
-import { Editor, type EditorDocument } from "@tau/editor";
+import { FileText, FolderOpen, Layers, List, Newspaper } from "lucide-react";
+import { Editor, type EditorDocument, type EditorRef } from "@tau/editor";
+import { Node, type Descendant, type Editor as SlateEditor } from "slate";
+import { ReactEditor } from "slate-react";
 import { createNodeDocument, NodeTree, type ContentNode } from "@tau/collaboration";
 import { createNodeTreeDocument } from "@tau/editor-collab";
 import { mobileContentPlugins } from "../../../app/plugins/content";
 import { EditorKitPending } from "../../../components/EditorKitPending";
-import { PageHeader } from "../../../components/PageHeader";
+import { PageHeader, PageHeaderButton, PageHeaderTextButton } from "../../../components/PageHeader";
 import { ActionSheet } from "../../../components/ActionSheet";
+import { SnapSheet, type SnapSheetState } from "../../../components/SnapSheet";
 import { toast } from "../../../components/toast";
 import { useAppContext } from "../../../app/AppContext";
 import * as tauri from "../../../services/tauri";
 import { useMobileContentKit } from "../../../services/editorKit";
 import { useSingleFlight } from "../../../hooks/useSingleFlight";
+import { useEdgeFade } from "../../../hooks/useScrollState";
 import { getContentLength } from "../../cards/editorContentUtils";
 import { useInvalidateArticles } from "../../articles/queries";
 import { useInvalidateProjects, useProjectsQuery } from "../../projects/queries";
@@ -28,26 +32,54 @@ const markdownImportSchema = createPageSchema({
 });
 type MarkdownImportParams = typeof markdownImportSchema.type;
 
-function ImportButton(props: {
-  icon: ReactNode;
-  label: string;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={props.disabled}
-      onClick={props.onClick}
-      className="bg-surface shadow-card text-ink-1 flex h-[60px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl text-[13px] font-extrabold disabled:opacity-50"
-    >
-      {props.icon}
-      {props.label}
-    </button>
-  );
+const TOC_SHEET_STATES: SnapSheetState[] = ["normal"];
+const STICKY_TITLE_SCROLL_THRESHOLD = 56;
+const CHARS_PER_MINUTE = 350;
+
+type MarkdownHeading = {
+  blockIndex: number;
+  level: number;
+  text: string;
+};
+
+type LooseBlock = {
+  type?: string;
+  level?: number;
+};
+
+function extractMarkdownMeta(nodes: readonly Descendant[]): {
+  firstH1Text: string | null;
+  headings: MarkdownHeading[];
+} {
+  let firstH1Text: string | null = null;
+  let seenNonEmptyBlock = false;
+  const headings: MarkdownHeading[] = [];
+
+  nodes.forEach((node, blockIndex) => {
+    const text = Node.string(node).trim();
+    const block = node as LooseBlock;
+    const level = block.type === "header" && typeof block.level === "number" ? block.level : null;
+
+    if (!seenNonEmptyBlock && text.length > 0) {
+      seenNonEmptyBlock = true;
+      if (level === 1) {
+        firstH1Text = text;
+      }
+    }
+
+    if (level !== null && text.length > 0) {
+      headings.push({
+        blockIndex,
+        level: Math.min(6, Math.max(1, level)),
+        text,
+      });
+    }
+  });
+
+  return { firstH1Text, headings };
 }
 
-/** 外部打开的 Markdown：只读预览，由用户决定导入为卡片、文章或项目文档 */
+/** 外部打开的 Markdown：暖纸只读预览，顶栏「保存」拉起 ActionSheet 决定导入形态 */
 function MarkdownImportScreen() {
   const { t, locale } = useMarkdownImportI18n();
   const { params } = usePage<MarkdownImportParams>();
@@ -56,9 +88,15 @@ function MarkdownImportScreen() {
   const kit = useMobileContentKit("read");
   const invalidateArticles = useInvalidateArticles();
   const invalidateProjects = useInvalidateProjects();
+  const [saveSheetOpen, setSaveSheetOpen] = useState(false);
   const [projectSheetOpen, setProjectSheetOpen] = useState(false);
+  const [tocOpen, setTocOpen] = useState(false);
+  const [showStickyTitle, setShowStickyTitle] = useState(false);
   const [importing, setImporting] = useState(false);
   const projectsQuery = useProjectsQuery();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<EditorRef | null>(null);
+  useEdgeFade(scrollRef);
 
   const pluginRevision = useSyncExternalStore(
     mobileContentPlugins.subscribe,
@@ -107,12 +145,59 @@ function MarkdownImportScreen() {
       tree?.doc.destroy();
     };
   }, [parsed.data, kit]);
+
   const count = useMemo(() => getContentLength(parsed.data?.content ?? []), [parsed.data]);
+  const { firstH1Text, headings } = useMemo(
+    () => extractMarkdownMeta((parsed.data?.content ?? []) as Descendant[]),
+    [parsed.data]
+  );
+  const minHeadingLevel = useMemo(
+    () => (headings.length ? Math.min(...headings.map(item => item.level)) : 1),
+    [headings]
+  );
+
+  const sourceTitle = params.title.trim();
   const title = params.title || "未命名";
-  const displayTitle = params.title || t("untitled");
+  const displayTitle = sourceTitle || t("untitled");
+  const headerTitle = firstH1Text || displayTitle;
+  const readMinutes = Math.max(1, Math.ceil(count / CHARS_PER_MINUTE));
   const projects = (projectsQuery.data?.pages.flatMap(page => page.items) ?? []).filter(
     project => !project.archived
   );
+
+  const handleScroll = (event: UIEvent<HTMLDivElement>) => {
+    const next = event.currentTarget.scrollTop > STICKY_TITLE_SCROLL_THRESHOLD;
+    setShowStickyTitle(prev => (prev === next ? prev : next));
+  };
+
+  const jumpToHeading = (blockIndex: number) => {
+    setTocOpen(false);
+    const scrollEl = scrollRef.current;
+    if (!scrollEl) return;
+
+    let targetDom: HTMLElement | null = null;
+    const slateEditor = editorRef.current?.getEditor() as SlateEditor | undefined;
+    const targetNode = slateEditor?.children[blockIndex];
+    if (slateEditor && targetNode) {
+      try {
+        targetDom = ReactEditor.toDOMNode(slateEditor as ReactEditor, targetNode);
+      } catch {
+        targetDom = null;
+      }
+    }
+    if (!targetDom) {
+      const fallback = editorRef.current?.getEditableElement()?.children[blockIndex];
+      targetDom = fallback instanceof HTMLElement ? fallback : null;
+    }
+    if (!targetDom) return;
+
+    const top =
+      scrollEl.scrollTop +
+      targetDom.getBoundingClientRect().top -
+      scrollEl.getBoundingClientRect().top -
+      12;
+    scrollEl.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  };
 
   // 创建非幂等：single flight 防连点重复导入
   const runImport = useSingleFlight(async (create: () => Promise<void>) => {
@@ -166,73 +251,186 @@ function MarkdownImportScreen() {
     setProjectSheetOpen(true);
   };
 
-  return (
-    <div className="mobile-kb-screen bg-page fixed inset-0 z-50 flex flex-col">
-      <PageHeader title={t("preview")} onBack={() => navigator.goBack("ui")} />
+  const wordCountLabel = t("wordCount", { count, amount: count.toLocaleString(locale) });
 
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="mobile-page-scroll flex-1 overflow-y-auto overscroll-contain">
-          <div className="px-5 pt-1.5 pb-8">
-            <h2 className="text-ink-1 text-[22px] leading-snug font-extrabold break-words">
-              {displayTitle}
-            </h2>
-            <p className="text-ink-3 mt-1 text-[12.5px] font-bold">
-              {t("meta", { count, amount: count.toLocaleString(locale) })}
-            </p>
-            <div className="mt-4">
-              {parsed.error || previewError ? (
-                <p role="alert">{parsed.error?.message ?? previewError}</p>
-              ) : document ? (
-                <Editor
-                  key={params.markdown}
-                  kit={kit}
-                  document={document}
-                  readonly
-                  className="mobile-card-editor-content"
+  return (
+    <div className="mobile-paper-page bg-surface fixed inset-0 z-50">
+      <div className="mobile-kb-screen flex flex-col">
+        <PageHeader
+          onBack={() => navigator.goBack("ui")}
+          center={
+            <span
+              className={`text-ink-1 block truncate text-center text-[15px] font-bold transition-all duration-200 ${
+                showStickyTitle
+                  ? "translate-y-0 opacity-100"
+                  : "pointer-events-none translate-y-1 opacity-0"
+              }`}
+            >
+              {headerTitle}
+            </span>
+          }
+          actions={
+            <>
+              {headings.length >= 2 ? (
+                <PageHeaderButton
+                  icon={<List size={20} />}
+                  aria-label={t("toc")}
+                  onClick={() => setTocOpen(true)}
                 />
-              ) : (
-                <EditorKitPending />
-              )}
+              ) : null}
+              <PageHeaderTextButton
+                tone="primary"
+                disabled={importing || !parsed.data}
+                onClick={() => setSaveSheetOpen(true)}
+                className="disabled:opacity-45"
+              >
+                {t("save")}
+              </PageHeaderTextButton>
+            </>
+          }
+        />
+
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            className="edge-fade-scroll mobile-page-scroll flex-1 overflow-y-auto px-6"
+          >
+            <div className="pt-1 pb-4">
+              <div className="mb-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="bg-tag-2-soft text-tag-2 inline-flex items-center gap-1 rounded-full px-2.5 py-[3px] text-[12px] font-semibold">
+                    <FileText size={12} strokeWidth={2.3} aria-hidden />
+                    {t("externalMarkdown")}
+                  </span>
+                  <span className="text-ink-3 text-[12.5px] font-medium tabular-nums">
+                    {wordCountLabel}
+                    {count > 0 ? ` · ${t("readMinutes", { minutes: readMinutes })}` : ""}
+                  </span>
+                </div>
+
+                {firstH1Text ? (
+                  sourceTitle && sourceTitle !== firstH1Text ? (
+                    <p className="text-ink-3 mt-2 truncate text-[12.5px]">{sourceTitle}</p>
+                  ) : null
+                ) : (
+                  <h1 className="text-ink-1 mobile-reading-font mt-3 text-[25px] leading-[1.3] font-bold tracking-[-0.015em] break-words">
+                    {displayTitle}
+                  </h1>
+                )}
+              </div>
+
+              <div>
+                {parsed.error || previewError ? (
+                  <p role="alert" className="text-danger text-sm">
+                    {parsed.error?.message ?? previewError}
+                  </p>
+                ) : document ? (
+                  <Editor
+                    ref={editorRef}
+                    key={params.markdown}
+                    kit={kit}
+                    document={document}
+                    readonly
+                    className="mobile-card-editor-content mobile-markdown-preview"
+                  />
+                ) : (
+                  <EditorKitPending />
+                )}
+              </div>
             </div>
           </div>
         </div>
 
-        <div
-          className="flex flex-none gap-2.5 px-[18px] pt-3.5"
-          style={{ background: "linear-gradient(to top, var(--tau-bg-page) 62%, transparent)" }}
-        >
-          <ImportButton
-            icon={<Layers size={18} />}
-            label={t("saveCard")}
-            disabled={importing || !parsed.data}
-            onClick={() => void importAsCard()}
-          />
-          <ImportButton
-            icon={<Newspaper size={18} />}
-            label={t("saveArticle")}
-            disabled={importing || !parsed.data}
-            onClick={() => void importAsArticle()}
-          />
-          <ImportButton
-            icon={<FolderOpen size={18} />}
-            label={t("saveProject")}
-            disabled={importing || !parsed.data}
-            onClick={openProjectSheet}
-          />
-        </div>
-      </div>
+        <ActionSheet
+          open={saveSheetOpen}
+          kind={t("externalMarkdown")}
+          title={headerTitle}
+          subtitle={t("saveSubtitle")}
+          items={[
+            {
+              key: "card",
+              label: t("saveCard"),
+              desc: t("saveCardDesc"),
+              icon: <Layers size={17} />,
+              tone: "lilac",
+              onClick: () => void importAsCard(),
+            },
+            {
+              key: "article",
+              label: t("saveArticle"),
+              desc: t("saveArticleDesc"),
+              icon: <Newspaper size={17} />,
+              tone: "apricot",
+              onClick: () => void importAsArticle(),
+            },
+            {
+              key: "project",
+              label: t("saveProject"),
+              desc: t("saveProjectDesc"),
+              icon: <FolderOpen size={17} />,
+              tone: "sage",
+              onClick: openProjectSheet,
+            },
+          ]}
+          onClose={() => setSaveSheetOpen(false)}
+        />
 
-      <ActionSheet
-        open={projectSheetOpen}
-        title={t("projectTitle")}
-        subtitle={t("projectSubtitle", { title: displayTitle })}
-        items={projects.map(project => ({
-          label: project.title,
-          icon: <FolderOpen size={16} />,
-          onClick: () => void importToProject(project),
-        }))}
-        onClose={() => setProjectSheetOpen(false)}
-      />
+        <ActionSheet
+          open={projectSheetOpen}
+          title={t("projectTitle")}
+          subtitle={t("projectSubtitle", { title: headerTitle })}
+          items={projects.map(project => ({
+            key: String(project.id),
+            label: project.title,
+            icon: <FolderOpen size={16} />,
+            tone: "sage",
+            onClick: () => void importToProject(project),
+          }))}
+          onClose={() => setProjectSheetOpen(false)}
+        />
+
+        <SnapSheet
+          open={tocOpen}
+          states={TOC_SHEET_STATES}
+          normalHeight={0.56}
+          onClose={() => setTocOpen(false)}
+          containerClassName="mobile-paper-page"
+        >
+          <SnapSheet.Handle />
+          <div className="border-line-2 border-b px-6 pb-3.5">
+            <div className="text-ink-1 text-[17px] font-bold">{t("tocTitle")}</div>
+            <div className="text-ink-3 mt-0.5 text-[12px]">
+              {t("tocSubtitle", { count: headings.length })}
+            </div>
+          </div>
+          <SnapSheet.Scroll className="px-3 py-2">
+            {headings.map(item => (
+              <button
+                key={`${item.blockIndex}-${item.level}`}
+                type="button"
+                onClick={() => jumpToHeading(item.blockIndex)}
+                className="active:bg-hover flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[14px] transition-colors"
+                style={{ paddingLeft: 12 + (item.level - minHeadingLevel) * 14 }}
+              >
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    item.level === 2 ? "bg-accent" : "bg-ink-3 opacity-65"
+                  }`}
+                  aria-hidden
+                />
+                <span
+                  className={`truncate ${
+                    item.level <= 2 ? "text-ink-1 font-semibold" : "text-ink-2 font-medium"
+                  }`}
+                >
+                  {item.text}
+                </span>
+              </button>
+            ))}
+          </SnapSheet.Scroll>
+        </SnapSheet>
+      </div>
     </div>
   );
 }

@@ -1,16 +1,27 @@
 {
   "preview": "Markdown 預覽",
+  "externalMarkdown": "外部 Markdown",
   "untitled": "未命名",
   "meta": "外部檔案 · {{amount}} 字",
+  "wordCount": "{{amount}} 字",
+  "readMinutes": "約 {{minutes}} 分鐘",
   "openFailed": "開啟檔案失敗",
   "importFailed": "匯入失敗",
   "cardDone": "已匯入為卡片",
   "articleDone": "已匯入為文章",
   "projectDone": "已匯入至「{{title}}」",
   "noProjects": "還沒有專案，請先到專案頁建立",
+  "save": "儲存",
+  "saveSubtitle": "選擇要儲存的形態，原格式與表格將完整保留",
   "saveCard": "存為卡片",
+  "saveCardDesc": "進入卡片流，適合輕摘錄與快速回顧",
   "saveArticle": "存為文章",
+  "saveArticleDesc": "保留獨立標題與大綱，適合長文精讀",
   "saveProject": "加入專案",
+  "saveProjectDesc": "作為文件放入指定專案根目錄",
   "projectTitle": "匯入至專案",
-  "projectSubtitle": "將「{{title}}」文件放在專案根目錄"
+  "projectSubtitle": "將「{{title}}」文件放在專案根目錄",
+  "toc": "目錄",
+  "tocTitle": "文件目錄",
+  "tocSubtitle": "{{count}} 個標題 · 輕點跳轉"
 }

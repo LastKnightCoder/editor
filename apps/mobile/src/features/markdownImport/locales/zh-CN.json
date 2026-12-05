@@ -1,16 +1,27 @@
 {
   "preview": "Markdown 预览",
+  "externalMarkdown": "外部 Markdown",
   "untitled": "未命名",
   "meta": "外部文件 · {{amount}} 字",
+  "wordCount": "{{amount}} 字",
+  "readMinutes": "约 {{minutes}} 分钟",
   "openFailed": "打开文件失败",
   "importFailed": "导入失败",
   "cardDone": "已导入为卡片",
   "articleDone": "已导入为文章",
   "projectDone": "已导入到「{{title}}」",
   "noProjects": "还没有项目，先到项目页新建一个",
+  "save": "保存",
+  "saveSubtitle": "选择要保存的形态，原格式与表格将完整保留",
   "saveCard": "存为卡片",
+  "saveCardDesc": "进入卡片流，适合轻摘录与快速回顾",
   "saveArticle": "存为文章",
+  "saveArticleDesc": "保留独立标题与大纲，适合长文精读",
   "saveProject": "加入项目",
+  "saveProjectDesc": "作为文档放入指定项目根目录",
   "projectTitle": "导入到项目",
-  "projectSubtitle": "作为「{{title}}」文档放在项目根目录"
+  "projectSubtitle": "作为「{{title}}」文档放在项目根目录",
+  "toc": "目录",
+  "tocTitle": "文档目录",
+  "tocSubtitle": "{{count}} 个标题 · 轻点跳转"
 }

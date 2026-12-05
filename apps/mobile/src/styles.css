@@ -260,6 +260,102 @@ code {
   font-size: 0.84em;
 }
 
+/* 外部 Markdown 只读预览排版：左对齐防中英混排裂谷，收敛 375px 窄屏下的标题字阶与上下间距 */
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"] {
+  font-size: 16.5px;
+  line-height: 1.76;
+  overflow-wrap: break-word;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  p[data-slate-node="element"] {
+  margin-bottom: 0.85em;
+  text-align: left;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  [data-slate-leaf]
+  code {
+  overflow-wrap: anywhere;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  div:has(> [data-slate-node="element"] > h1) {
+  margin-top: 0.25em;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  div:has(> [data-slate-node="element"] > h2) {
+  margin-top: 1.5em;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  div:has(> [data-slate-node="element"] > h3) {
+  margin-top: 1.15em;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  div:has(> [data-slate-node="element"] > :is(h4, h5, h6)) {
+  margin-top: 0.95em;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"] > :first-child,
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  > :first-child
+  div:has(> [data-slate-node="element"] > :is(h1, h2, h3, h4, h5, h6)) {
+  margin-top: 0;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  [data-slate-node="element"]
+  > h1 {
+  font-size: 1.52em;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  margin-bottom: 0.65em;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  [data-slate-node="element"]
+  > h2 {
+  width: 100%;
+  font-size: 1.24em;
+  line-height: 1.38;
+  letter-spacing: -0.01em;
+  margin-bottom: 0.5em;
+  padding-top: 0.9em;
+  border-top: 1px solid var(--tau-line-2);
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  > :first-child
+  [data-slate-node="element"]
+  > h2 {
+  padding-top: 0;
+  border-top: none;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  [data-slate-node="element"]
+  > h3 {
+  font-size: 1.05em;
+  line-height: 1.42;
+  margin-bottom: 0.4em;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"]
+  [data-slate-node="element"]
+  > :is(h4, h5, h6) {
+  font-size: 0.96em;
+  line-height: 1.45;
+  margin-bottom: 0.35em;
+}
+
+.mobile-card-editor-content.mobile-markdown-preview[data-slate-editor="true"] table {
+  font-size: 0.85em;
+  line-height: 1.5;
+}
+
 /* ── 通用输入框 ──
    放在 components 层：调用处可用 Tailwind 工具类覆盖底色/圆角/内边距；字号与最小高度是规范，不要覆盖 */
 @layer components {
