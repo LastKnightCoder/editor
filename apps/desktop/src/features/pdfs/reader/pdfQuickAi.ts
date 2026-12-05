@@ -381,7 +381,10 @@ export async function imageUrlToQuickAiImage(
       { desktopFetch },
       { ...context, signal: scope.signal }
     ).desktopFetch(resolved, { signal: scope.signal });
-    if (!res.ok) throw new Error(pdfText("quickAi.imageReadFailed"));
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(pdfText("quickAi.imageReadFailed"));
+    }
     blob = await res.blob();
   } else {
     const bytes = await bindDatabaseCommands(

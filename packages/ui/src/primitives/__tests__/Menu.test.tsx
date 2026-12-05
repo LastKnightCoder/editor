@@ -120,6 +120,43 @@ describe("Menu（方案 B）", () => {
     expect(document.activeElement).toBe(h.trigger);
   });
 
+  it.each(["pointer", "keyboard"] as const)(
+    "单选命令通过 %s 选择后关闭，键盘还焦且指针保留宿主焦点",
+    input => {
+      const editor = document.createElement("textarea");
+      document.body.append(editor);
+      const changed = vi.fn();
+      function RadioMenu() {
+        const [open, setOpen] = useState(false);
+        return (
+          <Menu preserveFocus open={open} onOpenChange={setOpen} trigger={<button>styles</button>}>
+            <Menu.RadioGroup value="first" onValueChange={changed} closeOnSelect>
+              <Menu.RadioItem value="second">second</Menu.RadioItem>
+            </Menu.RadioGroup>
+          </Menu>
+        );
+      }
+      const h = render(<RadioMenu />);
+      cleanups.push(() => {
+        h.cleanup();
+        editor.remove();
+      });
+      if (input === "pointer") {
+        editor.focus();
+        act(() => h.trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+        click(items(h.menu)[0]);
+      } else {
+        h.trigger.focus();
+        key(h.trigger, "ArrowDown");
+        expect(document.activeElement).toBe(h.menu);
+        key(h.menu, "Enter");
+      }
+      expect(changed).toHaveBeenCalledExactlyOnceWith("second");
+      expect(h.menu.dataset.open).toBe("false");
+      expect(document.activeElement).toBe(input === "keyboard" ? h.trigger : editor);
+    }
+  );
+
   it("键盘打开另一个菜单时只保留新菜单，旧菜单不抢回焦点", () => {
     const h = render(
       <>

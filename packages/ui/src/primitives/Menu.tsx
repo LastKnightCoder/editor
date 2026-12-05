@@ -452,12 +452,28 @@ function MenuCheckboxItem({
 export interface MenuRadioGroupProps {
   value?: string;
   onValueChange?: (value: string) => void;
+  /** 选中后关闭整棵菜单并按输入方式还焦；默认保持打开。 */
+  closeOnSelect?: boolean;
   children: ReactNode;
 }
 
-function MenuRadioGroup({ value, onValueChange, children }: MenuRadioGroupProps) {
+function MenuRadioGroup({
+  value,
+  onValueChange,
+  closeOnSelect = false,
+  children,
+}: MenuRadioGroupProps) {
+  const root = useContext(MenuRootContext);
   return (
-    <RadioGroupContext.Provider value={{ value, onValueChange }}>
+    <RadioGroupContext.Provider
+      value={{
+        value,
+        onValueChange: next => {
+          onValueChange?.(next);
+          if (closeOnSelect) root?.closeMenu();
+        },
+      }}
+    >
       {children}
     </RadioGroupContext.Provider>
   );
@@ -490,9 +506,7 @@ function MenuRadioItem({ value, icon, kbd, disabled, children, className }: Menu
       data-hl={isHl}
       aria-disabled={disabled}
       onPointerEnter={disabled ? undefined : () => level.setHl(id)}
-      onClick={
-        disabled ? undefined : () => group?.onValueChange?.(value) // 单选项触发不关闭（组内互斥由受控 value 保证）
-      }
+      onClick={disabled ? undefined : () => group?.onValueChange?.(value)}
       className={cn(
         "group/mi text-ink-1 rounded-tau-sm text-tau-body mb-[2px] flex h-[34px] cursor-pointer items-center gap-[9px] px-2.5 text-left",
         "data-[hl=true]:bg-hover",

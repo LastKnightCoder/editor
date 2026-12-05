@@ -127,10 +127,8 @@ export function MarkupStyleMenu({
       >
         <Menu.RadioGroup
           value={value}
-          onValueChange={style => {
-            onChange(style as MarkupStyle);
-            setOpen(false);
-          }}
+          closeOnSelect
+          onValueChange={style => onChange(style as MarkupStyle)}
         >
           {MARKUP_STYLES.map(style => {
             const Icon = STYLE_ICON[style];

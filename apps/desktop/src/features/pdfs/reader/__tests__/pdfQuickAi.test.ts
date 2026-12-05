@@ -1,4 +1,5 @@
 import { Blob as NodeBlob } from "node:buffer";
+import { transferableAbortController } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MessageContentItem } from "@tau/shared";
 import { EHighlightColor, PDF_ANNOTATION_SUBTYPE, type Note, type PdfAnnotation } from "@/types";
@@ -8,6 +9,7 @@ const boundary = vi.hoisted(() => ({
   listeners: new Map<string, Set<(...args: unknown[]) => void>>(),
   context: vi.fn(),
   read: vi.fn(),
+  fetch: vi.fn(),
 }));
 vi.mock("@/electron", async original => ({
   ...(await original<typeof import("@/electron")>()),
@@ -27,11 +29,13 @@ vi.mock("@/commands/file", async original => ({
   ...(await original<typeof import("@/commands/file")>()),
   readBinaryFile: boundary.read,
 }));
+vi.mock("@/commands/fetch", () => ({ desktopFetch: boundary.fetch }));
 
 import useSettingStore from "@/stores/useSettingStore";
 import { getMarkdown, importFromMarkdown } from "@/utils/markdown";
 import { rememberDatabaseConnection } from "@/services/command-context";
 import { captureMaterialActionScope } from "@/services/material-action-scope";
+import { createBridgeFetch } from "@/services/fetch-bridge";
 import {
   appendMarkdownToNotes,
   buildAnnotationsContextBlock,
@@ -175,6 +179,42 @@ describe("标注上下文与笔记保留", () => {
 });
 
 describe("请求生命周期与多模态边界", () => {
+  it.each([403, 404])("截图返回 HTTP %s 时释放桥接传输，无需等待关闭气泡", async status => {
+    const live = new Set<number>();
+    let opened = false;
+    const fetch = createBridgeFetch({
+      open: async () => {
+        opened = true;
+        live.add(1);
+        return 1;
+      },
+      upload: async () => false,
+      response: async () => ({
+        status,
+        statusText: "Image unavailable",
+        headers: [],
+        url: "https://example.test/capture.png",
+        redirected: false,
+        type: "basic",
+        hasBody: true,
+      }),
+      read: async () => null,
+      cancel: async id => {
+        live.delete(id);
+      },
+    });
+    boundary.fetch.mockImplementation(fetch);
+    // Node Fetch 要求同一运行时的 AbortSignal，不能接收 JSDOM 的实例。
+    const controller = transferableAbortController();
+    const scope = captureMaterialActionScope({ ...fileContext, signal: controller.signal });
+    await expect(
+      imageUrlToQuickAiImage("https://example.test/capture.png", scope)
+    ).rejects.toThrow();
+    expect(opened).toBe(true);
+    expect(controller.signal.aborted).toBe(false);
+    expect(live.size).toBe(0);
+  });
+
   it("替换、关闭与来源会话中止后，只有当前请求仍可提交结果", async () => {
     const session = createQuickAiSession();
     const parent = new AbortController();
