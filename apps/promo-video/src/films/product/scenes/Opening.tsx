@@ -8,7 +8,7 @@ import { ease, mix, mixColor, progress } from "../../../brand/motion";
 import { fonts } from "../../../brand/tokens";
 import { RevealText } from "../../../kit/RevealText";
 import { StageFill, useStage } from "../../../kit/Stage";
-import { useTextPoints, type GlyphText } from "../../../kit/textPoints";
+import { nearestPairs, useTextPoints, type GlyphText } from "../../../kit/textPoints";
 import { ArticleWindow } from "./WriteChapter";
 import { BRAND } from "../copy";
 import { f, P } from "../timeline";
@@ -19,26 +19,6 @@ const ORIGIN = { x: 960 - GLYPH.width / 2, y: 150 };
 const COUNT = 520;
 
 type Dot = { sx: number; sy: number; tx: number; ty: number; r: number; delay: number; phase: number };
-
-export function nearestPairs(points: { x: number; y: number }[], k: number, maxDist: number) {
-  const pairs: [number, number][] = [];
-  const seen = new Set<string>();
-  points.forEach((p, i) => {
-    points
-      .map((q, j) => ({ j, d: Math.hypot(p.x - q.x, p.y - q.y) }))
-      .filter(o => o.j !== i && o.d < maxDist)
-      .sort((a, b) => a.d - b.d)
-      .slice(0, k)
-      .forEach(({ j }) => {
-        const key = i < j ? `${i}-${j}` : `${j}-${i}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          pairs.push([i, j]);
-        }
-      });
-  });
-  return pairs;
-}
 
 export function Opening() {
   const frame = useCurrentFrame();

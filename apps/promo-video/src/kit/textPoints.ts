@@ -5,6 +5,26 @@ export type GlyphText = { text: string; font: string; size: number; width: numbe
 
 const cache = new Map<string, { x: number; y: number }[]>();
 
+export function nearestPairs(points: { x: number; y: number }[], k: number, maxDist: number) {
+  const pairs: [number, number][] = [];
+  const seen = new Set<string>();
+  points.forEach((p, i) => {
+    points
+      .map((q, j) => ({ j, d: Math.hypot(p.x - q.x, p.y - q.y) }))
+      .filter(o => o.j !== i && o.d < maxDist)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, k)
+      .forEach(({ j }) => {
+        const key = i < j ? `${i}-${j}` : `${j}-${i}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          pairs.push([i, j]);
+        }
+      });
+  });
+  return pairs;
+}
+
 /**
  * 把一段文字栅格化后取样成点（坐标以文字框左上为原点），供「光点织成字」使用。
  * 在浏览器里用 canvas 取样，首帧前用 delayRender 等字体就绪；结果按参数缓存。

@@ -15,7 +15,7 @@ import { ModuleTag } from "../../../kit/ModuleTag";
 import { RevealText } from "../../../kit/RevealText";
 import { useStage } from "../../../kit/Stage";
 import { TauMark } from "../../../kit/TauMark";
-import { useTextPoints, type GlyphText } from "../../../kit/textPoints";
+import { nearestPairs, useTextPoints, type GlyphText } from "../../../kit/textPoints";
 import { AppWindow, WINDOW } from "../../../app-kit/AppWindow";
 import { WeReadPage } from "../../../app-kit/pages/WeReadPage";
 import { FinderWindow } from "../../../app-kit/pages/FinderWindow";
@@ -26,7 +26,6 @@ import { GALLERY_PAGES, type GalleryPage } from "../../gallery/Gallery";
 import { ENDING, PLUGIN_TAGS, SLOGAN, URL } from "../copy";
 import { beat, BEAT_SEC, f, P } from "../timeline";
 import { aiWindow } from "./AiChapter";
-import { nearestPairs } from "./Opening";
 import { ArticleWindow } from "./WriteChapter";
 
 const CELL = { w: 1600, h: 1020 };
