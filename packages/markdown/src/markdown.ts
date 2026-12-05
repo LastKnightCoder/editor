@@ -639,7 +639,8 @@ const importWithPositionsInContext = (
     wrapperPosition?: {
       start?: { line?: number; column?: number; offset?: number };
       end?: { line?: number; column?: number; offset?: number };
-    }
+    },
+    recordPositions = trackPositions
   ) => {
     let astNodeIndex = 0;
     let skipUntilIndex = -1;
@@ -669,7 +670,7 @@ const importWithPositionsInContext = (
         const item = restored ?? { type: "formatted" as const, text: raw, ...markContext };
         const path = [...parentPath, slateResultArray.length];
         slateResultArray.push(item);
-        if (trackPositions) {
+        if (recordPositions) {
           const text = getFormattedText(item);
           const encoded = encodeTextLabel(text);
           const canonicalLabel =
@@ -722,7 +723,8 @@ const importWithPositionsInContext = (
             {
               start: astChildNode.position?.start,
               end: closeNode?.position?.end || astChildNode.position?.end,
-            }
+            },
+            recordPositions
           );
 
           skipUntilIndex = closeIndex;
@@ -739,7 +741,8 @@ const importWithPositionsInContext = (
           astChildNode,
           parentPath,
           { ...markContext, ...textClaim.marks },
-          textClaim.rule.position === "inherit" ? wrapperPosition : astChildNode.position
+          textClaim.rule.position === "inherit" ? wrapperPosition : astChildNode.position,
+          recordPositions
         );
         astNodeIndex += 1;
         continue;
@@ -758,7 +761,7 @@ const importWithPositionsInContext = (
         slateResultArray.push(slateNode);
         const slatePath = [...parentPath, insertIndex];
 
-        const mapping = trackPositions
+        const mapping = recordPositions
           ? buildTextMapping(
               {
                 slateTextPath: slatePath,
@@ -797,7 +800,7 @@ const importWithPositionsInContext = (
         const prefixLength = Math.floor(extra / 2);
         const suffixLength = extra - prefixLength;
 
-        const mapping = trackPositions
+        const mapping = recordPositions
           ? buildTextMapping(
               {
                 slateTextPath: slatePath,
@@ -834,7 +837,7 @@ const importWithPositionsInContext = (
         const slatePath = [...parentPath, insertIndex];
 
         if (isFormattedNode(node)) {
-          const mapping = trackPositions
+          const mapping = recordPositions
             ? buildTextMapping(
                 {
                   slateTextPath: slatePath,
@@ -849,7 +852,7 @@ const importWithPositionsInContext = (
             positionMap.addTextMapping(mapping);
           }
         } else if (
-          trackPositions &&
+          recordPositions &&
           astChildNode.position &&
           (isVoidSlateElementType(getNodeType(node)) || isRestoredNode(node))
         ) {
@@ -902,6 +905,9 @@ const importWithPositionsInContext = (
               getCurrentParseContext().inlineWrapperDirectives.has(astChildNode.name))
               ? astChildNode.position
               : wrapperPosition;
+          // void 元素的子节点仅用于让 normalize 读取指令标签，不向 positionMap 写入子节点映射
+          const recordChildPositions =
+            recordPositions && !isVoidSlateElementType(getNodeType(node));
 
           dfsWithPositions(
             astChildNode.children,
@@ -909,7 +915,8 @@ const importWithPositionsInContext = (
             astChildNode,
             slatePath,
             markContext,
-            nextWrapper
+            nextWrapper,
+            recordChildPositions
           );
         }
       }

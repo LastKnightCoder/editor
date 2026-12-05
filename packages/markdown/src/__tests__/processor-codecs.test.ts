@@ -145,4 +145,63 @@ describe("createMarkdownProcessor codecs", () => {
     const exported = md.getMarkdownWithPositions(imported.content);
     expect(exported.positionMap.getElementMappingBySlatePath([index])?.isVoid).toBe(true);
   });
+
+  it("带标签的 void textDirective 不会向 positionMap 写入残留子节点文本映射", () => {
+    // 回归：void textDirective（如 :vlref / :chat-ref）递归读取 [...] 标签供 normalize 消费时，
+    // 不应把临时子文本写入 positionMap，否则 normalize 压回空叶子后会遗留失真的 slateLength。
+    const md = createMarkdownProcessor({
+      codecs: [
+        paragraphCodec,
+        {
+          type: "cite",
+          isVoid: true,
+          directives: {
+            cite: attrs =>
+              ({
+                type: "cite",
+                id: attrs.id ?? "",
+                children: [],
+              }) as unknown as Descendant,
+          },
+          normalize: element => {
+            const label = element.children
+              .map(child => (typeof child.text === "string" ? child.text : ""))
+              .join("");
+            if (!label && element.children.length === 1) return null;
+            return [{ ...element, label, children: [{ type: "formatted", text: "" }] }];
+          },
+          serializer: {
+            toMarkdown: element => `:cite[${element.label ?? ""}]{id=${element.id ?? ""}}`,
+          },
+        },
+      ],
+    });
+
+    const imported = md.importFromMarkdownWithPositions(":cite[来源标签]{id=7}\n\n后文\n");
+    expect(imported.content[0]).toMatchObject({
+      type: "paragraph",
+      children: [
+        {
+          type: "cite",
+          id: "7",
+          label: "来源标签",
+          children: [{ type: "formatted", text: "" }],
+        },
+      ],
+    });
+    expect(imported.positionMap.getElementMappingBySlatePath([0, 0])).toMatchObject({
+      type: "element",
+      elementType: "cite",
+      isVoid: true,
+    });
+    expect(imported.positionMap.markdownToSlate({ line: 0, ch: 5 })).toEqual({
+      path: [0, 0],
+      offset: 0,
+    });
+    // 空行落入最近文本节点兜底时，不应命中 void 内部被压回空叶子的陈旧子文本映射 [0, 0, 0]
+    expect(imported.positionMap.markdownToSlate({ line: 1, ch: 0 })).toEqual({
+      path: [1, 0],
+      offset: 0,
+    });
+  });
 });
