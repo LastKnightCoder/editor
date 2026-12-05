@@ -4,6 +4,7 @@ import type { ChatInputAreaHandle } from "@/components/ChatInputArea";
 import type { ChatMessage } from "@/types";
 import { piChatRuntime } from "@/services/piChatRuntime";
 import type { MessageContentItem } from "@tau/shared";
+import type { ChatSubmission } from "@/services/chatSubmission";
 import type { EditingDraftState, HiddenPromptContextState } from "../chatContainerUtils";
 import { useHooksFeedbackI18n } from "@/hooks/i18n";
 
@@ -18,7 +19,9 @@ interface ChatQueueOptions {
   conversationKeyRef: RefObject<string>;
   sendMessageContent: (
     userContent: MessageContentItem[],
-    expectedConversationKey?: string
+    expectedConversationKey?: string,
+    onAccepted?: () => void,
+    submission?: ChatSubmission
   ) => Promise<boolean | "deferred">;
   editingDraft: EditingDraftState | null;
   hiddenPromptContext: HiddenPromptContextState | null;
@@ -64,9 +67,9 @@ export function useChatQueue({
   );
 
   const editQueuedMessage = useMemoizedFn((index: number) => {
-    const content = piChatRuntime.takeQueuedMessage(sessionKey, index);
-    if (!content) return;
-    editTextRef.current?.setValue(queuedMessageText(content));
+    const submission = piChatRuntime.takeQueuedMessage(sessionKey, index);
+    if (!submission) return;
+    editTextRef.current?.setValue(queuedMessageText(submission.content));
     editTextRef.current?.focusEnd();
   });
 
@@ -95,7 +98,12 @@ export function useChatQueue({
         const nextMessage = piChatRuntime.dequeueMessage(conversationKey);
         if (!nextMessage) return;
 
-        const sent = await sendMessageContent(nextMessage, conversationKey);
+        const sent = await sendMessageContent(
+          nextMessage.content,
+          conversationKey,
+          undefined,
+          nextMessage
+        );
         const isConversationInactive =
           conversationKeyRef.current !== conversationKey ||
           getConversationKey(actualChatRef.current.id) !== conversationKey;

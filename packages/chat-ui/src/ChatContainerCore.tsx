@@ -147,6 +147,8 @@ export interface ChatContainerCoreProps {
   modelSelectItems?: ChatDropdownItem[];
   createMessageLoading?: boolean;
   allowSendWhileLoading?: boolean;
+  /** 宿主会在提交时合并输入框外的待发内容。 */
+  hasExternalContent?: boolean;
   queuedMessageCount?: number;
   onCreateNewMessage?: () => void;
   onMcpManagerClick?: () => void;
@@ -203,6 +205,7 @@ export const ChatContainerCore = React.forwardRef<ChatContainerCoreHandle, ChatC
       modelSelectItems = [],
       createMessageLoading = false,
       allowSendWhileLoading = false,
+      hasExternalContent = false,
       queuedMessageCount = 0,
       onCreateNewMessage,
       onMcpManagerClick,
@@ -426,7 +429,7 @@ export const ChatContainerCore = React.forwardRef<ChatContainerCoreHandle, ChatC
       const textContent = extractTextContent(messageContent);
       const hasAttachment = hasNonTextContent(messageContent);
 
-      if (!textContent.trim() && !hasAttachment) return;
+      if (!textContent.trim() && !hasAttachment && !hasExternalContent) return;
 
       onUserSend?.();
 
@@ -440,6 +443,7 @@ export const ChatContainerCore = React.forwardRef<ChatContainerCoreHandle, ChatC
     }, [
       allowSendWhileLoading,
       hasNonTextContent,
+      hasExternalContent,
       isLoading,
       onUserSend,
       onSendMessageContent,

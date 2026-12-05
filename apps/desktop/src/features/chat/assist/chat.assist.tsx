@@ -10,5 +10,5 @@ export default defineAssistView({
   component: ChatDock,
   keepAlive: true,
   feature: "chat",
-  hiddenOn: ({ key, ownsChat }) => key === "chat" || ownsChat,
+  hiddenOn: ({ key }) => key === "chat",
 });

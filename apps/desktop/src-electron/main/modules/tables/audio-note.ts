@@ -8,6 +8,7 @@ import { canonicalContractJson } from "@tau/db-schema/content-contracts";
 import AudioNoteItemTable from "./audio-note-item";
 import { ContentIdentityTable } from "./content-identity";
 import ChatSessionTable from "./chat-session";
+import EntityLineageTable from "./entity-lineage";
 import { audioNoteIndexQueue } from "../video-note-index-queue";
 import { editTranscriptSegment, updateSpeakerAssignments } from "./media-note-transcript";
 import type { SpeakerAssignmentsUpdate, TranscriptSegmentUpdate } from "@/types/media-note";
@@ -206,6 +207,7 @@ export default class AudioNoteTable {
   ): number {
     AudioNoteItemTable.removeByAudioNoteId(db, id);
     ChatSessionTable.removeByDomain(db, "audio-note-chat", String(id));
+    EntityLineageTable.removeFromSrc(db, { kind: "audio-note", id }, "discussed_in");
     audioNoteIndexQueue.cleanupVideoNoteArtifacts(basename(db.name), id);
     const result = db.prepare(`DELETE FROM audio_note_sources WHERE id = ?`).run(id);
     Operation.insertOperation(db, "audio-note", "delete", id, Date.now());

@@ -32,6 +32,13 @@ interface ChatDropdownSelectorProps {
   titleRef?: React.RefObject<EditTextHandle | null>;
   /** 列表末行「全部会话…」（有全量管理入口的宿主才传） */
   onOpenLibrary?: () => void;
+  /** 与当前打开文档关联的会话 ID：置顶分组成「与当前文档相关」 */
+  relatedChatIds?: readonly string[];
+  relatedGroupLabel?: string;
+  otherGroupLabel?: string;
+  /** 外部受控展开（如续接提示条点「全部 ▾」） */
+  listOpen?: boolean;
+  onListOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -50,9 +57,19 @@ const ChatDropdownSelector = memo(
     disabled,
     titleRef,
     onOpenLibrary,
+    relatedChatIds,
+    relatedGroupLabel,
+    otherGroupLabel,
+    listOpen: controlledListOpen,
+    onListOpenChange,
   }: ChatDropdownSelectorProps) => {
     const { t } = useReadingI18n();
-    const [listOpen, setListOpen] = useState(false);
+    const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+    const listOpen = controlledListOpen ?? uncontrolledOpen;
+    const setListOpen = (next: boolean) => {
+      setUncontrolledOpen(next);
+      onListOpenChange?.(next);
+    };
     const [query, setQuery] = useState("");
     const [renaming, setRenaming] = useState(false);
     const draftTitle = useRef("");
@@ -73,6 +90,42 @@ const ChatDropdownSelector = memo(
         .filter(c => !q || (c.title || "").toLowerCase().includes(q))
         .map(chat => ({ chat, pinned: chat.orderNum != null }));
     }, [chats, query]);
+
+    const relatedIdSet = useMemo(
+      () => (relatedChatIds && relatedChatIds.length > 0 ? new Set(relatedChatIds) : null),
+      [relatedChatIds]
+    );
+    const { relatedRows, otherRows } = useMemo(() => {
+      if (!relatedIdSet) return { relatedRows: [] as typeof rows, otherRows: rows };
+      const related: typeof rows = [];
+      const other: typeof rows = [];
+      for (const item of rows) {
+        if (relatedIdSet.has(item.chat.id)) related.push(item);
+        else other.push(item);
+      }
+      return { relatedRows: related, otherRows: other };
+    }, [rows, relatedIdSet]);
+
+    const renderRow = ({ chat, pinned }: (typeof rows)[number]) => {
+      const active = chat.id === currentChat.id;
+      return (
+        <button
+          type="button"
+          key={chat.id}
+          onClick={() => select(chat.id)}
+          className={cn(
+            "text-tau-meta flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-left",
+            active
+              ? "bg-selected text-ink-1 font-medium"
+              : "text-ink-2 hover:bg-hover hover:text-ink-1"
+          )}
+        >
+          <span className="min-w-0 flex-1 truncate">{chat.title || t("chat.new")}</span>
+          {pinned ? <Pin size={12} strokeWidth={1.75} className="text-ink-3 shrink-0" /> : null}
+          {active && <Check size={13} strokeWidth={2} className="text-accent-text shrink-0" />}
+        </button>
+      );
+    };
 
     const select = (chatId: string) => {
       setListOpen(false);
@@ -144,31 +197,24 @@ const ChatDropdownSelector = memo(
             <FadeScroll className="-mr-1.5 max-h-[320px] pr-1.5">
               {rows.length === 0 ? (
                 <p className="text-tau-sm text-ink-3 px-2.5 py-3">{t("chat.empty")}</p>
+              ) : relatedRows.length > 0 ? (
+                <>
+                  <div className="text-tau-tiny text-ink-3 px-2.5 pt-1 pb-1 font-medium">
+                    {relatedGroupLabel || "与当前文档相关"} ({relatedRows.length})
+                  </div>
+                  {relatedRows.map(renderRow)}
+                  {otherRows.length > 0 && (
+                    <>
+                      <div className="bg-line-2 my-1.5 h-px" />
+                      <div className="text-tau-tiny text-ink-3 px-2.5 pt-0.5 pb-1 font-medium">
+                        {otherGroupLabel || "最近对话"}
+                      </div>
+                      {otherRows.map(renderRow)}
+                    </>
+                  )}
+                </>
               ) : (
-                rows.map(({ chat, pinned }) => {
-                  const active = chat.id === currentChat.id;
-                  return (
-                    <button
-                      type="button"
-                      key={chat.id}
-                      onClick={() => select(chat.id)}
-                      className={cn(
-                        "text-tau-meta flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-left",
-                        active
-                          ? "bg-selected text-ink-1 font-medium"
-                          : "text-ink-2 hover:bg-hover hover:text-ink-1"
-                      )}
-                    >
-                      <span className="min-w-0 flex-1 truncate">{chat.title || t("chat.new")}</span>
-                      {pinned ? (
-                        <Pin size={12} strokeWidth={1.75} className="text-ink-3 shrink-0" />
-                      ) : null}
-                      {active && (
-                        <Check size={13} strokeWidth={2} className="text-accent-text shrink-0" />
-                      )}
-                    </button>
-                  );
-                })
+                rows.map(renderRow)
               )}
             </FadeScroll>
             {onOpenLibrary && (

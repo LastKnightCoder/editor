@@ -1,14 +1,27 @@
 import { useSidebarI18n } from "@/components/ChatSidebar/sidebar.i18n";
 import { useShallow } from "zustand/react/shallow";
-import { useState, memo, lazy, Suspense, useRef, type ReactNode } from "react";
+import { useState, useEffect, useMemo, memo, lazy, Suspense, useRef, type ReactNode } from "react";
 import { IconButton, Loading, toast } from "@tau/ui";
 import { SquarePen } from "lucide-react";
 import { useMemoizedFn } from "ahooks";
 import "katex/dist/katex.min.css";
 
 import type { EditTextHandle } from "@tau/ui";
+import type { MessageContentItem } from "@tau/shared";
+import type { ChatMessage } from "@/types";
+import { bindDatabaseCommands, getWindowDatabaseConnection } from "@/services/command-context";
 import type { BlockData } from "@/types/block-preview";
+import type { AnnotationFilter } from "@/features/pdfs/reader/annotationModel";
 
+import { findDiscussedChatIds } from "@/commands/lineage";
+import { usePageOptional } from "@/page/PageProvider";
+import {
+  clearPendingChatQuote,
+  getActivePageChatContext,
+  getPendingChatQuote,
+  preparePageChatSubmission,
+  useActivePageChatContextStore,
+} from "@/services/active-page-chat-context";
 import useChatSessionStore, { MAIN_CHAT_BUCKET, bucketKeyOf } from "@/stores/useChatSessionStore";
 import { useScopedChat } from "@/hooks/useScopedChat";
 import { useChatStartConsumer } from "@/features/chat/chatStart";
@@ -22,6 +35,7 @@ import type { ChatContainerHandle } from "@/components/ChatSidebar/ChatContainer
 import ChatDropdownSelector from "@/components/ChatDropdownSelector";
 import { WorkspaceBar } from "@/features/chat/components/WorkspaceBar";
 import { clearDockEntry, useDockEntryStore } from "@/features/chat/openInDock";
+import { ActivePageComposerPills, LinkedChatHintBar } from "./ActivePageContextBar";
 
 const ChatContainer = lazy(() => import("@/components/ChatSidebar/ChatContainer"));
 
@@ -37,8 +51,9 @@ export interface RightChatPanelProps {
 }
 
 /**
- * 右侧对话面板主体：会话下拉 + ChatContainer。legacy 右侧栏与新壳层停靠栏共用，
- * 当前会话统一记在 useChatSessionStore.currentIds（main-chat 桶）。
+ * 右侧对话面板主体（全应用唯一 ChatDock）：会话下拉 + 当前页上下文胶囊 + ChatContainer。
+ * 当前会话统一记在 useChatSessionStore.currentIds（main-chat 桶）；打开 PDF / 音视频页时，
+ * 自动通过 ActivePageChatContext 注入当轮 getTurnContext（不改 systemPrompt、不破缓存）。
  */
 export const RightChatPanel = memo(
   ({ open, onOpenBlock, headerActions, onOpenLibrary }: RightChatPanelProps) => {
@@ -47,6 +62,18 @@ export const RightChatPanel = memo(
     const message = toast;
     const editTitleRef = useRef<EditTextHandle>(null);
     const chatContainerRef = useRef<ChatContainerHandle>(null);
+    const page = usePageOptional();
+    const currentPageKey = page?.state.back[page.state.back.length - 1]?.key;
+
+    const { activePageContext, pendingQuote, pendingQuoteSeq, lineageRevision } =
+      useActivePageChatContextStore(
+        useShallow(state => ({
+          activePageContext: getActivePageChatContext(currentPageKey, state),
+          pendingQuote: getPendingChatQuote(state),
+          lineageRevision: state.lineageRevision,
+          pendingQuoteSeq: state.pendingQuoteSeq,
+        }))
+      );
 
     const { currentChatId, setCurrent } = useChatSessionStore(
       useShallow(state => ({
@@ -54,10 +81,8 @@ export const RightChatPanel = memo(
         setCurrent: state.setCurrent,
       }))
     );
-    // 停靠栏当前会话与 useScopedChat 共用目录表的 currentIds（main-chat 桶）
     const setCurrentChatId = (id: string | null) => setCurrent(MAIN_CHAT_BUCKET, id);
 
-    // 停靠栏与对话页同属主聊天（同一份目录），各自有自己的新对话草稿；列表由应用启动时加载
     const { rows, currentChat, transcriptReady, select, newChat, rename, remove } = useScopedChat(
       MAIN_CHAT_BUCKET,
       {
@@ -68,7 +93,70 @@ export const RightChatPanel = memo(
       }
     );
 
-    // 正文引用跳来的一轮：只在它所属的会话已是当前会话时交给 ChatContainer 定位
+    const [dropdownOpen, setDropdownOpen] = useState(false);
+    const [attachActivePage, setAttachActivePage] = useState(true);
+    const [includeAnnotations, setIncludeAnnotations] = useState(false);
+    const [annotationScope, setAnnotationScope] = useState<AnnotationFilter>("all");
+    const [dismissedHints, setDismissedHints] = useState<Record<string, boolean>>({});
+    const [relatedChatIds, setRelatedChatIds] = useState<string[]>([]);
+
+    // 切换到新文档时恢复默认附带该页上下文，并反查 entity_lineage(discussed_in) 历史关联会话
+    const composerContext = pendingQuote?.source ?? activePageContext;
+    const composerEntityKey = composerContext?.entityKey ?? null;
+    const entityKey = activePageContext?.entityKey ?? null;
+    useEffect(() => {
+      setAttachActivePage(true);
+      setIncludeAnnotations(false);
+      setAnnotationScope("all");
+    }, [composerEntityKey]);
+    useEffect(() => {
+      const lineageNode = getActivePageChatContext(currentPageKey)?.lineageNode;
+      setRelatedChatIds([]);
+      if (!lineageNode) {
+        setRelatedChatIds([]);
+        return;
+      }
+      let cancelled = false;
+      const commands = bindDatabaseCommands(
+        { findDiscussedChatIds },
+        getWindowDatabaseConnection()
+      );
+      void commands
+        .findDiscussedChatIds(lineageNode)
+        .then(ids => {
+          if (!cancelled) setRelatedChatIds(ids);
+        })
+        .catch(() => {
+          if (!cancelled) setRelatedChatIds([]);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [entityKey, currentPageKey, lineageRevision]);
+
+    // 外部递交待发引用（划词问 AI / 轻气泡转深聊 / 字幕问 AI）时自动聚焦输入框并开启当前页附着
+    useEffect(() => {
+      if (!pendingQuote || !open) return;
+      setAttachActivePage(true);
+      const timer = window.setTimeout(() => chatContainerRef.current?.focusInput(), 80);
+      return () => window.clearTimeout(timer);
+    }, [pendingQuote, pendingQuoteSeq, open]);
+
+    const relatedRows = useMemo(() => {
+      if (relatedChatIds.length === 0) return [];
+      const idSet = new Set(relatedChatIds);
+      return rows
+        .filter(row => !row.archived && idSet.has(row.id))
+        .sort((a, b) => b.updateTime - a.updateTime);
+    }, [rows, relatedChatIds]);
+
+    const showLinkedHint = Boolean(
+      entityKey &&
+      relatedRows.length > 0 &&
+      !relatedRows.some(row => row.id === currentChat.id) &&
+      !dismissedHints[entityKey]
+    );
+
     const dockEntry = useDockEntryStore(state =>
       state.intent?.sessionId === currentChat.id &&
       state.intent.database === currentChat.databaseName
@@ -95,6 +183,21 @@ export const RightChatPanel = memo(
       container: chatContainerRef,
     });
 
+    const prepareSubmission = useMemoizedFn((content: MessageContentItem[], chat: ChatMessage) =>
+      preparePageChatSubmission(content, chat, activePageContext, attachActivePage, {
+        includeAnnotations,
+        annotationScope,
+      })
+    );
+
+    const getTurnContext = useMemoizedFn(() => {
+      if (!activePageContext || !attachActivePage) return null;
+      return activePageContext.buildTurnContext({
+        includeAnnotations,
+        annotationScope,
+      });
+    });
+
     const onTitleChange = useMemoizedFn(async (title: string) => {
       try {
         await rename(currentChat.id, title);
@@ -109,10 +212,8 @@ export const RightChatPanel = memo(
       select(chatId);
     });
 
-    // 失败反馈统一由 ChatDropdownSelector 的 onConfirm 弹出，避免双 toast
     const handleChatDelete = useMemoizedFn((chatId: string) => remove(chatId));
 
-    // 在主内容区打开预览；无 onOpenBlock 注入时无承载，不打开
     const handleOpenInTab = useMemoizedFn((block: BlockData) => {
       onOpenBlock?.(block);
     });
@@ -123,6 +224,23 @@ export const RightChatPanel = memo(
       idPrefix: "dock-block",
       liveChat: true,
     });
+
+    const composerAccessory = (
+      <div className="flex flex-col">
+        <ActivePageComposerPills
+          context={composerContext}
+          attached={attachActivePage}
+          onToggleAttached={() => setAttachActivePage(v => !v)}
+          includeAnnotations={includeAnnotations}
+          onToggleIncludeAnnotations={() => setIncludeAnnotations(v => !v)}
+          annotationScope={annotationScope}
+          onAnnotationScopeChange={setAnnotationScope}
+          pendingQuote={pendingQuote}
+          onClearPendingQuote={() => clearPendingChatQuote()}
+        />
+        <WorkspaceBar chatId={currentChat.id} busy={sendLoading} />
+      </div>
+    );
 
     return (
       <MarkdownProvider isDark={isDark} isVisible={open}>
@@ -137,6 +255,9 @@ export const RightChatPanel = memo(
                 onChatDelete={handleChatDelete}
                 titleRef={editTitleRef}
                 onOpenLibrary={onOpenLibrary}
+                relatedChatIds={relatedChatIds}
+                listOpen={dropdownOpen}
+                onListOpenChange={setDropdownOpen}
               />
             </div>
             <IconButton
@@ -149,6 +270,15 @@ export const RightChatPanel = memo(
             </IconButton>
             {headerActions}
           </div>
+
+          {showLinkedHint && entityKey && relatedRows[0] && (
+            <LinkedChatHintBar
+              count={relatedRows.length}
+              onJumpLatest={() => handleChatSelect(relatedRows[0].id)}
+              onOpenAll={() => setDropdownOpen(true)}
+              onDismiss={() => setDismissedHints(prev => ({ ...prev, [entityKey]: true }))}
+            />
+          )}
 
           <div className={open ? "min-h-0 flex-1" : "hidden"}>
             <Suspense fallback={<Loading minHeight={0} className="h-full" />}>
@@ -170,8 +300,11 @@ export const RightChatPanel = memo(
                 preserveScrollPosition
                 scrollPositionScope="right-chat-sidebar"
                 onChatCreated={onChatCreated}
+                prepareSubmission={prepareSubmission}
+                hasExternalContent={Boolean(pendingQuote)}
+                getTurnContext={getTurnContext}
                 compact
-                composerAccessory={<WorkspaceBar chatId={currentChat.id} busy={sendLoading} />}
+                composerAccessory={composerAccessory}
               />
             </Suspense>
           </div>
@@ -180,3 +313,5 @@ export const RightChatPanel = memo(
     );
   }
 );
+
+RightChatPanel.displayName = "RightChatPanel";

@@ -10,7 +10,7 @@
 
 ### 1. 要解决的核心痛点
 
-1. **右侧栏与对话分裂**：`PdfDetailView`、`VideoNoteView`、`AudioNoteView` 各自在页内维护独立右栏与 `useOwnAssist`，与壳层 `AssistDock`（`ChatDock` / `ContentDock` / `WebDock`）形态、宽度、交互栈割裂；PDF/音视频对话拆在 `pdf-chat` / `video-chat` / `audio-chat` 桶里，切页断片、全屏对话页查不到、跨文档无处归属，也无法复用主对话基建（放大全页、块预览、子 Agent、终端交互）。
+1. **右侧栏与对话分裂**：`PdfDetailView`、`VideoNoteView`、`AudioNoteView` 各自在页内维护独立右栏与 `useOwnAssist`，与壳层 `AssistDock`（`ChatDock` / `ContentDock` / `WebDock`）形态、宽度、交互栈割裂；PDF/音视频对话拆在 `pdf-chat` / `video-note-chat` / `audio-note-chat` 桶里，切页断片、全屏对话页查不到、跨文档无处归属，也无法复用主对话基建（放大全页、块预览、子 Agent、终端交互）。
 2. **动态工具插拔导致 Prompt Cache 失效**：PDF（6 个）、视频（2 个）、音频（2 个）、白板（5 个）目前都在组件 `useEffect` 里按实例动态 `registerScopedTools` / `unregisterSource`；特别是白板切页或进出页面时，`useChatSending` 传给 `main-chat` 的 `toolScope` 变化，直接触发 `piChatSession` 销毁重建进程并击穿 KV Prompt Cache。同时 PDF「带入我的标注」目前拼在 `customSystemPrompt` 中，开关标注也会破坏系统提示前缀缓存。
 3. **PDF 阅读后的沉淀断层**：用户反馈阅读 PDF 时不仅想写页边批注，还希望直接写卡片/笔记、在右侧开白板边读边整理，但不能因此为 PDF 私有化出第二套笔记或第二套白板。
 
@@ -39,9 +39,9 @@
      2. 右侧 `ChatDock` 顶栏下方**克制续接提示条**：仅当用户当前正停在一条与本 PDF 无关的对话、且本文档存在关联历史对话时显示一行 `本文档有 N 条历史对话 · [切到最近一条] · [全部 ▾] ×`，切过去后自动消失；
      3. `ChatDock` 顶部会话标题下拉菜单自动置顶「与当前文档相关」分组。
 4. **会话彻底归并进 `main-chat` + 复用既有 `entity_lineage`**：
-   - `pdf-chat` / `video-chat` / `audio-chat` 的 JSONL 文件原本就和 `main-chat` 同目录存储，差异仅在 `chat_session.scope` 字段；
-   - 经幂等数据库迁移，把存量旧 `pdf-chat` / `video-chat` / `audio-chat` 行先补写 `entity_lineage`（`discussed_in`），再原地改为 `scope = 'main-chat', domain_ref = NULL`（JSONL 文件不动、零丢失、前端不留历史分桶兼容代码）；
-   - 新对话附带 PDF / 音视频发送时，幂等写入 `entity_lineage`（`src: { kind: "pdf" | "video-note-item" | "audio-note-item", id }` → `dst: { kind: "chat-session", id }`, `relation: "discussed_in"`），天然支持一条对话多对多关联多份资料，不改 SQL 表结构。
+   - `pdf-chat` / `video-note-chat` / `audio-note-chat` 的 JSONL 文件原本就和 `main-chat` 同目录存储，差异仅在 `chat_session.scope` 字段；
+   - 经幂等数据库迁移，把存量旧 `pdf-chat` / `video-note-chat` / `audio-note-chat` 行先补写 `entity_lineage`（`discussed_in`），再原地改为 `scope = 'main-chat', domain_ref = NULL`（JSONL 文件不动、零丢失、前端不留历史分桶兼容代码）；
+   - 新对话附带 PDF / 音视频发送时，幂等写入 `entity_lineage`（`src: { kind: "pdf" | "video-note" | "audio-note", id }` → `dst: { kind: "chat-session", id }`, `relation: "discussed_in"`），天然支持一条对话多对多关联多份资料，不改 SQL 表结构。
 5. **所有领域工具按 `MCP_PROVIDERS` 静态注册，动态状态全走 `getTurnContext`**：
    - `pdf-tools`（4 个只读工具）、`media-note-tools`（2 个只读工具）、`whiteboard-tools`（5 个读写工具，路由到运行时活跃白板宿主池）全部随 `MCP_PROVIDERS` 在启动时注册一次，永不插拔；
    - 当前页元信息、选区引用、PDF「带入我的标注」、音视频时间戳全部走既有 `getTurnContext` 注入当轮 user 消息，系统提示整场锁定，KV Prompt Cache 0 失效。
@@ -112,7 +112,7 @@ flowchart TD
   - `executeWhiteboardTool(toolName, args, ctx)`：`get_whiteboard_context` 在同库存活宿主中优先取 `priority` 较高者，平级取最后登记者；其余工具按 `args.target` 精确找回原宿主，失效保留既有错误与取消标记。阶段 3 接入 `WhiteboardDock` 时显式指定优先级，阶段 1 不引入聚焦追踪。
 - **`ActivePageChatContextStore`**（新增 `apps/desktop/src/services/active-page-chat-context.ts`）：
   - 页面经 `useActivePageChatContext(descriptor)` 注册 `{ entityKey, lineageNode, kind, title, badgeLabel, beforeSend, buildTurnContext, pdfAnnotations, statusHint, onNavigateRef }`；
-  - 对外提供 `openChatWithQuote(quote, followUp?)` 供 PDF 选区与轻量气泡直接唤起 `AssistDock -> ChatDock` 并注入待发引用。
+  - 对外提供 `openChatWithQuote(pending, source)` 供 PDF 选区与轻量气泡直接唤起 `AssistDock -> ChatDock` 并注入待发引用。
 - **`Lineage` 扩展**（`apps/desktop/src/entity/lineage.ts` 与主进程 `lineage` 查询）：
   - `LineageNode` 增补 `{ kind: "pdf"; id: number }` 与 `{ kind: "whiteboard"; id: number }`（均走 `entity_lineage` 既有 `TEXT` 列，零 SQL schema 变更）；
   - 暴露按源实体反查关联目标（`findLineageDst(src, relation, dstKind)`）与按 PDF 聚合「关联对话 / 关联卡片与文章 / 关联白板」的查询接口。
@@ -153,8 +153,8 @@ flowchart TD
 **改动清单**：
 
 - 后端 / 数据层：
-  - `apps/desktop/src/entity/lineage.ts` 与主进程 `lineage` 校验白名单：补齐 `pdf` / `whiteboard` 节点类型及按实体反查接口（`lineage:find-by-src` / 批量关联会话查询）
-  - 主进程开库幂等迁移（`apps/desktop/src-electron/main/modules/database.ts` / 迁移模块）：单事务把存量 `chat_session` 中 `scope IN ('pdf-chat', 'video-chat', 'audio-chat')` 的行写入 `entity_lineage (discussed_in)` 并原地更新为 `scope = 'main-chat', domain_ref = NULL`（JSONL 文件不动）
+  - `apps/desktop/src/entity/lineage.ts` 与主进程 `lineage` 校验白名单：补齐 `pdf` / `whiteboard` 节点类型及按实体反查接口（`lineage:find-dst` / `lineage:find-src` 及关联会话查询）
+  - 主进程开库幂等迁移（`apps/desktop/src-electron/main/modules/database.ts` / 迁移模块）：单事务把存量 `chat_session` 中 `scope IN ('pdf-chat', 'video-note-chat', 'audio-note-chat')` 的行写入 `entity_lineage (discussed_in)` 并原地更新为 `scope = 'main-chat', domain_ref = NULL`（JSONL 文件不动）
   - 调整 `pdf-delete-cleanup` / `project-video-note-delete`：删除文档时清理 `entity_lineage` 关联，不误删用户跨文档的 `main-chat` 会话
 - 渲染层公共底座：
   - 新增 `apps/desktop/src/services/active-page-chat-context.ts`（`ActivePageChatContextStore`、`useActivePageChatContext`、`openChatWithQuote`）
@@ -162,12 +162,15 @@ flowchart TD
     - 输入框上方展示当前页上下文胶囊（默认附着，可一键 `×` 移出）+ PDF 场景下的「带入标注」胶囊（走 `getTurnContext`，0 破缓存）+ 待发引用 chip；
     - 顶栏下方在「当前会话与当前文档无关且文档有历史关联对话」时展示单行克制续接提示条；
     - 会话下拉菜单按「与当前文档相关 / 最近对话」自动分组；
-    - 发送成功后幂等调用 `recordLineage({ src: pageCtx.lineageNode, dst: { kind: "chat-session", id }, relation: "discussed_in" })`；
-  - 改造 `apps/desktop/src/components/ChatUI/useChatMarkdownComponents.tsx`：统一渲染 `:pdfref`（优先页内跳页闪烁，否则跨页打开目标 PDF 并定位）与音视频时间戳跳转
+    - 发送或排队前捕获 `ChatSubmission`（原始输入、合并引用、页面隐藏上下文、资料库连接、目标会话、引用序号）；排队只交接引用，模型受理后才按捕获身份写入 `discussed_in`，失败保留原始输入和引用；
+    - 引用保存来源文档，切页不改归属，切库清理并拒绝旧库引用；替换引用后旧回执不能消费新引用；纯截图可直接发送；
+  - 改造 `apps/desktop/src/components/ChatUI/useChatMarkdownComponents.tsx`：统一渲染 `:pdfref`（优先页内跳页闪烁，否则跨页打开目标 PDF 并定位）；无来源旧引用只在会话 PDF 来源唯一时定位，无法确定时明确提示
 - 页面接入与退役清理：
   - `apps/desktop/src/features/pdfs/views/PdfDetailView.tsx`：接入 `useActivePageChatContext`，移除纸内 `PdfChatPanel` 右栏、`chatWidth` 与 `useOwnAssist`；
   - `apps/desktop/src/features/projects/components/ProjectView/VideoNoteView/index.tsx`、`AudioNoteView/index.tsx`：接入 `useActivePageChatContext`，移除各自右栏与 `useOwnAssist`；
   - 消费者清零复核（`rg`）后删除 `PdfChatPanel.tsx`、`usePdfChatTools.ts`、`VideoNoteChatPanel.tsx`、`useVideoNoteChat.ts`、`apps/desktop/src/app/assistOwner.ts` 及 `assistStack.ts` 中的 `PAGE_CHAT_ENTRY`；`Titlebar.tsx` 的 `AssistToggle` 在所有非对话页统一常显。
+- 迁移失败边界：归并在所有开库模式中作为连接前置步骤执行。缺失血缘表由 schema 修复；非法十进制归属或中途写入失败整批回滚，错误向开库界面传播，原行、归属与 JSONL 原样保留供修复重试。
+- 页面生命周期：上下文按实例登记，嵌入音视频抽屉在打开期间优先，关闭后恢复底层页面；PDF 路由定位消费后移除，恢复保活页不重复跳转；旧搜索和通知 `chatId` 交给主对话。
 - 测试与验证：
   - 新增主进程旧会话原地归并迁移单测（含幂等重复执行与 JSONL 保持不变断言）；
   - 新增 `ActivePageChatContext` + `getTurnContext` 注入与跨页 `:pdfref` 跳转测试；
@@ -204,7 +207,7 @@ flowchart TD
 ## 五、实施进度
 
 - [x] **阶段 1**：静态工具底座（`pdf-tools` / `media-note-tools` / `whiteboard-tools`）与白板 `scoped` 清理
-- [ ] **阶段 2**：唯一 `AssistDock -> ChatDock` 统一改造、旧会话原地归并、`useOwnAssist` 退役
+- [x] **阶段 2**：唯一 `AssistDock -> ChatDock` 统一改造、旧会话原地归并、`useOwnAssist` 退役
 - [ ] **阶段 3**：PDF 关联页签/HUD、`ContentDock` 伴写联动与 `WhiteboardDock` 宽分屏联动
 - [ ] **收尾**：核对架构与官网文档、全链路验证、任务目录退役
 
@@ -226,3 +229,11 @@ flowchart TD
 - `static-domain-tools.test.ts`、`DocumentBoardCanvas.test.tsx`、`mindmap-agent.test.ts` 共 37 项通过；保留 1 项环境门控的数据库重连压力用例未运行。覆盖转录区间越界、导图取消标记、真实命令绑定的跨库读取、Activity 隐藏与恢复、并发取句柄及宿主释放后的迟到返回。
 - 本次文件的 lint 与格式检查通过；白板组件测试文件保留既有 lint 警告。
 - `pnpm test:quality` 的 103 项检查通过；文档、白板、数据库与桌面启动边界检查通过。
+
+### 阶段 2 验证结果
+
+- 桌面 `tsc --noEmit`、本次文件 lint 与格式检查通过；lint 保留既有警告。
+- 桌面 11 个定向测试文件共 134 项通过，共享聊天组件 3 项通过。覆盖真实 JSONL 字节保持、幂等归并、异常归属与中途失败回滚、缺表补齐、引用替换与拒绝恢复、原库原会话血缘、队列上下文快照、胶囊移出、Activity 隐藏恢复、抽屉优先级、PDF 旧来源解析和一次性跳转。实际发送验证切页与标注筛选不重建会话，系统提示内容与工具清单保持稳定。
+- 桌面 Vite 构建与生产入口启动验证通过；桌面启动、数据库、白板边界及 schema 对账通过。
+- `check:docs` 通过，保留一项与本任务无关的过期 notes 警告；官网 74 项单测与 5 项发布验证通过。阅读、对话、音视频使用文档及对应架构事实已同步。
+- `video-note-delete-cleanup.test.ts` 的既有 `contentCount === 0` 失败不属于本次改动；本次未扩大到正文延迟释放行为。

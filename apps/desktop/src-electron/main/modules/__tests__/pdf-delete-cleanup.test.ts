@@ -60,6 +60,10 @@ describe("PdfTable.removePdf", () => {
       { sql: "DELETE FROM pdf_annotations WHERE pdf_id = ?", args: [42] },
       { sql: "DELETE FROM pdf_bookmarks WHERE pdf_id = ?", args: [42] },
       { sql: "DELETE FROM pdfs WHERE id = ?", args: [42] },
+      {
+        sql: "DELETE FROM entity_lineage WHERE src_kind = ? AND src_id = ? AND relation = ?",
+        args: ["pdf", "42", "discussed_in"],
+      },
     ]);
     expect(mockFns.deleteDatabase).toHaveBeenCalledWith(":memory:", 42);
   });

@@ -72,6 +72,7 @@ export default class EntityLineageTable {
     return {
       "lineage:record": this.record.bind(this),
       "lineage:find-dst": this.findDst.bind(this),
+      "lineage:find-src": this.findSrc.bind(this),
     };
   }
 
@@ -106,6 +107,14 @@ export default class EntityLineageTable {
       .run(stored.kind, stored.id, relation).changes;
   }
 
+  /** 删除从该来源出发的指定关系谱系（来源文档删除时清理，不影响目标会话本体） */
+  static removeFromSrc(db: Database.Database, src: LineageNode, relation: LineageRelation): number {
+    const stored = toStoredLineageNode(src);
+    return db
+      .prepare(`DELETE FROM entity_lineage WHERE src_kind = ? AND src_id = ? AND relation = ?`)
+      .run(stored.kind, stored.id, relation).changes;
+  }
+
   /** 按来源与关系查衍生，可限定衍生的类型；按写入时间先后 */
   static findDst(
     db: Database.Database,
@@ -123,6 +132,17 @@ export default class EntityLineageTable {
       )
       .all(stored.kind, stored.id, relation, ...(dstKind ? [dstKind] : [])) as LineageRow[];
     return toEdges(rows).map(edge => edge.node);
+  }
+
+  /** 按目标与关系反查来源，无法解析的弱引用不进入结果。 */
+  static findSrc(
+    db: Database.Database,
+    dst: LineageNode,
+    relation: LineageRelation
+  ): LineageNode[] {
+    return this.sourcesOf(db, [dst])
+      .filter(edge => edge.relation === relation)
+      .map(edge => edge.node);
   }
 
   /** 这些端点（通常是共用一份正文的各个身份）从哪来 */

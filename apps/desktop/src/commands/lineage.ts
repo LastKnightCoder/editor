@@ -15,12 +15,32 @@ export const recordLineage = async (record: LineageRecord): Promise<void> => {
   }
 };
 
-const findLineageDst = async (
+export const findLineageDst = async (
   src: LineageNode,
   relation: LineageRelation,
   dstKind?: LineageNodeKind
 ): Promise<LineageNode[]> => {
   return await invoke("lineage:find-dst", src, relation, dstKind);
+};
+
+/** 查询与某文档实体关联的历史对话 ID 列表 */
+export const findDiscussedChatIds = async (src: LineageNode): Promise<string[]> => {
+  const nodes = await findLineageDst(src, "discussed_in", "chat-session");
+  return nodes
+    .filter((node): node is { kind: "chat-session"; id: string } => node.kind === "chat-session")
+    .map(node => node.id);
+};
+
+/** 旧 PDF 引用没有文档 id 时，只在会话来源唯一时恢复定位。 */
+export const findDiscussedPdfIds = async (chatId: string): Promise<number[]> => {
+  const nodes = await invoke<LineageNode[]>(
+    "lineage:find-src",
+    { kind: "chat-session", id: chatId },
+    "discussed_in"
+  );
+  return nodes
+    .filter((node): node is { kind: "pdf"; id: number } => node.kind === "pdf")
+    .map(node => node.id);
 };
 
 /** 网页条目已保存的剪藏解析文档 id */

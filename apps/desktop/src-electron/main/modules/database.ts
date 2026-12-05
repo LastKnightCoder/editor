@@ -529,6 +529,11 @@ class DatabaseModule implements Module {
         `[database] openDatabase main schema done: db=${name}, elapsedMs=${Date.now() - schemaStartAt}`
       );
 
+      step = "merge-legacy-reading-chats";
+      const mergedChats = ChatSessionTable.mergeLegacyReadingScopes(database);
+      if (mergedChats > 0)
+        log.info(`[database] 归并历史阅读对话至主对话: db=${name}, count=${mergedChats}`);
+
       if (mode === "maintenance") {
         const maintenanceStartAt = Date.now();
         step = "maintenance";

@@ -10,9 +10,14 @@
  * 打开方式由调用方决定（onOpenBlock）；未提供时推入块预览页（快照）。
  */
 
-import { useMemo, type MouseEvent, type ReactNode } from "react";
-import { toast } from "@tau/ui";
+import { isValidElement, useMemo, type MouseEvent, type ReactNode } from "react";
+import { Tooltip, toast } from "@tau/ui";
 import { openWebInDock } from "@/features/web/openInDock";
+import { getActivePageChatContext } from "@/services/active-page-chat-context";
+import { getChatDatabase } from "@/services/chatDatabase";
+import { bindDatabaseCommands, getWindowDatabaseConnection } from "@/services/command-context";
+import { findDiscussedPdfIds } from "@/commands/lineage";
+import { buildPdfCitationMarkerLabel, type PdfCitationTarget } from "@/utils/pdfCitation";
 import BlockCard from "@/components/BlockCard";
 import { RecoverableBoundary } from "@/components/ErrorState";
 import { blockRegistry } from "@/utils/blockRegistry";
@@ -184,6 +189,118 @@ export function useChatMarkdownComponents({
       </a>
     );
 
-    return { code: Code, a: Link };
+    const extractText = (node: ReactNode): string => {
+      if (typeof node === "string" || typeof node === "number") return String(node);
+      if (Array.isArray(node)) return node.map(extractText).join("");
+      if (isValidElement<{ children?: ReactNode }>(node)) return extractText(node.props.children);
+      return "";
+    };
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars
+    const Span = ({ children, className, node: _node, ...props }: any) => {
+      const page = usePageOptional();
+      const { messageMeta } = useMarkdownContext();
+      if (className !== "pdf-citation") {
+        return (
+          <span className={className} {...props}>
+            {children}
+          </span>
+        );
+      }
+      const label = extractText(children).trim();
+      const pageNumber = Number(props["data-page"]);
+      if (!Number.isFinite(pageNumber) || pageNumber <= 0) {
+        return <span className={className}>{children}</span>;
+      }
+      const pdfIdRaw = Number(props["data-pdf-id"]);
+      const charStart = Number(props["data-char-start"]);
+      const charEnd = Number(props["data-char-end"]);
+      const citation: PdfCitationTarget = {
+        ...(Number.isSafeInteger(pdfIdRaw) && pdfIdRaw > 0 ? { pdfId: pdfIdRaw } : {}),
+        pageNumber,
+        charStart: Number.isFinite(charStart) ? charStart : undefined,
+        charEnd: Number.isFinite(charEnd) ? charEnd : undefined,
+        previewText: props["data-preview-text"] || undefined,
+        label: props["data-label"] || label,
+      };
+      const handleJump = async () => {
+        const databaseName = getChatDatabase();
+        const connection = getWindowDatabaseConnection();
+        let target = citation;
+        if (!target.pdfId) {
+          if (!messageMeta?.chatId) {
+            toast.warning("这条旧引用未记录来源 PDF，无法定位");
+            return;
+          }
+          try {
+            const commands = bindDatabaseCommands({ findDiscussedPdfIds }, connection);
+            const ids = await commands.findDiscussedPdfIds(messageMeta.chatId);
+            if (
+              getChatDatabase() !== databaseName ||
+              getWindowDatabaseConnection()?.connectionId !== connection?.connectionId
+            )
+              return;
+            if (ids.length !== 1) {
+              toast.warning("这条旧引用的来源 PDF 无法唯一确定");
+              return;
+            }
+            target = { ...target, pdfId: ids[0] };
+          } catch {
+            toast.error("读取引用来源失败，请重试");
+            return;
+          }
+        }
+        const currentKey = page?.navigator.current()?.key;
+        const activeCtx = getActivePageChatContext(currentKey);
+        if (
+          activeCtx?.kind === "pdf" &&
+          activeCtx.onNavigatePdfCitation &&
+          target.pdfId === activeCtx.entityId
+        ) {
+          if (activeCtx.onNavigatePdfCitation(target)) return;
+        }
+        if (target.pdfId && page?.navigator) {
+          page.navigator.push("pdf-detail", {
+            pdfId: target.pdfId,
+            page: target.pageNumber,
+            ...(target.charStart !== undefined ? { charStart: target.charStart } : {}),
+            ...(target.charEnd !== undefined ? { charEnd: target.charEnd } : {}),
+          });
+        }
+      };
+      return (
+        <Tooltip
+          placement="top"
+          delay={200}
+          content={
+            <span className="block max-w-[260px]">
+              <span className="mb-0.5 block font-medium tabular-nums">第 {pageNumber} 页</span>
+              <span className="block opacity-85">
+                {citation.previewText || label || "PDF 引用"}
+              </span>
+            </span>
+          }
+        >
+          <button
+            type="button"
+            className="rounded-tau-sm bg-accent-soft text-accent-text ease-tau-out text-tau-tiny hover:bg-selected mx-px inline-flex translate-y-[-0.2em] cursor-pointer items-center px-1.5 py-px leading-none font-medium tabular-nums transition-colors duration-[160ms]"
+            aria-label={`跳转到第 ${pageNumber} 页`}
+            onMouseDown={event => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onClick={event => {
+              event.preventDefault();
+              event.stopPropagation();
+              void handleJump();
+            }}
+          >
+            {buildPdfCitationMarkerLabel(citation)}
+          </button>
+        </Tooltip>
+      );
+    };
+
+    return { code: Code, a: Link, span: Span };
   }, [idPrefix, liveChat, onOpenBlock]);
 }

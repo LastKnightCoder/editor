@@ -38,6 +38,8 @@ export async function openContextTarget(target: ContextOpenTarget): Promise<void
         id: target.id,
         audioNoteItemId: target.audioNoteItemId,
       });
+    case "pdf-detail":
+      return openPage("pdf-detail", { pdfId: target.pdfId });
     case "entity":
       return target.at || target.compose
         ? openEntity(target.ref, {

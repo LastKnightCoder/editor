@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  PAGE_CHAT_ENTRY,
   backTo,
   nextDormancyAt,
   pushEntries,
@@ -32,20 +31,6 @@ describe("右栏历史栈", () => {
     const replaced = push(web, "web", { url: "b" });
     expect(replaced).toHaveLength(1);
     expect(replaced[0]).toMatchObject({ key: web[0].key, params: { url: "b" }, revision: 1 });
-  });
-
-  it("返回到页面对话占位时整栏让出，位置交还页面", () => {
-    const stack = pushEntries(
-      [],
-      [{ view: PAGE_CHAT_ENTRY }, { view: "card" }, { view: "web" }],
-      options
-    );
-    expect(views(backTo(stack, stack[1].key))).toEqual([PAGE_CHAT_ENTRY, "card"]);
-    expect(backTo(stack, stack[0].key)).toEqual([]);
-  });
-
-  it("栈顶不会停在页面对话占位上", () => {
-    expect(pushEntries([], [{ view: PAGE_CHAT_ENTRY }], options)).toEqual([]);
   });
 });
 

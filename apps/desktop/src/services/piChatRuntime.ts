@@ -19,6 +19,7 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { ChatMessage, ChatSessionMessage, RequestMessage, ResponseMessage } from "@/types";
 // 类型导入（运行时不引入 @tau/shared，避免把编辑器包拉进测试模块图，见坑 9）
 import type { MessageContentItem } from "@tau/shared";
+import type { ChatSubmission } from "./chatSubmission";
 import { Role } from "@/constants";
 import {
   applyAssistantReasoningSnapshot,
@@ -80,6 +81,7 @@ export interface PiPendingSteer {
   text: string;
   /** 原始输入内容：送达时写进聊天行，未送达时退回待发送队列 */
   content: MessageContentItem[];
+  submission?: ChatSubmission;
 }
 
 interface ConversationEntry {
@@ -89,7 +91,7 @@ interface ConversationEntry {
    * 待发送队列（流式中提交的消息）：归属运行时而非组件——切页/关面板后这些消息必须还在。
    * 排空由挂载中的组件执行（发送编排在组件里），回到页面自动继续。
    */
-  queue: MessageContentItem[][];
+  queue: ChatSubmission[];
   /** 用户已按停止：队列暂停自动排空，等用户手动发送或删除 */
   queuePaused: boolean;
   /** 已提交给 pi、尚未送达的插话 */
@@ -440,7 +442,7 @@ class PiChatRuntime {
   // ── 待发送队列（流式中提交的消息）───────────────────────────────────────────
 
   public listQueue(key: string): MessageContentItem[][] {
-    return [...(this.conversations.get(key)?.queue ?? [])];
+    return (this.conversations.get(key)?.queue ?? []).map(submission => submission.content);
   }
 
   public queueSize(key: string): number {
@@ -451,16 +453,20 @@ class PiChatRuntime {
     return this.conversations.get(key)?.queuePaused ?? false;
   }
 
-  public enqueueMessage(key: string, content: MessageContentItem[]): number {
+  public enqueueMessage(
+    key: string,
+    content: MessageContentItem[],
+    submission?: ChatSubmission
+  ): number {
     const entry = this.conversations.get(key);
     if (!entry) return 0;
-    entry.queue.push(content);
+    entry.queue.push(submission ?? { content });
     this.notify(key);
     return entry.queue.length;
   }
 
   /** 排空取下一条；队列暂停（用户按过停止）时不交出 */
-  public dequeueMessage(key: string): MessageContentItem[] | undefined {
+  public dequeueMessage(key: string): ChatSubmission | undefined {
     const entry = this.conversations.get(key);
     if (!entry || entry.queuePaused) return undefined;
     const content = entry.queue.shift();
@@ -469,15 +475,15 @@ class PiChatRuntime {
   }
 
   /** 发送失败/对话已切换：放回队首，保持原顺序 */
-  public requeueMessage(key: string, content: MessageContentItem[]): void {
+  public requeueMessage(key: string, submission: ChatSubmission): void {
     const entry = this.conversations.get(key);
     if (!entry) return;
-    entry.queue.unshift(content);
+    entry.queue.unshift(submission);
     this.notify(key);
   }
 
   /** 取出某条（编辑：移出队列并回填输入框） */
-  public takeQueuedMessage(key: string, index: number): MessageContentItem[] | undefined {
+  public takeQueuedMessage(key: string, index: number): ChatSubmission | undefined {
     const entry = this.conversations.get(key);
     if (!entry || index < 0 || index >= entry.queue.length) return undefined;
     const [content] = entry.queue.splice(index, 1);
@@ -516,7 +522,7 @@ class PiChatRuntime {
   /** 提交插话前登记（送达事件可能先于 IPC 返回到达，必须先登记再发 IPC） */
   public addPendingSteer(
     key: string,
-    steer: { text: string; content: MessageContentItem[] }
+    steer: { text: string; content: MessageContentItem[]; submission?: ChatSubmission }
   ): string | undefined {
     const entry = this.conversations.get(key);
     if (!entry) return undefined;
@@ -536,7 +542,7 @@ class PiChatRuntime {
     const index = entry.pendingSteers.findIndex(steer => steer.id === steerId);
     if (index < 0) return false;
     const [steer] = entry.pendingSteers.splice(index, 1);
-    entry.queue.unshift(steer.content);
+    entry.queue.unshift(steer.submission ?? { content: steer.content });
     this.notify(key);
     return true;
   }
@@ -838,7 +844,9 @@ class PiChatRuntime {
 
   private requeuePendingSteers(entry: ConversationEntry, key: string): void {
     if (entry.pendingSteers.length === 0) return;
-    entry.queue.unshift(...entry.pendingSteers.map(steer => steer.content));
+    entry.queue.unshift(
+      ...entry.pendingSteers.map(steer => steer.submission ?? { content: steer.content })
+    );
     entry.pendingSteers = [];
     this.notify(key);
   }

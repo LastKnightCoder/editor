@@ -2,8 +2,18 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUp, X } from "lucide-react";
 import { IconButton, Spinner, toast, usePortalContainer } from "@tau/ui";
-import type { QuickChatTarget } from "@/app/assistOwner";
 import { useOverlayDismiss } from "@/page/PageProvider";
+
+export interface QuickChatTarget {
+  chatScope: string;
+  /** 输入框占位：说明回答会在哪里继续 */
+  placeholder?: string;
+  toolScope?: string;
+  customSystemPrompt?: string;
+  beforeSend?(): boolean | void | Promise<boolean | void>;
+  getTurnContext?(): string | null | undefined;
+  show(chatId: string): void;
+}
 import { Role } from "@/constants";
 import { getChatDatabase } from "@/services/chatDatabase";
 import { createChatMessageClientId } from "@/services/chatMessageSchema";
@@ -75,7 +85,8 @@ export default function QuickChatInput({
     let registered = false;
     let accepted = false;
     try {
-      target.beforeSend?.();
+      const turnContext = target.getTurnContext?.()?.trim() ?? "";
+      if ((await target.beforeSend?.()) === false) return;
       const session = await prepareChatSession(draft, {
         ...model,
         ...target,
@@ -96,7 +107,8 @@ export default function QuickChatInput({
         messages: [{ ...display, role: Role.User }, createAssistantMessage()],
       };
       piChatRuntime.bindSession(sessionKey, session.sessionId);
-      await submitQuickChatPrompt(session.sessionId, text, display, () => {
+      const promptText = turnContext ? `${turnContext}\n\n${text}` : text;
+      await submitQuickChatPrompt(session.sessionId, promptText, display, () => {
         accepted = true;
         useChatSessionStore.getState().publishChat(actualChatRef.current);
         if (stillHere()) {

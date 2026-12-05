@@ -90,6 +90,7 @@ interface ChatInputAreaProps {
   placeholder?: string;
   sendLoading?: boolean;
   allowSendWhileLoading?: boolean;
+  hasExternalContent?: boolean;
   queuedMessageCount?: number;
   createMessageLoading?: boolean;
   onCreateNewMessage?: () => void;
@@ -193,6 +194,7 @@ const ChatInputArea = forwardRef<ChatInputAreaHandle, ChatInputAreaProps>(
       placeholder,
       sendLoading = false,
       allowSendWhileLoading = false,
+      hasExternalContent = false,
       queuedMessageCount = 0,
       createMessageLoading = false,
       onCreateNewMessage,
@@ -480,7 +482,7 @@ const ChatInputArea = forwardRef<ChatInputAreaHandle, ChatInputAreaProps>(
 
     const canSend =
       !pendingBatches &&
-      (hasText || attachments.length > 0) &&
+      (hasText || attachments.length > 0 || hasExternalContent) &&
       (!sendLoading || allowSendWhileLoading);
 
     const modelMenu =

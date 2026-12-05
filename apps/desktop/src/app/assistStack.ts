@@ -1,9 +1,6 @@
 /**
  * 右栏历史栈的纯状态转换：栈顶是当前视图，其下是被盖住、可以返回的视图。
- * 页面对话占位（PAGE_CHAT_ENTRY）代表打开右栏前页面自带的对话栏：只作返回目标，永不显示在栈顶。
  */
-
-export const PAGE_CHAT_ENTRY = "page-chat";
 
 export interface AssistEntryInput {
   view: string;
@@ -19,16 +16,7 @@ export interface AssistEntry extends AssistEntryInput {
   revision: number;
 }
 
-/** 栈顶的页面对话占位不可见，一并放下 */
-export function trimTop(stack: readonly AssistEntry[]): readonly AssistEntry[] {
-  let end = stack.length;
-  while (end > 0 && stack[end - 1].view === PAGE_CHAT_ENTRY) end--;
-  return end === stack.length ? stack : stack.slice(0, end);
-}
-
-/**
- * 依次压入 entries：要压入的视图与栈顶相同且不可叠放时原地替换参数（保留身份与挂载）。
- */
+/** 依次压入 entries：要压入的视图与栈顶相同且不可叠放时原地替换参数（保留身份与挂载）。 */
 export function pushEntries(
   stack: readonly AssistEntry[],
   entries: readonly AssistEntryInput[],
@@ -41,14 +29,14 @@ export function pushEntries(
       next[next.length - 1] = { ...top, ...entry, revision: top.revision + 1 };
     else next.push({ ...entry, key: options.nextKey(), revision: 0 });
   }
-  return trimTop(next);
+  return next;
 }
 
-/** 返回到 key 那一项；目标是页面对话占位时连它一起放下，把位置交还页面 */
+/** 返回到 key 那一项 */
 export function backTo(stack: readonly AssistEntry[], key: number): readonly AssistEntry[] {
   const index = stack.findIndex(entry => entry.key === key);
   if (index < 0) return stack;
-  return trimTop(stack.slice(0, stack[index].view === PAGE_CHAT_ENTRY ? index : index + 1));
+  return stack.slice(0, index + 1);
 }
 
 export interface CoveredLimit {

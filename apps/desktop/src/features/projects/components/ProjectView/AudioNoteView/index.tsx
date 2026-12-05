@@ -19,17 +19,7 @@ import {
   Upload,
   Zap,
 } from "lucide-react";
-import {
-  Button,
-  ConfirmDialog,
-  IconButton,
-  Loading,
-  Menu,
-  Tooltip,
-  UiDismissBoundary,
-  cn,
-  toast,
-} from "@tau/ui";
+import { Button, ConfirmDialog, IconButton, Loading, Menu, Tooltip, cn, toast } from "@tau/ui";
 import { ResizableAndHideableSidebar } from "@tau/ui";
 import { StageHeader } from "@/components/StageHeader";
 import {
@@ -45,19 +35,17 @@ import {
 } from "@/commands";
 import { useMediaNoteSpeakers } from "@/components/MediaNote/useMediaNoteSpeakers";
 import useSettingStore from "@/stores/useSettingStore";
-import useChatSessionStore from "@/stores/useChatSessionStore";
-import { DOCK_CHAT_MIN, clampDockChatWidth, useDockResize } from "@/hooks/useDockResize";
-import { useOwnAssist, usePageChatPanel } from "@/app/assistOwner";
+import { useShellStore } from "@/app/shellStore";
+import {
+  openChatWithQuote,
+  useActivePageChatContext,
+  openChatSessionInDock,
+  type ActivePageChatContext,
+} from "@/services/active-page-chat-context";
 import { openLLMSettingsSection } from "@/utils/transcription";
 import { SUBTITLE_FILE_ACCEPT } from "@/utils/subtitle-parser";
-import { AUDIO_TOOL_TARGET, buildVideoNoteSystemPrompt } from "@/tools/videoNoteSearchTool";
 import { useMediaNoteTranscription } from "@/components/MediaNote/useMediaNoteTranscription";
 import { useVideoNoteChapters } from "@/components/VideoNotePanel/useVideoNoteChapters";
-import { useVideoNoteChat } from "@/components/VideoNotePanel/useVideoNoteChat";
-import VideoNoteChatPanel, {
-  type TranscriptQuote,
-  type VideoNoteChatPanelHandle,
-} from "@/components/VideoNotePanel/VideoNoteChatPanel";
 import { TranscriptionOptionsDialog } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
 import { SubtitleImportConfirmDialog } from "@/components/VideoNotePanel/SubtitleImportConfirmDialog";
 import { renderMenuEntries, type MenuEntryList } from "../shared/menuEntries";
@@ -74,7 +62,7 @@ import { callPluginAudio } from "@/commands/plugin-audio";
 import { ensureOnlineAudio, getOnlineAudioCacheStatus } from "@/commands/online-audio-cache";
 import { useAudioProviderName, useAudioProviders } from "@/hooks/useAudioProviders";
 import { isOnlineAudioMeta, onlineAudioRef } from "@/types/online-audio";
-import { useOverlayDismiss, usePageParams } from "@/page/PageProvider";
+import { usePage, usePageParams } from "@/page/PageProvider";
 import { useProjectTreeStore } from "@/features/projects/projectTreeStore";
 import { TranscriptColumn, type AttachMedia } from "@/components/MediaNote/TranscriptColumn";
 import { WaveformStrip, type WaveformMarker } from "@/components/MediaNote/WaveformStrip";
@@ -306,6 +294,7 @@ interface AudioNoteViewProps {
   audioNoteId: number;
   /** 嵌在白板抽屉等窄容器里：上下排布，不接管项目文档树与 ⌘J */
   embedded?: boolean;
+  chatContextActive?: boolean;
   /** 嵌入时的标题（不在项目里，取不到项目条目名） */
   embeddedTitle?: string;
   /** 嵌入时要打开的那篇笔记 */
@@ -316,12 +305,19 @@ interface AudioNoteViewProps {
 const AudioNoteView = ({
   audioNoteId,
   embedded = false,
+  chatContextActive = true,
   embeddedTitle,
   initialNoteItemId,
   pageKey = "project-detail",
 }: AudioNoteViewProps) => {
   const { t } = useProjectAudioI18n();
-  const params = usePageParams<{ audioNoteItemId?: number }>();
+  const params = usePageParams<{
+    id: number;
+    itemId?: number;
+    chatId?: string;
+    audioNoteItemId?: number;
+  }>();
+  const { navigator } = usePage();
   const { itemId: activeProjectItemId, containerWidth } = useProjectContext();
   const rootRef = useRef<HTMLDivElement>(null);
   const rootWidth = useSize(rootRef)?.width ?? 0;
@@ -541,71 +537,60 @@ const AudioNoteView = ({
     [quoteText]
   );
 
-  // 对话：默认收起、⌘J 开合；放得下三栏时停靠右栏，否则作为抽屉盖在笔记栏上
   const mainDbName = useSettingStore(state => state.setting.database.active);
-  const [chatWidth, setChatWidth] = useLocalStorageState("audio-note-chat-width", {
-    defaultValue: DOCK_CHAT_MIN,
-  });
-  const [preferredOpen, setPreference] = useLocalStorageState("audio-note-chat-open", {
-    defaultValue: false,
-  });
-  const [chatOpen, setChatOpen] = usePageChatPanel(!!preferredOpen, setPreference);
-  const [chatMounted, setChatMounted] = useState(!!chatOpen);
-  if (chatOpen && !chatMounted) setChatMounted(true);
-  const toggleChat = useCallback(() => setChatOpen(!chatOpen), [chatOpen, setChatOpen]);
-  const dockWidth = clampDockChatWidth(chatWidth ?? DOCK_CHAT_MIN);
-  const startDockResize = useDockResize(dockWidth, setChatWidth);
-  const chatDocked = !embedded && !!chatOpen && rootWidth >= LISTEN_MIN + NOTES_MIN + dockWidth;
-  useOverlayDismiss(() => setChatOpen(false), !!chatOpen && !chatDocked);
+  const chatOpen = useShellStore(s => s.assistView === "chat");
+  const toggleChat = useCallback(() => {
+    useShellStore.getState().toggleAssist();
+  }, []);
 
   const transcriptText = useMemo(
     () => note?.transcript?.trim() || segments?.map(item => item.text).join(" ") || "",
     [note?.transcript, segments]
   );
-  const toolScope = useVideoNoteChat(audioNoteId, mainDbName, true, AUDIO_TOOL_TARGET);
-  useOwnAssist(
-    pageKey,
-    {
-      isChatOpen: () => chatOpen,
-      toggle: toggleChat,
-      quickChat: () => ({
-        chatScope: `audio-note-chat:${audioNoteId}`,
-        placeholder: projectAudioT("chat.placeholder"),
-        toolScope,
-        customSystemPrompt: buildVideoNoteSystemPrompt({
-          transcript: transcriptText,
-          target: AUDIO_TOOL_TARGET,
-        }),
-        show: id => {
-          useChatSessionStore
-            .getState()
-            .setCurrent({ scope: "audio-note-chat", domainRef: String(audioNoteId) }, id);
-          setChatOpen(true);
-        },
-      }),
-    },
-    !embedded
-  );
 
-  // 问 AI：展开对话并带上原句；对话尚未挂载时等挂载后补上
-  const chatRef = useRef<VideoNoteChatPanelHandle | null>(null);
-  const pendingQuote = useRef<TranscriptQuote | null>(null);
+  useEffect(() => {
+    if (
+      embedded ||
+      !params.chatId ||
+      (pageKey === "project-detail" && params.itemId !== activeProjectItemId)
+    )
+      return;
+    openChatSessionInDock(params.chatId, mainDbName);
+    navigator.push(pageKey, { ...params, chatId: undefined });
+  }, [embedded, params, pageKey, activeProjectItemId, mainDbName, navigator]);
+  const contextPageKey = embedded ? (navigator.current()?.key ?? "whiteboard-detail") : pageKey;
+  const pageChatContext = useMemo<ActivePageChatContext>(
+    () => ({
+      pageKey: contextPageKey,
+      databaseName: mainDbName,
+      entityKey: `audio-note:${audioNoteId}`,
+      lineageNode: { kind: "audio-note", id: audioNoteId },
+      kind: "audio",
+      entityId: audioNoteId,
+      title: title || embeddedTitle || projectAudioT("audio.untitled"),
+      badgeLabel: title || embeddedTitle || projectAudioT("audio.untitled"),
+      buildTurnContext: () =>
+        `<active_media media="audio" noteId="${audioNoteId}" title="${title || embeddedTitle || ""}" transcriptLength="${transcriptText.length}" />\n用户当前正在查看这段音频笔记（media="audio", noteId=${audioNoteId}）。需要搜索或读取转录原文时请调用 search_media_transcript / read_media_transcript_range 并传入 media="audio", noteId=${audioNoteId}，回答尽量给出对应时间段。`,
+    }),
+    [contextPageKey, mainDbName, audioNoteId, title, embeddedTitle, transcriptText.length]
+  );
+  useActivePageChatContext(pageChatContext, chatContextActive, embedded ? 1 : 0);
+
+  // 问 AI：在壳层唯一 ChatDock 中展开对话并带上原句
   const handleAsk = useCallback(
     (text: string, segment: TranscriptSegment) => {
-      const quote = { text, time: segment.start / 1000 };
-      setChatOpen(true);
-      if (chatRef.current) chatRef.current.attachQuote(quote);
-      else pendingQuote.current = quote;
+      openChatWithQuote(
+        {
+          kind: "media",
+          media: "audio",
+          text,
+          timeSec: segment.start / 1000,
+        },
+        pageChatContext
+      );
     },
-    [setChatOpen]
+    [pageChatContext]
   );
-  const onChatRef = useCallback((handle: VideoNoteChatPanelHandle | null) => {
-    chatRef.current = handle;
-    if (handle && pendingQuote.current) {
-      handle.attachQuote(pendingQuote.current);
-      pendingQuote.current = null;
-    }
-  }, []);
 
   // 录音：新建的录音笔记打开即开录；意外中断的录音给出恢复；录完自动转录
   const waitingRecording = awaitingRecording(note);
@@ -664,7 +649,7 @@ const AudioNoteView = ({
     }
   };
 
-  const columnsWidth = rootWidth - (chatDocked ? dockWidth : 0);
+  const columnsWidth = rootWidth;
   const listenMax = Math.max(LISTEN_MIN, columnsWidth - NOTES_MIN);
   const listenActual = Math.min(
     listenMax,
@@ -896,40 +881,6 @@ const AudioNoteView = ({
             onMarkersChange={setNoteMarkers}
           />
         </div>
-        {chatMounted && (
-          <UiDismissBoundary open={!!chatOpen && !chatDocked} dismiss={() => setChatOpen(false)}>
-            <div
-              className={cn(
-                "flex min-h-0 min-w-0 flex-col",
-                chatDocked
-                  ? "relative shrink-0 shadow-[inset_1px_0_0_var(--tau-line-2)]"
-                  : "bg-surface shadow-float absolute inset-y-0 right-0 z-20",
-                !chatOpen && "hidden"
-              )}
-              style={chatDocked ? { width: dockWidth } : { left: embedded ? 0 : listenActual }}
-            >
-              {chatDocked && (
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label={t("chat.resize")}
-                  onPointerDown={startDockResize}
-                  className="hover:bg-accent/30 absolute inset-y-0 -left-[3px] z-10 w-[6px] cursor-col-resize transition-colors"
-                />
-              )}
-              <VideoNoteChatPanel
-                media="audio"
-                isVisible={chatOpen}
-                ref={onChatRef}
-                videoNoteId={audioNoteId}
-                toolScope={toolScope}
-                transcript={transcriptText}
-                docked
-                onClose={() => setChatOpen(false)}
-              />
-            </div>
-          </UiDismissBoundary>
-        )}
       </div>
 
       <input

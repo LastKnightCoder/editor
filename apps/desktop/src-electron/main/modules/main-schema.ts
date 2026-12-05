@@ -36,6 +36,7 @@ export function ensureMainSchema(db: Database.Database): void {
   ].some(name => !tables.some(table => table.name === name));
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  const lineageMissing = !tables.some(table => table.name === "entity_lineage");
   const receiptUpgrade = needsReceiptUpgrade(db);
   const queryDatabaseUpgrade = needsQueryDatabaseUpgrade(db);
   const contractStorageUpgrade = needsContentContractStorageUpgrade(db);
@@ -44,6 +45,7 @@ export function ensureMainSchema(db: Database.Database): void {
   const versionChanged = meta.main_schema_version !== String(MAIN_SCHEMA_VERSION);
   if (
     !projectionMissing &&
+    !lineageMissing &&
     !receiptUpgrade &&
     !queryDatabaseUpgrade &&
     !contractStorageUpgrade &&
@@ -60,6 +62,7 @@ export function ensureMainSchema(db: Database.Database): void {
   const upgradeStartAt = Date.now();
   const reasons = [
     projectionMissing && "projection",
+    lineageMissing && "entity-lineage",
     receiptUpgrade && "receipts",
     queryDatabaseUpgrade && "query-databases",
     contractStorageUpgrade && "content-contracts",

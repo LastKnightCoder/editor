@@ -1,8 +1,8 @@
 /**
  * PDF 阅读 page：一个文件一个实例（按 pdfId 去重）。
- * 左面板（目录 / 页面 / 标注 / 书签）+ 阅读区 + 纸内右栏的 AI 对话。
+ * 左面板（目录 / 页面 / 标注 / 书签）+ 阅读区，对话由壳层 ChatDock 承载。
  * annotation = 打开后定位到某条标注（pdf_annotations.id，材料打开到原处用）。
- * chatId = 打开已选中的专属对话，显示对话栏后消费。
+ * chatId 与 page/charStart/charEnd 是一次性定位参数，消费后移除。
  */
 
 import {
@@ -18,6 +18,9 @@ const schema = createPageSchema({
   pdfId: paramNumber(),
   annotation: paramOptional(paramNumber()),
   chatId: paramOptional(paramString()),
+  page: paramOptional(paramNumber()),
+  charStart: paramOptional(paramNumber()),
+  charEnd: paramOptional(paramNumber()),
 });
 
 export default definePage({

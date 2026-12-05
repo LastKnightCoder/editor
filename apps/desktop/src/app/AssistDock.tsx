@@ -20,8 +20,7 @@ import { ASSIST_MAX_W, ASSIST_MIN_W, useShellStore } from "./shellStore";
 import { resolveAssistLayout } from "./assistLayout";
 import { ASSIST_MORPH_CLASS } from "./assistMorph";
 import { getAssistView, type AssistViewDefinition } from "./assistViews";
-import { PAGE_CHAT_ENTRY, type AssistEntry } from "./assistStack";
-import { useAssistOwnerStore } from "./assistOwner";
+import { type AssistEntry } from "./assistStack";
 import { useCoveredDormancy } from "./useCoveredDormancy";
 import { useShownOnPage, useVisibleAssist } from "./useVisibleAssist";
 import { ErrorState, RecoverableBoundary } from "@/components/ErrorState";
@@ -46,8 +45,6 @@ export function AssistDock() {
   const closeAssist = useShellStore(s => s.closeAssist);
   const backAssist = useShellStore(s => s.backAssist);
   const hideAssist = useShellStore(s => s.hideAssist);
-  const pageKey = state.back[state.back.length - 1]?.key;
-  const pageChat = useAssistOwnerStore(s => (pageKey ? s.owners[pageKey]?.instance : undefined));
   const dormant = useCoveredDormancy(stack);
 
   const windowWidth = useWindowWidth();
@@ -113,15 +110,7 @@ export function AssistDock() {
 
   const mounted = mountedItems(stack, alive, shownEntry, dormant, lastEntries.current);
   const shownMountKey = shown && shownEntry && mountKeyOf(shown, shownEntry);
-  const back = visible
-    ? backTarget(stack, entry => {
-        if (entry.view === PAGE_CHAT_ENTRY)
-          return (
-            !!pageChat && (entry.params as { instance?: symbol } | undefined)?.instance === pageChat
-          );
-        return !!shownOnPage(entry.view);
-      })
-    : undefined;
+  const back = visible ? backTarget(stack, entry => !!shownOnPage(entry.view)) : undefined;
 
   return (
     <aside

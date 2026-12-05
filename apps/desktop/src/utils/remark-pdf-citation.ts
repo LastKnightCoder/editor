@@ -68,6 +68,7 @@ const remarkPdfCitation = () => {
         const baseCitation = parsePdfCitationLabel(labelText);
         const attributes = parsePdfCitationAttributes(rawAttributes);
         const pageNumber = toOptionalNumber(attributes.page);
+        const pdfId = toOptionalNumber(attributes.pdfId);
 
         if (!baseCitation || !pageNumber || pageNumber <= 0) {
           newNodes.push({
@@ -84,6 +85,7 @@ const remarkPdfCitation = () => {
             hName: "span",
             hProperties: {
               className: "pdf-citation",
+              ...(pdfId && pdfId > 0 ? { "data-pdf-id": String(pdfId) } : {}),
               "data-page": String(pageNumber),
               "data-char-start": attributes.charStart,
               "data-char-end": attributes.charEnd,

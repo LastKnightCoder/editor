@@ -4,7 +4,8 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import ChatSessionTable from "../tables/chat-session";
-import { mkdtempSync, rmSync } from "node:fs";
+import EntityLineageTable from "../tables/entity-lineage";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, resolve, sep } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -201,5 +202,138 @@ describe.skipIf(!nativeAvailable)("ChatSessionTable", () => {
     ChatSessionTable.remove(db, "a");
     expect(ChatSessionTable.getById(db, "a")).toBeNull();
     expect(ChatSessionTable.getById(db, "b")).not.toBeNull();
+  });
+
+  it("幂等归并旧阅读页分桶至 main-chat，保留 sessionFile 并写入 discussed_in 血缘", () => {
+    db.exec(`
+      CREATE TABLE entity_lineage (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        src_kind TEXT NOT NULL,
+        src_id TEXT NOT NULL,
+        src_anchor TEXT,
+        dst_kind TEXT NOT NULL,
+        dst_id TEXT NOT NULL,
+        relation TEXT NOT NULL,
+        create_time INTEGER NOT NULL,
+        UNIQUE(src_kind, src_id, dst_kind, dst_id, relation)
+      )
+    `);
+    const original = native("pdf-s1");
+    const originalBytes = readFileSync(original.sessionFile);
+    create("pdf-s1", {
+      scope: "pdf-chat",
+      domainRef: "42",
+      sessionFile: basename(original.sessionFile),
+    });
+    create("vid-s1", { scope: "video-note-chat", domainRef: "7", sessionFile: "101_vid-s1.jsonl" });
+    create("aud-s1", { scope: "audio-note-chat", domainRef: "9", sessionFile: "102_aud-s1.jsonl" });
+    create("nb-s1", {
+      scope: "vibe-learning-chat",
+      domainRef: "3",
+      sessionFile: "103_nb-s1.jsonl",
+    });
+    create("main-s1", { scope: "main-chat", sessionFile: "104_main-s1.jsonl" });
+
+    // 第一次归并迁移 3 条阅读页历史会话
+    expect(ChatSessionTable.mergeLegacyReadingScopes(db)).toBe(3);
+
+    expect(ChatSessionTable.getById(db, "pdf-s1")).toMatchObject({
+      scope: "main-chat",
+      domainRef: null,
+      sessionFile: basename(original.sessionFile),
+    });
+    expect(ChatSessionTable.getById(db, "vid-s1")).toMatchObject({
+      scope: "main-chat",
+      domainRef: null,
+      sessionFile: "101_vid-s1.jsonl",
+    });
+    expect(ChatSessionTable.getById(db, "aud-s1")).toMatchObject({
+      scope: "main-chat",
+      domainRef: null,
+      sessionFile: "102_aud-s1.jsonl",
+    });
+    // Notebook 与原 main-chat 均不受影响
+    expect(ChatSessionTable.getById(db, "nb-s1")).toMatchObject({
+      scope: "vibe-learning-chat",
+      domainRef: "3",
+    });
+    expect(ChatSessionTable.getById(db, "main-s1")).toMatchObject({
+      scope: "main-chat",
+      domainRef: null,
+    });
+
+    // 血缘可反查各文档对应的历史对话
+    expect(
+      EntityLineageTable.findDst(db, { kind: "pdf", id: 42 }, "discussed_in", "chat-session")
+    ).toEqual([{ kind: "chat-session", id: "pdf-s1" }]);
+    expect(
+      EntityLineageTable.findDst(db, { kind: "video-note", id: 7 }, "discussed_in", "chat-session")
+    ).toEqual([{ kind: "chat-session", id: "vid-s1" }]);
+    expect(
+      EntityLineageTable.findDst(db, { kind: "audio-note", id: 9 }, "discussed_in", "chat-session")
+    ).toEqual([{ kind: "chat-session", id: "aud-s1" }]);
+
+    // 重复执行幂等无副作用
+    expect(ChatSessionTable.mergeLegacyReadingScopes(db)).toBe(0);
+    expect(readFileSync(original.sessionFile)).toEqual(originalBytes);
+    expect(
+      EntityLineageTable.findSrc(db, { kind: "chat-session", id: "pdf-s1" }, "discussed_in")
+    ).toEqual([{ kind: "pdf", id: 42 }]);
+  });
+
+  const createLineage = () =>
+    db.exec(
+      `CREATE TABLE entity_lineage(id INTEGER PRIMARY KEY,src_kind TEXT NOT NULL,src_id TEXT NOT NULL,src_anchor TEXT,dst_kind TEXT NOT NULL,dst_id TEXT NOT NULL,relation TEXT NOT NULL,create_time INTEGER NOT NULL,UNIQUE(src_kind,src_id,dst_kind,dst_id,relation))`
+    );
+
+  it.each([null, "", "pdf-target", "0x2", "1e3", "9007199254740993", "-1", "1.5"])(
+    "归属 %s 非法时拒绝整批迁移并保全原始数据",
+    domainRef => {
+      createLineage();
+      create("valid", { scope: "pdf-chat", domainRef: "42" });
+      create("invalid", { scope: "audio-note-chat", domainRef });
+      const before = db.prepare("SELECT * FROM chat_session ORDER BY id").all();
+      expect(() => ChatSessionTable.mergeLegacyReadingScopes(db)).toThrow("归属无效");
+      expect(db.prepare("SELECT * FROM chat_session ORDER BY id").all()).toEqual(before);
+      expect(db.prepare("SELECT count(*) AS count FROM entity_lineage").get()).toEqual({
+        count: 0,
+      });
+    }
+  );
+  it("迁移中途写入失败时回滚先前行与血缘，不触碰会话文件", () => {
+    createLineage();
+    const session = native("rollback-reading");
+    const bytes = readFileSync(session.sessionFile);
+    create("rollback-reading", {
+      scope: "pdf-chat",
+      domainRef: "42",
+      sessionFile: basename(session.sessionFile),
+    });
+    create("second", { scope: "video-note-chat", domainRef: "43" });
+    db.exec(
+      `CREATE TRIGGER fail_second BEFORE INSERT ON entity_lineage WHEN NEW.dst_id='second' BEGIN SELECT RAISE(ABORT,'lineage unavailable'); END`
+    );
+    const before = db.prepare("SELECT * FROM chat_session ORDER BY id").all();
+    expect(() => ChatSessionTable.mergeLegacyReadingScopes(db)).toThrow("lineage unavailable");
+    expect(db.prepare("SELECT * FROM chat_session ORDER BY id").all()).toEqual(before);
+    expect(db.prepare("SELECT count(*) AS count FROM entity_lineage").get()).toEqual({ count: 0 });
+    expect(readFileSync(session.sessionFile)).toEqual(bytes);
+  });
+  it("缺少或损坏血缘表时明确失败并保留旧作用域供修复重试", () => {
+    create("legacy", { scope: "video-note-chat", domainRef: "7" });
+    expect(() => ChatSessionTable.mergeLegacyReadingScopes(db)).toThrow("no such table");
+    expect(ChatSessionTable.getById(db, "legacy")).toMatchObject({
+      scope: "video-note-chat",
+      domainRef: "7",
+    });
+    db.exec("CREATE TABLE entity_lineage(id INTEGER PRIMARY KEY)");
+    expect(() => ChatSessionTable.mergeLegacyReadingScopes(db)).toThrow();
+    expect(ChatSessionTable.getById(db, "legacy")).toMatchObject({
+      scope: "video-note-chat",
+      domainRef: "7",
+    });
+    db.exec("DROP TABLE entity_lineage");
+    createLineage();
+    expect(ChatSessionTable.mergeLegacyReadingScopes(db)).toBe(1);
   });
 });

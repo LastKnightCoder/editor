@@ -12,6 +12,7 @@ const schema = createPageSchema({
   id: paramNumber(),
   audioNoteItemId: paramOptional(paramNumber()),
   title: paramOptional(paramString()),
+  chatId: paramOptional(paramString()),
 });
 
 export default definePage({

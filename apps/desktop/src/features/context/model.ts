@@ -44,6 +44,10 @@ export const LINEAGE_KIND_META: Record<LineageNodeKind, { label: string; icon: L
   "vl-project": { label: "Notebook", icon: FlaskConical },
   "video-note-item": { label: "视频笔记", icon: Clapperboard },
   "audio-note-item": { label: "音频笔记", icon: AudioLines },
+  pdf: { label: "PDF", icon: FileText },
+  "video-note": { label: "视频", icon: Clapperboard },
+  "audio-note": { label: "音频", icon: AudioLines },
+  whiteboard: { label: "白板", icon: Presentation },
 };
 
 export const USAGE_KIND_ICON: Record<ContextUsage["kind"], LucideIcon> = {

@@ -232,6 +232,54 @@ export default class ChatSessionTable {
     db.prepare("UPDATE chat_session SET group_id = NULL WHERE group_id = ?").run(groupId);
   }
 
+  /**
+   * 幂等原地归并旧阅读页分桶（pdf-chat / video-note-chat / audio-note-chat）至 main-chat：
+   * 保留原有 JSONL 文件不动，将文档归属写入 entity_lineage(discussed_in) 后改写 scope。
+   */
+  static mergeLegacyReadingScopes(db: Database.Database): number {
+    const scopeKindMap: Record<string, "pdf" | "video-note" | "audio-note"> = {
+      "pdf-chat": "pdf",
+      "video-note-chat": "video-note",
+      "audio-note-chat": "audio-note",
+    };
+    const tx = db.transaction(() => {
+      const rows = db
+        .prepare(
+          `SELECT id, scope, domain_ref FROM chat_session
+         WHERE scope IN ('pdf-chat', 'video-note-chat', 'audio-note-chat')`
+        )
+        .all() as Array<{ id: string; scope: string; domain_ref: string | null }>;
+      if (rows.length === 0) return 0;
+      for (const row of rows) {
+        if (
+          !row.domain_ref ||
+          !/^[1-9]\d*$/.test(row.domain_ref) ||
+          !Number.isSafeInteger(Number(row.domain_ref))
+        ) {
+          throw new Error(
+            `旧阅读对话归属无效，未执行归并，请修复后重试（会话 ${row.id}，作用域 ${row.scope}）`
+          );
+        }
+      }
+      const now = Date.now();
+      const insertLineage = db.prepare(
+        `INSERT OR IGNORE INTO entity_lineage
+        (src_kind, src_id, src_anchor, dst_kind, dst_id, relation, create_time)
+       VALUES (?, ?, NULL, 'chat-session', ?, 'discussed_in', ?)`
+      );
+      const updateScope = db.prepare(
+        `UPDATE chat_session SET scope = 'main-chat', domain_ref = NULL WHERE id = ?`
+      );
+      for (const row of rows) {
+        const kind = scopeKindMap[row.scope];
+        insertLineage.run(kind, row.domain_ref, row.id, now);
+        updateScope.run(row.id);
+      }
+      return rows.length;
+    });
+    return tx();
+  }
+
   private static deleteRows(db: Database.Database, rows: ChatSessionRow[]): void {
     if (rows.length === 0) return;
     const remove = db.prepare("DELETE FROM chat_session WHERE id = ?");

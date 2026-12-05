@@ -98,6 +98,7 @@ export function AudioNoteDrawer({ isCurrent }: { isCurrent: () => boolean }) {
             key={shown.audioNoteId}
             audioNoteId={shown.audioNoteId}
             embedded
+            chatContextActive={active != null}
             embeddedTitle={shown.title}
           />
         </Suspense>

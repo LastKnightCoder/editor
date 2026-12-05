@@ -16,10 +16,17 @@ import OpenAIImageResultRenderer from "@/tool-call-renderers/OpenAIImageResultRe
 import { toolActivityTranslator } from "@/tool-call-renderers/activity.i18n";
 import { toast } from "@tau/ui";
 import { desktopLocaleSource } from "@/app/i18n/runtime";
+import { RightChatPanel } from "@/components/RightChatSidebar";
 import { PageProvider } from "@/page/PageProvider";
 import { registerPageMeta } from "@/page/core/pageMeta";
 import { ChatShortcuts } from "@/app/ChatShortcuts";
-import { useOwnAssist } from "@/app/assistOwner";
+import {
+  useActivePageChatContext,
+  openChatWithQuote,
+  getPendingChatQuote,
+  resetActivePageChatContexts,
+  type ActivePageChatContext,
+} from "@/services/active-page-chat-context";
 import { useShellStore } from "@/app/shellStore";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -928,11 +935,11 @@ describe("运行中插话", () => {
   });
 });
 
-it("快捷输入提交失败可保留原文重试，首条消息被接收时切换文档会话", async () => {
-  const bucket = { scope: "pdf-chat" as const, domainRef: "42" };
+it("快捷输入提交失败可保留原文重试，首条消息被接收时切换主会话并写入血缘", async () => {
+  const bucket = { scope: "main-chat" as const, domainRef: null };
   const store = useChatSessionStore.getState();
   store.setCurrent(bucket, "previous");
-  const previousKey = chatSessionKey("pdf-chat:42", "previous");
+  const previousKey = chatSessionKey("main-chat", "previous");
   usedSessionKeys.push(previousKey);
   piChatRuntime.ensureConversation(previousKey, savedChat("previous", [userMessage("上一问")]), {
     publish: store.publishChat,
@@ -941,21 +948,17 @@ it("快捷输入提交失败可保留原文重试，首条消息被接收时切�
   piChatRuntime.bindSession(previousKey, "running-session");
   emitPiEvent("running-session", { type: "agent_start" });
   const origin = document.createElement("button");
-  let panelOpen = false;
   function Reader() {
-    useOwnAssist("pdf-detail", {
-      isChatOpen: () => panelOpen,
-      toggle: () => {
-        panelOpen = !panelOpen;
-      },
-      quickChat: () => ({
-        chatScope: "pdf-chat:42",
-        toolScope: "pdf-42",
-        show: id => {
-          store.setCurrent(bucket, id);
-          panelOpen = true;
-        },
-      }),
+    useActivePageChatContext({
+      pageKey: "pdf-detail",
+      databaseName: "",
+      entityKey: "pdf:42",
+      lineageNode: { kind: "pdf", id: 42 },
+      kind: "pdf",
+      entityId: 42,
+      title: "Attention Paper",
+      badgeLabel: "Attention Paper · P.3",
+      buildTurnContext: () => `<active_pdf pdfId="42" page="3" />`,
     });
     return <ChatShortcuts />;
   }
@@ -985,7 +988,7 @@ it("快捷输入提交失败可保留原文重试，首条消息被接收时切�
     await import("@/features/chat/components/QuickChatInput");
   });
   expect(document.activeElement).toBeInstanceOf(HTMLTextAreaElement);
-  expect(panelOpen).toBe(false);
+  expect(useShellStore.getState().assistView).toBeNull();
   await act(async () => {
     shortcut("Escape");
   });
@@ -994,7 +997,11 @@ it("快捷输入提交失败可保留原文重试，首条消息被接收时切�
   await act(async () => {
     shortcut("j");
   });
-  expect(panelOpen).toBe(true);
+  expect(useShellStore.getState().assistView).toBe("chat");
+  await act(async () => {
+    shortcut("j");
+  });
+  expect(useShellStore.getState().assistView).toBeNull();
   await act(async () => {
     shortcut("J", true);
   });
@@ -1046,8 +1053,8 @@ it("快捷输入提交失败可保留原文重试，首条消息被接收时切�
     submit();
   });
   expect(field.value).toBe("解释这一页");
-  expect(useChatSessionStore.getState().currentIds["pdf-chat|42"]).toBe("previous");
-  expect(useChatSessionStore.getState().buckets["pdf-chat|42"]?.rows ?? []).toEqual([]);
+  expect(useChatSessionStore.getState().currentIds["main-chat|"]).toBe("previous");
+  expect(useChatSessionStore.getState().buckets["main-chat|"]?.rows ?? []).toEqual([]);
   expect(document.activeElement).toBe(field);
   await act(async () => desktopLocaleSource.setLocale("en-US"));
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("暂时不可用");
@@ -1062,10 +1069,11 @@ it("快捷输入提交失败可保留原文重试，首条消息被接收时切�
   const prompts = promptPayloads();
   expect(prompts).toHaveLength(2);
   const { sessionId, text: prompt } = prompts[1];
-  expect(prompt).toBe("解释这一页");
+  expect(prompt).toContain('<active_pdf pdfId="42" page="3" />');
+  expect(prompt).toContain("解释这一页");
   const created = callsOf("pi-session:create").at(-1)?.args[0];
-  expect(created).toMatchObject({ chatScope: "pdf-chat:42", toolScope: "pdf-42" });
-  expect(useChatSessionStore.getState().currentIds["pdf-chat|42"]).toBe("previous");
+  expect(created).toMatchObject({ chatScope: "main-chat" });
+  expect(useChatSessionStore.getState().currentIds["main-chat|"]).toBe("previous");
   await act(async () => desktopLocaleSource.setLocale("zh-TW"));
   expect(document.activeElement).toBe(field);
   expect(field.readOnly).toBe(true);
@@ -1076,21 +1084,30 @@ it("快捷输入提交失败可保留原文重试，首条消息被接收时切�
     message: { role: "user", content: text(prompt) },
   });
   const current = useChatSessionStore.getState();
-  expect(current.currentIds["pdf-chat|42"]).toBe(created.piSessionId);
+  expect(current.currentIds["main-chat|"]).toBe(created.piSessionId);
   expect(current.opened[created.piSessionId]?.messages[0]).toMatchObject({
     role: Role.User,
-    content: text(prompt),
+    content: text("解释这一页"),
   });
   expect(piChatRuntime.isStreaming(previousKey)).toBe(true);
   expect(piChatRuntime.queueSize(previousKey)).toBe(0);
   expect(field.isConnected).toBe(false);
-  expect(panelOpen).toBe(true);
-  expect(useShellStore.getState().assistView).toBeNull();
-  usedSessionKeys.push(chatSessionKey("pdf-chat:42", created.piSessionId));
+  expect(useShellStore.getState().assistView).toBe("chat");
+  expect(callsOf("lineage:record")).toContainEqual({
+    channel: "lineage:record",
+    args: [
+      {
+        src: { kind: "pdf", id: 42 },
+        dst: { kind: "chat-session", id: created.piSessionId },
+        relation: "discussed_in",
+      },
+    ],
+  });
+  usedSessionKeys.push(chatSessionKey("main-chat", created.piSessionId));
   await act(async () => {
     reply.resolve({ ok: true });
   });
-  expect(useChatSessionStore.getState().currentIds["pdf-chat|42"]).toBe(created.piSessionId);
+  expect(useChatSessionStore.getState().currentIds["main-chat|"]).toBe(created.piSessionId);
 });
 
 it("图片编辑提示经真实Provider和ChatContainer换语，保留同一输入框草稿与原隐藏上下文", async () => {
@@ -1444,4 +1461,196 @@ describe("Notebook 回合上下文", () => {
     expect(promptPayloads()[0]?.text).toBe(`${context}\n\n${body}`);
     expect(promptPayloads()[0]?.display?.content).toEqual(text(body));
   });
+});
+
+const readingContext = (id: number): ActivePageChatContext => ({
+  pageKey: "pdf-detail",
+  databaseName: "",
+  entityKey: `pdf:${id}`,
+  lineageNode: { kind: "pdf", id },
+  kind: "pdf",
+  entityId: id,
+  title: `PDF ${id}`,
+  badgeLabel: `PDF ${id}`,
+  buildTurnContext: () => `<active_pdf id="${id}" />`,
+});
+const mountReadingDock = async (contextFor = readingContext) => {
+  ipc.overrides.set("lineage:find-dst", () => []);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Reader({ id }: { id: number }) {
+    useActivePageChatContext(contextFor(id));
+    return <RightChatPanel open />;
+  }
+  const render = (id: number) =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <PageProvider initialKey="pdf-detail">
+          <DndProvider backend={HTML5Backend}>
+            <Reader id={id} />
+          </DndProvider>
+        </PageProvider>
+      </QueryClientProvider>
+    );
+  await act(async () => render(42));
+  await act(async () => {
+    await import("@/components/ChatSidebar/ChatContainer");
+    await flushMicrotasks();
+  });
+  return render;
+};
+
+describe("阅读 ChatDock 的受理与失败恢复", () => {
+  beforeEach(() => resetActivePageChatContexts());
+  afterEach(() => resetActivePageChatContexts());
+  const quote = (value: string) => ({
+    kind: "media" as const,
+    media: "video" as const,
+    text: value,
+    timeSec: 5,
+  });
+  it("旧请求受理不会清掉后来替换的新引用，切换页面和会话不会改写其归属", async () => {
+    const render = await mountReadingDock();
+    await act(async () => openChatWithQuote(quote("引用 A"), readingContext(42)));
+    const response = Promise.withResolvers<{ ok: boolean }>();
+    ipc.overrides.set("pi-session:prompt", () => response.promise);
+    let sending: Promise<void>;
+    await act(async () => {
+      sending = coreShell.props.onSendMessageContent(text("问题"));
+      await flushMicrotasks();
+    });
+    const created = callsOf("pi-session:create").at(-1)?.args[0];
+    expect(callsOf("lineage:record")).toEqual([]);
+    expect(promptPayloads().at(-1)?.text).toContain('<active_pdf id="42" />');
+    await act(async () => {
+      const other = savedChat("other-reading-chat", []);
+      seedSessionRow(other);
+      useChatSessionStore.getState().publishChat(other);
+      useChatSessionStore.getState().setCurrent({ scope: "main-chat", domainRef: null }, other.id);
+      render(99);
+      openChatWithQuote(quote("引用 B"), readingContext(99));
+    });
+    await act(async () => {
+      response.resolve({ ok: true });
+      await sending;
+    });
+    expect(getPendingChatQuote()).toMatchObject({ text: "引用 B" });
+    expect(callsOf("lineage:record").map(call => call.args[0])).toEqual([
+      {
+        src: { kind: "pdf", id: 42 },
+        dst: { kind: "chat-session", id: created.piSessionId },
+        relation: "discussed_in",
+      },
+    ]);
+    usedSessionKeys.push(chatSessionKey("main-chat", created.piSessionId));
+  });
+  it("被拒请求保留原始草稿和引用，重试只合并一次且受理后才关联", async () => {
+    await mountReadingDock();
+    await act(async () => openChatWithQuote(quote("唯一引用"), readingContext(42)));
+    ipc.overrides.set("pi-session:prompt", () => ({ ok: false, error: "拒绝请求" }));
+    await act(async () => coreShell.props.onSendMessageContent(text("原始问题")));
+    expect(inputShell.state?.text).toBe("原始问题");
+    expect(getPendingChatQuote()).toMatchObject({ text: "唯一引用" });
+    expect(callsOf("lineage:record")).toEqual([]);
+    ipc.overrides.set("pi-session:prompt", () => ({ ok: true }));
+    await act(async () => coreShell.props.onSendMessageContent(text(inputShell.state?.text ?? "")));
+    expect(
+      promptPayloads()
+        .at(-1)
+        ?.text.match(/唯一引用/g)
+    ).toHaveLength(1);
+    expect(getPendingChatQuote()).toBeNull();
+    expect(callsOf("lineage:record")).toHaveLength(1);
+    usedSessionKeys.push(
+      chatSessionKey("main-chat", callsOf("pi-session:create").at(-1)?.args[0].piSessionId)
+    );
+  });
+  it("排队后切页仍发送原文档上下文，受理前不写血缘", async () => {
+    const render = await mountReadingDock();
+    await act(async () => coreShell.props.onSendMessageContent(text("第一问")));
+    const created = callsOf("pi-session:create").at(-1)?.args[0];
+    const sessionId = created.sessionId;
+    const key = chatSessionKey("main-chat", created.piSessionId);
+    usedSessionKeys.push(key);
+    emitPiEvent(sessionId, { type: "agent_start" });
+    await act(async () => openChatWithQuote(quote("排队引用"), readingContext(42)));
+    await act(async () => coreShell.props.onSendMessageContent(text("追问")));
+    const recorded = callsOf("lineage:record").length;
+    expect(getPendingChatQuote()).toBeNull();
+    await act(async () => render(99));
+    emitPiEvent(sessionId, { type: "agent_settled" });
+    await vi.waitFor(() => expect(promptPayloads()).toHaveLength(2));
+    expect(promptPayloads()[1].text).toContain('<active_pdf id="42" />');
+    expect(promptPayloads()[1].text).not.toContain('<active_pdf id="99" />');
+    expect(callsOf("lineage:record")).toHaveLength(recorded + 1);
+  });
+});
+
+it("手动移除待发引用后，迟到的拒绝不会重新挂回引用", async () => {
+  resetActivePageChatContexts();
+  await mountReadingDock();
+  await act(async () =>
+    openChatWithQuote(
+      { kind: "media", media: "video", text: "主动取消的引用", timeSec: 1 },
+      readingContext(42)
+    )
+  );
+  const reply = Promise.withResolvers<{ ok: boolean; error?: string }>();
+  ipc.overrides.set("pi-session:prompt", () => reply.promise);
+  let sending: Promise<void>;
+  await act(async () => {
+    sending = coreShell.props.onSendMessageContent(text("问题"));
+    await flushMicrotasks();
+  });
+  const remove = host.querySelector<HTMLButtonElement>('[aria-label="移除引用"]');
+  if (!remove) throw new Error("缺少引用移除入口");
+  await act(async () => remove.click());
+  expect(getPendingChatQuote()).toBeNull();
+  await act(async () => {
+    reply.resolve({ ok: false, error: "请求取消" });
+    await sending;
+  });
+  expect(getPendingChatQuote()).toBeNull();
+  expect(callsOf("lineage:record")).toEqual([]);
+  usedSessionKeys.push(
+    chatSessionKey("main-chat", callsOf("pi-session:create").at(-1)?.args[0].piSessionId)
+  );
+});
+
+it("切页和标注筛选只改变当轮上下文，不重建主会话或修改系统提示与工具清单", async () => {
+  resetActivePageChatContexts();
+  const render = await mountReadingDock(id => ({
+    ...readingContext(id),
+    pdfAnnotations: { totalCount: 1, matchedCount: () => 1 },
+    buildTurnContext: options =>
+      `<active_pdf id="${id}" />${options.includeAnnotations ? `<annotations scope="${options.annotationScope}" />` : ""}`,
+  }));
+  await act(async () => coreShell.props.onSendMessageContent(text("第一问")));
+  const created = callsOf("pi-session:create").at(-1)?.args[0];
+  const key = chatSessionKey("main-chat", created.piSessionId);
+  usedSessionKeys.push(key);
+  emitPiEvent(created.sessionId, { type: "agent_settled" });
+  const toggle = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button =>
+    button.textContent?.includes("带入标注")
+  );
+  if (!toggle) throw new Error("缺少标注开关");
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  const filter = host.querySelector<HTMLSelectElement>('select[aria-label="标注范围"]');
+  if (!filter) throw new Error("缺少标注筛选");
+  await act(async () => {
+    filter.value = "notes";
+    filter.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => coreShell.props.onSendMessageContent(text("标注问题")));
+  expect(promptPayloads().at(-1)?.text).toContain('<annotations scope="notes" />');
+  expect(promptPayloads().at(-1)?.display?.content).toEqual(text("标注问题"));
+  emitPiEvent(created.sessionId, { type: "agent_settled" });
+  await act(async () => render(99));
+  await act(async () => coreShell.props.onSendMessageContent(text("另一份文档")));
+  expect(promptPayloads().at(-1)?.text).toContain('<active_pdf id="99" />');
+  expect(callsOf("pi-session:create")).toHaveLength(1);
+  for (const refresh of callsOf("pi-session:set-system-prompt")) {
+    expect(refresh.args[0].systemPrompt).toBe(created.systemPrompt);
+  }
+  expect(callsOf("pi-session:set-active-tools")).toEqual([]);
 });

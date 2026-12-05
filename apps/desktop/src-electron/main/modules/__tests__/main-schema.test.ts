@@ -608,3 +608,26 @@ it("opens a library predating import provenance without rewriting its bodies and
   db.exec("DELETE FROM articles WHERE id=21; DELETE FROM contents WHERE id=17");
   expect(db.prepare("SELECT content_id FROM content_import_origins").all()).toEqual([]);
 });
+
+it("结构标记仍有效但血缘表缺失时补齐表和索引，保留既有会话", () => {
+  ensureMainSchema(db);
+  db.prepare(
+    "INSERT INTO chat_session(id,scope,domain_ref,session_file,create_time,update_time) VALUES('reading','pdf-chat','42','reading.jsonl',1,1)"
+  ).run();
+  db.exec("DROP TABLE entity_lineage");
+  ensureMainSchema(db);
+  expect(db.prepare("SELECT scope,domain_ref FROM chat_session WHERE id='reading'").get()).toEqual({
+    scope: "pdf-chat",
+    domain_ref: "42",
+  });
+  db.prepare(
+    "INSERT INTO entity_lineage(src_kind,src_id,dst_kind,dst_id,relation,create_time) VALUES('pdf','42','chat-session','reading','discussed_in',1)"
+  ).run();
+  expect(() =>
+    db
+      .prepare(
+        "INSERT INTO entity_lineage(src_kind,src_id,dst_kind,dst_id,relation,create_time) VALUES('pdf','42','chat-session','reading','discussed_in',1)"
+      )
+      .run()
+  ).toThrow();
+});

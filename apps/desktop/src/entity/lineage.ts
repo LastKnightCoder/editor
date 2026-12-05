@@ -12,6 +12,10 @@ export type LineageNode =
   | EntityRef
   | MaterialRef
   | { kind: "chat-session"; id: string }
+  | { kind: "pdf"; id: number }
+  | { kind: "video-note"; id: number }
+  | { kind: "audio-note"; id: number }
+  | { kind: "whiteboard"; id: number }
   | { kind: "vl-note"; id: number }
   | { kind: "flashcard"; id: number }
   | { kind: "vl-project"; id: number }
@@ -56,8 +60,27 @@ export interface StoredLineageNode {
   id: string;
 }
 
-type ExtraKind = "vl-note" | "flashcard" | "vl-project";
-const EXTRA_KINDS = new Set<string>(["vl-note", "flashcard", "vl-project"]);
+type ExtraKind =
+  | "pdf"
+  | "video-note"
+  | "audio-note"
+  | "whiteboard"
+  | "vl-note"
+  | "flashcard"
+  | "vl-project"
+  | "video-note-item"
+  | "audio-note-item";
+const EXTRA_KINDS = new Set<string>([
+  "pdf",
+  "video-note",
+  "audio-note",
+  "whiteboard",
+  "vl-note",
+  "flashcard",
+  "vl-project",
+  "video-note-item",
+  "audio-note-item",
+]);
 
 export const toStoredLineageNode = (node: LineageNode): StoredLineageNode => ({
   kind: node.kind,

@@ -83,9 +83,11 @@ describe("runtime 条目回收", () => {
     expect(piChatRuntime.isStreaming(key)).toBe(false);
     expect(piChatRuntime.dequeueMessage(key)).toBeUndefined();
     piChatRuntime.resumeQueue(key);
-    expect(piChatRuntime.dequeueMessage(key)).toEqual([{ type: "text", text: "first" }]);
-    expect(piChatRuntime.dequeueMessage(key)).toEqual([{ type: "text", text: "second" }]);
-    expect(piChatRuntime.dequeueMessage(key)).toEqual([{ type: "text", text: "留在原对话" }]);
+    expect(piChatRuntime.dequeueMessage(key)?.content).toEqual([{ type: "text", text: "first" }]);
+    expect(piChatRuntime.dequeueMessage(key)?.content).toEqual([{ type: "text", text: "second" }]);
+    expect(piChatRuntime.dequeueMessage(key)?.content).toEqual([
+      { type: "text", text: "留在原对话" },
+    ]);
     forgetPiSessionContext("native-switching", "switch-process");
   });
   it("空闲条目超过上限按最近使用淘汰", () => {

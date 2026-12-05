@@ -7,13 +7,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { normalizeSidebarOrder, type SidebarOrder } from "./sidebarOrder";
 
-import {
-  backTo,
-  pushEntries,
-  trimTop,
-  type AssistEntry,
-  type AssistEntryInput,
-} from "./assistStack";
+import { backTo, pushEntries, type AssistEntry, type AssistEntryInput } from "./assistStack";
 import { getAssistView } from "./assistViews";
 import {
   PLUGIN_DOCK_ID,
@@ -123,7 +117,7 @@ export const useShellStore = create<ShellState>()(
       const commit = async (next: Next, available = () => true) => {
         const request = ++revision;
         const previousTop = get().assistStack.at(-1);
-        const planned = trimTop(next(get().assistStack)).at(-1);
+        const planned = next(get().assistStack).at(-1);
         const leaving =
           previousTop?.view === PLUGIN_DOCK_ID &&
           !(
@@ -132,7 +126,7 @@ export const useShellStore = create<ShellState>()(
         if (leaving && hasPluginDockGuards() && !(await mayLeavePluginDock())) return false;
         if (request !== revision || !available()) return false;
         const { assistStack, assistExpanded } = get();
-        const stack = trimTop(next(assistStack));
+        const stack = next(assistStack);
         set({
           ...derive(stack),
           assistExpanded: assistExpanded && stack.at(-1)?.key === assistStack.at(-1)?.key,
@@ -203,7 +197,7 @@ export const useShellStore = create<ShellState>()(
           if (mountId !== undefined && pluginDock?.mountId !== mountId) return;
           ++revision;
           if (!pluginDock) return;
-          const stack = trimTop(assistStack.filter(entry => entry.view !== PLUGIN_DOCK_ID));
+          const stack = assistStack.filter(entry => entry.view !== PLUGIN_DOCK_ID);
           set({
             ...derive(stack),
             assistExpanded: assistExpanded && stack.at(-1)?.key === assistStack.at(-1)?.key,

@@ -437,6 +437,7 @@ export function NoteLayers() {
               key={shownVideoNote.videoNoteId}
               videoNoteId={shownVideoNote.videoNoteId}
               embedded
+              chatContextActive={activeVideoNote != null}
               embeddedTitle={shownVideoNote.title}
               initialNoteItemId={videoNoteItemId}
               externalVideoElement={activeVideoElement}

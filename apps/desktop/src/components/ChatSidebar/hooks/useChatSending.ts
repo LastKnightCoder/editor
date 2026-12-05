@@ -35,6 +35,7 @@ import {
   type HiddenPromptContextState,
 } from "../chatContainerUtils";
 import type { MessageContentItem } from "@tau/shared";
+import type { ChatSubmission, PrepareChatSubmission } from "@/services/chatSubmission";
 
 /** 本条用户消息里 `$` 点名的 Skill（folderName，去重） */
 const extractForcedSkills = (requestMessage: RequestMessage): string[] => {
@@ -68,6 +69,7 @@ interface ChatSendingOptions {
   onChatCreated?: (chatId: string) => void;
   beforeSendUserMessage?: (content: MessageContentItem[]) => Promise<boolean | void | "defer">;
   prepareUserContent?: (content: MessageContentItem[]) => MessageContentItem[];
+  prepareSubmission?: PrepareChatSubmission;
   beforeSubmitUserMessage?: (content: MessageContentItem[]) => boolean;
   onUserContentSubmitted?: (content: MessageContentItem[], accepted: boolean) => void;
   getTurnContext?: () => string | null | undefined;
@@ -109,6 +111,7 @@ export function useChatSending({
   onChatCreated,
   beforeSendUserMessage,
   prepareUserContent,
+  prepareSubmission,
   beforeSubmitUserMessage,
   onUserContentSubmitted,
   getTurnContext,
@@ -151,6 +154,7 @@ export function useChatSending({
       options?: {
         shouldClearInput?: boolean;
         onAccepted?: () => void;
+        submission?: ChatSubmission;
         /** 聊天流里展示的那一版（图片编辑时模型收到的文本拼了隐藏上下文） */
         persistedRequestMessage?: RequestMessage;
         /** 编辑重发 / 重新生成：先把会话回退到这条用户消息（entry id）之前再发 */
@@ -170,9 +174,22 @@ export function useChatSending({
       }
       const capturedScope = toolScope;
       const shouldClearInput = options?.shouldClearInput ?? true;
+      let promptAccepted = false;
       const persistedRequestMessage = options?.persistedRequestMessage ?? requestMessage;
       const perf = measurePerformance("sendMessage");
       const conversationKey = getConversationKey(actualChatRef.current.id);
+      const restoreInput = (fallback: string) => {
+        const content = options?.submission?.restoreContent;
+        const value = content
+          ? content
+              .filter(item => item.type === "text")
+              .map(item => item.text)
+              .join("\n")
+          : fallback;
+        if (!shouldClearInput || conversationKeyRef.current !== conversationKey) return;
+        editTextRef.current?.setValue(value);
+        editTextRef.current?.focusEnd();
+      };
       const clearPending = () => setSessionPending(conversationKey, false);
       setChatError(null);
       setChatRetryStatus(null);
@@ -231,19 +248,20 @@ export function useChatSending({
           const bucket = bucketOfChatScope(chatScope);
           const row = await useChatSessionStore.getState().registerChat(
             {
-              ...actualChatRef.current,
+              ...actualCurrentChat,
               scope: bucket.scope,
               domainRef: bucket.domainRef,
             },
             ensured.sessionFile
           );
           actualCurrentChat = {
-            ...actualChatRef.current,
+            ...actualCurrentChat,
             sessionFile: row.sessionFile,
           };
-          actualChatRef.current = actualCurrentChat;
+          if (conversationKeyRef.current === conversationKey)
+            actualChatRef.current = actualCurrentChat;
           useChatSessionStore.getState().publishChat(actualCurrentChat);
-          onChatCreated?.(actualCurrentChat.id);
+          if (conversationKeyRef.current === conversationKey) onChatCreated?.(actualCurrentChat.id);
         }
 
         // runtime 常驻绑定：同一会话多轮发送共享归约器（重建换了 sessionId 自动重建）
@@ -260,7 +278,11 @@ export function useChatSending({
         const { promptText, images } = options?.retryMessage?.piEntryIds?.length
           ? { promptText: "", images: [] }
           : await buildPromptPayload(contentItems as MessageContentItem[]);
-        const turnContext = getTurnContext?.()?.trim() ?? "";
+        const turnContext =
+          (options?.submission?.turnContext !== undefined
+            ? options.submission.turnContext
+            : getTurnContext?.()
+          )?.trim() ?? "";
         const finalPromptText =
           turnContext && promptText ? `${turnContext}\n\n${promptText}` : turnContext || promptText;
         const display = toPromptDisplay(persistedRequestMessage);
@@ -271,8 +293,21 @@ export function useChatSending({
               clientId: options.retryMessage.clientId,
             }
           : undefined;
+        const onAccepted = () => {
+          if (promptAccepted) return;
+          promptAccepted = true;
+          options?.onAccepted?.();
+          options?.submission?.onAccepted?.();
+        };
         const submitPrompt = () =>
-          piSessionPrompt(sessionId, finalPromptText, images, display, retry, options?.onAccepted);
+          piSessionPrompt(
+            sessionId,
+            finalPromptText,
+            images,
+            display,
+            retry,
+            options?.onAccepted || options?.submission ? onAccepted : undefined
+          );
         let promptOutcome = await submitPrompt();
         let requestTimedOut = false;
         // 停止后立即发送（pi 仍在收尾）会被拒：等该会话沉淀事件后自动提交，15s 兜底放弃
@@ -299,6 +334,7 @@ export function useChatSending({
           });
         }
         if (!promptOutcome.ok) {
+          if (!promptAccepted) options?.submission?.onRejected?.();
           setChatError(
             requestTimedOut
               ? new SidebarError("error.busy", "会话仍在处理中，请稍后重试")
@@ -308,20 +344,17 @@ export function useChatSending({
           const shouldRestoreInput = shouldRestoreInputAfterSendError(
             new Error(promptOutcome.error ?? "")
           );
-          if (shouldClearInput && shouldRestoreInput && promptText) {
-            setTimeout(() => {
-              editTextRef.current?.setValue(promptText);
-              editTextRef.current?.focusEnd();
-            }, 100);
-          }
+          if (shouldRestoreInput) restoreInput(promptText);
           perf.end();
           return true;
         }
         // 流式完成由 agent_settled 事件驱动（onSettled：持久化 + 清 pending）
         return true;
       } catch (error) {
+        if (!promptAccepted) options?.submission?.onRejected?.();
         const errorMessage = error instanceof SidebarError ? error : getErrorMessage(error);
         setChatError(errorMessage);
+        if (options?.submission) restoreInput("");
         clearPending();
         perf.end();
         return true;
@@ -353,7 +386,8 @@ export function useChatSending({
     async (
       userContent: MessageContentItem[],
       expectedConversationKey = conversationKeyRef.current,
-      onAccepted?: () => void
+      onAccepted?: () => void,
+      submission?: ChatSubmission
     ): Promise<boolean | "deferred"> => {
       if (
         expectedConversationKey !== conversationKeyRef.current ||
@@ -378,8 +412,10 @@ export function useChatSending({
         return false;
       }
 
-      if (beforeSendUserMessage) {
-        const shouldContinue = await beforeSendUserMessage(userContent);
+      if (submission?.beforeSend || beforeSendUserMessage) {
+        const shouldContinue = submission?.beforeSend
+          ? await submission.beforeSend()
+          : await beforeSendUserMessage?.(userContent);
         if (shouldContinue === "defer") return "deferred";
         if (shouldContinue === false) {
           return false;
@@ -431,6 +467,7 @@ export function useChatSending({
         shouldClearInput: true,
         persistedRequestMessage: newMessage,
         onAccepted,
+        submission,
         ...(editedEntryId ? { rewindBeforeEntryId: editedEntryId } : {}),
       });
 
@@ -520,7 +557,15 @@ export function useChatSending({
         return compactCurrentChat(conversationKey);
       }
       if (beforeSubmitUserMessage?.(rawContent) === false) return false;
-      const content = prepareUserContent ? prepareUserContent(rawContent) : rawContent;
+      let submission: ChatSubmission | undefined;
+      try {
+        submission = prepareSubmission?.(rawContent, actualChatRef.current);
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : sidebarT("error.send"));
+        return false;
+      }
+      const content =
+        submission?.content ?? (prepareUserContent ? prepareUserContent(rawContent) : rawContent);
       let accepted = false;
       const accept = () => {
         if (accepted) return;
@@ -533,13 +578,15 @@ export function useChatSending({
           piChatRuntime.isPending(conversationKey) ||
           piChatRuntime.isStreaming(conversationKey)
         ) {
-          piChatRuntime.enqueueMessage(conversationKey, content);
+          piChatRuntime.enqueueMessage(conversationKey, content, submission);
+          submission?.onQueued?.();
           accept();
           return true;
         }
 
         if (conversationKey !== getConversationKey(actualChatRef.current.id)) {
-          piChatRuntime.enqueueMessage(conversationKey, content);
+          piChatRuntime.enqueueMessage(conversationKey, content, submission);
+          submission?.onQueued?.();
           accept();
           return true;
         }
@@ -549,19 +596,32 @@ export function useChatSending({
         const sent = await sendMessageContent(
           content,
           conversationKey,
-          onUserContentSubmitted ? accept : undefined
+          onUserContentSubmitted || submission ? accept : undefined,
+          submission
         );
         const isConversationInactive =
           conversationKey !== conversationKeyRef.current ||
           conversationKey !== getConversationKey(actualChatRef.current.id);
         if (sent !== true && isConversationInactive) {
-          piChatRuntime.enqueueMessage(conversationKey, content);
+          piChatRuntime.enqueueMessage(conversationKey, content, submission);
+          submission?.onQueued?.();
           accept();
           return true;
         }
         return sent === true;
       } finally {
-        if (!accepted) onUserContentSubmitted?.(content, false);
+        if (!accepted) {
+          submission?.onRejected?.();
+          onUserContentSubmitted?.(content, false);
+          if (submission && conversationKeyRef.current === conversationKey) {
+            editTextRef.current?.setValue(
+              rawContent
+                .filter(item => item.type === "text")
+                .map(item => item.text)
+                .join("\n")
+            );
+          }
+        }
       }
     }
   );

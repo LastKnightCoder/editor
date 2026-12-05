@@ -2,7 +2,9 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { usePage } from "@/page/PageProvider";
 import { openChatInDock } from "@/features/chat/openInDock";
 import { useShellStore } from "./shellStore";
-import { toggleAssistFor, useAssistOwnerStore } from "./assistOwner";
+import { getActivePageChatContext } from "@/services/active-page-chat-context";
+import { bindDatabaseCommands, getWindowDatabaseConnection } from "@/services/command-context";
+import { recordLineage } from "@/commands/lineage";
 
 const QuickChatInput = lazy(() => import("@/features/chat/components/QuickChatInput"));
 
@@ -14,7 +16,6 @@ export function ChatShortcuts() {
   } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const entry = navigator.current();
-  const owner = useAssistOwnerStore(s => entry && s.owners[entry.key]);
 
   useEffect(() => {
     const onKeydown = (event: KeyboardEvent) => {
@@ -28,7 +29,7 @@ export function ChatShortcuts() {
       event.preventDefault();
       const page = navigator.current();
       if (!event.shiftKey) {
-        toggleAssistFor(page?.key, useShellStore.getState().toggleAssist);
+        useShellStore.getState().toggleAssist();
         return;
       }
       if (
@@ -48,11 +49,25 @@ export function ChatShortcuts() {
   }, [navigator]);
 
   if (!request || request.entry !== entry) return null;
-  const target = owner?.quickChat() ?? {
+  const pageCtx = getActivePageChatContext(entry?.key);
+  const commands = bindDatabaseCommands({ recordLineage }, getWindowDatabaseConnection());
+  const target = {
     chatScope: "main-chat",
-    placeholder:
-      entry?.key === "chat" ? "开一个新对话，问点什么" : "问点什么，回答会在右栏的新对话里继续",
+    placeholder: pageCtx
+      ? `围绕「${pageCtx.title}」提问，回答会在右栏继续`
+      : entry?.key === "chat"
+        ? "开一个新对话，问点什么"
+        : "问点什么，回答会在右栏的新对话里继续",
+    beforeSend: pageCtx?.beforeSend,
+    getTurnContext: pageCtx ? () => pageCtx.buildTurnContext({}) : undefined,
     show: (id: string) => {
+      if (pageCtx) {
+        void commands.recordLineage({
+          src: pageCtx.lineageNode,
+          dst: { kind: "chat-session", id },
+          relation: "discussed_in",
+        });
+      }
       if (entry?.key === "chat") navigator.push("chat", { id });
       else openChatInDock(id);
     },

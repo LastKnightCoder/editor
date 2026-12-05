@@ -7,6 +7,7 @@ import type { VideoCaptions } from "@tau/plugins";
 import Operation from "./operation";
 import VideoNoteItemTable from "./video-note-item";
 import ChatSessionTable from "./chat-session";
+import EntityLineageTable from "./entity-lineage";
 import videoNoteIndexQueue from "../video-note-index-queue";
 import { editTranscriptSegment, updateSpeakerAssignments } from "./media-note-transcript";
 import type { SpeakerAssignmentsUpdate, TranscriptSegmentUpdate } from "@/types/media-note";
@@ -291,8 +292,9 @@ export default class VideoNoteTable {
     ctx: CommandContext = fallbackCommandContext
   ): number {
     VideoNoteItemTable.removeByVideoNoteId(db, id);
-    // 视频笔记的对话（目录行 + 会话文件）随笔记一起删
+    // 清理遗留旧 video-note-chat 桶与谱系关联（跨文档的 main-chat 会话本体不删除）
     ChatSessionTable.removeByDomain(db, "video-note-chat", String(id));
+    EntityLineageTable.removeFromSrc(db, { kind: "video-note", id }, "discussed_in");
     videoNoteIndexQueue.cleanupVideoNoteArtifacts(basename(db.name), id);
 
     const stmt = db.prepare(`

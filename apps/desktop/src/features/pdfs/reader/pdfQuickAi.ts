@@ -257,7 +257,7 @@ const MAX_ANNOTATION_CONTEXT_ITEMS = 60;
 
 /**
  * 将当前文档中符合筛选条件的标注（原文 + 批注）格式化为系统提示词上下文块，
- * 供 PdfChatPanel「带入我的标注」开关注入，带条数与字符上限防上下文溢出。
+ * 供右侧 ChatDock「带入我的标注」开关注入，带条数与字符上限防上下文溢出。
  */
 export function buildAnnotationsContextBlock(
   records: readonly PdfAnnotation[],

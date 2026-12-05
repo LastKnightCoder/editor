@@ -79,6 +79,10 @@ const KIND_LABEL: Record<LineageNode["kind"], string> = {
   "vl-project": "Notebook",
   "video-note-item": "视频笔记",
   "audio-note-item": "音频笔记",
+  pdf: "PDF",
+  "video-note": "视频",
+  "audio-note": "音频",
+  whiteboard: "白板",
 };
 
 /**
@@ -224,6 +228,93 @@ function resolveNode(
                 audioNoteItemId: node.id,
               }
             : { page: "audio-note-detail", id: row.source_id, audioNoteItemId: node.id },
+      };
+    }
+    case "pdf": {
+      const row = db.prepare(`SELECT file_name FROM pdfs WHERE id = ?`).get(node.id) as
+        | { file_name: string | null }
+        | undefined;
+      if (!row) return null;
+      return {
+        title: row.file_name?.trim() || "PDF",
+        meta: KIND_LABEL.pdf,
+        open: { page: "pdf-detail", pdfId: node.id },
+      };
+    }
+    case "video-note": {
+      const row = db
+        .prepare(
+          `SELECT v.description, i.title AS item_title
+           FROM video_notes v
+           LEFT JOIN project_item i ON i.project_item_type = 'video-note' AND i.ref_id = v.id
+           WHERE v.id = ? ORDER BY i.id LIMIT 1`
+        )
+        .get(node.id) as { description: string | null; item_title: string | null } | undefined;
+      if (!row) return null;
+      const { place } = videoSourcePlace(db, node.id);
+      return {
+        title: row.item_title?.trim() || row.description?.trim() || "未命名视频",
+        meta: KIND_LABEL["video-note"],
+        open:
+          place?.kind === "project"
+            ? {
+                page: "project-detail",
+                id: place.projectId,
+                itemId: place.itemId,
+                videoNoteId: node.id,
+              }
+            : place?.kind === "whiteboard"
+              ? {
+                  page: "whiteboard-detail",
+                  id: place.boardId,
+                  pageId: place.pageId,
+                  videoElementId: place.elementId,
+                  videoNoteId: node.id,
+                }
+              : null,
+      };
+    }
+    case "audio-note": {
+      const row = db
+        .prepare(
+          `SELECT a.id, i.id AS item_id, i.title AS item_title, i.projects
+           FROM audio_note_sources a
+           LEFT JOIN project_item i ON i.project_item_type = 'audio-note' AND i.ref_id = a.id
+           WHERE a.id = ? ORDER BY i.id LIMIT 1`
+        )
+        .get(node.id) as
+        | {
+            id: number;
+            item_id: number | null;
+            item_title: string | null;
+            projects: string | null;
+          }
+        | undefined;
+      if (!row) return null;
+      let projectId = 0;
+      try {
+        projectId = Number(JSON.parse(row.projects || "[]")[0]) || 0;
+      } catch {
+        projectId = 0;
+      }
+      return {
+        title: row.item_title?.trim() || "未命名音频",
+        meta: KIND_LABEL["audio-note"],
+        open:
+          row.item_id && projectId
+            ? { page: "project-detail", id: projectId, itemId: row.item_id }
+            : { page: "audio-note-detail", id: node.id },
+      };
+    }
+    case "whiteboard": {
+      const row = db.prepare(`SELECT title FROM white_boards WHERE id = ?`).get(node.id) as
+        | { title: string | null }
+        | undefined;
+      if (!row) return null;
+      return {
+        title: row.title?.trim() || "未命名白板",
+        meta: KIND_LABEL.whiteboard,
+        open: { page: "whiteboard-detail", id: node.id },
       };
     }
     case "web-clip":

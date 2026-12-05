@@ -10,6 +10,7 @@
  * 挂载：主窗口 / 默认重定向 /shell（router.tsx）。
  */
 
+import { resetActivePageChatContexts } from "@/services/active-page-chat-context";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import clsx from "clsx";
 import { PageProvider, usePage } from "@/page/PageProvider";
@@ -157,6 +158,7 @@ export default function AppShell() {
         if (next.setting.database.active !== previous.setting.database.active) {
           useShellStore.getState().releasePluginDock();
           clearWebDock();
+          resetActivePageChatContexts();
         }
       }),
     []

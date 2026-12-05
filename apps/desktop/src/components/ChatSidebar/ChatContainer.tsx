@@ -45,6 +45,7 @@ import {
   type MessageContentItem,
 } from "@tau/shared";
 import { ChatContainerCore, type ChatContainerCoreHandle } from "@tau/chat-ui";
+import type { PrepareChatSubmission } from "@/services/chatSubmission";
 import { ToolRendererInteractionProvider } from "@/tool-call-renderers/ToolRendererInteractionContext";
 import {
   SubagentDetailLayer,
@@ -128,6 +129,8 @@ interface ChatContainerProps {
   composerAccessory?: React.ReactNode;
   /** 用户消息发送（或排队）前改写内容，每条消息调用一次（如把引用并进消息） */
   prepareUserContent?: (content: MessageContentItem[]) => MessageContentItem[];
+  prepareSubmission?: PrepareChatSubmission;
+  hasExternalContent?: boolean;
   /** 入队前同步检查，拒绝时保留输入与附件。 */
   beforeSubmitUserMessage?: (content: MessageContentItem[]) => boolean;
   /** 消息被宿主或队列受理后消费附带上下文；失败时保留。 */
@@ -177,6 +180,8 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       emptyState,
       composerAccessory,
       prepareUserContent,
+      prepareSubmission,
+      hasExternalContent = false,
       beforeSubmitUserMessage,
       onUserContentSubmitted,
       getTurnContext,
@@ -321,6 +326,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
         onChatCreated,
         beforeSendUserMessage,
         prepareUserContent,
+        prepareSubmission,
         beforeSubmitUserMessage,
         onUserContentSubmitted,
         getTurnContext,
@@ -392,6 +398,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
     });
 
     const { steerFromInput, steerQueuedMessage } = useChatSteering({
+      prepareSubmission,
       chatScope,
       actualChatRef,
       conversationKeyRef,
@@ -651,6 +658,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
               </div>
             )}
             <ChatContainerCore
+              hasExternalContent={hasExternalContent}
               ref={coreRef}
               isConnected={true}
               messages={coreMessages}
@@ -848,6 +856,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
 
                 return (
                   <ChatInputArea
+                    hasExternalContent={hasExternalContent}
                     ref={chatInputRef}
                     {...desktopInputProps}
                     compaction={modelCompaction}

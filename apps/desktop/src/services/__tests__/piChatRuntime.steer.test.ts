@@ -74,7 +74,7 @@ describe("待发送队列归属运行时", () => {
     });
     expect(piChatRuntime.queueSize(key)).toBe(2);
 
-    expect(piChatRuntime.takeQueuedMessage(key, 0)).toEqual(text("第一条"));
+    expect(piChatRuntime.takeQueuedMessage(key, 0)?.content).toEqual(text("第一条"));
     piChatRuntime.removeQueuedMessage(key, 0);
     expect(piChatRuntime.listQueue(key)).toEqual([]);
   });
@@ -91,7 +91,7 @@ describe("待发送队列归属运行时", () => {
     expect(piChatRuntime.queueSize(key)).toBe(1);
 
     piChatRuntime.resumeQueue(key);
-    expect(piChatRuntime.dequeueMessage(key)).toEqual(text("排队的"));
+    expect(piChatRuntime.dequeueMessage(key)?.content).toEqual(text("排队的"));
   });
 });
 

@@ -149,3 +149,21 @@ it("换语不重启连接延时，连接恢复只切换展示", async () => {
   expect(send).not.toHaveBeenCalled();
   runtime.dispose();
 });
+
+it("只有宿主待发附件时允许空输入提交，普通空输入仍拦截", async () => {
+  const send = vi.fn();
+  const render = (hasExternalContent: boolean) =>
+    root.render(
+      <ChatContainerCore
+        {...base}
+        hasExternalContent={hasExternalContent}
+        onSendMessageContent={send}
+      />
+    );
+  await act(async () => render(false));
+  await act(async () => container.querySelector("button")?.click());
+  expect(send).not.toHaveBeenCalled();
+  await act(async () => render(true));
+  await act(async () => container.querySelector("button")?.click());
+  expect(send).toHaveBeenCalledWith([]);
+});

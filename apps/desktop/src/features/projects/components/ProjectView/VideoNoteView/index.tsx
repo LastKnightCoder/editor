@@ -1,9 +1,7 @@
 /**
  * 项目条目 · 视频笔记（剧场版面）：左栏看（播放器 + 跟随转录），右栏记（笔记常驻）。
- * 对话默认收起、Ctrl/⌘+J 开合（接管壳层停靠栏开关）：条目区放得下三栏时停成第三栏，
- * 否则作为抽屉盖在笔记栏上——画面任何宽度都不让位。条目区放不下两栏时临时收起项目文档树。
- * 对话面板首次打开才挂载，之后只隐藏，切换停靠 / 抽屉不打断进行中的回答。
- * 会话与工具跟视频走（useScopedChat / 视频专属工具），与壳层全局 AI 栏无关。
+ * 条目区放不下两栏时临时收起项目文档树；AI 对话统一接入壳层右侧唯一 ChatDock，
+ * 通过 ActivePageChatContext 注入当前视频上下文并调用静态 media-note-tools。
  */
 
 import { useProjectVideoI18n } from "./i18n";
@@ -23,20 +21,10 @@ import {
   Video,
   Zap,
 } from "lucide-react";
-import {
-  ConfirmDialog,
-  UiDismissBoundary,
-  IconButton,
-  Loading,
-  Menu,
-  Tooltip,
-  cn,
-  toast,
-} from "@tau/ui";
+import { ConfirmDialog, IconButton, Loading, Menu, Tooltip, cn, toast } from "@tau/ui";
 import { ResizableAndHideableSidebar as ResizeableAndHideableSidebar } from "@tau/ui";
 import type { VideoMarker } from "@tau/shared";
 import { StageHeader } from "@/components/StageHeader";
-import { DOCK_CHAT_MIN, clampDockChatWidth, useDockResize } from "@/hooks/useDockResize";
 import useSettingStore from "@/stores/useSettingStore";
 import useUploadResource from "@/hooks/useUploadResource";
 import { useLLMConfig } from "@/hooks/useLLMConfig";
@@ -48,16 +36,15 @@ import {
 } from "@/commands";
 import type { TranscriptSegment, VideoNote } from "@/types";
 import { useVideoProviderName } from "@/hooks/useVideoProviders";
-import useChatSessionStore from "@/stores/useChatSessionStore";
-import { useVideoNoteChat } from "@/components/VideoNotePanel/useVideoNoteChat";
-import { buildVideoNoteSystemPrompt } from "@/tools/videoNoteSearchTool";
-import { useOwnAssist, usePageChatPanel } from "@/app/assistOwner";
-import { useOverlayDismiss, usePage, usePageParams } from "@/page/PageProvider";
+import { useShellStore } from "@/app/shellStore";
+import {
+  openChatSessionInDock,
+  openChatWithQuote,
+  useActivePageChatContext,
+  type ActivePageChatContext,
+} from "@/services/active-page-chat-context";
+import { usePage, usePageParams } from "@/page/PageProvider";
 import { useProjectTreeStore } from "@/features/projects/projectTreeStore";
-import VideoNoteChatPanel, {
-  type TranscriptQuote,
-  type VideoNoteChatPanelHandle,
-} from "@/components/VideoNotePanel/VideoNoteChatPanel";
 import VideoNoteEpubExportModal from "@/components/VideoNotePanel/VideoNoteEpubExportModal";
 import { VideoController } from "@/components/VideoNotePanel/VideoController";
 import { useVideoNoteSource } from "@/components/VideoNotePanel/useVideoNoteSource";
@@ -136,6 +123,7 @@ interface VideoNoteViewProps {
   videoNoteId: number;
   /** 嵌在白板抽屉里：上下排布、不放播放器，播放控制交给画布上的视频元素；不接管项目文档树与 ⌘J */
   embedded?: boolean;
+  chatContextActive?: boolean;
   /** 嵌入时的标题（不在项目里，取不到项目条目名） */
   embeddedTitle?: string;
   /** 嵌入时要打开的那篇笔记 */
@@ -147,6 +135,7 @@ interface VideoNoteViewProps {
 const VideoNoteView = ({
   videoNoteId,
   embedded = false,
+  chatContextActive = true,
   embeddedTitle,
   initialNoteItemId,
   externalVideoElement = null,
@@ -176,43 +165,25 @@ const VideoNoteView = ({
   const [watchWidth, setWatchWidth] = useLocalStorageState<number | undefined>(
     "video-note-watch-width"
   );
-  const [chatWidth, setChatWidth] = useLocalStorageState("video-note-chat-width", {
-    defaultValue: DOCK_CHAT_MIN,
-  });
-  const [preferredOpen, setPreference] = useLocalStorageState("video-note-chat-open", {
-    defaultValue: false,
-  });
-  const [chatOpen, setChatOpen] = usePageChatPanel(!!preferredOpen, setPreference);
+  const chatOpen = useShellStore(s => s.assistView === "chat");
   useEffect(() => {
     if (embedded || !params.chatId || params.itemId !== activeProjectItemId) return;
-    useChatSessionStore
-      .getState()
-      .setCurrent({ scope: "video-note-chat", domainRef: String(videoNoteId) }, params.chatId);
-    setChatOpen(true);
+    openChatSessionInDock(params.chatId, mainDbName);
     navigator.push("project-detail", { ...params, chatId: undefined });
-  }, [embedded, params, activeProjectItemId, videoNoteId, setChatOpen, navigator]);
-  // 首次打开才挂载，之后收起只隐藏（保留进行中的回答）
-  const [chatMounted, setChatMounted] = useState(!!chatOpen);
-  if (chatOpen && !chatMounted) setChatMounted(true);
+  }, [embedded, params, activeProjectItemId, navigator, mainDbName]);
   const [subtitleMounted, setSubtitleMounted] = useLocalStorageState<boolean>(
     `video_note_subtitle_mounted_${videoNoteId}`,
     { defaultValue: false }
   );
 
-  // 宽度裁决：左栏默认占约 56%，任何时候都给笔记留出 NOTES_MIN；放得下三栏才停靠对话
-  const dockWidth = clampDockChatWidth(chatWidth ?? DOCK_CHAT_MIN);
-  const startDockResize = useDockResize(dockWidth, setChatWidth);
-  const chatDocked = !embedded && !!chatOpen && rootWidth >= WATCH_MIN + NOTES_MIN + dockWidth;
-  const columnsWidth = rootWidth - (chatDocked ? dockWidth : 0);
-  const watchMax = Math.max(WATCH_MIN, columnsWidth - NOTES_MIN);
+  // 宽度裁决：左栏默认占约 56%，任何时候都给笔记留出 NOTES_MIN
+  const watchMax = Math.max(WATCH_MIN, rootWidth - NOTES_MIN);
   const watchActual = Math.min(
     watchMax,
-    Math.max(WATCH_MIN, watchWidth ?? Math.round(columnsWidth * 0.56))
+    Math.max(WATCH_MIN, watchWidth ?? Math.round(rootWidth * 0.56))
   );
-  const chatOverlay = !!chatOpen && !chatDocked;
-  useOverlayDismiss(() => setChatOpen(false), chatOverlay);
 
-  const toggleChat = useCallback(() => setChatOpen(!chatOpen), [chatOpen, setChatOpen]);
+  const toggleChat = useCallback(() => useShellStore.getState().toggleAssist(), []);
 
   // 条目区放不下两栏：临时收起项目文档树（按「收起后能否放下」判断，避免来回切换）
   const setTreeAutoCollapse = useProjectTreeStore(s => s.setAutoCollapse);
@@ -348,27 +319,25 @@ const VideoNoteView = ({
     return videoNote.transcriptSegments?.map(item => item.text).join(" ") ?? "";
   }, [videoNote]);
 
-  const toolScope = useVideoNoteChat(videoNoteId, mainDbName);
-  useOwnAssist(
-    "project-detail",
-    {
-      isChatOpen: () => chatOpen,
-      toggle: toggleChat,
-      quickChat: () => ({
-        chatScope: `video-note-chat:${videoNoteId}`,
-        placeholder: projectVideoT("chat.placeholder"),
-        toolScope,
-        customSystemPrompt: buildVideoNoteSystemPrompt({ transcript: transcriptText }),
-        show: id => {
-          useChatSessionStore
-            .getState()
-            .setCurrent({ scope: "video-note-chat", domainRef: String(videoNoteId) }, id);
-          setChatOpen(true);
-        },
-      }),
-    },
-    !embedded
+  const contextPageKey = embedded
+    ? (navigator.current()?.key ?? "whiteboard-detail")
+    : "project-detail";
+  const pageChatContext = useMemo<ActivePageChatContext>(
+    () => ({
+      pageKey: contextPageKey,
+      databaseName: mainDbName,
+      entityKey: `video-note:${videoNoteId}`,
+      lineageNode: { kind: "video-note", id: videoNoteId },
+      kind: "video",
+      entityId: videoNoteId,
+      title: title || projectVideoT("video.untitled"),
+      badgeLabel: title || projectVideoT("video.untitled"),
+      buildTurnContext: () =>
+        `<active_media media="video" noteId="${videoNoteId}" title="${title || ""}" transcriptLength="${transcriptText.length}" />\n用户当前正在查看这段视频笔记（media="video", noteId=${videoNoteId}）。需要搜索或读取转录原文时请调用 search_media_transcript / read_media_transcript_range 并传入 media="video", noteId=${videoNoteId}，回答尽量给出对应时间段。`,
+    }),
+    [contextPageKey, mainDbName, videoNoteId, title, transcriptText.length]
   );
+  useActivePageChatContext(pageChatContext, chatContextActive, embedded ? 1 : 0);
 
   const chapterState = useVideoNoteChapters({
     videoNote,
@@ -407,25 +376,21 @@ const VideoNoteView = ({
     [quoteText]
   );
 
-  // 问 AI：展开对话并带上原句；对话尚未挂载时等挂载后补上
-  const chatRef = useRef<VideoNoteChatPanelHandle | null>(null);
-  const pendingQuote = useRef<TranscriptQuote | null>(null);
+  // 问 AI：在壳层唯一 ChatDock 中展开对话并带上原句
   const handleAsk = useCallback(
     (text: string, segment: TranscriptSegment) => {
-      const quote = { text, time: segment.start / 1000 };
-      setChatOpen(true);
-      if (chatRef.current) chatRef.current.attachQuote(quote);
-      else pendingQuote.current = quote;
+      openChatWithQuote(
+        {
+          kind: "media",
+          media: "video",
+          text,
+          timeSec: segment.start / 1000,
+        },
+        pageChatContext
+      );
     },
-    [setChatOpen]
+    [pageChatContext]
   );
-  const onChatRef = useCallback((handle: VideoNoteChatPanelHandle | null) => {
-    chatRef.current = handle;
-    if (handle && pendingQuote.current) {
-      handle.attachQuote(pendingQuote.current);
-      pendingQuote.current = null;
-    }
-  }, []);
 
   if (loading) return <Loading minHeight={0} />;
 
@@ -607,41 +572,6 @@ const VideoNoteView = ({
             onMarkersChange={setNoteMarkers}
           />
         </div>
-
-        {/* 对话：放得下三栏时停靠右栏，否则作为抽屉盖在笔记栏上；同一位置挂载，切换不打断回答 */}
-        {chatMounted && (
-          <UiDismissBoundary open={chatOverlay} dismiss={() => setChatOpen(false)}>
-            <div
-              className={cn(
-                "flex min-h-0 min-w-0 flex-col",
-                chatDocked
-                  ? "relative shrink-0 shadow-[inset_1px_0_0_var(--tau-line-2)]"
-                  : "bg-surface shadow-float absolute inset-y-0 right-0 z-20",
-                !chatOpen && "hidden"
-              )}
-              style={chatDocked ? { width: dockWidth } : { left: embedded ? 0 : watchActual }}
-            >
-              {chatDocked && (
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label={t("chat.resize")}
-                  onPointerDown={startDockResize}
-                  className="hover:bg-accent/30 absolute inset-y-0 -left-[3px] z-10 w-[6px] cursor-col-resize transition-colors"
-                />
-              )}
-              <VideoNoteChatPanel
-                isVisible={chatOpen}
-                ref={onChatRef}
-                videoNoteId={videoNoteId}
-                toolScope={toolScope}
-                transcript={transcriptText}
-                docked
-                onClose={() => setChatOpen(false)}
-              />
-            </div>
-          </UiDismissBoundary>
-        )}
       </div>
 
       <input

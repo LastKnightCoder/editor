@@ -32,8 +32,8 @@ export interface AssistViewDefinition {
   stackable?: boolean;
   /** 被盖住期间保持挂载（网页的页内状态），按上限收回；缺省为被盖住即卸载、返回时按参数重建 */
   keepCovered?: CoveredLimit;
-  /** 当前页已经承载这个视图时让位（如对话页、自带对话栏的页面） */
-  hiddenOn?(page: { key: string | undefined; ownsChat: boolean }): boolean;
+  /** 当前页已经承载这个视图时让位（如对话页） */
+  hiddenOn?(page: { key: string | undefined }): boolean;
   /** 所属功能（侧栏 key）：该功能关掉时视图不显示 */
   feature?: string;
 }

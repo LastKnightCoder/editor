@@ -77,7 +77,6 @@ import { usePluginActions } from "@/app/plugins/action-menu";
 import type { RegisteredPluginAction } from "@/app/plugins/runtime";
 import { useTransferStore } from "@/app/transferStore";
 import { useShellStore } from "@/app/shellStore";
-import { toggleAssistFor } from "@/app/assistOwner";
 import { useThemeStore } from "@tau/themes/react";
 import { Spinner, toast } from "@tau/ui";
 import { openMarkdownInNewWindow } from "@/commands/file";
@@ -242,7 +241,7 @@ export function SearchPalette() {
     } else if (action === "open-shortcuts-settings") {
       closeAnd(() => useSettingsStore.getState().openSettings("shortcuts"));
     } else if (action === "toggle-assist") {
-      closeAnd(() => toggleAssistFor(currentPageKey, useShellStore.getState().toggleAssist));
+      closeAnd(() => useShellStore.getState().toggleAssist());
     } else if (action === "capture-todo") {
       enterCapture("todo");
     } else if (action === "capture-event") {

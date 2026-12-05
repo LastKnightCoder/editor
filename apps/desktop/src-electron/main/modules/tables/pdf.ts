@@ -13,6 +13,7 @@ import {
 import Operation from "./operation";
 import pdfIndexDBManager from "../pdf-index-db";
 import ChatSessionTable from "./chat-session";
+import EntityLineageTable from "./entity-lineage";
 import type { SqliteRow } from "../../types/table";
 import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
 import os from "node:os";
@@ -215,8 +216,9 @@ export default class PdfTable {
     const changes = tx();
     if (changes > 0) {
       pdfIndexDBManager.deleteDatabase(basename(db.name), id);
-      // PDF 对话（目录行 + 会话文件）随 PDF 一起删
+      // 清理遗留旧 pdf-chat 桶与谱系关联（跨文档的 main-chat 会话本体不删除）
       ChatSessionTable.removeByDomain(db, "pdf-chat", String(id));
+      EntityLineageTable.removeFromSrc(db, { kind: "pdf", id }, "discussed_in");
       try {
         rmSync(this.getThumbnailPath(db, id), { force: true });
       } catch (error) {
