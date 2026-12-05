@@ -1,3 +1,4 @@
+import "./utils/abort-signal-any-install";
 import { AppRenderFailure } from "./app/StartupFailure";
 import { I18nRuntimeProvider } from "@tau/i18n/react";
 import { connectMobileI18n, mobileI18n } from "./services/i18n";
