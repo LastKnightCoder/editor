@@ -191,12 +191,14 @@ export function OverviewSection(props: OverviewSectionProps) {
       )}
 
       <SettingsGroup title={t("group.voice")}>
-        <ListItem
-          icon={<IconAudioLines />}
-          label={t("module.voice")}
-          value={ttsAccountName ?? t("notConfigured")}
-          onClick={() => props.onOpenModule("voice")}
-        />
+        {MOBILE_AI_ENABLED && (
+          <ListItem
+            icon={<IconAudioLines />}
+            label={t("module.voice")}
+            value={ttsAccountName ?? t("notConfigured")}
+            onClick={() => props.onOpenModule("voice")}
+          />
+        )}
         <ListItem
           icon={<IconMic />}
           label={t("module.speech-input")}

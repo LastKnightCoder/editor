@@ -123,8 +123,42 @@ it("未声明自定义 AI 也可申请宿主能力，绑定真实身份并复用
     { id: "test.capability", name: "能力测试" },
     ["ai:flashcardGeneration"]
   );
+  expect(fixture.context.ai.available).toBe(true);
   expect(fixture.listeners.size).toBe(0);
   await fixture.host.dispose();
+});
+
+it("宿主关闭 AI 时 context.ai.available 为 false 且不弹出权限申请", async () => {
+  let context!: PluginContext;
+  const ensure = vi.fn(async () => undefined);
+  const host = new PluginHost({
+    environment: { platform: "ios", input: { coarsePointer: true, finePointer: false } },
+    workspaceId: "test",
+    storage: createMemoryStorage(),
+    permissions: {
+      ensure,
+      query: async () => "denied",
+      request: async () => false,
+    },
+  });
+  host.registerTrusted({
+    ...definePlugin({
+      id: "test.no-ai",
+      name: "无 AI 测试",
+      version: "1.0.0",
+      create: () => ({
+        activate(ctx) {
+          context = ctx;
+        },
+      }),
+    }),
+    permissions: ["ai:chat"],
+  });
+  await host.enable("test.no-ai");
+  expect(context.ai.available).toBe(false);
+  await expect(context.ai.requestCapability("chat")).rejects.toThrow("AI_UNAVAILABLE");
+  expect(ensure).not.toHaveBeenCalled();
+  await host.dispose();
 });
 
 it("未知能力、未声明和拒绝授权都不能绑定模型", async () => {

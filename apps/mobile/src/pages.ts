@@ -10,6 +10,7 @@ const pageModules = import.meta.glob(
     "!/src/features/aiCapabilities/pages/*.page.{ts,tsx}",
     "!/src/features/settings/pages/aiProvider.page.tsx",
     "!/src/features/settings/pages/imageAccount.page.tsx",
+    "!/src/features/settings/tts/pages/*.page.{ts,tsx}",
   ],
   { eager: true }
 );

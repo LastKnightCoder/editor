@@ -195,6 +195,8 @@ iOS 的音频引擎在专用串行后台队列上惰性创建，音频会话激�
 
 ## 本机 AI 服务
 
+AI 入口由编译期开关控制：iOS 默认关闭，Android 默认开启，`TAU_MOBILE_ENABLE_AI` 可显式覆盖，前端与原生使用同一配置。关闭时不注册 AI 与语音合成页面，插件宿主不注入 AI、MCP、聊天、ASR、TTS 和图片生成适配器，也不加载插件 Skill；插件兼容性与运行检查见 [跨端插件宿主](/docs/architecture/plugin-portability.md#中心数据边界)。语音输入保留系统识别，即使本机曾选用插件识别也按系统通道执行。
+
 `services/ai/` 提供不依赖页面挂载的 MobileAiService。明确消费者通过 `createMobileAiService` 创建实例，或调用惰性的 `getMobileAiService`（动态 import，不进首屏包）；服务本身不注册业务工具或功能入口，消费者是插件宿主、语音输入整理与 AI 对话。惰性单例固定 manual 权限（只读不问，写入与执行每次确认），带审批 / 提问回调（挂起到页面经 `interactions.*` 作答或运行结束），仅 `interactionMode: "host"` 的运行注入对话系统提示。公共契约、接口用法与默认行为见 [AI 公共核心](/packages/ai/README.md)。
 
 移动插件通过现有 PluginHost 的 `ai/mcp/chat` 适配器消费同一底座；包内 Markdown Skill 随激活代次注册与回收，独立 Skill 包按自身安装与启用资格加载，不进入代码激活链。权限、额度、来源校验及未开放界面的边界见 [移动 AI 插件宿主](/docs/architecture/plugin-portability.md#移动-ai-插件宿主)。

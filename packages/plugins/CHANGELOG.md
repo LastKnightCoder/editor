@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.73.0
+
+- 插件清单新增可选 `requires` 字段（当前支持 `["ai"]`），用于声明强依赖的宿主能力；独立 Skill 包自动归入 `["ai"]`，跨端与统一包构建器（`buildPortablePluginManifest` / `buildUnifiedPluginManifest`）会校验并透传该字段。
+- `context.ai` 新增可选布尔字段 `available`：宿主关闭 AI 能力时为 `false`，支持混合型业务插件在运行时隐藏 AI 入口并保留基础功能；旧宿主未提供该字段时按可用处理。
+
 ## 0.71.0
 
 - 日程支持读写 `location`，可填写地点或会议链接；更新时省略保留原值，传入 null 或空字符串清除。写入前检查 `context.data.calendar.supportsLocations`，用法见随包的 `docs/task-data.md`。

@@ -90,17 +90,44 @@ pub(crate) fn trusted_source(source: &Value) -> bool {
         && source["center"]["origin"] == origin
         && source["url"] == format!("{origin}/v2/releases/{release}/download")
 }
+pub(crate) fn ai_enabled() -> bool {
+    cfg!(tau_mobile_ai)
+}
+pub(crate) fn host_capabilities() -> Vec<&'static str> {
+    if ai_enabled() {
+        vec!["ai"]
+    } else {
+        vec![]
+    }
+}
 fn host(platform: &str, version: &str) -> Value {
-    json!({"platform":platform,"appVersion":version,"apiVersions":[1],"formatVersions":[1,3,4],"profiles":["web-v1"]})
+    json!({"platform":platform,"appVersion":version,"apiVersions":[1],"formatVersions":[1,3,4],"profiles":["web-v1"],"capabilities":host_capabilities()})
 }
 fn assert_install_release(record: &Value, current_host: &Value) -> Result<(), CenterError> {
     let manifest = &record["content"]["manifest"];
-    let kind = crate::plugins::assert_mobile_package_manifest(
+    let capabilities: Vec<&str> = current_host["capabilities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let kind = crate::plugins::assert_mobile_package_manifest_with_capabilities(
         manifest,
         current_host["platform"].as_str().unwrap_or("unknown"),
         current_host["appVersion"].as_str().unwrap_or_default(),
+        &capabilities,
     )
     .map_err(|message| error(409, "INCOMPATIBLE", &message))?;
+    if let Some(required) = record.get("requires").and_then(Value::as_array) {
+        for item in required {
+            let cap = item
+                .as_str()
+                .ok_or_else(|| error(502, "BAD_RESPONSE", "发布能力声明无效"))?;
+            if !capabilities.contains(&cap) {
+                return Err(error(409, "INCOMPATIBLE", "当前客户端未开放该插件所需能力"));
+            }
+        }
+    }
     if (manifest["formatVersion"] == 1 && record["packageKind"] != "skills")
         || record.get("packageKind").is_some_and(|value| value != kind)
     {
@@ -555,7 +582,8 @@ mod tests {
     fn independent_skill_install_requires_derived_kind_and_mobile_target() {
         let manifest = json!({"formatVersion":1,"apiVersion":1,"platform":"portable","id":"example.notes","name":"Notes","version":"1.0.0","skills":["summary"],"targets":{"ios":{"minAppVersion":"0.2.13"}},"integrity":{"skills/summary/SKILL.md":"a".repeat(64)}});
         let mut record = json!({"packageKind":"skills","content":{"manifest":manifest}});
-        let current = host("ios", "0.2.13");
+        let mut current = host("ios", "0.2.13");
+        current["capabilities"] = json!(["ai"]);
         assert!(assert_install_release(&record, &current).is_ok());
         record["packageKind"] = Value::Null;
         assert!(assert_install_release(&record, &current).is_err());
@@ -573,6 +601,47 @@ mod tests {
         record["content"]["manifest"]["platform"] = json!("portable");
         assert!(assert_install_release(&record, &host("android", "99.0.0")).is_err());
         assert!(assert_install_release(&record, &host("ios", "0.2.12")).is_err());
+        let mut no_ai_ios = host("ios", "0.2.13");
+        no_ai_ios["capabilities"] = json!([]);
+        assert!(assert_install_release(&record, &no_ai_ios).is_err());
+    }
+    #[test]
+    fn install_rejects_ai_required_plugins_when_host_lacks_ai_capability() {
+        let base_manifest = json!({
+            "formatVersion": 3,
+            "apiVersion": 1,
+            "platform": "portable",
+            "profile": "web-v1",
+            "format": "cjs",
+            "id": "tau.images-openai",
+            "name": "OpenAI Images",
+            "version": "1.0.0",
+            "main": "dist/index.js",
+            "targets": { "ios": { "minAppVersion": "0.7.0" } },
+            "integrity": { "dist/index.js": "a".repeat(64) }
+        });
+        let mut manifest_with_requires = base_manifest.clone();
+        manifest_with_requires["requires"] = json!(["ai"]);
+
+        let mut no_ai = host("ios", "0.9.2");
+        no_ai["capabilities"] = json!([]);
+        let mut with_ai = host("ios", "0.9.2");
+        with_ai["capabilities"] = json!(["ai"]);
+
+        let record_manifest = json!({
+            "packageKind": "plugin",
+            "content": { "manifest": manifest_with_requires }
+        });
+        assert!(assert_install_release(&record_manifest, &no_ai).is_err());
+        assert!(assert_install_release(&record_manifest, &with_ai).is_ok());
+
+        let record_center_flagged = json!({
+            "packageKind": "plugin",
+            "requires": ["ai"],
+            "content": { "manifest": base_manifest }
+        });
+        assert!(assert_install_release(&record_center_flagged, &no_ai).is_err());
+        assert!(assert_install_release(&record_center_flagged, &with_ai).is_ok());
     }
     #[test]
     fn fixed_origin_and_identity_for_install() {

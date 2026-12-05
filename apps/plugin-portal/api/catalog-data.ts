@@ -20,6 +20,8 @@ export interface Metadata {
   keywords: string;
   i18n_json?: string | null;
   locales_json?: string | null;
+  requires_json?: string | null;
+  plugin_required_capabilities?: string | null;
   repository: string;
   login: string;
   avatar_url: string;
@@ -33,7 +35,7 @@ const skillShape = (alias: string) =>
   `(${alias}.format_version=1 AND json_extract(${alias}.content_json,'$.manifest.apiVersion')=1 AND json_type(${alias}.content_json,'$.manifest.skills')='array' AND json_array_length(${alias}.content_json,'$.manifest.skills')>0 AND ${["main", "template", "backend", "format", "profile", "styles"].map(field => `json_type(${alias}.content_json,'$.manifest.${field}') IS NULL`).join(" AND ")})`;
 // 包类型来自实际结构，作者自填的 packageKind 不参与分发裁决。
 export const CURRENT_PACKAGE = `(r.format_version<>1 OR (${skillShape("r")} AND (json_extract(r.content_json,'$.manifest.platform')='desktop' OR (json_extract(r.content_json,'$.manifest.platform')='portable' AND json_type(r.content_json,'$.manifest.targets')='object'))) OR (json_extract(r.content_json,'$.manifest.platform')='desktop' AND json_type(r.content_json,'$.manifest.template')='object' AND json_type(r.content_json,'$.manifest.main') IS NULL))`;
-export const columns = `r.id,r.plugin_id,r.version,r.format_version,r.profile,r.targets_json,r.published_at,r.size,r.sha256,r.name,r.description,r.categories,r.keywords,json_extract(r.content_json,'$.manifest.i18n') AS i18n_json,json_extract(r.content_json,'$.manifest.locales') AS locales_json,r.repository,p.login,p.avatar_url,json_extract(r.content_json,'$.manifest.platform') AS distribution_platform,CASE WHEN r.format_version=4 THEN json_extract(r.content_json,'$.manifest.kind') WHEN ${skillShape("r")} THEN 'skills' WHEN r.format_version=1 AND json_type(r.content_json,'$.manifest.template')='object' THEN 'template' ELSE 'plugin' END AS package_kind`;
+export const columns = `r.id,r.plugin_id,r.version,r.format_version,r.profile,r.targets_json,r.published_at,r.size,r.sha256,r.name,r.description,r.categories,r.keywords,json_extract(r.content_json,'$.manifest.i18n') AS i18n_json,json_extract(r.content_json,'$.manifest.locales') AS locales_json,json_extract(r.content_json,'$.manifest.requires') AS requires_json,pl.required_capabilities AS plugin_required_capabilities,r.repository,p.login,p.avatar_url,json_extract(r.content_json,'$.manifest.platform') AS distribution_platform,CASE WHEN r.format_version=4 THEN json_extract(r.content_json,'$.manifest.kind') WHEN ${skillShape("r")} THEN 'skills' WHEN r.format_version=1 AND json_type(r.content_json,'$.manifest.template')='object' THEN 'template' ELSE 'plugin' END AS package_kind`;
 export const platformWhere =
   "(?='all' OR EXISTS(SELECT 1 FROM release_targets t WHERE t.release_id=r.id AND t.platform=?))";
 export const compare = (a: Metadata, b: Metadata) =>
@@ -71,6 +73,7 @@ async function loadVersions(env: Env): Promise<CatalogData["versions"]> {
       `SELECT ${columns},r.min_app_version,CASE WHEN ${CURRENT_PACKAGE} THEN 1 ELSE 0 END AS current_package,
       (SELECT json_group_array(t.platform) FROM release_targets t WHERE t.release_id=r.id) AS target_platforms
       FROM releases r JOIN publishers p ON p.id=r.publisher_id
+      LEFT JOIN plugins pl ON pl.id=r.plugin_id
       WHERE r.state='published' AND ${VISIBLE_PLUGIN} AND r.id>? ORDER BY r.id LIMIT 200`
     )
       .bind(after)

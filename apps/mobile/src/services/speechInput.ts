@@ -9,6 +9,7 @@ import { copyJson } from "@tau/plugins/host";
 import { getMobileSettingSnapshot } from "./mobileSettingsBridge";
 import { SpeechInputFailure } from "./speechInputState";
 import { startNativeSpeechInput } from "./nativeSpeechInput";
+import { MOBILE_AI_ENABLED } from "../config/aiFeature";
 
 export function createMobileSpeechInputService(registry: ASRProviderRegistry) {
   const pluginService = createSpeechInputService(async (taskId, signal, onEvent) => {
@@ -49,7 +50,7 @@ export function createMobileSpeechInputService(registry: ASRProviderRegistry) {
       active = true;
       try {
         const setting = getMobileSettingSnapshot()?.speechInput ?? defaultSpeechInputSetting();
-        const session = await (setting.active === "native"
+        const session = await (!MOBILE_AI_ENABLED || setting.active === "native"
           ? startNativeSpeechInput(setting.language, options)
           : pluginService.start(options));
         const result = session.result.finally(() => {

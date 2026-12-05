@@ -25,6 +25,8 @@ export function reasonLabel(reason: CenterReason): string {
       return `该版本未声明${PLATFORM_LABELS[reason.platform]}`;
     case "APP_VERSION_TOO_LOW":
       return `需要 Tau ${reason.minAppVersion} 或更高版本`;
+    case "CAPABILITY_UNSUPPORTED":
+      return "当前客户端未开放该插件所需能力";
     case "DISTRIBUTION_UNAVAILABLE":
       return "该平台的插件分发尚未开放";
     case "REVOKED":

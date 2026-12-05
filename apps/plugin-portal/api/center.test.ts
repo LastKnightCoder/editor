@@ -134,7 +134,7 @@ async function stage(bytes = zip()) {
   f.objects.set(id, { bytes, contentType: "application/zip" });
   f.sqlite
     .prepare(
-      "INSERT INTO submissions(id,publisher_id,client_request_id,status,package_upload_id,content_json,repository,source_commit,plugin_id,plugin_version,created_at,updated_at,submitted_at) VALUES(?,'author',?,'pending_review',?,?,'https://example.invalid/repo',?, 'test.portable',?,?,?,?)"
+      "INSERT INTO submissions(id,publisher_id,client_request_id,status,package_upload_id,content_json,repository,source_commit,plugin_id,plugin_version,created_at,updated_at,submitted_at) VALUES(?,'author',?,'pending_review',?,?,'https://example.invalid/repo',?,?,?,?,?,?)"
     )
     .run(
       id,
@@ -142,6 +142,7 @@ async function stage(bytes = zip()) {
       id,
       JSON.stringify(content),
       "a".repeat(40),
+      content.manifest.id,
       content.manifest.version,
       time,
       time,
@@ -832,4 +833,76 @@ it("历史可执行格式 1 保留审计原文，但不参与当前目录和选�
   expect(
     f.sqlite.prepare("SELECT content_json FROM releases WHERE id=?").get(releaseId)?.content_json
   ).toBe(original);
+});
+
+it("无 AI 能力的宿主过滤需要 AI 的插件与中心标记，同时剥离编辑器插件的 ai 分类", async () => {
+  const makeZip = (id: string, extra: { categories: string[]; requires?: string[] }) => {
+    const archive = new AdmZip(),
+      code = "module.exports={};";
+    const manifest = {
+      id,
+      name: id,
+      description: id,
+      version: "1.0.0",
+      apiVersion: 1,
+      formatVersion: 3,
+      platform: "portable",
+      profile: "web-v1",
+      format: "cjs",
+      main: "main.js",
+      targets: { android: { minAppVersion: "0.2.0" } },
+      integrity: { "main.js": digest(code) },
+      ...extra,
+    };
+    archive.addFile(`${id}/manifest.json`, Buffer.from(JSON.stringify(manifest)));
+    archive.addFile(`${id}/main.js`, Buffer.from(code));
+    archive.addFile(`${id}/README.md`, Buffer.from(`# ${id}`));
+    return archive.toBuffer();
+  };
+  for (const id of ["test.ai.explicit", "test.ai.flagged", "test.editor.hybrid"]) {
+    f.sqlite
+      .prepare(
+        "INSERT OR IGNORE INTO plugins(id,publisher_id,repository_id,repository) VALUES(?,'author',?,'https://example.invalid/repo')"
+      )
+      .run(id, id);
+  }
+  await approve(makeZip("test.ai.explicit", { categories: ["ai"], requires: ["ai"] }));
+  await approve(makeZip("test.ai.flagged", { categories: ["voice"] }));
+  f.sqlite
+    .prepare("UPDATE plugins SET required_capabilities=? WHERE id=?")
+    .run('["ai"]', "test.ai.flagged");
+  await approve(makeZip("test.editor.hybrid", { categories: ["editor", "ai"] }));
+  const noAiHost = { ...centerHost, capabilities: [] as const };
+  const fullAiHost = { ...centerHost, capabilities: ["ai"] as const };
+
+  const restricted = (
+    await (await request("/v2/catalog/query", { platform: "android", host: noAiHost })).json()
+  ).data;
+  expect(restricted.items.map((item: { pluginId: string }) => item.pluginId)).toEqual([
+    "test.editor.hybrid",
+  ]);
+  expect(restricted.items[0].categories).toEqual(["editor"]);
+  expect(restricted.categoryCounts).toEqual({ editor: 1 });
+
+  const resolved = (
+    await (await request("/v2/plugins/test.ai.flagged/resolve", { host: noAiHost })).json()
+  ).data;
+  expect(resolved.release).toBeNull();
+  expect(resolved.compatibility).toEqual({
+    status: "incompatible",
+    reasons: [{ code: "CAPABILITY_UNSUPPORTED", capability: "ai" }],
+  });
+
+  const full = (
+    await (await request("/v2/catalog/query", { platform: "android", host: fullAiHost })).json()
+  ).data;
+  expect(full.items.map((item: { pluginId: string }) => item.pluginId).sort()).toEqual([
+    "test.ai.explicit",
+    "test.ai.flagged",
+    "test.editor.hybrid",
+  ]);
+  expect(
+    full.items.find((item: { pluginId: string }) => item.pluginId === "test.editor.hybrid")
+      .categories
+  ).toEqual(["editor", "ai"]);
 });

@@ -55,11 +55,14 @@ export interface PluginAICapabilityClient {
 }
 
 export interface PluginAI extends PluginAIFeatures {
+  /** 当前宿主是否提供 AI 能力；旧宿主未提供该字段时按可用处理。 */
+  readonly available?: boolean;
   /** 申请使用应用已有模型分配的 AI 能力；需在 manifest 声明对应 ai:<能力名> 权限。 */
   requestCapability(capability: PluginAICapability): Promise<PluginAICapabilityClient>;
 }
 
 export const unavailableAI: PluginAI = {
+  available: false,
   async requestCapability() {
     throw new Error("AI_UNAVAILABLE：当前宿主不支持 AI 能力");
   },

@@ -3,6 +3,7 @@ import { comparePluginVersions } from "./version.ts";
 import type { PluginCategory } from "./categories.ts";
 import type { PluginManifestI18n } from "./catalog-i18n.ts";
 import type { PluginPermission } from "./permissions.ts";
+import type { HostCapability } from "./host-capabilities.ts";
 import { validateBackendManifest, type PluginBackendManifest } from "./backend-manifest.ts";
 import { readPluginMetadata, readPluginFilePath, readPluginFiles } from "./package-fields.ts";
 import { validateUnifiedPluginManifest } from "./unified.ts";
@@ -22,6 +23,16 @@ export {
   type PluginManifestI18n,
 } from "./catalog-i18n.ts";
 export { PLUGIN_PERMISSIONS, isPluginPermission, type PluginPermission } from "./permissions.ts";
+export {
+  HOST_CAPABILITIES,
+  isHostCapability,
+  readRequiresField,
+  normalizeHostCapabilities,
+  requiredHostCapabilities,
+  hostSupportsCapabilities,
+  assertHostCapabilities,
+  type HostCapability,
+} from "./host-capabilities.ts";
 export { PLUGIN_AI_CAPABILITIES, isPluginAICapability } from "./ai.ts";
 
 export const PLUGIN_SHARED_MODULES = [
@@ -62,6 +73,8 @@ export interface LegacyPluginManifest {
   locales?: readonly string[];
   /** 可申请的业务数据权限上限；实际授权由用户在调用时决定。 */
   permissions?: readonly PluginPermission[];
+  /** 插件运行强依赖的宿主能力；宿主未开放时不分发、不激活。 */
+  requires?: readonly HostCapability[];
   /** 包内 `skills/<id>/` 目录，随插件启停。 */
   skills?: readonly string[];
   integrity: Record<string, string>;

@@ -6,7 +6,9 @@ import {
   type CenterRelease,
   type PluginCenterClient,
 } from "@tau/plugins/center";
+import { assertHostCapabilities } from "@tau/plugins/package";
 import { validateMobilePackageManifest } from "@tau/plugins/template";
+import { MOBILE_HOST_CAPABILITIES } from "../config/aiFeature";
 import { cancelMobilePlugin, verifyMobilePlugin, type MobilePluginArtifact } from "./plugins";
 import { markCenterStatusFailure, markCenterStatusRefresh } from "./pluginCenterState";
 
@@ -116,13 +118,18 @@ export async function installMobileCenterRelease(
       staged.release.sha256 !== staged.sha256
     )
       throw new Error("暂存包与中心发布记录不一致");
+    const capabilities = config.host.capabilities ?? MOBILE_HOST_CAPABILITIES;
+    if (staged.release.requires?.length) {
+      assertHostCapabilities(staged.release.requires, capabilities);
+    }
     const artifact = await verifyMobilePlugin(
       staged.artifact,
       {
         platform: config.host.platform,
         input: { coarsePointer: false, finePointer: false },
       },
-      config.host.appVersion
+      config.host.appVersion,
+      capabilities
     );
     if (
       canonical(artifact.manifest) !==

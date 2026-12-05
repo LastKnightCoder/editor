@@ -1,6 +1,7 @@
 import { assertLocalId } from "./ids.ts";
 import { comparePluginVersions } from "./version.ts";
 import { readCatalogFields } from "./categories.ts";
+import { readRequiresField } from "./host-capabilities.ts";
 import { readPermissionsField } from "./permissions.ts";
 import { readSkillFiles, readSkillsField } from "./skills.ts";
 
@@ -15,7 +16,12 @@ export function readPluginIdentity(item: Record<string, unknown>) {
 }
 
 export function readPluginMetadata(item: Record<string, unknown>) {
-  return { ...readPluginIdentity(item), ...readCatalogFields(item), ...readPermissionsField(item) };
+  return {
+    ...readPluginIdentity(item),
+    ...readCatalogFields(item),
+    ...readPermissionsField(item),
+    ...readRequiresField(item),
+  };
 }
 
 export function readPluginFilePath(input: unknown, extension: string): string {

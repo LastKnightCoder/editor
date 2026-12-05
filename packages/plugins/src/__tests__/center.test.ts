@@ -142,4 +142,29 @@ describe("平台感知分发契约", () => {
     expect(() => normalizeCenterQuery({ ...input, platform: "ios" })).toThrow("不一致");
     expect(() => normalizeCenterQuery({ ...input, limit: 51 })).toThrow("分页");
   });
+  it("宿主能力不足时拒绝需要 AI 能力的包与独立 Skill 包，老宿主未声明 capabilities 时兼容放行", () => {
+    const aiPlugin = { ...centerRelease(), requires: ["ai"] as const };
+    const skillPkg = {
+      ...centerRelease(),
+      formatVersion: 1 as const,
+      packageKind: "skills" as const,
+      profile: null,
+    };
+    const noAiHost = { ...centerHost, formatVersions: [1, 3] as const, capabilities: [] as const };
+    const fullHost = {
+      ...centerHost,
+      formatVersions: [1, 3] as const,
+      capabilities: ["ai"] as const,
+    };
+    expect(evaluateCenterCompatibility(aiPlugin, noAiHost)).toEqual({
+      status: "incompatible",
+      reasons: [{ code: "CAPABILITY_UNSUPPORTED", capability: "ai" }],
+    });
+    expect(evaluateCenterCompatibility(skillPkg, noAiHost)).toEqual({
+      status: "incompatible",
+      reasons: [{ code: "CAPABILITY_UNSUPPORTED", capability: "ai" }],
+    });
+    expect(evaluateCenterCompatibility(aiPlugin, fullHost).status).toBe("compatible");
+    expect(evaluateCenterCompatibility(aiPlugin, centerHost).status).toBe("compatible");
+  });
 });

@@ -179,6 +179,7 @@
   "reason.profile": "This app does not support runtime profile {{profile}}",
   "reason.platform": "The plugin does not declare support for {{platform}}",
   "reason.appVersion": "Update Tau to {{version}} or later",
+  "reason.capability": "This build does not include the capabilities required by this plugin",
   "reason.distribution": "Plugin installation is not available on this platform",
   "reason.revoked": "This version was revoked",
   "reason.disabled": "This plugin is no longer publicly available",

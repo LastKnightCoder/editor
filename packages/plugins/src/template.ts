@@ -5,6 +5,11 @@ import {
   type I18nDefinition,
 } from "@tau/i18n";
 import { readPluginIdentity } from "./package-fields.ts";
+import {
+  assertHostCapabilities,
+  requiredHostCapabilities,
+  type HostCapability,
+} from "./host-capabilities.ts";
 import { comparePluginVersions } from "./version.ts";
 import { validatePluginManifest, type PluginManifest } from "./package.ts";
 import { readCatalogFields, type PluginCatalogFields } from "./categories.ts";
@@ -349,8 +354,13 @@ export function distributionPackageKind(
 
 export function assertSkillPackageCompatibility(
   manifest: SkillPackageManifest,
-  host: { platform: PackagePlatform; appVersion: string }
+  host: {
+    platform: PackagePlatform;
+    appVersion: string;
+    capabilities?: readonly HostCapability[];
+  }
 ): PackageTarget {
+  assertHostCapabilities(requiredHostCapabilities(manifest), host.capabilities);
   if (manifest.platform === "portable")
     return assertPackageTargetCompatibility(manifest.targets, host);
   if (host.platform !== "desktop") throw new Error("桌面 Skill 包不支持当前平台");
@@ -365,7 +375,11 @@ export function assertSkillPackageCompatibility(
 
 export function validateMobilePackageManifest(
   value: unknown,
-  host?: { platform: "android" | "ios"; appVersion: string }
+  host?: {
+    platform: "android" | "ios";
+    appVersion: string;
+    capabilities?: readonly HostCapability[];
+  }
 ): PortablePluginManifest | PortableSkillPackageManifest {
   if (
     value &&
@@ -379,7 +393,10 @@ export function validateMobilePackageManifest(
     return manifest;
   }
   const manifest = validatePortableDistributionManifest(value);
-  if (host) assertPackageTargetCompatibility(manifest.targets, host);
+  if (host) {
+    assertPackageTargetCompatibility(manifest.targets, host);
+    assertHostCapabilities(requiredHostCapabilities(manifest), host.capabilities);
+  }
   return manifest;
 }
 

@@ -18,6 +18,7 @@ import type { PluginManifestI18n } from "@tau/plugins/center";
 import { isSkillPackageManifest } from "@tau/plugins/template";
 import { readDevelopmentPluginSource } from "../../../services/plugins";
 import { getMobileCenterInstallStore } from "../../../app/plugins/center-install";
+import { filterVisiblePermissions } from "../../../config/aiFeature";
 
 export type PluginManagerAction =
   "enable" | "disable" | "uninstall" | "restore" | "clearData" | "cancelPending";
@@ -72,7 +73,11 @@ export function projectManagedPlugin(
   const unavailable = !runtime || !runtime.isAvailable ? reason("插件会话未就绪", "manage.sessionUnready") : null;
   const inactive = active ? reason("请先停用插件并点「立即生效」后再操作", "manage.disableFirst") : null;
   return {
-    permissions: item.artifact && !isSkillPackageManifest(item.artifact.manifest) ? (item.artifact.manifest.permissions ?? []) : [],
+    permissions: filterVisiblePermissions(
+      item.artifact && !isSkillPackageManifest(item.artifact.manifest)
+        ? (item.artifact.manifest.permissions ?? [])
+        : []
+    ),
     pendingVersion: item.pendingVersion ?? null,
     revoked: item.revoked ?? null,
     statusStale: item.statusStale ?? false,

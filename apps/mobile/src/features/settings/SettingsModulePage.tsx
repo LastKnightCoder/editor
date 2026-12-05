@@ -153,7 +153,7 @@ function ModuleSection(props: ModuleSectionProps) {
         />
       );
     case "voice":
-      return <TtsSettingsSection />;
+      return MOBILE_AI_ENABLED ? <TtsSettingsSection /> : null;
     case "speech-input":
       return <SpeechInputSection />;
     case "ai-models":

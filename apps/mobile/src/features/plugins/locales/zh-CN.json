@@ -182,6 +182,7 @@
   "reason.profile": "当前应用未接入运行配置 {{profile}}",
   "reason.platform": "插件未声明支持{{platform}}",
   "reason.appVersion": "需要将 Tau 更新到 {{version}} 或更高版本",
+  "reason.capability": "当前客户端未开放该插件所需能力",
   "reason.distribution": "此平台的插件安装尚未开放",
   "reason.revoked": "该版本已撤回",
   "reason.disabled": "插件已被停止公开",

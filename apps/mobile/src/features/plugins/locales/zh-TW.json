@@ -182,6 +182,7 @@
   "reason.profile": "目前應用程式未支援執行設定 {{profile}}",
   "reason.platform": "外掛未宣告支援{{platform}}",
   "reason.appVersion": "需要將 Tau 更新至 {{version}} 或更新版本",
+  "reason.capability": "目前用戶端未開放此外掛所需能力",
   "reason.distribution": "此平台尚未開放外掛安裝",
   "reason.revoked": "此版本已撤回",
   "reason.disabled": "外掛已停止公開",

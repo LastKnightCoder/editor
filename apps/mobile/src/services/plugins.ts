@@ -1,5 +1,6 @@
 import type { PluginEnvironmentInput } from "@tau/plugins/environment-host";
-import { comparePluginVersions } from "@tau/plugins/package";
+import { comparePluginVersions, type HostCapability } from "@tau/plugins/package";
+import { MOBILE_HOST_CAPABILITIES } from "../config/aiFeature";
 import { invoke } from "@tauri-apps/api/core";
 import { clearMobilePluginSecrets } from "./pluginSecrets";
 import type { StorageAdapter } from "@tau/plugins/host";
@@ -104,12 +105,17 @@ export const cancelMobilePlugin = (id: string) => invoke<void>("plugin_cancel", 
 export async function verifyMobilePlugin(
   artifact: MobilePluginArtifact,
   environment: PluginEnvironmentInput,
-  appVersion: string
+  appVersion: string,
+  capabilities: readonly HostCapability[] = MOBILE_HOST_CAPABILITIES
 ) {
   const manifest = validateMobilePackageManifest(artifact.manifest);
   if (isSkillPackageManifest(manifest)) {
     if (environment.platform === "web") throw new Error("Skill 包未声明当前宿主平台");
-    assertSkillPackageCompatibility(manifest, { platform: environment.platform, appVersion });
+    assertSkillPackageCompatibility(manifest, {
+      platform: environment.platform,
+      appVersion,
+      capabilities,
+    });
     if (artifact.code !== undefined || artifact.css !== undefined)
       throw new Error("独立 Skill 包不接受代码或样式入口");
     return { kind: "skills" as const, manifest };
@@ -118,6 +124,7 @@ export async function verifyMobilePlugin(
     environment,
     appVersion,
     profiles: ["web-v1"],
+    capabilities,
   });
   if (typeof artifact.code !== "string") throw new Error("包入口缺失");
   for (const [file, text] of [

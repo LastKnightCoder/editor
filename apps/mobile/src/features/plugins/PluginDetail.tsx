@@ -6,7 +6,7 @@ import {
   type SettingsDraftController,
 } from "@tau/plugins/settings-draft";
 import { PluginPageComponentScope } from "../../app/plugins/component-page-scope";
-import { MOBILE_AI_ENABLED } from "../../config/aiFeature";
+import { MOBILE_AI_ENABLED, filterVisiblePermissions } from "../../config/aiFeature";
 import { PluginPermissionControls } from "./PluginPermissionControls";
 import { MobileProviderSettings } from "./ProviderSettings";
 import { useEffect, useId, useState, type ReactNode } from "react";
@@ -155,9 +155,10 @@ export function PluginDetail() {
   });
   const task = install.task(pluginId);
   const phase = storeTaskPhase(task);
-  const permissions =
+  const permissions = filterVisiblePermissions(
     installed?.permissions ??
-    (manifest && "permissions" in manifest ? (manifest.permissions ?? []) : []);
+      (manifest && "permissions" in manifest ? (manifest.permissions ?? []) : [])
+  );
   const tabs: { key: DetailTab; label: string }[] = [
     { key: "intro", label: t("detail.intro") },
     ...(installed ? [{ key: "settings" as const, label: t("common.settings") }] : []),

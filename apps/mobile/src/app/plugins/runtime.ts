@@ -22,7 +22,9 @@ import type {
   RegisteredHomePanelDefinition,
 } from "@tau/plugins";
 import type { Navigator } from "../../router/navigatorTypes";
+import { hostSupportsCapabilities, requiredHostCapabilities } from "@tau/plugins/package";
 import { verifyMobilePlugin, type MobilePluginPackage } from "../../services/plugins";
+import { MOBILE_AI_ENABLED, MOBILE_HOST_CAPABILITIES } from "../../config/aiFeature";
 import { isSkillPackageManifest, validateMobilePackageManifest } from "@tau/plugins/template";
 import type { MobilePluginAI } from "./ai";
 import { createMobilePluginChat } from "./ai-chat";
@@ -125,17 +127,21 @@ export class MobilePluginRuntime {
       environmentSource: environment,
       storage,
       secrets: mobilePluginSecrets,
-      ai: {
-        bind: (...args) => this.aiAdapter().adapter.bind(...args),
-        bindCapability: (...args) => this.aiAdapter().adapter.bindCapability(...args),
-      },
-      mcp: {
-        register: (...args) => {
-          if (!this.aiMcp) throw new Error("插件 AI 工具尚未就绪");
-          return this.aiMcp.adapter.register(...args);
-        },
-      },
-      chat: this.aiChat.adapter,
+      ...(MOBILE_AI_ENABLED
+        ? {
+            ai: {
+              bind: (...args) => this.aiAdapter().adapter.bind(...args),
+              bindCapability: (...args) => this.aiAdapter().adapter.bindCapability(...args),
+            },
+            mcp: {
+              register: (...args) => {
+                if (!this.aiMcp) throw new Error("插件 AI 工具尚未就绪");
+                return this.aiMcp.adapter.register(...args);
+              },
+            },
+            chat: this.aiChat.adapter,
+          }
+        : {}),
       excerpts: {
         register: (...args) => this.excerptAdapter().excerpts.register(...args),
         replace: (...args) => this.excerptAdapter().excerpts.replace(...args),
@@ -242,9 +248,13 @@ export class MobilePluginRuntime {
         },
       },
       sync: this.sync,
-      asr: this.asr,
-      tts: this.tts,
-      images: this.images,
+      ...(MOBILE_AI_ENABLED
+        ? {
+            asr: this.asr,
+            tts: this.tts,
+            images: this.images,
+          }
+        : {}),
       websocket: {
         connect: (url, protocols, options) => {
           if (!this.websocket) throw new Error("插件网络尚未就绪");
@@ -643,15 +653,24 @@ export class MobilePluginRuntime {
     const definitions = [];
     for (const item of this.skillPackagesAllowed ? packages : []) {
       if (!item.enabled || !item.artifact || item.blocked || item.revoked || item.error) continue;
+      if (
+        !hostSupportsCapabilities(
+          requiredHostCapabilities(item.artifact.manifest),
+          MOBILE_HOST_CAPABILITIES
+        )
+      )
+        continue;
       try {
         const artifact = await verifyMobilePlugin(
           item.artifact,
           this.environment.getSnapshot(),
-          this.appVersion
+          this.appVersion,
+          MOBILE_HOST_CAPABILITIES
         );
         if (this.disposed) return;
         if (artifact.manifest.id !== item.id) throw new Error("安装目录与包身份不一致");
         if (artifact.kind === "skills") {
+          if (!MOBILE_AI_ENABLED) continue;
           if (!item.skillRevision) throw new Error("独立 Skill 包缺少已安装版本标识");
           this.aiPackages.set(item.id, {
             id: item.id,
@@ -667,6 +686,7 @@ export class MobilePluginRuntime {
           environment: this.environment.getSnapshot(),
           appVersion: this.appVersion,
           profiles: ["web-v1"],
+          capabilities: MOBILE_HOST_CAPABILITIES,
         });
         const contentDefinition = definition;
         const nodeTypes = getPluginNodeTypes(definition);
@@ -676,17 +696,19 @@ export class MobilePluginRuntime {
         this.host.registerTrusted({
           ...definition,
           permissions: artifact.manifest.permissions,
-          skills: artifact.manifest.skills,
+          ...(MOBILE_AI_ENABLED ? { skills: artifact.manifest.skills } : {}),
         });
-        if (item.skillRevision)
-          this.aiPackages.set(item.id, {
-            id: item.id,
-            kind: "plugin",
-            version: artifact.manifest.version,
-            skillRevision: item.skillRevision,
-          });
-        if (item.skillRevision) this.skillEligibility.add(item.id);
-        this.skillCounts.set(item.id, artifact.manifest.skills?.length ?? 0);
+        if (MOBILE_AI_ENABLED) {
+          if (item.skillRevision)
+            this.aiPackages.set(item.id, {
+              id: item.id,
+              kind: "plugin",
+              version: artifact.manifest.version,
+              skillRevision: item.skillRevision,
+            });
+          if (item.skillRevision) this.skillEligibility.add(item.id);
+          this.skillCounts.set(item.id, artifact.manifest.skills?.length ?? 0);
+        }
         this.content.install(candidate.list());
         nodeTypes.forEach(type => this.elementSupport.set(type, "edit"));
         this.packageNodes.set(item.id, nodeTypes);
@@ -712,7 +734,7 @@ export class MobilePluginRuntime {
         this.errors.set(definition.id, String(error));
       }
     }
-    await this.aiSkills?.refresh().catch(() => undefined);
+    if (MOBILE_AI_ENABLED) await this.aiSkills?.refresh().catch(() => undefined);
     if (this.disposed) return;
     this.publish();
   }

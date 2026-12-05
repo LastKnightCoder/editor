@@ -2835,10 +2835,10 @@ export class PluginHost {
     ): Promise<PluginAICapabilityClient> => {
       if (!isPluginAICapability(capability))
         throw new Error("AI_UNDECLARED_CAPABILITY：不支持的宿主 AI 能力");
-      const permission: PluginPermission = `ai:${capability}`;
-      await guard(permission);
       const binding = this.options.ai?.bindCapability;
       if (!binding) throw new Error("AI_UNAVAILABLE：当前宿主不支持 AI 能力");
+      const permission: PluginPermission = `ai:${capability}`;
+      await guard(permission);
       let pending = capabilityClients.get(capability);
       if (!pending) {
         pending = binding
@@ -2892,7 +2892,8 @@ export class PluginHost {
         },
       });
     };
-    return Object.freeze({ ...(activation.ai ?? unavailableAI), requestCapability });
+    const available = Boolean(this.options.ai?.bindCapability || activation.ai);
+    return Object.freeze({ ...(activation.ai ?? unavailableAI), available, requestCapability });
   }
 
   private buildChatContext(deps: ContextDeps): PluginContext["chat"] {

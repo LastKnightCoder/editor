@@ -1,5 +1,11 @@
 import { distributionPackageKind } from "@tau/plugins/template";
 import {
+  hostSupportsCapabilities,
+  isHostCapability,
+  requiredHostCapabilities,
+  type HostCapability,
+} from "@tau/plugins/package";
+import {
   normalizeCenterHost,
   normalizeCenterQuery,
   evaluateCenterCompatibility,
@@ -78,23 +84,48 @@ const matchesCatalogQuery = (row: Metadata, q: string) =>
     .join("\n")
     .toLowerCase()
     .includes(q);
-const version = (row: Metadata, env: Env): CenterVersion => ({
-  releaseId: row.id,
-  version: row.version,
-  formatVersion: row.format_version,
-  packageKind: row.package_kind,
-  apiVersion: 1,
-  profile: row.profile,
-  targets: Object.fromEntries(
-    Object.entries(JSON.parse(row.targets_json) as Record<string, { minAppVersion: string }>).map(
-      ([platform, target]) => [platform, { minAppVersion: target.minAppVersion }]
-    )
-  ),
-  publishedAt: row.published_at,
-  size: row.size,
-  sha256: row.sha256,
-  downloadUrl: `${env.API_ORIGIN}/v2/releases/${row.id}/download`,
-});
+function parseCapabilities(value: string | null | undefined): HostCapability[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isHostCapability);
+  } catch {
+    return [];
+  }
+}
+function effectiveRequires(
+  row: Pick<Metadata, "package_kind" | "requires_json" | "plugin_required_capabilities">
+): readonly HostCapability[] {
+  return requiredHostCapabilities({
+    packageKind: row.package_kind,
+    requires: [
+      ...parseCapabilities(row.requires_json),
+      ...parseCapabilities(row.plugin_required_capabilities),
+    ],
+  });
+}
+const version = (row: Metadata, env: Env): CenterVersion => {
+  const requires = effectiveRequires(row);
+  return {
+    releaseId: row.id,
+    version: row.version,
+    formatVersion: row.format_version,
+    packageKind: row.package_kind,
+    apiVersion: 1,
+    profile: row.profile,
+    ...(requires.length ? { requires } : {}),
+    targets: Object.fromEntries(
+      Object.entries(JSON.parse(row.targets_json) as Record<string, { minAppVersion: string }>).map(
+        ([platform, target]) => [platform, { minAppVersion: target.minAppVersion }]
+      )
+    ),
+    publishedAt: row.published_at,
+    size: row.size,
+    sha256: row.sha256,
+    downloadUrl: `${env.API_ORIGIN}/v2/releases/${row.id}/download`,
+  };
+};
 function compatibility(row: Metadata, env: Env, host?: CenterHost): CenterCompatibility {
   if (host && host.platform !== "desktop" && row.distribution_platform !== "portable")
     return {
@@ -144,7 +175,7 @@ function decodeCursor<T>(value: string | null, scope: string): T | null {
 }
 async function release(env: Env, id: string): Promise<CenterRelease> {
   const row = await env.DB.prepare(
-    `SELECT r.*,p.login,p.avatar_url FROM releases r JOIN publishers p ON p.id=r.publisher_id WHERE r.id=? AND r.state='published' AND ${VISIBLE_PLUGIN} AND ${CURRENT_PACKAGE}`
+    `SELECT r.*,p.login,p.avatar_url,json_extract(r.content_json,'$.manifest.requires') AS requires_json,pl.required_capabilities AS plugin_required_capabilities FROM releases r JOIN publishers p ON p.id=r.publisher_id LEFT JOIN plugins pl ON pl.id=r.plugin_id WHERE r.id=? AND r.state='published' AND ${VISIBLE_PLUGIN} AND ${CURRENT_PACKAGE}`
   )
     .bind(id)
     .first<ReleaseRow & Metadata>();
@@ -169,7 +200,7 @@ async function release(env: Env, id: string): Promise<CenterRelease> {
 }
 async function metadata(env: Env, pluginId: string, platform: CenterPlatform = "all") {
   const rows = await env.DB.prepare(
-    `SELECT ${columns} FROM releases r JOIN publishers p ON p.id=r.publisher_id WHERE r.plugin_id=? AND r.state='published' AND ${VISIBLE_PLUGIN} AND ${CURRENT_PACKAGE} AND ${platformWhere}`
+    `SELECT ${columns} FROM releases r JOIN publishers p ON p.id=r.publisher_id LEFT JOIN plugins pl ON pl.id=r.plugin_id WHERE r.plugin_id=? AND r.state='published' AND ${VISIBLE_PLUGIN} AND ${CURRENT_PACKAGE} AND ${platformWhere}`
   )
     .bind(pluginId, platform, platform)
     .all<Metadata>();
@@ -188,7 +219,8 @@ function* entries(
       row =>
         row.current_package &&
         (query.platform === "all" ||
-          (JSON.parse(row.target_platforms) as string[]).includes(query.platform))
+          (JSON.parse(row.target_platforms) as string[]).includes(query.platform)) &&
+        hostSupportsCapabilities(effectiveRequires(row), query.host?.capabilities)
     );
     if (!versions.length) continue;
     const time = versions.reduce(
@@ -248,7 +280,11 @@ function facets(data: CatalogData, query: ReturnType<typeof normalizeCenterQuery
   const platformCounts: Record<CenterPlatform, number> = { all: 0, desktop: 0, android: 0, ios: 0 };
   const categoryCounts: Partial<Record<import("@tau/plugins/package").PluginCategory, number>> = {};
   for (const group of data.versions.values()) {
-    const versions = group.filter(row => row.current_package);
+    const versions = group.filter(
+      row =>
+        row.current_package &&
+        hostSupportsCapabilities(effectiveRequires(row), query.host?.capabilities)
+    );
     for (const platform of ["all", "desktop", "android", "ios"] as const) {
       const latest = versions.find(
         row => platform === "all" || Object.hasOwn(JSON.parse(row.targets_json), platform)

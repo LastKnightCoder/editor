@@ -38,8 +38,9 @@ export function SpeechInputSection() {
   const providers = useSpeechInputProviders();
   const [busy, setBusy] = useState("");
   const activePlugin = speech.active === "plugin" ? speech.plugin.id : "";
-  const missing = !!activePlugin && !providers.some(item => item.id === activePlugin);
-  const nativeSelected = speech.active === NATIVE;
+  const missing =
+    MOBILE_AI_ENABLED && !!activePlugin && !providers.some(item => item.id === activePlugin);
+  const nativeSelected = !MOBILE_AI_ENABLED || speech.active === NATIVE;
 
   const select = async (pluginId: string) => {
     if (!setting || !runtime || busy) return;
@@ -139,7 +140,7 @@ export function SpeechInputSection() {
       </GroupCard>
       <GroupNote>{speechText("ui.recognitionIsUsedForVoiceInputIn")}</GroupNote>
       {MOBILE_AI_ENABLED && <SpeechRefinementGroup />}
-      {providers.length === 0 && (
+      {MOBILE_AI_ENABLED && providers.length === 0 && (
         <>
           <div className="h-2" />
           <GroupCard>

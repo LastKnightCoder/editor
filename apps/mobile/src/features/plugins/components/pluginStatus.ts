@@ -132,6 +132,8 @@ export function reasonLabel(reason: CenterReason): string {
       return t("reason.platform", { platform: PLATFORM_LABELS[reason.platform] });
     case "APP_VERSION_TOO_LOW":
       return t("reason.appVersion", { version: reason.minAppVersion });
+    case "CAPABILITY_UNSUPPORTED":
+      return t("reason.capability");
     case "DISTRIBUTION_UNAVAILABLE":
       return t("reason.distribution");
     case "REVOKED":

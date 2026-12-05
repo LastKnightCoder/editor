@@ -365,20 +365,60 @@ pub(crate) fn assert_package_compatible(
     }
     Ok(())
 }
-pub(crate) fn assert_mobile_package_manifest(
+fn declared_requires(manifest: &Value) -> Result<std::collections::BTreeSet<String>, String> {
+    let Some(value) = manifest.get("requires") else {
+        return Ok(std::collections::BTreeSet::new());
+    };
+    if value.is_null() {
+        return Ok(std::collections::BTreeSet::new());
+    }
+    let items = value
+        .as_array()
+        .ok_or_else(|| fail("requires 必须是数组"))?;
+    let mut requires = std::collections::BTreeSet::new();
+    for item in items {
+        let capability = item
+            .as_str()
+            .ok_or_else(|| fail("requires 元素必须是字符串"))?;
+        if capability != "ai" {
+            return Err(fail(format!("未知宿主能力要求：{capability}")));
+        }
+        requires.insert(capability.to_string());
+    }
+    Ok(requires)
+}
+pub(crate) fn assert_mobile_package_manifest_with_capabilities(
     manifest: &Value,
     platform: &str,
     app_version: &str,
+    capabilities: &[&str],
 ) -> Result<&'static str, String> {
     let kind = package_kind(manifest)?;
     if manifest["platform"] != "portable" {
         return Err(fail("移动宿主不接受仅桌面 Skill 包"));
     }
     known_targets(manifest)?;
+    let mut requires = declared_requires(manifest)?;
+    if kind == "skills" {
+        requires.insert("ai".to_string());
+    }
+    for capability in &requires {
+        if !capabilities.contains(&capability.as_str()) {
+            return Err(fail("当前客户端未开放该插件所需能力"));
+        }
+    }
     if platform != "unknown" {
         assert_package_compatible(manifest, platform, app_version)?;
     }
     Ok(kind)
+}
+pub(crate) fn assert_mobile_package_manifest(
+    manifest: &Value,
+    platform: &str,
+    app_version: &str,
+) -> Result<&'static str, String> {
+    let capabilities = crate::plugin_center::host_capabilities();
+    assert_mobile_package_manifest_with_capabilities(manifest, platform, app_version, &capabilities)
 }
 fn artifact_for_app(app: &AppHandle, directory: &Path) -> Result<Artifact, String> {
     let value = artifact(directory)?;
@@ -419,6 +459,7 @@ fn assert_same_package_manifest(actual: &Value, declared: &Value) -> Result<(), 
         .any(|key| declared[key] != actual[key])
         || declared_skill_ids(declared)? != declared_skill_ids(actual)?
         || known_targets(declared)? != known_targets(actual)?
+        || declared_requires(declared)? != declared_requires(actual)?
         || (kind == "plugin" && permissions(actual) != permissions(declared))
     {
         return Err(fail("中心声明与实际压缩包类型或内容不一致"));
@@ -1585,7 +1626,7 @@ mod skill_package_tests {
         next["kind"] = json!("skills");
         next["targets"] =
             json!({"ios":{"minAppVersion":"0.5.1"},"android":{"minAppVersion":"0.5.1"}});
-        assert_mobile_package_manifest(&next, "ios", "0.5.1").unwrap();
+        assert_mobile_package_manifest_with_capabilities(&next, "ios", "0.5.1", &["ai"]).unwrap();
         let parsed = prepare(&directory.join("next"), &next, &files);
         assert!(parsed.code.is_none());
         switch(&directory).unwrap();
@@ -1601,7 +1642,10 @@ mod skill_package_tests {
             original
         );
         next["main"] = json!("main.js");
-        assert!(assert_mobile_package_manifest(&next, "ios", "0.5.1").is_err());
+        assert!(
+            assert_mobile_package_manifest_with_capabilities(&next, "ios", "0.5.1", &["ai"])
+                .is_err()
+        );
     }
     #[test]
     fn unified_web_packages_require_matching_kind_profile_and_supported_targets() {

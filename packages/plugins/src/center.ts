@@ -6,6 +6,11 @@ import { isPluginCategory } from "./categories.ts";
 import { comparePluginVersions } from "./version.ts";
 import { PLUGIN_AI_CAPABILITIES, isPluginAICapability } from "./ai.ts";
 import { packageTargets } from "./unified.ts";
+import {
+  normalizeHostCapabilities,
+  requiredHostCapabilities,
+  type HostCapability,
+} from "./host-capabilities.ts";
 import type { PluginManifestI18n } from "./catalog-i18n.ts";
 export {
   parseLocalizedReadmeFilename,
@@ -31,6 +36,7 @@ export interface CenterHost {
   apiVersions: readonly number[];
   formatVersions: readonly number[];
   profiles: readonly string[];
+  capabilities?: readonly HostCapability[];
 }
 export interface CenterTarget {
   minAppVersion: string;
@@ -42,6 +48,7 @@ export type CenterReason =
   | { code: "PROFILE_UNSUPPORTED"; profile: string }
   | { code: "PLATFORM_UNSUPPORTED"; platform: PortablePlatform }
   | { code: "APP_VERSION_TOO_LOW"; minAppVersion: string }
+  | { code: "CAPABILITY_UNSUPPORTED"; capability: HostCapability }
   | { code: "DISTRIBUTION_UNAVAILABLE" | "REVOKED" | "PLUGIN_DISABLED" | "NO_RELEASE" };
 export type CenterCompatibility =
   | { status: "unchecked"; reasons: readonly [] }
@@ -63,6 +70,7 @@ export interface CenterVersion {
   packageKind?: DistributionPackageKind;
   apiVersion: 1;
   profile: "web-v1" | "desktop-v1" | "agent-v1" | null;
+  requires?: readonly HostCapability[];
   targets: CenterTargets;
   publishedAt: string;
   size: number;
@@ -167,6 +175,9 @@ export function normalizeCenterHost(host: CenterHost): CenterHost {
     apiVersions: numbers(host.apiVersions),
     formatVersions: numbers(host.formatVersions),
     profiles: names(host.profiles),
+    ...(host.capabilities !== undefined
+      ? { capabilities: normalizeHostCapabilities(host.capabilities) }
+      : {}),
   };
 }
 
@@ -216,6 +227,13 @@ export function evaluateCenterCompatibility(
     reasons.push({ code: "PLATFORM_UNSUPPORTED", platform: current.platform });
   if (target && comparePluginVersions(current.appVersion, target.minAppVersion) < 0)
     reasons.push({ code: "APP_VERSION_TOO_LOW", minAppVersion: target.minAppVersion });
+  if (current.capabilities !== undefined) {
+    for (const capability of requiredHostCapabilities(version)) {
+      if (!current.capabilities.includes(capability)) {
+        reasons.push({ code: "CAPABILITY_UNSUPPORTED", capability });
+      }
+    }
+  }
   return reasons.length
     ? { status: "incompatible", reasons }
     : { status: "compatible", reasons: [] };

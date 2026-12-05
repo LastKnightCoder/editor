@@ -8,6 +8,11 @@ import { readPluginMetadata, readPluginFilePath, readPluginFiles } from "./packa
 import type { PluginEnvironmentInput } from "./environment";
 import { PLUGIN_AI_CAPABILITIES, type PluginAICapability } from "./ai.ts";
 import {
+  assertHostCapabilities,
+  requiredHostCapabilities,
+  type HostCapability,
+} from "./host-capabilities.ts";
+import {
   PACKAGE_PLATFORMS,
   readPackageTargets,
   type PackagePlatform,
@@ -118,7 +123,15 @@ export type PortablePluginManifest = LegacyPortablePluginManifest | UnifiedWebPl
 
 export interface PluginAuthorManifest extends Pick<
   PluginManifest,
-  "id" | "name" | "version" | "categories" | "keywords" | "i18n" | "locales" | "permissions"
+  | "id"
+  | "name"
+  | "version"
+  | "categories"
+  | "keywords"
+  | "i18n"
+  | "locales"
+  | "permissions"
+  | "requires"
 > {
   readonly description?: string;
   readonly targets: Readonly<Partial<Record<PortablePlatform, PortablePluginTarget>>>;
@@ -148,6 +161,7 @@ export function buildPortablePluginManifest(
     i18n: item.i18n,
     locales: item.locales,
     permissions: item.permissions,
+    requires: item.requires,
     formatVersion: 3,
     apiVersion: 1,
     platform: "portable",
@@ -165,6 +179,7 @@ export interface PortablePluginHost {
   readonly environment: PluginEnvironmentInput;
   readonly appVersion: string;
   readonly profiles: readonly string[];
+  readonly capabilities?: readonly HostCapability[];
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {
@@ -231,6 +246,7 @@ export function assertPortablePluginCompatibility(
   const target = manifest.targets[platform as PortablePlatform];
   if (!target) throw new Error("插件不支持当前平台");
   if (platform === "android" || platform === "ios") assertMobilePermissions(manifest);
+  assertHostCapabilities(requiredHostCapabilities(manifest), host.capabilities);
   if (comparePluginVersions(host.appVersion, target.minAppVersion) < 0)
     throw new Error("客户端版本低于插件要求");
   return target;
