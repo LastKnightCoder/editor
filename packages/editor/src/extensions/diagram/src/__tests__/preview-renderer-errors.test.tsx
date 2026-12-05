@@ -88,3 +88,51 @@ it("切换语言更新失败提示，保留上一张图且不重发图表绘制"
     vi.mocked(renderMermaidSvg).mockReset();
   }
 });
+
+// 事故回归：mermaid v10 render() 会先调用 document.getElementById(id)?.remove() 清理同 id 节点；
+// 若组件在 React DOM 中挂载了同 id 占位节点（如隐藏 <code>），卸载/返回页面时 React removeChild 会抛 NotFoundError。
+it("mermaid.render 清理同 id DOM 节点后，组件卸载与重绘都不抛 removeChild 异常", async () => {
+  const locale = createLocaleStore("zh-CN"),
+    runtime = createI18nRuntime({ localeSource: locale });
+  vi.mocked(renderMermaidSvg).mockImplementation(async ({ mermaidId, code }) => {
+    document.getElementById(mermaidId)?.remove();
+    return `<svg id="${mermaidId}"><text>${code}</text></svg>`;
+  });
+  try {
+    const host = await render(
+      <I18nRuntimeProvider runtime={runtime}>
+        <Mermaid chart="graph TD;A-->B" />
+      </I18nRuntimeProvider>
+    );
+    expect(host.querySelector("svg")?.textContent).toBe("graph TD;A-->B");
+
+    let resolveSecond!: (svg: string) => void;
+    vi.mocked(renderMermaidSvg).mockImplementationOnce(({ mermaidId }) => {
+      document.getElementById(mermaidId)?.remove();
+      return new Promise<string>(resolve => {
+        resolveSecond = resolve;
+      });
+    });
+
+    await render(
+      <I18nRuntimeProvider runtime={runtime}>
+        <Mermaid chart="graph TD;A-->C" />
+      </I18nRuntimeProvider>
+    );
+    // 重绘尚未完成时，旧 SVG 不应被同 id 清理误删
+    expect(host.querySelector("svg")?.textContent).toBe("graph TD;A-->B");
+
+    await act(async () => {
+      resolveSecond("<svg><text>graph TD;A-->C</text></svg>");
+    });
+    expect(host.querySelector("svg")?.textContent).toBe("graph TD;A-->C");
+
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+  } finally {
+    runtime.dispose();
+    vi.mocked(renderMermaidSvg).mockReset();
+  }
+});

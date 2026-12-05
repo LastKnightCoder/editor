@@ -42,10 +42,12 @@ const MermaidRenderer: React.FC<MermaidRendererProps> = ({
   const mermaidId = useCreation(() => {
     return `mermaid-${Math.random().toString(36).substring(2, 11)}`;
   }, []);
+  const renderSeqRef = useRef(0);
 
   useEffect(() => {
     const perf = measurePerformance("mermaid-render");
     let isMounted = true;
+    const renderId = `${mermaidId}-${++renderSeqRef.current}`;
 
     const renderMermaid = async () => {
       try {
@@ -55,7 +57,7 @@ const MermaidRenderer: React.FC<MermaidRendererProps> = ({
 
         const svg = await renderMermaidSvg({
           code: debouncedCode,
-          mermaidId,
+          mermaidId: renderId,
           isDark,
         });
 
@@ -207,8 +209,6 @@ const MermaidRenderer: React.FC<MermaidRendererProps> = ({
             dangerouslySetInnerHTML={{ __html: svgContent }}
             className="flex min-h-[320px] items-center justify-center p-5 [&_svg]:h-auto [&_svg]:max-w-full"
           />
-          {/* 隐藏的 mermaid 锚点 */}
-          <code id={mermaidId} style={{ display: "none" }}></code>
         </div>
       );
     } else {

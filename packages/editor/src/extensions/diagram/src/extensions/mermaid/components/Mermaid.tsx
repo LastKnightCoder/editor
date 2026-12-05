@@ -24,15 +24,17 @@ const Mermaid = (props: IMermaidProps) => {
   const mermaidId = useCreation(() => {
     return `mermaid-${Math.random().toString(36).slice(2)}`;
   }, []);
+  const renderSeqRef = useRef(0);
 
   useEffect(() => {
     let isMounted = true;
+    const renderId = `${mermaidId}-${++renderSeqRef.current}`;
 
     const renderMermaid = async () => {
       try {
         const svg = await renderMermaidSvg({
           code: chart,
-          mermaidId,
+          mermaidId: renderId,
           isDark,
           token,
         });
@@ -55,22 +57,19 @@ const Mermaid = (props: IMermaidProps) => {
     };
   }, [chart, mermaidId, isDark, token]);
 
+  if (error && !errorReported) {
+    return (
+      <div className="p-[1em] text-center text-[0.875em] text-[var(--ed-danger)]">{errorText}</div>
+    );
+  }
+
   return (
-    <>
-      <code id={mermaidId} style={{ display: "none" }}></code>
-      {error && !errorReported ? (
-        <div className="p-[1em] text-center text-[0.875em] text-[var(--ed-danger)]">
-          {errorText}
-        </div>
-      ) : (
-        <div
-          ref={ref}
-          dangerouslySetInnerHTML={{ __html: svgContent }}
-          // 超宽时容器内横向滚动；svg 用 margin auto 居中（而非 justify-center），超宽时左侧仍可滚动到
-          className="flex w-full items-center overflow-x-auto p-[20px] [&>svg]:m-auto [&>svg]:shrink-0"
-        />
-      )}
-    </>
+    <div
+      ref={ref}
+      dangerouslySetInnerHTML={{ __html: svgContent }}
+      // 超宽时容器内横向滚动；svg 用 margin auto 居中（而非 justify-center），超宽时左侧仍可滚动到
+      className="flex w-full items-center overflow-x-auto p-[20px] [&>svg]:m-auto [&>svg]:shrink-0"
+    />
   );
 };
 
