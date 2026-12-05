@@ -220,6 +220,25 @@ pub(super) fn needs_main_initialization(conn: &Connection) -> Result<bool, Strin
             != Some(compute_hash(MAIN_SCHEMA_SQL).as_str()))
 }
 
+const PDF_META_COLUMNS: &[(&str, &str)] = &[
+    ("title", "TEXT"),
+    (
+        "reading_status",
+        "TEXT NOT NULL DEFAULT 'unread' CHECK(reading_status IN ('unread','reading','done','archived'))",
+    ),
+    ("author", "TEXT"),
+    ("pub_year", "INTEGER"),
+    ("venue", "TEXT"),
+    ("summary", "TEXT"),
+    ("doi", "TEXT"),
+    ("content_hash", "TEXT"),
+];
+/// 只在新加阅读状态列时执行一次：按打开记录与读到的页推断。
+const PDF_READING_STATUS_BACKFILL: &str = "UPDATE pdfs SET reading_status = CASE \
+    WHEN last_open_time IS NULL THEN 'unread' \
+    WHEN page_count > 1 AND last_page >= page_count THEN 'done' \
+    ELSE 'reading' END";
+
 pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "
@@ -305,6 +324,7 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                 &[("cycle_id", "INTEGER"), ("cycle_round", "INTEGER")][..],
             ),
             ("video_notes", &[("speakers", "TEXT DEFAULT ''")][..]),
+            ("pdfs", PDF_META_COLUMNS),
         ] {
             let existing: Vec<String> = tx
                 .prepare(&format!("PRAGMA table_info({table})"))
@@ -322,6 +342,10 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                         "ALTER TABLE {table} ADD COLUMN {name} {definition}"
                     ))
                     .map_err(|e| e.to_string())?;
+                    if table == "pdfs" && *name == "reading_status" {
+                        tx.execute_batch(PDF_READING_STATUS_BACKFILL)
+                            .map_err(|e| e.to_string())?;
+                    }
                 }
             }
         }
