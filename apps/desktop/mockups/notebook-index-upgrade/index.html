@@ -1,0 +1,1669 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Notebook · 重建索引与资料名片入口 · 交互设计稿</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  :root {
+    --panel-tint: rgba(67, 57, 44, 0.026);
+    --accent-whisper: rgba(169, 86, 45, 0.055);
+    --accent-track: rgba(169, 86, 45, 0.14);
+  }
+  [data-theme="cocoa"] {
+    --panel-tint: rgba(236, 226, 208, 0.035);
+    --accent-whisper: hsla(22, 62%, 65%, 0.09);
+    --accent-track: hsla(22, 62%, 65%, 0.18);
+  }
+
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink-1);
+    font: 13.5px/1.6 var(--font);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── 顶部样板间控制条（窗口外） ── */
+  .mock-bar {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    gap: 8px 14px;
+  }
+  .mock-bar .seg {
+    display: inline-flex;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .mock-bar .seg button {
+    padding: 3px 9px;
+    border-radius: 5px;
+    font-size: 12px;
+    color: #cfc5b4;
+    transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .mock-bar .seg button:hover { color: #fff; }
+  .mock-bar .seg button.on {
+    background: rgba(255, 255, 255, 0.18);
+    color: #fff;
+    font-weight: 500;
+  }
+  .mock-bar .act-btn {
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    background: rgba(217, 119, 87, 0.24);
+    color: #ffd9c7;
+    border: 1px solid rgba(217, 119, 87, 0.45);
+  }
+  .mock-bar .act-btn:hover {
+    background: rgba(217, 119, 87, 0.36);
+    color: #fff;
+  }
+  .mock-bar .sep {
+    width: 1px;
+    height: 14px;
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  /* ── 桌面外框 ── */
+  .stage-outer {
+    flex: 1;
+    max-width: 1320px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 16px 20px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .app-shell {
+    background: var(--page);
+    border: 1px solid var(--line-1);
+    border-radius: 16px;
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    height: 760px;
+    position: relative;
+  }
+
+  /* 标题栏 */
+  .win-bar {
+    height: 44px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid var(--line-1);
+    background: var(--page);
+    flex-shrink: 0;
+  }
+  .traffic { display: flex; gap: 7px; margin-right: 6px; }
+  .traffic span {
+    width: 11px; height: 11px; border-radius: 50%;
+    background: var(--line-2);
+  }
+  .win-crumb {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 13px; color: var(--ink-2);
+  }
+  .win-crumb strong { color: var(--ink-1); font-weight: 560; }
+
+  /* 纸面主容器 */
+  .paper-wrap {
+    flex: 1;
+    min-height: 0;
+    padding: 8px 14px 14px;
+    display: flex;
+  }
+  .paper-card {
+    flex: 1;
+    min-height: 0;
+    background: var(--surface);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    border: 1px solid var(--line-1);
+    display: flex;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* ── 左栏：资料树 ── */
+  .tree-pane {
+    width: 276px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--line-1);
+    padding: 12px 8px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    position: relative;
+  }
+  .source-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    margin-bottom: 6px;
+    border-radius: 8px;
+    color: var(--ink-2);
+    font-size: 12.5px;
+  }
+  .source-row:hover { background: var(--hover); }
+
+  .group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 4px 4px 6px;
+    margin-top: 2px;
+    position: relative;
+  }
+  .group-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 560;
+    color: var(--ink-3);
+  }
+  .group-count {
+    font-size: 11px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .group-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    color: var(--ink-3);
+    position: relative;
+    transition: background 120ms var(--ease), color 120ms var(--ease);
+  }
+  .icon-btn:hover, .icon-btn.open {
+    background: var(--hover);
+    color: var(--ink-1);
+  }
+  .icon-btn .dot-badge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  /* 组头更多菜单 */
+  .dropdown-menu {
+    position: absolute;
+    top: 32px;
+    right: 4px;
+    width: 228px;
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    border-radius: 10px;
+    box-shadow: var(--shadow-float);
+    padding: 5px;
+    z-index: 30;
+    display: none;
+  }
+  .dropdown-menu.open { display: block; }
+  .menu-item {
+    width: 100%;
+    text-align: left;
+    padding: 7px 9px;
+    border-radius: 7px;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--ink-1);
+    font-size: 12.5px;
+    transition: background 120ms var(--ease);
+  }
+  .menu-item:hover { background: var(--hover); }
+  .menu-item .mi-icon {
+    margin-top: 2px;
+    color: var(--ink-2);
+    flex-shrink: 0;
+  }
+  .menu-item .mi-sub {
+    display: block;
+    font-size: 11px;
+    color: var(--ink-3);
+    margin-top: 1px;
+  }
+  .menu-item.accent .mi-icon { color: var(--accent-text); }
+  .menu-sep {
+    height: 1px;
+    background: var(--line-1);
+    margin: 4px 6px;
+  }
+
+  /* 资料行 */
+  .res-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin-top: 2px;
+  }
+  .res-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 32px;
+    padding: 0 6px;
+    border-radius: 7px;
+    color: var(--ink-1);
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 120ms var(--ease);
+  }
+  .res-row:hover { background: var(--hover); }
+  .res-row.active { background: var(--selected); font-weight: 500; }
+  .res-row .lead-slot {
+    width: 18px;
+    height: 18px;
+    display: grid;
+    place-items: center;
+    color: var(--ink-3);
+    flex-shrink: 0;
+  }
+  .res-row .res-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .res-row .res-flag {
+    font-size: 11px;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .flag-accent { color: var(--accent-text); }
+  .flag-danger { color: var(--danger); }
+  .flag-muted { color: var(--ink-3); }
+  .flag-ok { color: var(--ok); }
+
+  /* 左侧底部温和升级条 */
+  .upgrade-banner {
+    margin-top: 8px;
+    padding: 7px 9px;
+    border-radius: 8px;
+    background: var(--panel-tint);
+    border: 1px solid var(--line-1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+  .upgrade-banner .ub-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .upgrade-banner .ub-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .upgrade-banner .ub-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .ub-link {
+    color: var(--accent-text);
+    font-weight: 560;
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+  .ub-link:hover { background: var(--accent-soft); }
+  .ub-close {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+    color: var(--ink-3);
+  }
+  .ub-close:hover { background: var(--hover); color: var(--ink-1); }
+
+  /* 后台运行时的进度条 */
+  .progress-banner {
+    margin-top: 8px;
+    padding: 8px 9px;
+    border-radius: 8px;
+    background: var(--accent-whisper);
+    border: 1px solid rgba(169, 86, 45, 0.18);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+  .pb-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    color: var(--accent-text);
+    font-weight: 560;
+  }
+  .pb-track {
+    height: 4px;
+    border-radius: 99px;
+    background: var(--accent-track);
+    overflow: hidden;
+  }
+  .pb-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 99px;
+    transition: width 240ms var(--ease);
+  }
+  .pb-sub {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--ink-2);
+  }
+  .pb-stop {
+    color: var(--ink-2);
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .pb-stop:hover { color: var(--danger); }
+
+  /* 产物组（示意） */
+  .group-spacer { height: 14px; }
+  .output-hint {
+    padding: 6px 8px;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  /* ── 右侧主体（极简背景烘托，突出左侧与弹窗） ── */
+  .main-stage {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 28px 36px;
+    background: var(--surface);
+  }
+  .chat-preview {
+    width: 100%;
+    max-width: 640px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .chat-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line-1);
+  }
+  .chat-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink-1);
+  }
+  .chat-head span {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .preview-card {
+    border: 1px solid var(--line-1);
+    background: var(--panel-tint);
+    border-radius: 12px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .preview-card .pc-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .context-code {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.65;
+    color: var(--ink-2);
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 8px;
+    padding: 10px 12px;
+    white-space: pre-wrap;
+    margin: 0;
+  }
+  .context-code .hl { color: var(--accent-text); font-weight: 500; }
+  .context-code .dim { color: var(--ink-3); }
+
+  /* ── 弹窗遮罩与卡片 ── */
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(24, 21, 18, 0.34);
+    backdrop-filter: blur(2px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+    padding: 20px;
+  }
+  [data-theme="cocoa"] .modal-backdrop {
+    background: rgba(10, 9, 8, 0.58);
+  }
+  .modal-backdrop.open { display: flex; }
+
+  .modal-card {
+    width: 100%;
+    max-width: 508px;
+    max-height: 680px;
+    background: var(--surface);
+    border: 1px solid var(--line-2);
+    border-radius: 14px;
+    box-shadow: var(--shadow-float);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-header {
+    padding: 16px 20px 12px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--line-1);
+  }
+  .modal-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink-1);
+  }
+  .modal-sub {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+
+  .modal-body {
+    padding: 14px 20px 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* 三格概览条 */
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .stat-box {
+    background: var(--panel-tint);
+    border: 1px solid var(--line-1);
+    border-radius: 9px;
+    padding: 9px 11px;
+  }
+  .stat-box .sb-label {
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+  .stat-box .sb-val {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink-1);
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  .stat-box .sb-val.accent { color: var(--accent-text); }
+  .stat-box .sb-val.ok { color: var(--ok); }
+  .stat-box .sb-desc {
+    font-size: 11px;
+    color: var(--ink-3);
+    margin-top: 1px;
+  }
+
+  /* 模式单选卡片 */
+  .section-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .mode-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mode-opt {
+    border: 1px solid var(--line-1);
+    background: var(--surface);
+    border-radius: 9px;
+    padding: 9px 11px;
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    cursor: pointer;
+    transition: border-color 140ms var(--ease), background 140ms var(--ease);
+  }
+  .mode-opt:hover { border-color: var(--line-1); background: var(--panel-tint); }
+  .mode-opt.on {
+    border-color: var(--accent);
+    background: var(--accent-whisper);
+  }
+  .mode-opt.disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .radio-dot {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 1.5px solid var(--line-2);
+    margin-top: 2px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+  }
+  .mode-opt.on .radio-dot {
+    border-color: var(--accent);
+  }
+  .mode-opt.on .radio-dot::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .mode-main { flex: 1; min-width: 0; }
+  .mode-title {
+    font-size: 13px;
+    font-weight: 560;
+    color: var(--ink-1);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .rec-tag {
+    font-size: 10.5px;
+    font-weight: 560;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    border: 1px solid rgba(217, 119, 87, 0.28);
+  }
+  .mode-desc {
+    font-size: 11.5px;
+    color: var(--ink-3);
+    margin-top: 2px;
+  }
+
+  /* 费用与模型透明区 */
+  .cost-box {
+    background: var(--panel-tint);
+    border: 1px solid var(--line-1);
+    border-radius: 9px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 12px;
+  }
+  .cost-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .cost-row .cr-key { color: var(--ink-3); display: inline-flex; align-items: center; gap: 5px; }
+  .cost-row .cr-val { color: var(--ink-1); font-weight: 500; font-family: var(--mono); font-size: 11.5px; }
+  .cost-row .cr-val.warn { color: var(--warn); font-family: var(--font); }
+  .cost-row .cr-val.muted { color: var(--ink-3); font-family: var(--font); font-weight: 400; }
+
+  .check-line {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--line-1);
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .check-line input { margin-top: 3px; accent-color: var(--accent); }
+  .check-line.disabled { opacity: 0.55; cursor: not-allowed; }
+
+  /* 可折叠资料明细 */
+  .detail-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    font-size: 12px;
+    color: var(--ink-2);
+    padding: 4px 2px;
+  }
+  .detail-toggle:hover { color: var(--ink-1); }
+  .detail-list {
+    margin-top: 6px;
+    border: 1px solid var(--line-1);
+    border-radius: 9px;
+    overflow: hidden;
+    display: none;
+  }
+  .detail-list.open { display: block; }
+  .detail-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    font-size: 12px;
+    border-bottom: 1px solid var(--line-1);
+    background: var(--surface);
+  }
+  .detail-row:last-child { border-bottom: none; }
+  .detail-row.dim { opacity: 0.55; }
+  .detail-row input { accent-color: var(--accent); }
+  .detail-row .dr-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink-1);
+  }
+  .pill {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 99px;
+    white-space: nowrap;
+  }
+  .pill-old { background: var(--warn-soft); color: var(--warn); }
+  .pill-ok { background: var(--ok-soft); color: var(--ok); }
+  .pill-miss { background: var(--accent-soft); color: var(--accent-text); }
+  .pill-skip { background: var(--hover); color: var(--ink-3); }
+
+  /* 弹窗内运行进度视图 */
+  .run-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .run-list {
+    border: 1px solid var(--line-1);
+    border-radius: 9px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .run-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    padding: 8px 11px;
+    border-bottom: 1px solid var(--line-2);
+    background: transparent;
+    transition: background 140ms var(--ease);
+  }
+  .run-item:last-child { border-bottom: none; }
+  .run-item.running { background: var(--accent-whisper); }
+  .run-item .ri-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .run-item .ri-state { font-size: 11.5px; color: var(--ink-3); flex-shrink: 0; }
+  .run-item.running .ri-state { color: var(--accent-text); font-weight: 500; }
+  .run-item.done .ri-state { color: var(--ok); }
+
+  .modal-footer {
+    padding: 12px 20px;
+    border-top: 1px solid var(--line-1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--surface);
+  }
+  .footer-hint {
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+  .btn-row { display: inline-flex; align-items: center; gap: 8px; }
+  .btn {
+    height: 32px;
+    padding: 0 13px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 120ms var(--ease), opacity 120ms var(--ease);
+  }
+  .btn-ghost {
+    border: 1px solid var(--line-2);
+    color: var(--ink-2);
+    background: var(--surface);
+  }
+  .btn-ghost:hover { background: var(--hover); color: var(--ink-1); }
+  .btn-primary {
+    background: var(--accent);
+    color: #fff;
+  }
+  .btn-primary:hover { filter: brightness(0.95); }
+  .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* 底部设计说明卡 */
+  .spec-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .spec-card {
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .spec-card h4 {
+    margin: 0 0 4px;
+    font-size: 12.5px;
+    color: var(--ink-1);
+  }
+  .spec-card p { margin: 0; line-height: 1.55; }
+</style>
+</head>
+<body>
+  <!-- 样板间控制条 -->
+  <div class="mock-bar">
+    <span class="badge">DESIGN MOCKUP</span>
+    <span>Notebook · 重建索引与资料名片</span>
+    <span class="sep"></span>
+    <div class="seg" id="themeSeg">
+      <button type="button" data-theme="cream" class="on">Cream 浅纸</button>
+      <button type="button" data-theme="cocoa">Cocoa 深褐</button>
+    </div>
+    <span class="sep"></span>
+    <div class="seg" id="presetSeg">
+      <button type="button" data-preset="legacy" class="on">① 老项目待升级</button>
+      <button type="button" data-preset="modal">② 升级确认弹窗</button>
+      <button type="button" data-preset="no-llm">③ 未配模型降级</button>
+      <button type="button" data-preset="fresh">④ 已全部最新</button>
+    </div>
+    <span class="sep"></span>
+    <button type="button" class="act-btn" id="openModalQuick">打开升级弹窗</button>
+    <button type="button" class="act-btn" id="resetDemo">重置演示</button>
+  </div>
+
+  <div class="stage-outer">
+    <div class="app-shell">
+      <div class="win-bar">
+        <div class="traffic"><span></span><span></span><span></span></div>
+        <div class="win-crumb">
+          <span>Notebook</span>
+          <span>/</span>
+          <strong>分布式系统与共识算法</strong>
+        </div>
+      </div>
+
+      <div class="paper-wrap">
+        <div class="paper-card">
+          <!-- 左栏：纸内目录 -->
+          <aside class="tree-pane">
+            <div class="source-row">
+              <i data-lucide="compass" style="width:14px;height:14px"></i>
+              <span>课题目标与说明</span>
+            </div>
+
+            <div class="group-head">
+              <button type="button" class="group-toggle">
+                <i data-lucide="chevron-down" style="width:13px;height:13px"></i>
+                <span>资料</span>
+                <span class="group-count" id="treeCount">6</span>
+              </button>
+              <div class="group-actions">
+                <button type="button" class="icon-btn" id="moreBtn" title="索引与资料管理">
+                  <i data-lucide="ellipsis" style="width:15px;height:15px"></i>
+                  <span class="dot-badge" id="moreDot"></span>
+                </button>
+                <button type="button" class="icon-btn" title="添加资料">
+                  <i data-lucide="plus" style="width:15px;height:15px"></i>
+                </button>
+              </div>
+
+              <!-- 组头更多菜单 -->
+              <div class="dropdown-menu" id="groupMenu">
+                <button type="button" class="menu-item accent" id="menuUpgrade">
+                  <span class="mi-icon"><i data-lucide="sparkles" style="width:14px;height:14px"></i></span>
+                  <span>
+                    <strong style="font-weight:560">升级索引与资料名片…</strong>
+                    <span class="mi-sub" id="menuUpgradeSub">3 份旧版索引 · 4 份缺名片</span>
+                  </span>
+                </button>
+                <div class="menu-sep"></div>
+                <button type="button" class="menu-item" id="menuCardsOnly">
+                  <span class="mi-icon"><i data-lucide="file-text" style="width:14px;height:14px"></i></span>
+                  <span>
+                    仅补齐缺失名片
+                    <span class="mi-sub">不重算分块与向量，速度最快</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 资料列表 -->
+            <div class="res-list" id="resList"></div>
+
+            <!-- 左侧底部温和提示条（仅存在旧索引/缺名片且未忽略时展示） -->
+            <div class="upgrade-banner" id="upgradeBanner" style="display:none">
+              <div class="ub-left">
+                <i data-lucide="sparkles" style="width:13px;height:13px;color:var(--accent-text);flex-shrink:0"></i>
+                <span class="ub-text" id="upgradeBannerText">4 份资料可升级索引/名片</span>
+              </div>
+              <div class="ub-actions">
+                <button type="button" class="ub-link" id="bannerOpen">升级</button>
+                <button type="button" class="ub-close" id="bannerDismiss" title="暂不提示">
+                  <i data-lucide="x" style="width:12px;height:12px"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- 后台运行进度条 -->
+            <div class="progress-banner" id="progressBanner" style="display:none">
+              <div class="pb-top">
+                <span id="pbTitle">正在升级索引与名片</span>
+                <span id="pbCount">0/4</span>
+              </div>
+              <div class="pb-track"><div class="pb-fill" id="pbFill" style="width:0%"></div></div>
+              <div class="pb-sub">
+                <span id="pbCurrent">准备中…</span>
+                <button type="button" class="pb-stop" id="pbStop">停止</button>
+              </div>
+            </div>
+
+            <div class="group-spacer"></div>
+            <div class="group-head">
+              <span class="group-toggle">
+                <i data-lucide="chevron-down" style="width:13px;height:13px"></i>
+                <span>产物</span>
+                <span class="group-count">2</span>
+              </span>
+            </div>
+            <div class="output-hint">Raft 核心要点提炼 · 测验（8 题）</div>
+          </aside>
+
+          <!-- 右侧主区：实时展示升级前后回合上下文的变化 -->
+          <main class="main-stage">
+            <div class="chat-preview">
+              <div class="chat-head">
+                <h2>实时效果预览 · 模型看到的 &lt;notebook_context&gt;</h2>
+                <span id="previewTag">旧项目状态（缺名片与章节路径）</span>
+              </div>
+
+              <div class="preview-card">
+                <div class="pc-title">
+                  <i data-lucide="layers" style="width:14px;height:14px;color:var(--accent-text)"></i>
+                  <span>点击左上角「资料」旁的 ⋯ 或底部提示条，体验可控升级流程</span>
+                </div>
+                <pre class="context-code" id="contextPreview"></pre>
+              </div>
+            </div>
+          </main>
+
+          <!-- 可控升级弹窗 -->
+          <div class="modal-backdrop" id="modalBackdrop">
+            <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+              <div class="modal-header">
+                <div>
+                  <h3 class="modal-title" id="modalTitle">升级索引与资料名片</h3>
+                  <p class="modal-sub">旧资料按需升级为标题感知分块、章节路径与轻量名片，不会在启动时静默消耗额度。</p>
+                </div>
+                <button type="button" class="icon-btn" id="modalClose" aria-label="关闭">
+                  <i data-lucide="x" style="width:16px;height:16px"></i>
+                </button>
+              </div>
+
+              <div class="modal-body" id="modalBodyConfig">
+                <!-- 3 格现状概览 -->
+                <div class="stat-grid" id="statGrid"></div>
+
+                <!-- 范围模式选择 -->
+                <div>
+                  <div class="section-label">
+                    <span>选择升级方式</span>
+                  </div>
+                  <div class="mode-list" id="modeList"></div>
+                </div>
+
+                <!-- 费用与模型透明提示 -->
+                <div>
+                  <div class="section-label">
+                    <span>将使用的模型（透明可控）</span>
+                  </div>
+                  <div class="cost-box" id="costBox"></div>
+                </div>
+
+                <!-- 可展开明细勾选 -->
+                <div>
+                  <button type="button" class="detail-toggle" id="detailToggle">
+                    <span id="detailToggleLabel">查看受影响的资料明细</span>
+                    <i data-lucide="chevron-down" style="width:14px;height:14px"></i>
+                  </button>
+                  <div class="detail-list" id="detailList"></div>
+                </div>
+              </div>
+
+              <!-- 运行进度视图 -->
+              <div class="modal-body" id="modalBodyRunning" style="display:none">
+                <div class="run-panel" id="runPanel"></div>
+              </div>
+
+              <div class="modal-footer" id="modalFooterConfig">
+                <span class="footer-hint" id="footerHint"></span>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-ghost" id="btnCancel">取消</button>
+                  <button type="button" class="btn btn-primary" id="btnStart">开始升级</button>
+                </div>
+              </div>
+
+              <div class="modal-footer" id="modalFooterRunning" style="display:none">
+                <span class="footer-hint">可随时关闭弹窗在后台继续执行</span>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-ghost" id="btnStopModal">停止剩余</button>
+                  <button type="button" class="btn btn-primary" id="btnBackground">后台运行</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 设计原则摘要 -->
+    <div class="spec-strip">
+      <div class="spec-card">
+        <h4>1. 零打扰入口 + 温和发现</h4>
+        <p>常驻入口收在左侧「资料」组头 <code>⋯</code> 菜单内；仅当检测到老资料缺新索引或名片时，才在资料列表底端给出可一键关闭的单行提示条，新 Notebook 完全无感。</p>
+      </div>
+      <div class="spec-card">
+        <h4>2. 模型与成本完全透明</h4>
+        <p>执行前显式列出将调用的 Embedding 模型与名片 LLM 槽位；支持「仅升级缺失 / 仅补齐名片 / 全部重建」三档，并可展开明细单独勾掉超大文件。</p>
+      </div>
+      <div class="spec-card">
+        <h4>3. 非阻塞后台队列 + 可中断</h4>
+        <p>入队后可随时切后台继续提问，左侧树行内复用既有状态徽章；停止操作只取消尚未开始的排队项，已完成升级的资料立即生效。</p>
+      </div>
+    </div>
+  </div>
+
+<script>
+const INITIAL_RESOURCES = [
+  {
+    id: 1,
+    name: "In Search of an Understandable Consensus Algorithm (Raft).pdf",
+    type: "pdf",
+    chars: 32400,
+    ready: true,
+    indexVersion: "legacy",
+    hasCard: false,
+    summary: "提出可理解的共识算法 Raft，将共识拆解为领导选举、日志复制与安全性证明。",
+    keywords: ["Raft", "Leader选举", "日志复制", "脑裂"],
+  },
+  {
+    id: 2,
+    name: "Paxos Made Simple.pdf",
+    type: "pdf",
+    chars: 18600,
+    ready: true,
+    indexVersion: "legacy",
+    hasCard: false,
+    summary: "以两阶段 Prepare/Accept 推导 Paxos 活性与安全性，阐明提案编号单调约束。",
+    keywords: ["Paxos", "Quorum", "Prepare", "Accept"],
+  },
+  {
+    id: 3,
+    name: "MIT 6.824 Lecture 6 - Fault Tolerance Raft.mp4",
+    type: "video",
+    chars: 26800,
+    ready: true,
+    indexVersion: "legacy",
+    hasCard: false,
+    summary: "结合实验 Lab 2 讲解 Raft 任期切换、日志回溯冲突与持久化状态恢复细节。",
+    keywords: ["MIT 6.824", "任期", "日志回溯", "快照"],
+  },
+  {
+    id: 4,
+    name: "etcd Raft 工程实现笔记.md",
+    type: "md",
+    chars: 9400,
+    ready: true,
+    indexVersion: "current",
+    hasCard: false,
+    summary: "剖析 etcd/raft 状态机解耦设计、Ready 通道批处理与 PreVote 防分区抖动。",
+    keywords: ["etcd", "PreVote", "状态机", "WAL"],
+  },
+  {
+    id: 5,
+    name: "Jepsen 共识测试报告摘录.web",
+    type: "web",
+    chars: 11200,
+    ready: true,
+    indexVersion: "current",
+    hasCard: true,
+    summary: "总结 Jepsen 在网络分区与时钟偏移下发现的共识实现边界缺陷与线性一致性验证方法。",
+    keywords: ["Jepsen", "线性一致性", "网络分区"],
+  },
+  {
+    id: 6,
+    name: "encrypted-slides.pdf",
+    type: "pdf",
+    chars: 0,
+    ready: false,
+    indexVersion: "none",
+    hasCard: false,
+    error: "文档已加密，无法解析",
+  },
+];
+
+let state = {
+  resources: structuredClone(INITIAL_RESOURCES),
+  dismissedBanner: false,
+  menuOpen: false,
+  modalOpen: false,
+  detailOpen: false,
+  mode: "missing", // missing | cards-only | all
+  includeCards: true,
+  selectedIds: new Set([1, 2, 3, 4]),
+  models: {
+    embedding: "text-embedding-3-small",
+    cardSlot: "元信息槽 · gemini-2.5-flash",
+  },
+  running: null, // { queue: [...], done: Set, currentId, currentPhase, total, stopped }
+};
+
+let timerId = null;
+
+function computeCounts() {
+  const ready = state.resources.filter(r => r.ready);
+  const legacyIndex = ready.filter(r => r.indexVersion !== "current");
+  const missingCards = ready.filter(r => !r.hasCard);
+  const needAny = ready.filter(r => r.indexVersion !== "current" || !r.hasCard);
+  const unready = state.resources.filter(r => !r.ready);
+  return { ready, legacyIndex, missingCards, needAny, unready };
+}
+
+function defaultSelectionForMode(mode) {
+  const { ready, missingCards, needAny } = computeCounts();
+  if (mode === "cards-only") return new Set(missingCards.map(r => r.id));
+  if (mode === "all") return new Set(ready.map(r => r.id));
+  return new Set(needAny.map(r => r.id));
+}
+
+function getEligibleForCurrentMode() {
+  const { ready, missingCards, needAny } = computeCounts();
+  const base = state.mode === "cards-only" ? missingCards : state.mode === "all" ? ready : needAny;
+  return base.filter(r => state.selectedIds.has(r.id));
+}
+
+function calcPlan(targets) {
+  const indexIds = [];
+  const cardIds = [];
+  for (const r of targets) {
+    const needIndex = state.mode === "all" || (state.mode === "missing" && r.indexVersion !== "current");
+    const wantCard =
+      state.models.cardSlot &&
+      (state.mode === "cards-only" ||
+        (state.includeCards && (state.mode === "all" || !r.hasCard || needIndex)));
+    if (needIndex) indexIds.push(r.id);
+    if (wantCard) cardIds.push(r.id);
+  }
+  return { indexIds, cardIds };
+}
+
+function renderTree() {
+  const { legacyIndex, missingCards, needAny } = computeCounts();
+  const list = document.getElementById("resList");
+  document.getElementById("treeCount").textContent = String(state.resources.length);
+
+  list.innerHTML = state.resources
+    .map((r, idx) => {
+      const iconName = r.type === "video" ? "clapperboard" : r.type === "web" ? "globe" : "file-text";
+      let flag = "";
+      if (state.running && state.running.currentId === r.id) {
+        flag = `<span class="res-flag flag-accent">${state.running.currentPhase}</span>`;
+      } else if (!r.ready) {
+        flag = `<span class="res-flag flag-danger" title="${r.error || ""}">失败</span>`;
+      } else if (state.running && state.running.queue.some(q => q.id === r.id) && !state.running.done.has(r.id)) {
+        flag = `<span class="res-flag flag-muted">排队中</span>`;
+      }
+      return `
+        <div class="res-row ${idx === 0 ? "active" : ""}">
+          <span class="lead-slot"><i data-lucide="${iconName}" style="width:14px;height:14px"></i></span>
+          <span class="res-name" title="${r.name}">${r.name}</span>
+          ${flag}
+        </div>`;
+    })
+    .join("");
+
+  // 组头红点与菜单副文案
+  const hasGap = needAny.length > 0;
+  document.getElementById("moreDot").style.display = hasGap && !state.running ? "block" : "none";
+  const parts = [];
+  if (legacyIndex.length > 0) parts.push(`${legacyIndex.length} 份旧版索引`);
+  if (missingCards.length > 0) parts.push(`${missingCards.length} 份缺名片`);
+  document.getElementById("menuUpgradeSub").textContent =
+    parts.length > 0 ? parts.join(" · ") : "全部资料均已是最新";
+
+  // 底部温和提示条
+  const showBanner = hasGap && !state.dismissedBanner && !state.running;
+  const banner = document.getElementById("upgradeBanner");
+  banner.style.display = showBanner ? "flex" : "none";
+  if (showBanner) {
+    document.getElementById("upgradeBannerText").textContent =
+      legacyIndex.length > 0
+        ? `${needAny.length} 份资料可升级检索索引与名片`
+        : `${missingCards.length} 份资料尚未生成轻量名片`;
+  }
+
+  // 后台进度条
+  const pb = document.getElementById("progressBanner");
+  if (state.running) {
+    pb.style.display = "flex";
+    const pct = Math.round((state.running.done.size / Math.max(1, state.running.total)) * 100);
+    document.getElementById("pbCount").textContent = `${state.running.done.size}/${state.running.total}`;
+    document.getElementById("pbFill").style.width = `${pct}%`;
+    const cur = state.resources.find(r => r.id === state.running.currentId);
+    document.getElementById("pbCurrent").textContent = cur
+      ? `${cur.name.slice(0, 14)}… · ${state.running.currentPhase}`
+      : "即将完成…";
+  } else {
+    pb.style.display = "none";
+  }
+}
+
+function renderContextPreview() {
+  const ready = state.resources.filter(r => r.ready);
+  const upgradedCount = ready.filter(r => r.indexVersion === "current" && r.hasCard).length;
+  document.getElementById("previewTag").textContent =
+    upgradedCount === ready.length
+      ? "全部已升级（标题感知分块 + 完整名片与规模提示）"
+      : `当前已升级 ${upgradedCount}/${ready.length} 份`;
+
+  const totalChars = ready.reduce((acc, r) => acc + r.chars, 0);
+  const lines = ready.map(r => {
+    const scale = `${(r.chars / 1000).toFixed(1)}k字`;
+    if (r.hasCard) {
+      return `- "${r.name}" (${r.type}, id:${r.id}, ${scale})\n  <span class="hl">↳ ${r.summary} [${r.keywords.join(", ")}]</span>`;
+    }
+    return `- "${r.name}" (${r.type}, id:${r.id}, ${scale}) <span class="dim">${r.indexVersion === "legacy" ? "· 旧版扁平分块，缺章节路径与名片" : "· 缺轻量名片"}</span>`;
+  });
+
+  document.getElementById("contextPreview").innerHTML =
+    `&lt;notebook_context&gt;\n当前资料清单（共 ${ready.length} 份，总规模约 ${(totalChars / 1000).toFixed(1)}k字）：\n${lines.join("\n")}\n&lt;/notebook_context&gt;`;
+}
+
+function renderModal() {
+  const backdrop = document.getElementById("modalBackdrop");
+  backdrop.classList.toggle("open", state.modalOpen);
+  if (!state.modalOpen) return;
+
+  const isRunView = Boolean(state.running);
+  document.getElementById("modalBodyConfig").style.display = isRunView ? "none" : "flex";
+  document.getElementById("modalFooterConfig").style.display = isRunView ? "none" : "flex";
+  document.getElementById("modalBodyRunning").style.display = isRunView ? "flex" : "none";
+  document.getElementById("modalFooterRunning").style.display = isRunView ? "flex" : "none";
+
+  if (isRunView) {
+    renderRunPanel();
+    return;
+  }
+
+  const { ready, legacyIndex, missingCards, needAny, unready } = computeCounts();
+
+  document.getElementById("statGrid").innerHTML = `
+    <div class="stat-box">
+      <div class="sb-label">检索索引</div>
+      <div class="sb-val ${legacyIndex.length > 0 ? "accent" : "ok"}">${legacyIndex.length > 0 ? `${legacyIndex.length} 份待升级` : "全部最新"}</div>
+      <div class="sb-desc">标题分块与章节路径</div>
+    </div>
+    <div class="stat-box">
+      <div class="sb-label">资料名片</div>
+      <div class="sb-val ${missingCards.length > 0 ? "accent" : "ok"}">${missingCards.length > 0 ? `${missingCards.length} 份待补齐` : "全部齐备"}</div>
+      <div class="sb-desc">150 字摘要与关键词</div>
+    </div>
+    <div class="stat-box">
+      <div class="sb-label">已就绪资料</div>
+      <div class="sb-val">${ready.length} / ${state.resources.length}</div>
+      <div class="sb-desc">${unready.length > 0 ? `${unready.length} 份未转换自动跳过` : "均可参与升级"}</div>
+    </div>`;
+
+  const modes = [
+    {
+      id: "missing",
+      title: "仅升级旧版索引与缺失名片",
+      rec: needAny.length > 0,
+      desc:
+        needAny.length > 0
+          ? `${legacyIndex.length} 份重建分块与索引，${missingCards.length} 份补齐轻量名片`
+          : "当前所有资料均已是最新状态，无需增量升级",
+      disabled: needAny.length === 0,
+    },
+    {
+      id: "cards-only",
+      title: "仅补齐缺失名片（最快）",
+      rec: false,
+      desc:
+        !state.models.cardSlot
+          ? "未配置对话或元信息模型，暂时无法生成名片"
+          : missingCards.length > 0
+            ? `仅对 ${missingCards.length} 份资料生成名片，不重算分块与 Embedding`
+            : "所有已就绪资料均已生成名片",
+      disabled: missingCards.length === 0 || !state.models.cardSlot,
+    },
+    {
+      id: "all",
+      title: "全部重建索引与名片",
+      rec: false,
+      desc: `强制对全部 ${ready.length} 份已就绪资料按最新策略重新分块并刷新名片`,
+      disabled: ready.length === 0,
+    },
+  ];
+
+  if (modes.find(m => m.id === state.mode)?.disabled) {
+    state.mode = modes.find(m => !m.disabled)?.id ?? "all";
+    state.selectedIds = defaultSelectionForMode(state.mode);
+  }
+
+  document.getElementById("modeList").innerHTML = modes
+    .map(
+      m => `
+      <div class="mode-opt ${state.mode === m.id ? "on" : ""} ${m.disabled ? "disabled" : ""}" data-mode="${m.id}" data-disabled="${m.disabled}">
+        <span class="radio-dot"></span>
+        <div class="mode-main">
+          <div class="mode-title">${m.title}${m.rec ? '<span class="rec-tag">推荐</span>' : ""}</div>
+          <div class="mode-desc">${m.desc}</div>
+        </div>
+      </div>`
+    )
+    .join("");
+
+  const targets = getEligibleForCurrentMode();
+  const plan = calcPlan(targets);
+  const canToggleCard = state.mode !== "cards-only" && Boolean(state.models.cardSlot);
+
+  document.getElementById("costBox").innerHTML = `
+    <div class="cost-row">
+      <span class="cr-key"><i data-lucide="cpu" style="width:13px;height:13px"></i> 向量索引（Embedding）</span>
+      ${
+        plan.indexIds.length === 0
+          ? `<span class="cr-val muted">本次不涉及</span>`
+          : state.models.embedding
+            ? `<span class="cr-val">${state.models.embedding} · ${plan.indexIds.length} 份</span>`
+            : `<span class="cr-val muted">未配置，仅建本地全文索引（零费用）</span>`
+      }
+    </div>
+    <div class="cost-row">
+      <span class="cr-key"><i data-lucide="sparkles" style="width:13px;height:13px"></i> 资料名片（LLM）</span>
+      ${
+        !state.models.cardSlot
+          ? `<span class="cr-val warn">未配置模型（将跳过名片生成）</span>`
+          : plan.cardIds.length === 0
+            ? `<span class="cr-val muted">本次不生成</span>`
+            : `<span class="cr-val">${state.models.cardSlot} · ${plan.cardIds.length} 次轻量调用</span>`
+      }
+    </div>
+    ${
+      state.mode !== "cards-only"
+        ? `<label class="check-line ${!canToggleCard ? "disabled" : ""}">
+             <input type="checkbox" id="toggleIncludeCards" ${state.includeCards && state.models.cardSlot ? "checked" : ""} ${!canToggleCard ? "disabled" : ""} />
+             <span>索引完成后异步补齐 / 刷新资料名片（长文仅发送目录大纲与首尾摘录，约 1 次轻量调用/份）</span>
+           </label>`
+        : ""
+    }`;
+
+  // 明细列表
+  const detailBase =
+    state.mode === "cards-only"
+      ? state.resources.filter(r => r.ready && !r.hasCard)
+      : state.mode === "missing"
+        ? state.resources.filter(r => !r.ready || r.indexVersion !== "current" || !r.hasCard)
+        : state.resources;
+  document.getElementById("detailToggleLabel").textContent = `查看受影响的资料明细（已选 ${targets.length} 份）`;
+  const detailList = document.getElementById("detailList");
+  detailList.classList.toggle("open", state.detailOpen);
+  detailList.innerHTML = detailBase
+    .map(r => {
+      const checked = r.ready && state.selectedIds.has(r.id);
+      const idxPill = !r.ready
+        ? `<span class="pill pill-skip">未转换·跳过</span>`
+        : r.indexVersion === "current"
+          ? `<span class="pill pill-ok">最新索引</span>`
+          : `<span class="pill pill-old">旧版索引</span>`;
+      const cardPill = !r.ready
+        ? ""
+        : r.hasCard
+          ? `<span class="pill pill-ok">已有名片</span>`
+          : `<span class="pill pill-miss">缺名片</span>`;
+      return `
+        <label class="detail-row ${!r.ready ? "dim" : ""}">
+          <input type="checkbox" data-resid="${r.id}" ${checked ? "checked" : ""} ${!r.ready ? "disabled" : ""} />
+          <span class="dr-name" title="${r.name}">${r.name}</span>
+          ${idxPill}
+          ${cardPill}
+        </label>`;
+    })
+    .join("");
+
+  const totalOps = new Set([...plan.indexIds, ...plan.cardIds]).size;
+  document.getElementById("footerHint").textContent =
+    totalOps > 0
+      ? `将处理 ${totalOps} 份资料 · 后台队列执行，不影响当前阅读`
+      : "请至少选择 1 份可执行升级的资料";
+  const btnStart = document.getElementById("btnStart");
+  btnStart.disabled = totalOps === 0;
+  btnStart.textContent = totalOps > 0 ? `开始升级（${totalOps} 份）` : "无需升级";
+}
+
+function renderRunPanel() {
+  const run = state.running;
+  if (!run) return;
+  const pct = Math.round((run.done.size / Math.max(1, run.total)) * 100);
+  const items = run.queue
+    .map(item => {
+      const res = state.resources.find(r => r.id === item.id);
+      const isDone = run.done.has(item.id);
+      const isCur = run.currentId === item.id;
+      const cls = isDone ? "done" : isCur ? "running" : "";
+      const stateText = isDone ? "已完成" : isCur ? run.currentPhase : "排队等待";
+      return `
+        <div class="run-item ${cls}">
+          <span class="ri-name">${res?.name || ""}</span>
+          <span class="ri-state">${stateText}</span>
+        </div>`;
+    })
+    .join("");
+  document.getElementById("runPanel").innerHTML = `
+    <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:560">
+      <span>正在后台队列执行</span>
+      <span style="color:var(--accent-text)">${run.done.size} / ${run.total}（${pct}%）</span>
+    </div>
+    <div class="pb-track"><div class="pb-fill" style="width:${pct}%"></div></div>
+    <div class="run-list">${items}</div>`;
+}
+
+function startUpgrade() {
+  const targets = getEligibleForCurrentMode();
+  const plan = calcPlan(targets);
+  const queue = targets
+    .filter(r => plan.indexIds.includes(r.id) || plan.cardIds.includes(r.id))
+    .map(r => ({
+      id: r.id,
+      needIndex: plan.indexIds.includes(r.id),
+      needCard: plan.cardIds.includes(r.id),
+    }));
+  if (queue.length === 0) return;
+
+  state.running = {
+    queue,
+    done: new Set(),
+    currentId: queue[0].id,
+    currentPhase: queue[0].needIndex ? "重建分块索引…" : "生成轻量名片…",
+    total: queue.length,
+    stopped: false,
+  };
+  renderAll();
+  stepSimulation(0, 0);
+}
+
+function stepSimulation(idx, subStep) {
+  clearTimeout(timerId);
+  const run = state.running;
+  if (!run || run.stopped) return;
+  const item = run.queue[idx];
+  if (!item) {
+    state.running = null;
+    state.modalOpen = false;
+    renderAll();
+    return;
+  }
+
+  run.currentId = item.id;
+  const res = state.resources.find(r => r.id === item.id);
+
+  if (item.needIndex && subStep === 0) {
+    run.currentPhase = "重建分块与大纲…";
+    renderAll();
+    timerId = setTimeout(() => {
+      if (res) res.indexVersion = "current";
+      stepSimulation(idx, 1);
+    }, 850);
+    return;
+  }
+
+  if (item.needCard && subStep <= 1) {
+    run.currentPhase = "生成轻量名片…";
+    renderAll();
+    timerId = setTimeout(() => {
+      if (res) res.hasCard = true;
+      run.done.add(item.id);
+      stepSimulation(idx + 1, 0);
+    }, 850);
+    return;
+  }
+
+  run.done.add(item.id);
+  stepSimulation(idx + 1, 0);
+}
+
+function stopUpgrade() {
+  clearTimeout(timerId);
+  if (state.running) {
+    state.running.stopped = true;
+    state.running = null;
+  }
+  state.modalOpen = false;
+  renderAll();
+}
+
+function renderAll() {
+  document.getElementById("groupMenu").classList.toggle("open", state.menuOpen);
+  document.getElementById("moreBtn").classList.toggle("open", state.menuOpen);
+  renderTree();
+  renderContextPreview();
+  renderModal();
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function applyPreset(preset) {
+  clearTimeout(timerId);
+  state.running = null;
+  state.menuOpen = false;
+  state.dismissedBanner = false;
+  state.detailOpen = false;
+  state.includeCards = true;
+  state.models = {
+    embedding: "text-embedding-3-small",
+    cardSlot: "元信息槽 · gemini-2.5-flash",
+  };
+  state.resources = structuredClone(INITIAL_RESOURCES);
+
+  if (preset === "legacy") {
+    state.modalOpen = false;
+    state.mode = "missing";
+  } else if (preset === "modal") {
+    state.modalOpen = true;
+    state.mode = "missing";
+  } else if (preset === "no-llm") {
+    state.models = { embedding: null, cardSlot: null };
+    state.modalOpen = true;
+    state.mode = "missing";
+  } else if (preset === "fresh") {
+    state.resources.forEach(r => {
+      if (r.ready) {
+        r.indexVersion = "current";
+        r.hasCard = true;
+      }
+    });
+    state.modalOpen = false;
+    state.mode = "all";
+  }
+  state.selectedIds = defaultSelectionForMode(state.mode);
+  document.querySelectorAll("#presetSeg button").forEach(btn => {
+    btn.classList.toggle("on", btn.dataset.preset === preset);
+  });
+  renderAll();
+}
+
+// 事件绑定
+document.getElementById("themeSeg").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-theme]");
+  if (!btn) return;
+  document.documentElement.dataset.theme = btn.dataset.theme;
+  document.querySelectorAll("#themeSeg button").forEach(b => b.classList.toggle("on", b === btn));
+});
+
+document.getElementById("presetSeg").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-preset]");
+  if (btn) applyPreset(btn.dataset.preset);
+});
+
+document.getElementById("moreBtn").addEventListener("click", e => {
+  e.stopPropagation();
+  state.menuOpen = !state.menuOpen;
+  renderAll();
+});
+
+document.addEventListener("click", () => {
+  if (state.menuOpen) {
+    state.menuOpen = false;
+    renderAll();
+  }
+});
+
+document.getElementById("menuUpgrade").addEventListener("click", () => {
+  state.menuOpen = false;
+  state.mode = computeCounts().needAny.length > 0 ? "missing" : "all";
+  state.selectedIds = defaultSelectionForMode(state.mode);
+  state.modalOpen = true;
+  renderAll();
+});
+
+document.getElementById("menuCardsOnly").addEventListener("click", () => {
+  state.menuOpen = false;
+  state.mode = "cards-only";
+  state.selectedIds = defaultSelectionForMode("cards-only");
+  state.modalOpen = true;
+  renderAll();
+});
+
+document.getElementById("bannerOpen").addEventListener("click", () => {
+  state.mode = "missing";
+  state.selectedIds = defaultSelectionForMode("missing");
+  state.modalOpen = true;
+  renderAll();
+});
+
+document.getElementById("bannerDismiss").addEventListener("click", () => {
+  state.dismissedBanner = true;
+  renderAll();
+});
+
+document.getElementById("openModalQuick").addEventListener("click", () => {
+  state.modalOpen = true;
+  renderAll();
+});
+
+document.getElementById("resetDemo").addEventListener("click", () => applyPreset("legacy"));
+document.getElementById("modalClose").addEventListener("click", () => {
+  state.modalOpen = false;
+  renderAll();
+});
+document.getElementById("btnCancel").addEventListener("click", () => {
+  state.modalOpen = false;
+  renderAll();
+});
+document.getElementById("btnBackground").addEventListener("click", () => {
+  state.modalOpen = false;
+  renderAll();
+});
+document.getElementById("btnStart").addEventListener("click", startUpgrade);
+document.getElementById("btnStopModal").addEventListener("click", stopUpgrade);
+document.getElementById("pbStop").addEventListener("click", stopUpgrade);
+
+document.getElementById("detailToggle").addEventListener("click", () => {
+  state.detailOpen = !state.detailOpen;
+  renderModal();
+  if (window.lucide) window.lucide.createIcons();
+});
+
+document.getElementById("modeList").addEventListener("click", e => {
+  const opt = e.target.closest(".mode-opt");
+  if (!opt || opt.dataset.disabled === "true") return;
+  state.mode = opt.dataset.mode;
+  state.selectedIds = defaultSelectionForMode(state.mode);
+  renderModal();
+  if (window.lucide) window.lucide.createIcons();
+});
+
+document.getElementById("costBox").addEventListener("change", e => {
+  if (e.target.id === "toggleIncludeCards") {
+    state.includeCards = e.target.checked;
+    renderModal();
+    if (window.lucide) window.lucide.createIcons();
+  }
+});
+
+document.getElementById("detailList").addEventListener("change", e => {
+  const id = Number(e.target.dataset.resid);
+  if (!id) return;
+  if (e.target.checked) state.selectedIds.add(id);
+  else state.selectedIds.delete(id);
+  renderModal();
+  if (window.lucide) window.lucide.createIcons();
+});
+
+renderAll();
+</script>
+</body>
+</html>
