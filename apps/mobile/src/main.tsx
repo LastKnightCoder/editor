@@ -1,5 +1,6 @@
 import "./utils/abort-signal-any-install";
-import { AppRenderFailure } from "./app/StartupFailure";
+import { useShellI18n } from "./app/shell.i18n";
+import { ErrorScreen } from "./components/ErrorScreen";
 import { I18nRuntimeProvider } from "@tau/i18n/react";
 import { connectMobileI18n, mobileI18n } from "./services/i18n";
 import "./utils/console-logger-install";
@@ -16,6 +17,19 @@ import { installExternalLinkBridge } from "./services/external-links";
 type ErrorBoundaryState = {
   error: Error | null;
 };
+
+function AppErrorFallback({ error, onRetry }: { error: Error; onRetry(): void }) {
+  const { t } = useShellI18n();
+  return (
+    <ErrorScreen
+      title={t("failure.open")}
+      description={t("failure.appHint")}
+      stack={import.meta.env.DEV ? error.stack : undefined}
+      retryLabel={t("action.retry")}
+      onRetry={onRetry}
+    />
+  );
+}
 
 class AppErrorBoundary extends React.Component<React.PropsWithChildren, ErrorBoundaryState> {
   public constructor(props: React.PropsWithChildren) {
@@ -37,7 +51,7 @@ class AppErrorBoundary extends React.Component<React.PropsWithChildren, ErrorBou
 
   public render(): React.ReactNode {
     if (this.state.error) {
-      return <AppRenderFailure error={this.state.error} onRetry={this.resetError} />;
+      return <AppErrorFallback error={this.state.error} onRetry={this.resetError} />;
     }
     return this.props.children;
   }
