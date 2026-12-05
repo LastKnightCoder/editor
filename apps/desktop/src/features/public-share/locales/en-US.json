@@ -168,8 +168,6 @@
   "approve.approved": "“{{device}}” can now manage shares",
   "approve.rejected": "Declined the request from “{{device}}”",
   "devices.title": "Devices that can manage shares",
-  "devices.list": "Devices",
-  "devices.current": "{{name}} (this device)",
   "devices.granted": "Linked {{date}}",
   "devices.lastUsed": "Last used {{date}}",
   "devices.revokeTitle": "Remove “{{name}}”?",

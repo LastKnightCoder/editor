@@ -98,6 +98,7 @@ export function DevicesDialog({
   const devices = usePublicShareDevices(spaceId, open);
   const invalidate = useInvalidatePublicShare();
   const [revoking, setRevoking] = useState<{ deviceId: string; name: string } | null>(null);
+  const list = [...(devices.data ?? [])].sort((a, b) => Number(b.current) - Number(a.current));
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange} title={t("devices.title")} width={440}>
@@ -105,40 +106,55 @@ export function DevicesDialog({
           {devices.isPending ? (
             <Loading minHeight={120} />
           ) : devices.error ? (
-            <p className="text-tau-meta text-danger">{errorText(devices.error)}</p>
+            <p className="text-tau-meta text-danger py-2">{errorText(devices.error)}</p>
           ) : (
-            <Box title={t("devices.list")}>
-              <Rows>
-                {(devices.data ?? []).map(device => (
-                  <Row
-                    key={device.deviceId}
-                    icon={Laptop}
-                    name={
-                      device.current ? t("devices.current", { name: device.name }) : device.name
-                    }
-                    size={
-                      device.current || !device.lastUsedAt
+            <ul className="mt-1.5 flex flex-col gap-1">
+              {list.map(device => (
+                <li
+                  key={device.deviceId}
+                  className="hover:bg-hover ease-tau-out rounded-tau-md -mx-2.5 flex items-center gap-3 px-2.5 py-2.5 transition-colors duration-[140ms]"
+                >
+                  <span
+                    className="bg-hover text-ink-2 rounded-tau-sm flex size-9 shrink-0 items-center justify-center"
+                    aria-hidden
+                  >
+                    <Laptop className="size-[16px]" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="text-tau-body text-ink-1 min-w-0 truncate font-medium"
+                        title={device.name}
+                      >
+                        {device.name}
+                      </span>
+                      {device.current && (
+                        <span className="bg-accent-soft text-accent-text text-tau-tiny inline-flex shrink-0 items-center rounded-full px-2 py-[1px] leading-[1.45] font-medium whitespace-nowrap">
+                          {t("row.thisDevice")}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-tau-sm text-ink-3 mt-0.5 truncate tabular-nums">
+                      {device.current || !device.lastUsedAt
                         ? t("devices.granted", { date: formatShareDate(device.grantedAt, locale) })
                         : t("devices.lastUsed", {
                             date: formatShareDate(device.lastUsedAt, locale),
-                          })
-                    }
-                    action={
-                      !device.current && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-danger"
-                          onClick={() => setRevoking(device)}
-                        >
-                          {t("action.remove")}
-                        </Button>
-                      )
-                    }
-                  />
-                ))}
-              </Rows>
-            </Box>
+                          })}
+                    </p>
+                  </div>
+                  {!device.current && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-danger hover:bg-danger-soft hover:text-danger active:bg-danger/20 shrink-0"
+                      onClick={() => setRevoking(device)}
+                    >
+                      {t("action.remove")}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
           )}
         </DialogBody>
       </Dialog>

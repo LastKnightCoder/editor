@@ -168,8 +168,6 @@
   "approve.approved": "已允许「{{device}}」管理分享",
   "approve.rejected": "已拒绝「{{device}}」的请求",
   "devices.title": "可管理分享的设备",
-  "devices.list": "设备",
-  "devices.current": "{{name}}（本机）",
   "devices.granted": "首次关联 {{date}}",
   "devices.lastUsed": "最近使用 {{date}}",
   "devices.revokeTitle": "移除「{{name}}」？",
