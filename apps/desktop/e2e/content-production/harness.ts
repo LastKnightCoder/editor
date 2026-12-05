@@ -106,6 +106,11 @@ export async function launch(
               .__tauContentProductionAudit.stages
         );
         if (!stages.includes("startup:shell-ready")) {
+          const create = page.getByRole("button", { name: "创建并打开", exact: true });
+          if (await create.isVisible()) {
+            await page.getByRole("textbox", { name: "数据库名称", exact: true }).fill("default");
+            await create.click();
+          }
           const onboarding = page.getByRole("button", { name: "先全部打开", exact: true });
           if (await onboarding.isVisible()) await onboarding.click();
         }

@@ -123,6 +123,8 @@
 
 [Notebook 回答质量与上下文工程优化](./tasks/notebook-answer-quality/README.md) 记录 Notebook 检索瘦身、零成本目录大纲、标题感知与 Contextual Chunking 分块、Prefix Cache 保护及多文档调研的分阶段方案与验证计划。
 
+[Notebook 阅读底座统一与学习闭环演进](./tasks/notebook-reading-and-learning-loop/README.md) 记录复用 `MarkdownViewportSurface` 统一长文档阅读器、资料名片与目录透出、跨资料检索面板、以及划词摘录与错题入闪卡的四阶段实施方案。
+
 [统一右侧栏（AssistDock）、主对话与静态工具底座](./tasks/unified-assist-dock/README.md) 记录 PDF / 音视频 / 白板工具静态化、主对话与历史会话归并、`ActivePageChatContext` 上下文胶囊、以及 PDF 伴写卡片与白板联动的 3 阶段实施方案。
 
 ## notes/ — 一次性产物

@@ -18,8 +18,38 @@ import {
   MAX_TOOL_READ_CHARS,
 } from "./utils";
 import type { VLResourceCardSummary, VLResourceOutlineItem } from "@/types/vibe-learning";
+import {
+  MAX_READER_CHARS,
+  type VLResourceDocumentRequest,
+  type VLResourceDocumentResult,
+} from "../../../../shared/vibe-learning-reading";
+import { parseMarkdownWithPositions } from "../../services/content-conversion";
 
 const MAX_HIT_CONTEXT_RADIUS = 3;
+
+export async function readResourceDocument(
+  params: VLResourceDocumentRequest,
+  signal?: AbortSignal
+): Promise<VLResourceDocumentResult> {
+  const result = await readResourceRange({
+    ...params,
+    startOffset: 0,
+    endOffset: MAX_READER_CHARS,
+    maxChars: MAX_READER_CHARS,
+  });
+  signal?.throwIfAborted();
+  if (!result.success || result.content === undefined)
+    return { success: false, error: result.error || "读取资料失败" };
+  const source = result.content;
+  const parsed = await parseMarkdownWithPositions(source, signal);
+  signal?.throwIfAborted();
+  return {
+    success: true,
+    source,
+    ...parsed,
+    truncated: (result.totalChars ?? source.length) > source.length,
+  };
+}
 
 /**
  * 根据资源名称查找资源

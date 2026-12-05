@@ -34,7 +34,7 @@ import {
   type RegisteredPluginNotebookOutput,
 } from "@/app/plugins/notebook-outputs";
 import { isDocument, openResourceExternally, resourceIcon } from "../resourceKinds";
-import { MarkdownReader, type CitationJumpRequest } from "./MarkdownReader";
+import { MarkdownReader, type CitationJumpRequest, type MarkdownReaderRef } from "./MarkdownReader";
 import type { NotebookChatQuote } from "../ChatPanel";
 import { StageHeader } from "@/components/StageHeader";
 const t = notebookTranslator.t;
@@ -277,6 +277,7 @@ export function ResourceStage(props: ResourceStageProps) {
   const [retrying, setRetrying] = useState(false);
   const pillRef = useRef<HTMLDivElement>(null);
   const bodyHostRef = useRef<HTMLDivElement>(null);
+  const markdownReaderRef = useRef<MarkdownReaderRef>(null);
   const [selectionPill, setSelectionPill] = useState<{
     text: string;
     x: number;
@@ -332,7 +333,11 @@ export function ResourceStage(props: ResourceStageProps) {
       return;
     if (!onAskQuote || !bodyHostRef.current) return;
     const selection = window.getSelection();
-    const text = selection?.toString().trim() ?? "";
+    const text = (
+      markdownReaderRef.current?.getSelectedText() ??
+      selection?.toString() ??
+      ""
+    ).trim();
     if (!selection || selection.rangeCount === 0 || text.length < 2) {
       setSelectionPill(null);
       return;
@@ -377,6 +382,7 @@ export function ResourceStage(props: ResourceStageProps) {
 
   const markdownReader = (
     <MarkdownReader
+      ref={markdownReaderRef}
       resource={resource}
       projectId={projectId}
       mainDbName={mainDbName}

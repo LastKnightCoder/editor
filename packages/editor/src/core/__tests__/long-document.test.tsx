@@ -37,7 +37,7 @@ vi.mock(
   }
 );
 
-it("列表局部输入不重渲染其他项，父列表类型变化仍更新项目符号", async () => {
+it("列表局部输入不重渲染其他项，切换类型后保留内容并更新列表语义", async () => {
   const content: Descendant[] = [
     {
       type: "bulleted-list",
@@ -72,9 +72,13 @@ it("列表局部输入不重渲染其他项，父列表类型变化仍更新项�
     expect(metrics.listItemCommits).toBe(0);
     await act(async () => editor.insertText("新"));
     expect(metrics.listItemCommits).toBe(1);
-    expect(host.querySelectorAll("li > div.absolute[contenteditable=false]")).toHaveLength(100);
+    const unorderedList = host.querySelector("ul");
+    if (!unorderedList) throw new Error("无序列表未渲染");
+    const listText = unorderedList.textContent;
+    expect(host.querySelector("ol")).toBeNull();
     await act(async () => Transforms.setNodes(editor, { type: "numbered-list" }, { at: [0] }));
-    expect(host.querySelectorAll("li > div.absolute[contenteditable=false]")).toHaveLength(0);
+    expect(host.querySelector("ul")).toBeNull();
+    expect(host.querySelector("ol")?.textContent).toBe(listText);
   } finally {
     await act(async () => root.unmount());
     host.remove();

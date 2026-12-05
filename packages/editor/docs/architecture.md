@@ -192,18 +192,18 @@ const editor = useCreation(() => {
 }, [optimizedExtensionData.plugins]);
 ```
 
-**默认插件列表** (`packages/editor/src/index.tsx:110`):
+**默认插件列表** (`packages/editor/src/core/CoreEditor.tsx`):
 
 ```typescript
 const defaultPlugins: Plugin[] = [
   withReact, // React 适配层
   withHistory, // 历史记录 (撤销/重做)
   withNormalize, // 数据规范化
-  withFileDrop, // 文件拖放
-  withNormalizedCopy, // 复制规范化
   withSlashCommands, // 斜杠命令处理
 ];
 ```
+
+普通值编辑器默认保留本地撤销历史；`history={false}` 或文档源使用外部历史时跳过 `withHistory`。只读 Markdown 阅读器显式关闭本地历史，不创建 Yjs 文档或回写订阅。
 
 **流程图**:
 

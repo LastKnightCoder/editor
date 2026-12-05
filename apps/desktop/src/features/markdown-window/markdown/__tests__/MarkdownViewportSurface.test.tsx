@@ -7,10 +7,12 @@ import { expect, it } from "vitest";
 import { createEditorKit, type EditorRef } from "@tau/editor";
 import codeBlockExtension from "@tau/editor/extensions/code-block";
 import { getCodeBlockController } from "@tau/editor/extensions/code-block/runtime";
-import { MarkdownViewportSurface } from "../MarkdownViewportSurface";
-import { createMarkdownViewport } from "../markdownViewport";
+import {
+  MarkdownViewportSurface,
+  createMarkdownContentPreparer,
+  createMarkdownViewport,
+} from "@/components/MarkdownViewport";
 import { createMarkdownDocument } from "../markdownDocument";
-import { createMarkdownContentPreparer } from "../prepareMarkdownContent";
 
 it("窗口与全文渲染切换时保留当前代码块控制器，仍可编辑和撤销", async () => {
   const originalLocale = desktopLocaleSource.getSnapshot();

@@ -101,6 +101,8 @@ export interface IEditorProps {
   onChange?: (value: Descendant[], editor: Editor) => void;
   onSelectionChange?: () => void;
   readonly?: boolean;
+  /** 普通值编辑器是否保留撤销历史；文档源的外部历史仍由文档源管理。 */
+  history?: boolean;
   /** 是否显示块左侧的拖拽把手及其菜单入口，默认显示。 */
   showDragHandle?: boolean;
   ariaLabel?: string;
@@ -182,6 +184,7 @@ const Index = memo(
       onChange: onChangeProp,
       onSelectionChange,
       readonly: readonlyProp = true,
+      history: historyEnabled = true,
       kit: kitProp,
       document: documentProp,
       extensions,
@@ -306,7 +309,9 @@ const Index = memo(
     const editor = useCreation(() => {
       const processedEditor = applyPlugin(
         createEditor(),
-        externalHistory ? defaultPlugins.filter(plugin => plugin !== withHistory) : defaultPlugins
+        externalHistory || !historyEnabled
+          ? defaultPlugins.filter(plugin => plugin !== withHistory)
+          : defaultPlugins
       );
 
       const finalEditor = withUnknownElements(
@@ -366,7 +371,7 @@ const Index = memo(
           commandDispatcher.execute(slateEditor, id, { payload, element, path }),
       };
       return slateEditor;
-    }, [assembly.plugins, documentProp?.lineage, editorIdentity, externalHistory]);
+    }, [assembly.plugins, documentProp?.lineage, editorIdentity, externalHistory, historyEnabled]);
 
     bindEditorI18n(editor, i18nRuntime);
 

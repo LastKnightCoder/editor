@@ -62,6 +62,7 @@ import {
   readMarkdownRange,
   readResourceLines,
   readResourceRange,
+  readResourceDocument,
   readSearchHitContext,
 } from "./reading";
 import type {
@@ -76,6 +77,12 @@ import type {
   HandleEmbeddingSwitchByPolicyResult,
   RecoverResourcesOptions,
 } from "./types";
+import type {
+  VLResourceDocumentRequest,
+  VLResourceDocumentResult,
+} from "../../../../shared/vibe-learning-reading";
+
+const documentRequests = new Map<string, AbortController>();
 
 export class VibeLearningIndexQueue extends EventEmitter implements Module {
   name: string;
@@ -274,6 +281,29 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
         return this.readResourceRange(params);
       }
     );
+
+    ipcMain.handle(
+      "vl-read-resource-document",
+      async (event, params: VLResourceDocumentRequest): Promise<VLResourceDocumentResult> => {
+        const key = `${event.sender.id}:${params.requestId}`;
+        const controller = new AbortController();
+        documentRequests.set(key, controller);
+        const cancel = () => controller.abort();
+        event.sender.once("destroyed", cancel);
+        try {
+          return await readResourceDocument(params, controller.signal);
+        } catch (error) {
+          if (controller.signal.aborted) return { success: false, error: "资料读取已取消" };
+          throw error;
+        } finally {
+          documentRequests.delete(key);
+          event.sender.off("destroyed", cancel);
+        }
+      }
+    );
+    ipcMain.handle("vl-cancel-resource-document", (event, requestId: string) => {
+      documentRequests.get(`${event.sender.id}:${requestId}`)?.abort();
+    });
 
     ipcMain.handle(
       "vl-get-resource-outlines",

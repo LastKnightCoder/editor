@@ -3,6 +3,7 @@ import { getMarkdown, importFromMarkdown } from "@/utils/markdown";
 import { splitSections, type ContentSection } from "@/entity/sections";
 import { getContentPluginArtifacts } from "./plugin-content-artifacts";
 import type { IndexContentResult } from "../modules/index-content-protocol";
+import type { ParsedMarkdownContent } from "../../../shared/content-execution";
 
 /** 逐份转换已读取快照，避免大列表一次占满跨进程队列。 */
 export async function mapContentSnapshots<T, R>(
@@ -27,6 +28,16 @@ export async function parseMarkdownNodes(markdown: string): Promise<Descendant[]
   if (!getContentPluginArtifacts().length) return importFromMarkdown(markdown);
   const { contentExecutor } = await import("./content-execution");
   return contentExecutor.execute<Descendant[]>({ operation: "parse", markdown });
+}
+export async function parseMarkdownWithPositions(
+  markdown: string,
+  signal?: AbortSignal
+): Promise<ParsedMarkdownContent> {
+  const { contentExecutor } = await import("./content-execution");
+  return contentExecutor.execute<ParsedMarkdownContent>(
+    { operation: "parse-with-positions", markdown },
+    signal
+  );
 }
 export async function sectionsFromMarkdown(
   markdown: string,

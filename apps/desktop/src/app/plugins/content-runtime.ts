@@ -5,7 +5,7 @@ import { evaluateDesktopPluginPackage } from "../../../shared/plugin-rendering";
 import { desktopPortableHost } from "../../../shared/plugin-package";
 import type { PluginDefinition } from "@tau/plugins";
 import { desktopContentPlugins } from "../../../shared/content-plugins";
-import { getMarkdown, importFromMarkdown } from "@/utils/markdown";
+import { getMarkdown, importFromMarkdown, importFromMarkdownWithPositions } from "@/utils/markdown";
 import { splitSections } from "@/entity/sections";
 import type { ContentExecutionEnvelope } from "../../../shared/content-execution";
 import { buildPublishSearchIndexPayload } from "../../../src-electron/main/modules/publish-search-index";
@@ -112,6 +112,10 @@ Object.assign(globalThis, {
         );
       case "parse":
         return importFromMarkdown(request.markdown);
+      case "parse-with-positions": {
+        const { content, positionMap } = importFromMarkdownWithPositions(request.markdown);
+        return { content, mappings: positionMap.getMappings() };
+      }
       case "markdown-sections":
         return splitSections(importFromMarkdown(request.markdown), request.title, request.whole);
       case "sections":

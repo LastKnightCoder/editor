@@ -48,12 +48,17 @@ import { useMarkdownEditorServices } from "./editorServices";
 import { useSourceMode } from "./useSourceMode";
 import { createMarkdownDocument } from "./markdownDocument";
 import { createContentLengthCounter } from "./contentLength";
-import { createMarkdownContentPreparer } from "./prepareMarkdownContent";
+import {
+  MarkdownViewportSurface,
+  createMarkdownContentPreparer,
+  createMarkdownViewport,
+  createRichFind,
+  emptyFindResults,
+  needsMarkdownViewport,
+} from "@/components/MarkdownViewport";
 import { isolatePreviewContent } from "./imagePreviewContent";
-import { MarkdownViewportSurface } from "./MarkdownViewportSurface";
 import { MarkdownSelectionCount } from "./MarkdownSelectionCount";
-import { createMarkdownViewport, needsMarkdownViewport } from "./markdownViewport";
-import { createRichFind, emptyFindResults, findSourceText } from "./markdownFind";
+import { findSourceText } from "./markdownFind";
 
 import {
   MarkdownBodyLabel,
@@ -451,6 +456,8 @@ export const MarkdownFileView = forwardRef<
           scrollEl={scrollEl}
           suspended={sourceMode || !!snapshot.error}
           viewport={viewport}
+          ariaLabelledBy={bodyLabelId}
+          bodyLabel={<MarkdownBodyLabel id={bodyLabelId} />}
           onReadyChange={setViewportReady}
         />
       ) : (

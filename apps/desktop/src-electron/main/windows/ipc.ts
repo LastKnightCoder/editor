@@ -23,7 +23,7 @@ import {
   settleNotificationAction,
 } from "./notification-router";
 import { registerPluginWindowIpc } from "./plugin-window-ipc";
-import { observeMarkdownAccessibility, openMarkdownWindow } from "./markdown-window";
+import { openMarkdownWindow } from "./markdown-window";
 import {
   hidePomodoroImmersiveWindow,
   hidePomodoroMiniWindow,
@@ -73,7 +73,12 @@ export function registerWindowIpc() {
   );
   ipcMain.handle("open-markdown-window", (_event, path?: string) => openMarkdownWindow(path));
   ipcMain.handle("markdown-window:accessibility", () => app.isAccessibilitySupportEnabled());
-  observeMarkdownAccessibility();
+  app.on("accessibility-support-changed", (_event, enabled) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.webContents.isDestroyed())
+        window.webContents.send("markdown-window:accessibility-changed", enabled);
+    }
+  });
   ipcMain.handle("open-pomodoro-mini-window", () => showPomodoroMiniWindow());
   ipcMain.handle("hide-pomodoro-mini-window", () => hidePomodoroMiniWindow());
   ipcMain.handle("open-pomodoro-immersive-window", () => showPomodoroImmersiveWindow());

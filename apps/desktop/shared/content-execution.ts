@@ -1,4 +1,5 @@
 import type { Descendant } from "slate";
+import type { PositionMapping } from "@tau/markdown";
 import type { DesktopPluginPackage as DevelopmentPluginPackage } from "./plugin-package";
 import type { IndexContentInput } from "../src-electron/main/modules/index-content-protocol";
 import type { BuildPublishSearchIndexInput } from "../src-electron/main/modules/publish-search-index";
@@ -14,6 +15,7 @@ export type ContentExecutionRequest =
       contracts?: import("@tau/db-schema/content-contracts").ContentContractDictionary;
     }
   | { operation: "parse"; markdown: string }
+  | { operation: "parse-with-positions"; markdown: string }
   | {
       operation: "prepare-content";
       input:
@@ -40,4 +42,9 @@ export interface ContentExecutionEnvelope {
   artifacts?: DevelopmentPluginPackage[];
   portableArtifacts?: import("./portable-development").PortableDevelopmentArtifact[];
   request: ContentExecutionRequest;
+}
+
+export interface ParsedMarkdownContent {
+  content: Descendant[];
+  mappings: PositionMapping[];
 }

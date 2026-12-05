@@ -314,6 +314,7 @@
   "note.epubWarnings": "EPUB 已导出，但有 {{amount}} 条提示",
   "note.pdfWarnings": "PDF 已导出，但有 {{amount}} 条提示",
   "reader.error": "文本读取失败：{{error}}",
+  "reader.truncated": "文档篇幅超长，已载入前 400 万字以保证阅读流畅，完整查看请用默认程序打开原文件。",
   "quiz.points": "分",
   "quiz.progress": "第 {{current}} / {{total}} 题 · {{type}}",
   "quiz.optionNamed": "选项 {{option}}",

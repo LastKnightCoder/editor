@@ -1,7 +1,7 @@
 import type { EditorKit } from "@tau/editor";
 import { Element, Text, type Descendant, type Editor } from "slate";
 
-/** 在 Yjs 转回 Slate 后补齐行内落点，避免逐个插入引发全文脏路径变换。 */
+/** 补齐行内元素相邻文本落点，避免 Slate 逐个规范化插入引发全文脏路径变换。 */
 export function createMarkdownContentPreparer(kit: EditorKit) {
   const elements = new Map(
     kit.extensions.flatMap(extension =>

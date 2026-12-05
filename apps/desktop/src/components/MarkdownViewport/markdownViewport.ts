@@ -70,6 +70,7 @@ export function createMarkdownViewport() {
   let focus: string | null = null;
   let dragAnchor: string | undefined;
   let findTarget: string | undefined;
+  let pinnedTarget: string | undefined;
   let observer: IntersectionObserver | null = null;
   let fullDocument = false;
 
@@ -85,7 +86,8 @@ export function createMarkdownViewport() {
     selection.has(key) ||
     focus === key ||
     dragAnchor === key ||
-    findTarget === key;
+    findTarget === key ||
+    pinnedTarget === key;
 
   return {
     subscribe(key: string, listener: () => void) {
@@ -114,6 +116,8 @@ export function createMarkdownViewport() {
         temporary.delete(key);
         selection.delete(key);
         if (focus === key) focus = null;
+        if (findTarget === key) findTarget = undefined;
+        if (pinnedTarget === key) pinnedTarget = undefined;
       };
     },
     observe(root: HTMLElement) {
@@ -198,11 +202,30 @@ export function createMarkdownViewport() {
       const mounted =
         isMounted(key, false) &&
         blocks.get(key)?.element.dataset.markdownViewportBlock === "mounted";
+      const previous = findTarget;
       findTarget = key;
+      if (previous && previous !== key) notify(previous);
       if (!mounted) flushSync(() => notify(key));
       return () => {
         if (findTarget !== key) return;
         findTarget = undefined;
+        notify(key);
+      };
+    },
+    /** 固定高亮定位的目标块（与查找目标槽位互不覆盖），返回释放函数 */
+    retainPinnedTarget(editor: Editor, index: number) {
+      const key = keyForIndex(editor, index);
+      if (key === undefined) return;
+      const mounted =
+        isMounted(key, false) &&
+        blocks.get(key)?.element.dataset.markdownViewportBlock === "mounted";
+      const previous = pinnedTarget;
+      pinnedTarget = key;
+      if (previous && previous !== key) notify(previous);
+      if (!mounted) flushSync(() => notify(key));
+      return () => {
+        if (pinnedTarget !== key) return;
+        pinnedTarget = undefined;
         notify(key);
       };
     },

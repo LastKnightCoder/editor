@@ -1,57 +1,84 @@
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { DndProvider } from "react-dnd";
+import { HTML5Backend } from "react-dnd-html5-backend";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import ReactMarkdown from "react-markdown";
-import type { PluggableList } from "unified";
+import { createEditorKit } from "@tau/editor";
+import { standardExtensions } from "@tau/editor/presets/standard";
+import { getFindSource } from "@/components/GlobalFindBar/findOwner";
 import type { VLResource } from "@/types/vibe-learning";
-import { MarkdownReader, type CitationJumpRequest } from "../MarkdownReader";
+import {
+  MarkdownReader,
+  type CitationJumpRequest,
+  type MarkdownReaderRef,
+} from "../MarkdownReader";
+import { importFromMarkdownWithPositions } from "@/utils/markdown";
+import { resolveCitationBlockIndex } from "../citationPosition";
 
 const read = vi.hoisted(() => vi.fn());
-vi.mock("@/commands/vibe-learning", () => ({ readVLResourceRange: read }));
-vi.mock("@/hooks/useTheme", () => ({ default: () => ({ isDark: false }) }));
-vi.mock("@/components/ChatUI", () => ({ useChatMarkdownComponents: () => ({}) }));
-vi.mock("@/components/ChatSidebar/MarkdownContext", () => ({
-  MarkdownProvider: ({ children }: { children: React.ReactNode }) => children,
+const cancel = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/commands/vibe-learning", () => ({
+  readVLResourceDocument: read,
+  cancelVLResourceDocument: cancel,
 }));
-vi.mock("@/components/ChatSidebar/MarkdownRenderer", () => ({
-  default: ({
-    content,
-    extraRemarkPlugins,
-  }: {
-    content: string;
-    extraRemarkPlugins: PluggableList;
-  }) => <ReactMarkdown remarkPlugins={extraRemarkPlugins}>{content}</ReactMarkdown>,
+vi.mock("@/services/editorKit", () => ({
+  getMarkdownFileKit: () => createEditorKit({ extensions: [...standardExtensions] }),
 }));
-vi.mock("@tau/ui", () => ({
-  FadeScroll: ({
-    children,
-    scrollRef,
-  }: {
-    children: React.ReactNode;
-    scrollRef: React.Ref<HTMLDivElement>;
-  }) => <div ref={scrollRef}>{children}</div>,
-}));
+vi.mock("@tau/ui", async () => {
+  const actual = await vi.importActual<typeof import("@tau/ui")>("@tau/ui");
+  return {
+    ...actual,
+    FadeScroll: ({
+      children,
+      scrollRef,
+    }: {
+      children: React.ReactNode;
+      scrollRef: React.Ref<HTMLDivElement>;
+    }) => <div ref={scrollRef}>{children}</div>,
+  };
+});
+
 let root: Root;
 let host: HTMLDivElement;
 const scroll = vi.fn();
 const frames = new Map<number, FrameRequestCallback>();
 let frameSeq = 0;
 const resource = { id: 7, markdownPath: "source.md" } as VLResource;
-const render = async (target: CitationJumpRequest) =>
+const readerRef = createRef<MarkdownReaderRef>();
+const documentResult = (source: string) => {
+  const { content, positionMap } = importFromMarkdownWithPositions(source);
+  return { success: true, source, content, mappings: positionMap.getMappings(), truncated: false };
+};
+
+const render = async (target?: CitationJumpRequest | null) =>
   act(async () => {
     root.render(
-      <MarkdownReader resource={resource} projectId={1} mainDbName="a" jumpTarget={target} />
+      <DndProvider backend={HTML5Backend}>
+        <MarkdownReader
+          ref={readerRef}
+          resource={resource}
+          projectId={1}
+          mainDbName="a"
+          jumpTarget={target}
+        />
+      </DndProvider>
     );
   });
-const flushFrames = async () =>
-  act(async () => {
-    for (const [id, callback] of [...frames]) {
-      frames.delete(id);
-      callback(0);
-    }
-  });
+
+const flushFrames = async (rounds = 3) => {
+  for (let i = 0; i < rounds; i += 1) {
+    await act(async () => {
+      for (const [id, callback] of [...frames]) {
+        frames.delete(id);
+        callback(0);
+      }
+    });
+  }
+};
+
 beforeEach(() => {
   read.mockReset();
+  cancel.mockClear();
   frames.clear();
   scroll.mockClear();
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
@@ -63,6 +90,7 @@ beforeEach(() => {
     "IntersectionObserver",
     class {
       observe = vi.fn();
+      unobserve = vi.fn();
       disconnect = vi.fn();
     }
   );
@@ -72,6 +100,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
 });
+
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
@@ -79,48 +108,108 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-// 引用补载曾在 chunks 提交时取消自己，随后又因 seq 已处理而永久跳过定位。
-it("目标跨分块时等待 DOM 提交后定位，连续引用不会复用旧定位", async () => {
-  const first = "First source paragraph.\n\n";
-  const second = "The protocol requires every follower to persist committed entries.\n\n";
-  let finish: ((value: unknown) => void) | undefined;
-  read.mockResolvedValueOnce({
-    success: true,
-    content: first,
-    totalChars: first.length + second.length,
-  });
-  read.mockImplementationOnce(
-    () =>
-      new Promise(resolve => {
-        finish = resolve;
-      })
-  );
-  const target = { resourceId: 7, seq: 1, startOffset: first.length };
-  await render(target);
-  expect(read.mock.calls.map(call => call[0].startOffset)).toEqual([0, first.length]);
-  await act(async () => {
-    finish?.({ success: true, content: second, totalChars: first.length + second.length });
-  });
-  await flushFrames();
-  expect(scroll).toHaveBeenCalledTimes(1);
-  expect(host.querySelector("[data-vl-cited]")?.textContent).toContain("persist committed entries");
-  await render({ ...target, seq: 2, startOffset: 0 });
-  await flushFrames();
-  expect(host.querySelector("[data-vl-cited]")?.textContent).toContain("First source paragraph");
-  await render({ ...target, seq: 3, startOffset: 0 });
-  await flushFrames();
-  expect(scroll).toHaveBeenCalledTimes(3);
-});
-it("相同段落前缀按原文偏移定位到后面的段落", async () => {
+it("按原文偏移与行号精准定位段落，相同前缀与连续引用均不误跳", async () => {
   const prefix = "The protocol requires every follower to ";
   const first = prefix + "discard an invalid branch.\n\n";
   const second = prefix + "persist every committed entry.";
-  read.mockResolvedValue({
-    success: true,
-    content: first + second,
-    totalChars: first.length + second.length,
-  });
+  read.mockResolvedValue(documentResult(first + second));
+
   await render({ resourceId: 7, seq: 1, startOffset: first.length });
   await flushFrames();
-  expect(host.querySelector("[data-vl-cited]")?.textContent).toBe(second);
+  expect(scroll).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("[data-vl-cited]")?.textContent).toContain(
+    "persist every committed entry"
+  );
+
+  // 切到首段按行号定位
+  await render({ resourceId: 7, seq: 2, startLine: 1 });
+  await flushFrames();
+  expect(host.querySelector("[data-vl-cited]")?.textContent).toContain("discard an invalid branch");
+
+  // 连续触发同一目标新 seq 仍重新滚动定位
+  await render({ resourceId: 7, seq: 3, startLine: 1 });
+  await flushFrames();
+  expect(scroll).toHaveBeenCalledTimes(3);
+});
+
+it("长文档启用虚拟视口时，尾部未挂载块的引用跳转与全局查找均可直达", async () => {
+  const paragraphs = Array.from({ length: 145 }, (_, idx) =>
+    idx === 138
+      ? "Tail consensus invariant with unique-anchor-token for verification."
+      : `Paragraph ${idx} discussing distributed replication details.`
+  );
+  const fullText = paragraphs.join("\n\n");
+  // 目标段落是第 139 个段落，每个段落占 2 行（正文 + 空行），1-based 行号 = 138 * 2 + 1 = 277
+  const targetLine = 138 * 2 + 1;
+
+  read.mockResolvedValue(documentResult(fullText));
+
+  await render({ resourceId: 7, seq: 1, startLine: targetLine });
+  await flushFrames(5);
+
+  expect(host.querySelector('[data-markdown-viewport="true"]')).not.toBeNull();
+  const cited = host.querySelector("[data-vl-cited]");
+  expect(cited?.textContent).toContain("unique-anchor-token");
+  expect(scroll).toHaveBeenCalledTimes(1);
+
+  // GlobalFindBar 的虚拟视口全文查找同样能搜到尾部块
+  const findSource = getFindSource();
+  expect(findSource).not.toBeNull();
+  const results = findSource?.search("unique-anchor-token");
+  expect(results?.count).toBe(1);
+
+  // DOM 选区不会包含已回收的中间块，交给 AI 的文本必须来自完整模型。
+  const first = [...host.querySelectorAll("[data-slate-string]")].find(el =>
+    el.textContent?.startsWith("Paragraph 0 ")
+  )?.firstChild;
+  const last = [...host.querySelectorAll("[data-slate-string]")].find(el =>
+    el.textContent?.includes("unique-anchor-token")
+  )?.firstChild;
+  if (!first || !last) throw new Error("缺少选区端点");
+  window.getSelection()?.setBaseAndExtent(first, 0, last, last.textContent?.length ?? 0);
+  expect(readerRef.current?.getSelectedText()).toBe(paragraphs.slice(0, 139).join("\n\n"));
+});
+
+it("切换资料时取消旧读取，迟到响应不能覆盖新资料", async () => {
+  let resolveFirst: ((value: ReturnType<typeof documentResult>) => void) | undefined;
+  read.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        resolveFirst = resolve;
+      })
+  );
+  await render();
+  const firstRequest = read.mock.calls[0]?.[0];
+  read.mockResolvedValueOnce(documentResult("New document unique-current"));
+  await act(async () =>
+    root.render(
+      <DndProvider backend={HTML5Backend}>
+        <MarkdownReader resource={{ ...resource, id: 8 }} projectId={1} mainDbName="a" />
+      </DndProvider>
+    )
+  );
+  expect(cancel).toHaveBeenCalledWith(firstRequest.requestId);
+  await act(async () => resolveFirst?.(documentResult("Old document unique-stale")));
+  expect(getFindSource()?.search("unique-current").count).toBe(1);
+  expect(getFindSource()?.search("unique-stale").count).toBe(0);
+});
+
+it("越界引用坐标不会误指文末，代码与表格摘要仍可唯一定位", () => {
+  const source =
+    "First paragraph\r\n\r\n```js\r\nconst code = 1;\r\n```\r\n\r\n| A | B |\r\n| - | - |\r\n| row | value |\r\n\r\nLast paragraph";
+  const { content, positionMap } = importFromMarkdownWithPositions(source);
+  const resolve = (target: { startLine?: number; startOffset?: number; previewText?: string }) =>
+    resolveCitationBlockIndex({
+      source,
+      content,
+      positionMap,
+      target: { resourceId: 7, ...target },
+    });
+  expect(resolve({ startLine: 999 })).toBeNull();
+  expect(resolve({ startOffset: source.length + 1 })).toBeNull();
+  expect(resolve({ startLine: 999, previewText: "First paragraph" })).toBe(0);
+  expect(resolve({ previewText: "const code = 1;" })).toBe(1);
+  expect(resolve({ previewText: "row value" })).toBe(2);
+  expect(resolve({ startLine: 4 })).toBe(1);
+  expect(resolve({ startLine: 9 })).toBe(2);
 });

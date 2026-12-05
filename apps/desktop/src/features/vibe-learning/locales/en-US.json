@@ -304,6 +304,7 @@
   "time.minutes": "{{m}} min {{s}} s",
   "time.hours": "{{h}} h {{m}} min",
   "reader.error": "Could not read the text: {{error}}",
+  "reader.truncated": "This document is very large. The first 4,000,000 characters are shown for smooth reading; open the original file to view the rest.",
   "quiz.points": "points",
   "quiz.progress": "Question {{current}} / {{total}} · {{type}}",
   "quiz.optionNamed": "Option {{option}}",

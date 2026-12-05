@@ -7,7 +7,7 @@ import { Editor, createEditorKit, defineExtension, type EditorRef } from "@tau/e
 import linkExtension from "@tau/editor/extensions/link";
 import { tableExtensions } from "@tau/editor/extensions/table";
 import { createEditor, type Descendant } from "slate";
-import { createMarkdownContentPreparer } from "../prepareMarkdownContent";
+import { createMarkdownContentPreparer } from "@/components/MarkdownViewport";
 import { createMarkdownDocument } from "../markdownDocument";
 
 const kit = createEditorKit({

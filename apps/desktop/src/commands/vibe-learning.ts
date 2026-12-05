@@ -291,6 +291,14 @@ export const readVLResourceRange = async (params: {
   return await invoke("vl-read-resource-range", params);
 };
 
+export const readVLResourceDocument = (
+  params: import("../../shared/vibe-learning-reading").VLResourceDocumentRequest
+): Promise<import("../../shared/vibe-learning-reading").VLResourceDocumentResult> =>
+  invoke("vl-read-resource-document", params);
+
+export const cancelVLResourceDocument = (requestId: string): Promise<void> =>
+  invoke("vl-cancel-resource-document", requestId);
+
 export const getVLResourceOutlines = async (params: {
   projectId: number;
   mainDbName: string;

@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -32,8 +31,6 @@ import { invoke, isElectron, off, on } from "@/electron";
 import { estimatedBlockHeight, initialBlockCount, type MarkdownViewport } from "./markdownViewport";
 import { createMarkdownClipboard } from "./markdownClipboard";
 import { useMarkdownDragSelection } from "./useMarkdownDragSelection";
-
-import { MarkdownBodyLabel } from "./MarkdownFileChrome";
 
 function ViewportBlock({
   viewport,
@@ -77,26 +74,34 @@ function ViewportBlock({
   );
 }
 
+export interface MarkdownViewportSurfaceProps {
+  kit: EditorKit;
+  /** 可编辑协作文档（传入时走 Yjs 绑定；省略时按 initValue/content 只读轻量挂载） */
+  document?: EditorDocument;
+  content: readonly Descendant[];
+  editorRef: RefObject<EditorRef | null>;
+  scrollEl: HTMLElement | null;
+  suspended?: boolean;
+  readOnly?: boolean;
+  viewport: MarkdownViewport;
+  ariaLabelledBy?: string;
+  bodyLabel?: ReactNode;
+  onReadyChange(ready: boolean): void;
+}
+
 export function MarkdownViewportSurface({
   kit,
   document,
   content,
   editorRef,
   scrollEl,
-  suspended,
+  suspended = false,
+  readOnly = false,
   viewport,
+  ariaLabelledBy,
+  bodyLabel,
   onReadyChange,
-}: {
-  kit: EditorKit;
-  document: EditorDocument;
-  content: readonly Descendant[];
-  editorRef: RefObject<EditorRef | null>;
-  scrollEl: HTMLElement | null;
-  suspended: boolean;
-  viewport: MarkdownViewport;
-  onReadyChange(ready: boolean): void;
-}) {
-  const bodyLabelId = useId();
+}: MarkdownViewportSurfaceProps) {
   const [firstCount] = useState(() => initialBlockCount(content, scrollEl?.clientHeight ?? 800));
   const [editor, setEditor] = useState<SlateEditor | null>(null);
   const [ready, setReady] = useState(false);
@@ -157,7 +162,7 @@ export function MarkdownViewportSurface({
   useLayoutEffect(() => {
     const pending = accessibilityCaret.current;
     accessibilityCaret.current = null;
-    if (!pending || pending.editor !== editor || suspended) return;
+    if (!pending || pending.editor !== editor || suspended || readOnly) return;
     const frame = requestAnimationFrame(() => {
       const { root, selection } = pending;
       const { activeElement, body } = root.ownerDocument;
@@ -175,7 +180,8 @@ export function MarkdownViewportSurface({
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [accessible, editor, suspended]);
+  }, [accessible, editor, suspended, readOnly]);
+
   const extensions = useMemo(() => [createMarkdownClipboard(viewport, kit)], [kit, viewport]);
 
   useEffect(() => {
@@ -199,7 +205,10 @@ export function MarkdownViewportSurface({
     let frame = 0;
     const check = () => {
       const first = editor.children[0];
-      if (first && YjsEditor.isYjsEditor(editor) && YjsEditor.connected(editor)) {
+      const bindingReady = document
+        ? YjsEditor.isYjsEditor(editor) && YjsEditor.connected(editor)
+        : true;
+      if (first && bindingReady) {
         try {
           if (ReactEditor.toDOMNode(editor, first).isConnected) {
             const root = ReactEditor.toDOMNode(editor, editor);
@@ -223,7 +232,7 @@ export function MarkdownViewportSurface({
     };
     check();
     return () => cancelAnimationFrame(frame);
-  }, [editor, ready, failed, scrollEl, suspended]);
+  }, [editor, ready, failed, scrollEl, suspended, document]);
 
   useLayoutEffect(() => onReadyChange(ready || failed), [ready, failed, onReadyChange]);
 
@@ -275,16 +284,17 @@ export function MarkdownViewportSurface({
       aria-busy={!ready && !failed}
       onKeyDownCapture={onKeyDownCapture}
     >
-      <MarkdownBodyLabel id={bodyLabelId} />
+      {bodyLabel}
       <ErrorBoundary onError={() => setFailed(true)}>
         <div className={cn(!ready && "invisible")} inert={ready ? undefined : true}>
           <Editor
             kit={kit}
             extensions={extensions}
             ref={editorRef}
-            document={document}
-            readonly={suspended}
-            ariaLabelledBy={bodyLabelId}
+            {...(document ? { document } : { initValue: content as Descendant[] })}
+            readonly={readOnly || suspended}
+            history={Boolean(document) || !readOnly}
+            ariaLabelledBy={ariaLabelledBy}
             onInit={setEditor}
             renderTopLevelBlock={renderTopLevelBlock}
             onSelectionChange={() => {

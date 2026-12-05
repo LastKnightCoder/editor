@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { initialBlockCount, needsMarkdownViewport } from "../markdownViewport";
+import { initialBlockCount, needsMarkdownViewport } from "@/components/MarkdownViewport";
 import type { Descendant } from "slate";
 
 const paragraph = (text: string): Descendant => ({

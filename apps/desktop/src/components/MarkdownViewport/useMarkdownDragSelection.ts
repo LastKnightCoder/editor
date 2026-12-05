@@ -112,11 +112,10 @@ export function useMarkdownDragSelection(
       )
         return;
       const target = event.target;
-      if (
-        !(target instanceof HTMLElement) ||
-        target.closest("button,input,textarea,[contenteditable=false]")
-      )
-        return;
+      if (!(target instanceof HTMLElement) || target.closest("button,input,textarea")) return;
+      // 只读编辑器根节点自身带有 contenteditable=false，仅跳过内部不可编辑子块（如 void/spacer）
+      const nonEditable = target.closest("[contenteditable=false]");
+      if (nonEditable && nonEditable !== root) return;
       if (target.closest('[data-slate-editor="true"]') !== root) return;
       const point = pointAt(event.clientX, event.clientY);
       if (!point) return;
@@ -144,6 +143,22 @@ export function useMarkdownDragSelection(
       drag.scrolled = true;
       queue();
     };
+    const wheel = (event: WheelEvent) => {
+      if (!drag?.moved || !event.deltaY || event.ctrlKey || event.metaKey) return;
+      const unit =
+        event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? scroll.clientHeight
+          : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+            ? Number.parseFloat(getComputedStyle(root).lineHeight) || 24
+            : 1;
+      const previous = scroll.scrollTop;
+      // 虚拟块回收后 Chromium 的选区滚轮路由可能停住，拖选由同一滚动容器推进。
+      scroll.scrollTop += event.deltaY * unit;
+      if (scroll.scrollTop === previous) return;
+      event.preventDefault();
+      drag.scrolled = true;
+      queue();
+    };
     const up = (event: PointerEvent) => {
       if (!drag || drag.pointer !== event.pointerId) return;
       cancelAnimationFrame(frame);
@@ -162,6 +177,7 @@ export function useMarkdownDragSelection(
     window.addEventListener("pointercancel", reset, true);
     window.addEventListener("blur", reset);
     scroll.addEventListener("scroll", onScroll, { passive: true });
+    scroll.addEventListener("wheel", wheel, { passive: false });
     return () => {
       reset();
       root.removeEventListener("pointerdown", down, true);
@@ -173,6 +189,7 @@ export function useMarkdownDragSelection(
       window.removeEventListener("pointercancel", reset, true);
       window.removeEventListener("blur", reset);
       scroll.removeEventListener("scroll", onScroll);
+      scroll.removeEventListener("wheel", wheel);
     };
   }, [editor, scroll, viewport, active]);
 }

@@ -50,6 +50,26 @@ describe("EditorDocument", () => {
     expect(host.textContent).toContain("来自文档源");
   });
 
+  it("关闭本地历史仍能更新正文，且不会建立撤销栈", async () => {
+    const ref = createRef<EditorRef>();
+    await render(
+      <Editor
+        ref={ref}
+        kit={kit}
+        initValue={[paragraph("正文")]}
+        readonly={false}
+        history={false}
+      />
+    );
+    const editor = ref.current?.getEditor();
+    if (!editor) throw new Error("编辑器未初始化");
+    await act(async () => {
+      Transforms.insertText(editor, "追加", { at: SlateEditorValue.end(editor, []) });
+    });
+    expect(SlateEditorValue.string(editor, [])).toBe("正文追加");
+    expect(editor.history).toBeUndefined();
+  });
+
   it("普通文档切换后重新初始化正文与回调，并重置内容快照", async () => {
     const ref = createRef<EditorRef>();
     const onInit = vi.fn();

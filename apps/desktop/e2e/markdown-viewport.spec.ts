@@ -491,7 +491,17 @@ test("辅助技术启用时向 Chromium 无障碍树提供全文，保留当前�
     await page.getByText("在正文起点编辑。", { exact: true }).click();
     const cursor = () => page.evaluate(() => window.getSelection()?.anchorNode?.textContent);
     await expect.poll(cursor).toBe("在正文起点编辑。");
+    await launcher.evaluate(() => {
+      window.electron.on("markdown-window:accessibility-changed", (_event, enabled) => {
+        document.documentElement.toggleAttribute("data-test-accessibility", Boolean(enabled));
+      });
+    });
     await app.evaluate(({ app }) => app.setAccessibilitySupportEnabled(true));
+    await expect
+      .poll(() =>
+        launcher.evaluate(() => document.documentElement.hasAttribute("data-test-accessibility"))
+      )
+      .toBe(true);
     await expect(spacers).toHaveCount(0);
     await expect
       .poll(() =>
@@ -534,6 +544,13 @@ test("辅助技术启用时向 Chromium 无障碍树提供全文，保留当前�
     await expect(second.locator(richSelector).getByRole("heading", { name: tail })).toBeAttached();
     await expect(second.locator('[data-markdown-viewport-block="spacer"]')).toHaveCount(0);
     await closeWindow(app, second);
+    await app.evaluate(({ app }) => app.setAccessibilitySupportEnabled(false));
+    await expect
+      .poll(() =>
+        launcher.evaluate(() => document.documentElement.hasAttribute("data-test-accessibility"))
+      )
+      .toBe(false);
+    await expect.poll(() => spacers.count()).toBeGreaterThan(140);
     await closeWindow(app, page);
   });
 });
