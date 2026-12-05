@@ -96,7 +96,9 @@ export function Row({
       <span className="text-ink-1 min-w-0 flex-1 truncate">{name}</span>
       {chip}
       {size !== undefined && (
-        <span className="text-ink-3 w-[72px] shrink-0 text-right tabular-nums">{size}</span>
+        <span className="text-ink-3 min-w-[72px] shrink-0 text-right whitespace-nowrap tabular-nums">
+          {size}
+        </span>
       )}
       {action}
     </li>
