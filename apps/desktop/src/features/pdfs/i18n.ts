@@ -32,6 +32,9 @@ function format() {
 export const pdfValue = (value: unknown) =>
   typeof value === "number" ? format().number(value) : String(value);
 export const pdfFileTitle = (fileName: string) => pdfTitle(fileName, pdfText("fallback.pdfTitle"));
+/** 显示标题：用户填写的标题优先，未填用去后缀的文件名 */
+export const pdfDisplayTitle = (pdf: { title?: string | null; fileName: string }) =>
+  pdf.title?.trim() || pdfFileTitle(pdf.fileName);
 export const pdfFormat = {
   day: (ts: number | null, now = new Date()) => format().day(ts, now),
   annotationSnippet: (record: PdfAnnotation) => format().annotationSnippet(record),

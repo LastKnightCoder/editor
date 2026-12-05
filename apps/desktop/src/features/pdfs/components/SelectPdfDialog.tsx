@@ -3,7 +3,7 @@
  * 按最近打开排序，文件名过滤，单选；双击或 ↵ 直接确认。选中态只在弹窗内，关闭即清。
  */
 
-import { pdfText, pdfFileTitle, usePdfI18n } from "../i18n";
+import { pdfText, usePdfI18n } from "../i18n";
 import { useMemo, useState } from "react";
 import { FileText, Search } from "lucide-react";
 import { Button, Dialog, DialogBody, Input, Loading, cn } from "@tau/ui";
@@ -129,13 +129,13 @@ export function SelectPdfDialog({
                       )}
                     />
                     <span
-                      title={pdfFileTitle(entry.raw.fileName)}
+                      title={entry.title}
                       className={cn(
                         "mt-2 line-clamp-2 h-[2.8em] text-[13px] font-medium leading-[1.4] [overflow-wrap:anywhere]",
                         on ? "text-accent-text" : "text-ink-1"
                       )}
                     >
-                      {pdfFileTitle(entry.raw.fileName)}
+                      {entry.title}
                     </span>
                     <span className="text-tau-micro text-ink-3 mt-0.5 flex gap-2 tabular-nums">
                       {entry.fileMissing ? (

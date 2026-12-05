@@ -261,6 +261,14 @@ class DatabaseModule implements Module {
     if (/^vl-quiz:(create|update|delete)(-|$)/.test(eventName)) {
       broadcastDatabaseChange("vl-quiz:changed", dbName);
     }
+    // PDF 元数据 / 标签 / 状态写入：保活页面与其他窗口按库失效列表与阅读页状态
+    if (
+      /^(create-pdf|update-pdf|delete-pdf|pdf:(import|patch-meta|batch-update|rename-tag|delete-tag|record-open|record-page|save-thumbnail))$/.test(
+        eventName
+      )
+    ) {
+      broadcastDatabaseChange("pdf:changed", dbName);
+    }
     for (const cb of this.databaseWriteCallbacks) {
       try {
         cb(dbName, eventName);

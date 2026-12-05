@@ -581,21 +581,31 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `pdfs`
 
-| 字段             | SQLite 定义              |
-| ---------------- | ------------------------ |
-| `id`             | `INTEGER PRIMARY KEY`    |
-| `create_time`    | `INTEGER NOT NULL`       |
-| `update_time`    | `INTEGER NOT NULL`       |
-| `tags`           | `TEXT`                   |
-| `content`        | `TEXT`                   |
-| `is_local`       | `INTEGER NOT NULL`       |
-| `category`       | `TEXT DEFAULT 'default'` |
-| `file_name`      | `TEXT`                   |
-| `file_path`      | `TEXT`                   |
-| `remote_url`     | `TEXT`                   |
-| `page_count`     | `INTEGER`                |
-| `last_open_time` | `INTEGER`                |
-| `last_page`      | `INTEGER`                |
+| 字段             | SQLite 定义                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------ |
+| `id`             | `INTEGER PRIMARY KEY`                                                                            |
+| `create_time`    | `INTEGER NOT NULL`                                                                               |
+| `update_time`    | `INTEGER NOT NULL`                                                                               |
+| `tags`           | `TEXT`                                                                                           |
+| `content`        | `TEXT`                                                                                           |
+| `is_local`       | `INTEGER NOT NULL`                                                                               |
+| `category`       | `TEXT DEFAULT 'default'`                                                                         |
+| `file_name`      | `TEXT`                                                                                           |
+| `file_path`      | `TEXT`                                                                                           |
+| `remote_url`     | `TEXT`                                                                                           |
+| `page_count`     | `INTEGER`                                                                                        |
+| `last_open_time` | `INTEGER`                                                                                        |
+| `last_page`      | `INTEGER`                                                                                        |
+| `title`          | `TEXT`                                                                                           |
+| `reading_status` | `TEXT NOT NULL DEFAULT 'unread' CHECK(reading_status IN ('unread','reading','done','archived'))` |
+| `author`         | `TEXT`                                                                                           |
+| `pub_year`       | `INTEGER`                                                                                        |
+| `venue`          | `TEXT`                                                                                           |
+| `summary`        | `TEXT`                                                                                           |
+| `doi`            | `TEXT`                                                                                           |
+| `content_hash`   | `TEXT`                                                                                           |
+
+`tags` 是 JSON 字符串数组，`a/b` 表示层级标签。`title` 为空时界面显示去掉 `.pdf` 的 `file_name`。`reading_status`：`unread` 待读、`reading` 在读、`done` 已读、`archived` 归档。`doi` 存 DOI 或 `arXiv:` 编号；`content_hash` 是本地文件的 SHA-256，导入时用于去重。
 
 ### `pdf_annotations`
 

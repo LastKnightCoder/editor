@@ -5,7 +5,7 @@
 
 import { useTagsI18n } from "./i18n";
 import { useState } from "react";
-import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { FolderPlus, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { Menu, cn } from "@tau/ui";
 
 export function TagRowCountSlot({
@@ -13,11 +13,14 @@ export function TagRowCountSlot({
   label,
   onRename,
   onDelete,
+  onCreateChild,
 }: {
   count: number;
   label: string;
   onRename: () => void;
   onDelete: () => void;
+  /** 分层标签树可在行内新建子标签；缺省不出现 */
+  onCreateChild?: () => void;
 }) {
   const { t, locale } = useTagsI18n();
   const [open, setOpen] = useState(false);
@@ -51,6 +54,14 @@ export function TagRowCountSlot({
         <Menu.Item icon={<Pencil className="size-[15px]" strokeWidth={1.75} />} onSelect={onRename}>
           {t("rename.menu")}
         </Menu.Item>
+        {onCreateChild && (
+          <Menu.Item
+            icon={<FolderPlus className="size-[15px]" strokeWidth={1.75} />}
+            onSelect={onCreateChild}
+          >
+            {t("child.menu")}
+          </Menu.Item>
+        )}
         <Menu.Item
           danger
           icon={<Trash2 className="size-[15px]" strokeWidth={1.75} />}

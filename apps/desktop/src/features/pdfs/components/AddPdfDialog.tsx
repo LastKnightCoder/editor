@@ -4,8 +4,8 @@
  */
 
 import { pdfText, usePdfI18n } from "../i18n";
-import { useEffect, useState } from "react";
-import { FileUp } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { FileUp, FolderOpen } from "lucide-react";
 import { Button, Checkbox, Dialog, DialogBody, FileDropZone, Input, Tabs, toast } from "@tau/ui";
 import { fileNameFromUrl } from "../model";
 
@@ -19,6 +19,8 @@ export function AddPdfDialog({
   onUploadOnImportChange,
   onClose,
   onFiles,
+  onFolder,
+  inheritTag,
   onAddRemote,
 }: {
   open: boolean;
@@ -28,6 +30,10 @@ export function AddPdfDialog({
   onUploadOnImportChange(upload: boolean): void;
   onClose(): void;
   onFiles(files: File[]): void;
+  /** 选了文件夹（webkitdirectory）：交给调用方做文件夹导入预览 */
+  onFolder(files: File[]): void;
+  /** 侧栏当前选中的标签，导入后自动带上 */
+  inheritTag?: string | null;
   onAddRemote(url: string, fileName: string): Promise<void>;
 }) {
   usePdfI18n();
@@ -37,6 +43,7 @@ export function AddPdfDialog({
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
   const [saving, setSaving] = useState(false);
+  const folderInput = useRef<HTMLInputElement>(null);
 
   // 每次打开按入口定页签（空态「添加链接」直接落在链接页）
   useEffect(() => {
@@ -114,6 +121,35 @@ export function AddPdfDialog({
                     </span>
                     <span className="text-tau-sm text-ink-3">{pdfText("upload.multipleHint")}</span>
                   </FileDropZone>
+                  <div className="flex items-center gap-3">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={FolderOpen}
+                      onClick={() => folderInput.current?.click()}
+                    >
+                      {pdfText("import.chooseFolder")}
+                    </Button>
+                    {inheritTag && (
+                      <span className="text-tau-sm text-ink-3 truncate">
+                        {pdfText("import.inheritHint", { tag: inheritTag })}
+                      </span>
+                    )}
+                    <input
+                      ref={folderInput}
+                      type="file"
+                      hidden
+                      multiple
+                      {...{ webkitdirectory: "" }}
+                      onChange={e => {
+                        const files = Array.from(e.target.files ?? []);
+                        e.target.value = "";
+                        if (!files.length) return;
+                        onFolder(files);
+                        onClose();
+                      }}
+                    />
+                  </div>
                   {canUpload && (
                     <Checkbox
                       checked={uploadOnImport}

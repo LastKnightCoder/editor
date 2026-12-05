@@ -4,7 +4,7 @@
  * 文字封面并入底行（与「PDF · N 页」同一行），缩略图上只放一个图标。
  */
 
-import { pdfText, pdfValue, pdfFileTitle, usePdfI18n } from "../i18n";
+import { pdfText, pdfValue, usePdfI18n } from "../i18n";
 import { useState, type ReactNode } from "react";
 import { Cloud, FileX } from "lucide-react";
 import { cn } from "@tau/ui";
@@ -68,7 +68,7 @@ export function PdfCover({
       ) : bare ? null : (
         <div className="flex size-full flex-col px-[12%] pt-[14%] pb-[10%]">
           <span className="line-clamp-5 text-[13px] leading-[1.35] font-semibold [overflow-wrap:anywhere]">
-            {pdfFileTitle(entry.raw.fileName)}
+            {entry.title}
           </span>
           <span className="mt-auto flex items-center gap-2 text-[10px] font-medium tracking-[0.08em] opacity-70">
             <span className="min-w-0 flex-1 truncate">

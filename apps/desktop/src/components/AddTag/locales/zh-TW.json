@@ -34,5 +34,9 @@
   "picker.empty": "還沒有標籤，輸入名稱新增",
   "picker.select": "↑↓ 選擇",
   "picker.add": "↵ 新增",
-  "picker.close": "Esc 收合"
+  "picker.close": "Esc 收合",
+  "amount.pdf": "{{amount}} 份 PDF",
+  "delete.pdf": "標籤將從所有 PDF 移除，檔案本身不受影響。",
+  "delete.pdfTree": "標籤及子標籤將從所有 PDF 移除，檔案本身不受影響。",
+  "child.menu": "新增子標籤…"
 }

@@ -62,3 +62,23 @@ export function matchTagSuggestions(
     ({ tag }) => !exclude.includes(tag) && (!needle || tag.toLowerCase().includes(needle))
   );
 }
+
+/** 规范化标签：去首尾空白，分层时折叠连续 `/`、去首尾 `/`；去空、保序去重 */
+export function normalizeTags(
+  tags: readonly unknown[],
+  { hierarchical }: TagScopeOptions
+): string[] {
+  const out = tags
+    .filter((tag): tag is string => typeof tag === "string")
+    .map(tag =>
+      hierarchical
+        ? tag
+            .split("/")
+            .map(part => part.trim())
+            .filter(Boolean)
+            .join("/")
+        : tag.trim()
+    )
+    .filter(Boolean);
+  return [...new Set(out)];
+}

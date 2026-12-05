@@ -13,7 +13,7 @@ export function useTagManage({
   onRemoved,
 }: {
   existing: TagManageTarget[];
-  entity: "card" | "article" | "todo";
+  entity: "card" | "article" | "todo" | "pdf";
   hierarchical: boolean;
   rename: (from: string, to: string) => Promise<void>;
   remove: (tag: string) => Promise<void>;

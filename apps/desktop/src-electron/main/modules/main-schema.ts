@@ -13,6 +13,25 @@ import {
   upgradeContentContractStorage,
 } from "./main-content-contracts";
 
+const PDF_META_COLUMNS = [
+  ["title", "TEXT"],
+  [
+    "reading_status",
+    "TEXT NOT NULL DEFAULT 'unread' CHECK(reading_status IN ('unread','reading','done','archived'))",
+  ],
+  ["author", "TEXT"],
+  ["pub_year", "INTEGER"],
+  ["venue", "TEXT"],
+  ["summary", "TEXT"],
+  ["doi", "TEXT"],
+  ["content_hash", "TEXT"],
+] as const;
+/** 只在新加阅读状态列时执行一次：按打开记录与读到的页推断，之后由用户与阅读器维护 */
+const PDF_READING_STATUS_BACKFILL = `UPDATE pdfs SET reading_status = CASE
+  WHEN last_open_time IS NULL THEN 'unread'
+  WHEN page_count > 1 AND last_page >= page_count THEN 'done'
+  ELSE 'reading' END`;
+
 const schemaHash = createHash("sha1").update(MAIN_SCHEMA_SQL).digest("hex");
 const independentRowIdTables = rowIdTables(MAIN_SCHEMA_SQL);
 
@@ -121,12 +140,14 @@ export function ensureMainSchema(db: Database.Database): void {
           ],
         ],
         ["video_notes", [["speakers", "TEXT DEFAULT ''"]]],
+        ["pdfs", PDF_META_COLUMNS],
       ] as const) {
         if (!tables.some(entry => entry.name === table)) continue;
         const existing = db.pragma(`table_info(${table})`) as { name: string }[];
         for (const [name, definition] of columns) {
-          if (!existing.some(column => column.name === name))
-            db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+          if (existing.some(column => column.name === name)) continue;
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+          if (table === "pdfs" && name === "reading_status") db.exec(PDF_READING_STATUS_BACKFILL);
         }
       }
       const logExists = db

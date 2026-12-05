@@ -58,6 +58,7 @@ export type NavItemChildren =
   | "article-tags"
   | "diary-tags"
   | "whiteboard-tags"
+  | "pdf-tags"
   | "chat-sessions";
 
 export interface NavItem<Icon = PluginSidebarIcon> {
@@ -69,7 +70,7 @@ export interface NavItem<Icon = PluginSidebarIcon> {
    *  plugin-status = 等待授权的插件数 + 可更新的插件数；feedback-unread = 有新动态的反馈数） */
   badge?: NavItemBadge;
   /** 该页在栈顶时于条目下方展开的子项（collaboration-sessions = 共享内容列表，协作页；
-   *  todo-groups = 待办项目；card-tags = 卡片标签树（限高滚动）；article-tags = 文章标签（限高滚动）；diary-tags = 日记标签频道；whiteboard-tags = 白板标签；chat-sessions = 置顶与最近 AI 会话） */
+   *  todo-groups = 待办项目；card-tags = 卡片标签树（限高滚动）；article-tags = 文章标签（限高滚动）；diary-tags = 日记标签频道；whiteboard-tags = 白板标签；pdf-tags = PDF 标签树（限高滚动）；chat-sessions = 置顶与最近 AI 会话） */
   children?: NavItemChildren;
   /** 不导航页面、打开壳层浮层的入口（当前仅设置弹窗） */
   opensOverlay?: "settings";
@@ -203,6 +204,7 @@ export const NAV_SECTIONS: NavSection<LucideIcon>[] = [
           return appTranslator.t("nav.pdfs");
         },
         icon: BookMarked,
+        children: "pdf-tags",
       }, // features/pdfs（文档墙 + 列表排布）
       {
         key: "walk",

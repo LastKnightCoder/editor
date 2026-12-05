@@ -40,6 +40,7 @@ import publicShareModule from "../modules/public-share";
 import { initNotificationLocale } from "../modules/notification-locale";
 import todoReminderModule from "../modules/todo-reminder";
 import holidayServiceModule from "../modules/holiday-service";
+import pdfMetadataLookupModule from "../modules/pdf-metadata-lookup";
 import transcriptionModule from "../modules/transcription";
 import speechInputModule from "../modules/speech-input";
 import modelDownloaderModule from "../modules/model-downloader";
@@ -384,6 +385,12 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
     layer: InitLayer.BACKGROUND,
     dependencies: ["logger"],
     init: () => holidayServiceModule.init(),
+  },
+  {
+    name: "pdf-metadata-lookup",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger"],
+    init: async () => pdfMetadataLookupModule.init(),
   },
   {
     name: "updater",

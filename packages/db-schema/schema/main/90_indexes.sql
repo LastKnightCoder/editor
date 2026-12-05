@@ -122,3 +122,4 @@ CREATE INDEX IF NOT EXISTS idx_content_history_cold ON content_history_versions(
 CREATE INDEX IF NOT EXISTS idx_content_history_recent ON content_history_versions(document_id,json_extract(metadata,'$.time') DESC,version_key DESC) WHERE retired=0 AND json_extract(metadata,'$.kind')!='baseline';
 
 CREATE INDEX IF NOT EXISTS idx_diary_entries_content_id ON diary_entries(content_id);
+CREATE INDEX IF NOT EXISTS idx_pdfs_content_hash ON pdfs(content_hash) WHERE content_hash IS NOT NULL;

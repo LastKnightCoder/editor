@@ -135,6 +135,42 @@ export interface Pdf {
   lastOpenTime?: number | null;
   /** 上次读到的页（从 1 开始） */
   lastPage?: number | null;
+  /** 展示标题；为空时界面用去后缀的文件名 */
+  title?: string | null;
+  readingStatus?: PdfReadingStatus;
+  author?: string | null;
+  pubYear?: number | null;
+  /** 期刊 / 会议 / 出版社 / 课程 */
+  venue?: string | null;
+  /** 一句话备注 */
+  summary?: string | null;
+  /** DOI 或 `arXiv:` 编号 */
+  doi?: string | null;
+  /** 本地文件 SHA-256，导入去重用 */
+  contentHash?: string | null;
+}
+
+/** 待读 / 在读 / 已读 / 归档：首次打开自动进入在读，在读时翻到末页自动推进已读 */
+export type PdfReadingStatus = "unread" | "reading" | "done" | "archived";
+
+export type PdfCreateInput = Omit<Pdf, "id" | "createTime" | "updateTime">;
+
+export interface PdfImportResult {
+  pdf: Pdf;
+  created: boolean;
+}
+
+/** 元数据补丁：只写出现的字段；这些改动不动 updateTime */
+export interface PdfMetaPatch {
+  title?: string | null;
+  tags?: string[];
+  readingStatus?: PdfReadingStatus;
+  author?: string | null;
+  pubYear?: number | null;
+  venue?: string | null;
+  summary?: string | null;
+  doi?: string | null;
+  contentHash?: string | null;
 }
 
 /** PDF 列表条目：Pdf 行 + 主进程聚合的标注数与缩略图 */

@@ -18,6 +18,28 @@ async function loadEngine() {
   return getPdfEngine();
 }
 
+export interface PdfImportInspection {
+  image: Uint8Array | null;
+  pageCount: number | null;
+  metadata: { title: string | null; author: string | null };
+}
+
+async function renderFirstPage(
+  doc: Awaited<ReturnType<Awaited<ReturnType<typeof loadEngine>>["open"]>>
+): Promise<{ image: Uint8Array; pageCount: number }> {
+  const { pages, pageCount } = await doc.pages.list();
+  const first = pages[0];
+  if (!first) throw new Error("PDF 不包含页面");
+  const rendered = await doc.page(first.ref).render.image({
+    viewport: { kind: "width", width: THUMB_WIDTH },
+    rotation: first.rotation,
+    format: "webp",
+    quality: 0.82,
+  });
+  const blob = await rendered.blob();
+  return { image: new Uint8Array(await blob.arrayBuffer()), pageCount };
+}
+
 async function renderThumbnail(
   bytes: Uint8Array
 ): Promise<{ image: Uint8Array; pageCount: number }> {
@@ -25,17 +47,54 @@ async function renderThumbnail(
   // 传独立拷贝，避免调用方持有的字节缓冲被引擎转移
   const doc = await engine.open({ kind: "bytes", bytes: bytes.slice() });
   try {
-    const { pages, pageCount } = await doc.pages.list();
-    const first = pages[0];
-    if (!first) throw new Error("PDF 不包含页面");
-    const rendered = await doc.page(first.ref).render.image({
-      viewport: { kind: "width", width: THUMB_WIDTH },
-      rotation: first.rotation,
-      format: "webp",
-      quality: 0.82,
-    });
-    const blob = await rendered.blob();
-    return { image: new Uint8Array(await blob.arrayBuffer()), pageCount };
+    return await renderFirstPage(doc);
+  } finally {
+    await doc.close().catch(() => undefined);
+  }
+}
+
+/** 导入时单次打开 PDF：预读内置 Info 字典（title / author）并生成首页缩略图，加密或坏文件降级为空不阻断导入 */
+export async function inspectPdfForImport(bytes: Uint8Array): Promise<PdfImportInspection> {
+  const empty: PdfImportInspection = {
+    image: null,
+    pageCount: null,
+    metadata: { title: null, author: null },
+  };
+  try {
+    const engine = await loadEngine();
+    const doc = await engine.open({ kind: "bytes", bytes: bytes.slice() });
+    try {
+      const [meta, thumb] = await Promise.all([
+        doc.metadata.get().catch(() => null),
+        renderFirstPage(doc).catch(() => null),
+      ]);
+      return {
+        image: thumb?.image ?? null,
+        pageCount: thumb?.pageCount ?? null,
+        metadata: {
+          title: meta?.title ?? null,
+          author: meta?.author ?? null,
+        },
+      };
+    } finally {
+      await doc.close().catch(() => undefined);
+    }
+  } catch (error) {
+    console.warn("[pdfs] 导入预读内置元信息 / 缩略图失败", error);
+    return empty;
+  }
+}
+
+/** 读前几页的文字层（「从首页提取」DOI / arXiv 用）；扫描版没有文字层时返回空串 */
+export async function readLeadingText(bytes: Uint8Array, pageLimit = 2): Promise<string> {
+  const engine = await loadEngine();
+  const doc = await engine.open({ kind: "bytes", bytes: bytes.slice() });
+  try {
+    const { pages } = await doc.pages.list();
+    const texts: string[] = [];
+    for (const page of pages.slice(0, pageLimit))
+      texts.push((await doc.page(page.ref).text.get()).text);
+    return texts.join("\n");
   } finally {
     await doc.close().catch(() => undefined);
   }

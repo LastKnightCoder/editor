@@ -24,6 +24,8 @@ import { DiaryNavTags } from "@/features/diary/components/DiaryNav";
 import { useDiaryNavHasContent } from "@/features/diary/queries";
 import { WhiteboardNavTags } from "@/features/whiteboards/components/WhiteboardNav";
 import { useWhiteboardNavHasContent } from "@/features/whiteboards/queries";
+import { PdfsNavTags } from "@/features/pdfs/components/PdfsNav";
+import { usePdfTagTree } from "@/features/pdfs/queries";
 import { ChatNavSessions, useChatNavHasContent } from "@/features/chat/components/ChatNav";
 import useCollaborationStore from "@/stores/useCollaborationStore";
 import type { NavItemBadge, NavItemChildren } from "./navigation";
@@ -92,6 +94,12 @@ export const NAV_CHILDREN_SLOTS: Record<NavItemChildren, NavChildrenSlot> = {
     selected: params => Boolean(params.id),
     parentResets: true,
   },
+  // PDF：标签是收窄视图，参数 id 为空 = 全部；树为空时仍展开以露出「新建标签」
+  "pdf-tags": {
+    Component: PdfsNavTags,
+    selected: params => Boolean(params.id),
+    parentResets: true,
+  },
   // AI 对话：id 为空 = 新对话空态；已在对话页再点父项回到新对话
   "chat-sessions": {
     Component: ChatNavSessions,
@@ -109,6 +117,8 @@ export function useNavChildrenContent(): Record<NavItemChildren, boolean> {
   const hasTodoGroups = Boolean(useTodoSnapshot().snapshot);
   const hasCardTags = useCardTagTree().length > 0;
   const hasArticleTags = useArticleTagCounts().tags.length > 0;
+  const pdfTags = usePdfTagTree();
+  const hasPdfTags = pdfTags.hasFiles || pdfTags.tree.length > 0;
   return {
     "collaboration-sessions": hasSessions,
     "todo-groups": hasTodoGroups,
@@ -116,6 +126,7 @@ export function useNavChildrenContent(): Record<NavItemChildren, boolean> {
     "article-tags": hasArticleTags,
     "diary-tags": hasDiary,
     "whiteboard-tags": hasWhiteboardTags,
+    "pdf-tags": hasPdfTags,
     "chat-sessions": hasChats,
   };
 }

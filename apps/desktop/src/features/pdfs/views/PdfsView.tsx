@@ -1,6 +1,7 @@
 /**
- * PDF 列表：一整张纸——页头（标题 · 统计 · 搜索 · 添加）→ 来源 pills + 排序 + 封面⇄列表
- * →「最近打开」续读行 → 全部文件（封面墙或行式列表）。整页可拖入 PDF 导入。
+ * PDF 列表：一整张纸——页头（标题 / 标签路径 · 统计 · 搜索 · 添加）→ 阅读状态 chips
+ * → 来源 / 排序下拉 + 封面⇄列表 → 多选工具条 →「最近打开」续读行 → 全部文件。
+ * 侧栏标签树经页面参数 id 收窄；整页可拖入 PDF 或文件夹导入（继承当前标签，文件夹映射层级标签）。
  * 点文件进入 pdf-detail；本地文件缺缩略图时在后台补生成。
  */
 
@@ -12,6 +13,7 @@ import {
   FileDown,
   FileText,
   FileUp,
+  Info,
   LayoutGrid,
   Link2,
   List,
@@ -19,29 +21,51 @@ import {
   Search,
   SearchX,
 } from "lucide-react";
-import { Button, ConfirmDialog, FilterPill, Input, Loading, Menu, Segmented, toast } from "@tau/ui";
+import {
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  FilterPill,
+  IconButton,
+  Input,
+  Loading,
+  Menu,
+  cn,
+  isEditableTarget,
+  toast,
+} from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
-import { usePage } from "@/page/PageProvider";
+import { useOverlayDismiss, usePage, usePageParams } from "@/page/PageProvider";
 import useSettingStore from "@/stores/useSettingStore";
 import { hasRemoteUploadTarget } from "@/services/resource-upload";
+import type { PdfReadingStatus } from "@/types";
 import {
   PDF_SORTS,
   PDF_SOURCES,
+  PDF_STATUS_FILTERS,
   matchQuery,
   matchSource,
+  matchStatus,
+  matchTag,
   recentEntries,
   sortEntries,
+  tagLeaf,
   type PdfEntry,
-  type PdfLayout,
   type PdfSort,
   type PdfSource,
+  type PdfStatusFilter,
 } from "../model";
-import { usePdfActions, usePdfLibrary } from "../queries";
+import { copyBibtex } from "../bibtex";
+import { usePdfActions, usePdfLibrary, usePdfTagTree } from "../queries";
 import { usePdfPrefs } from "../prefs";
 import { enqueueThumbnail } from "../thumbnails";
+import { scanDataTransfer, scanDirectoryInput, type ScannedPdf } from "../import-scan";
 import { CoverTile, PdfList, RecentCard, type PdfItemActions } from "../components/PdfItems";
 import { AddPdfDialog } from "../components/AddPdfDialog";
-import { RenamePdfDialog } from "../components/RenamePdfDialog";
+import { PdfInfoDialog } from "../components/PdfInfoDialog";
+import { BatchActionBar } from "../components/BatchActionBar";
+import { FolderImportDialog } from "../components/FolderImportDialog";
+import { usePdfSelection } from "./usePdfSelection";
 
 const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
 
@@ -49,34 +73,56 @@ export function PdfsView() {
   usePdfI18n();
 
   const { navigator } = usePage();
+  const params = usePageParams<{ id?: string }>();
+  const tag = params.id || null;
   const { entries, loading } = usePdfLibrary();
+  const { tree } = usePdfTagTree();
   const actions = usePdfActions();
   const { layout, sort, uploadOnImport, setLayout, setSort, setUploadOnImport } = usePdfPrefs();
   const canUpload = useSettingStore(state => hasRemoteUploadTarget(state.setting.imageBed));
   const shouldUpload = canUpload && uploadOnImport;
 
+  const [status, setStatus] = useState<PdfStatusFilter>("all");
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [source, setSource] = useState<PdfSource>("all");
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState<"local" | "remote" | null>(null);
-  const [renaming, setRenaming] = useState<PdfEntry | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<PdfEntry | null>(null);
+  const [folderImport, setFolderImport] = useState<ScannedPdf[] | null>(null);
+  const [editing, setEditing] = useState<PdfEntry | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PdfEntry[] | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [dragging, setDragging] = useState(false);
   // dragenter/leave 在子元素间穿梭时成对触发，计数到 0 才算真正离开
   const dragDepth = useRef(0);
 
+  // 换标签：状态回到「全部」、不带归档
+  useEffect(() => {
+    setStatus("all");
+    setIncludeArchived(false);
+  }, [tag]);
+
   const all = useMemo(() => entries ?? [], [entries]);
+  /** 标签 + 来源 + 搜索，不含状态：状态 chips 的计数基于它 */
+  const scoped = useMemo(
+    () => all.filter(e => matchTag(e, tag) && matchSource(e, source) && matchQuery(e, query)),
+    [all, tag, source, query]
+  );
   const visible = useMemo(
     () =>
       sortEntries(
-        all.filter(e => matchSource(e, source) && matchQuery(e, query)),
+        scoped.filter(e => matchStatus(e, status, Boolean(tag) && includeArchived)),
         sort
       ),
-    [all, source, query, sort]
+    [scoped, status, tag, includeArchived, sort]
   );
-  const recent = useMemo(() => recentEntries(all), [all]);
-  const totalAnnotations = useMemo(() => all.reduce((s, e) => s + e.annotationCount, 0), [all]);
-  const searchable = useMemo(() => all.filter(e => e.index === "ready").length, [all]);
+  const selection = usePdfSelection(visible);
+  const selectedEntries = useMemo(
+    () => visible.filter(e => selection.selected.has(e.id)),
+    [visible, selection.selected]
+  );
+  const recent = useMemo(() => recentEntries(all.filter(e => e.status !== "archived")), [all]);
+  const readingCount = useMemo(() => all.filter(e => e.status === "reading").length, [all]);
+  const unsortedCount = useMemo(() => all.filter(e => matchStatus(e, "unsorted")).length, [all]);
 
   // 本地文件缺缩略图：后台串行补生成（远程文件要下载，等打开时再生成）
   useEffect(() => {
@@ -85,11 +131,105 @@ export function PdfsView() {
     }
   }, [all]);
 
-  const importFiles = (files: File[]) => void actions.importFiles(files, shouldUpload);
+  // Esc 先退多选（经退场仲裁，不退出页面）；⌘A 全选当前筛选结果
+  useOverlayDismiss(selection.clear, selection.selected.size > 0);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "a") return;
+      if (isEditableTarget(e.target) || editing || pendingDelete || adding || folderImport) return;
+      if (!visible.length) return;
+      e.preventDefault();
+      selection.selectAll();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [visible, selection, editing, pendingDelete, adding, folderImport]);
+
+  const inheritTags = tag ? [tag] : [];
+  const importFiles = (files: File[]) =>
+    void actions.importFiles(
+      files.map(file => ({ file, tags: inheritTags })),
+      shouldUpload
+    );
+  const importScanned = (scanned: ScannedPdf[]) => {
+    if (!scanned.length) {
+      toast.warning(pdfText("validation.pdfOnly"));
+      return;
+    }
+    // 有子目录结构就走预览（可选标签映射方式），否则按普通文件导入
+    if (scanned.some(item => item.dirs.length > 0)) setFolderImport(scanned);
+    else importFiles(scanned.map(item => item.file));
+  };
+
+  const runBatch = async (work: () => Promise<unknown>) => {
+    try {
+      await work();
+    } catch (error) {
+      console.error("[pdfs] 批量操作失败", error);
+      toast.error(pdfText("batch.failed"));
+    }
+  };
+
+  const setStatusFor = (targets: PdfEntry[], next: PdfReadingStatus | "unarchive") =>
+    runBatch(async () => {
+      const before = targets.map(e => ({ id: e.id, status: e.status }));
+      await actions.batchUpdate({ ids: targets.map(e => e.id), readingStatus: next });
+      const count = pdfValue(targets.length);
+      const message =
+        next === "unarchive"
+          ? pdfText("batch.unarchived", { count })
+          : next === "archived"
+            ? pdfText("batch.archived", { count })
+            : pdfText("batch.statusDone", { count, status: pdfText(`status.${next}`) });
+      toast.success(message, {
+        action: {
+          label: pdfText("action.undo"),
+          onClick: () =>
+            void runBatch(async () => {
+              for (const status of new Set(before.map(b => b.status)))
+                await actions.batchUpdate({
+                  ids: before.filter(b => b.status === status).map(b => b.id),
+                  readingStatus: status,
+                });
+            }),
+        },
+      });
+    });
+
+  const toggleTagFor = (targets: PdfEntry[], tagPath: string, add: boolean) =>
+    runBatch(() =>
+      actions.batchUpdate({
+        ids: targets.map(e => e.id),
+        ...(add ? { addTags: [tagPath] } : { removeTags: [tagPath] }),
+      })
+    );
+
+  const buildIndexFor = (targets: PdfEntry[]) => {
+    const todo = targets.filter(
+      e => (e.index === "none" || e.index === "failed") && !e.fileMissing
+    );
+    const skipped = targets.length - todo.length;
+    if (!todo.length) {
+      toast.info(pdfText("batch.indexNothing"));
+      return;
+    }
+    toast.info(
+      skipped
+        ? pdfText("batch.indexSkipped", {
+            count: pdfValue(todo.length),
+            skipped: pdfValue(skipped),
+          })
+        : pdfText("batch.indexQueued", { count: pdfValue(todo.length) })
+    );
+    // 串行入队：同时建多份会抢占向量模型
+    void (async () => {
+      for (const entry of todo) await actions.buildIndex(entry);
+    })();
+  };
 
   const itemActions: PdfItemActions = {
     onOpen: e => navigator.push("pdf-detail", { pdfId: e.id }),
-    onRename: setRenaming,
+    onInfo: setEditing,
     onUpload: canUpload ? e => void actions.uploadToCloud(e) : undefined,
     onCopyLink: e => void copyLink(e.raw.remoteUrl),
     onReveal: e => void actions.reveal(e),
@@ -98,14 +238,29 @@ export function PdfsView() {
       void actions.buildIndex(e);
     },
     onRelocate: e => void actions.relocate(e),
-    onDelete: setPendingDelete,
+    onDelete: e => setPendingDelete([e]),
+    onSetStatus: (e, next) => void setStatusFor([e], next),
+    onToggleTag: (e, tagPath, add) => void toggleTagFor([e], tagPath, add),
+    onCopyBibtex: e => void copyBibtex([e]),
   };
+  const selectionProps = { selected: selection.selected, onToggle: selection.toggle };
 
   if (loading) return <Loading />;
 
-  const filtering = source !== "all" || query.trim().length > 0;
+  const filtering = Boolean(tag) || status !== "all" || source !== "all" || query.trim().length > 0;
   const sortLabel = pdfText(`sort.${sort}`);
-  const count = (s: PdfSource) => all.filter(e => matchSource(e, s)).length;
+  const statusCount = (s: PdfStatusFilter) => scoped.filter(e => matchStatus(e, s)).length;
+  const archivedInTag =
+    tag && status === "all" && !includeArchived
+      ? scoped.filter(e => e.status === "archived").length
+      : 0;
+  const deleteAnnotations = (pendingDelete ?? []).reduce((sum, e) => sum + e.annotationCount, 0);
+  const clearFilters = () => {
+    setQuery("");
+    setSource("all");
+    setStatus("all");
+    if (tag) navigator.push("pdfs", { id: "" });
+  };
 
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-[1720px] flex-col px-4 pt-1 pb-4">
@@ -129,29 +284,53 @@ export function PdfsView() {
           e.preventDefault();
           dragDepth.current = 0;
           setDragging(false);
-          importFiles(Array.from(e.dataTransfer.files));
+          // DataTransfer 只在事件同步阶段可读：先同步取 entry，再异步展开文件夹
+          void scanDataTransfer(e.dataTransfer).then(importScanned);
         }}
       >
         <div className="flex flex-none flex-col px-8 pt-5">
           <div className="flex h-10 flex-none items-center gap-3">
-            <h1 className="text-tau-title-lg shrink-0 font-semibold tracking-[-0.01em]">PDF</h1>
+            <h1 className="text-tau-title-lg flex min-w-0 shrink items-baseline gap-1.5 font-semibold tracking-[-0.01em]">
+              {tag ? (
+                <>
+                  <button
+                    type="button"
+                    className="text-ink-3 hover:text-ink-1 shrink-0"
+                    onClick={() => navigator.push("pdfs", { id: "" })}
+                  >
+                    PDF /
+                  </button>
+                  {tag
+                    .split("/")
+                    .slice(0, -1)
+                    .map((segment, index) => (
+                      <span key={index} className="text-ink-3 shrink-0">
+                        {segment} /
+                      </span>
+                    ))}
+                  <span className="truncate">{tagLeaf(tag)}</span>
+                </>
+              ) : (
+                "PDF"
+              )}
+            </h1>
             <span className="text-tau-meta text-ink-2 w-0 flex-1 truncate whitespace-nowrap tabular-nums">
               {all.length > 0 && (
                 <>
                   <b className="text-ink-1 font-semibold">{all.length}</b>{" "}
                   {pdfText("summary.fileUnit", { count: all.length })}
-                  {totalAnnotations > 0 && (
+                  {readingCount > 0 && (
                     <>
                       <span className="text-ink-3 mx-1.5">·</span>
-                      <b className="text-ink-1 font-semibold">{totalAnnotations}</b>{" "}
-                      {pdfText("summary.annotationUnit", { count: totalAnnotations })}
+                      <b className="text-ink-1 font-semibold">{readingCount}</b>{" "}
+                      {pdfText("summary.reading")}
                     </>
                   )}
-                  {searchable > 0 && (
+                  {unsortedCount > 0 && (
                     <>
                       <span className="text-ink-3 mx-1.5">·</span>
-                      <b className="text-ink-1 font-semibold">{searchable}</b>{" "}
-                      {pdfText("summary.searchableUnit")}
+                      <b className="text-ink-1 font-semibold">{unsortedCount}</b>{" "}
+                      {pdfText("summary.unsorted")}
                     </>
                   )}
                 </>
@@ -171,9 +350,9 @@ export function PdfsView() {
                       setQuery("");
                     }
                   }}
-                  placeholder={pdfText("search.fileName")}
+                  placeholder={pdfText("search.placeholder")}
                   className="w-0"
-                  wrapperClassName="w-auto max-w-[240px] flex-[0_1_240px]"
+                  wrapperClassName="w-auto max-w-[260px] flex-[0_1_260px]"
                 />
                 <Button
                   variant="primary"
@@ -189,46 +368,98 @@ export function PdfsView() {
           </div>
 
           {all.length > 0 && (
-            <div className="mt-2 flex h-10 flex-none items-center gap-1.5">
-              <div className="flex w-0 flex-1 items-center gap-1.5 py-1">
-                {PDF_SOURCES.map(s => (
+            <>
+              <div className="mt-2 flex min-h-10 flex-none flex-wrap items-center gap-1.5 py-1">
+                {PDF_STATUS_FILTERS.map(s => (
                   <FilterPill
                     key={s.value}
-                    active={source === s.value}
-                    onClick={() => setSource(s.value)}
-                    label={pdfText(`source.${s.value}`)}
-                    count={count(s.value)}
+                    active={status === s.value}
+                    onClick={() => {
+                      setStatus(s.value);
+                      selection.clear();
+                    }}
+                    label={pdfText(`status.${s.value}`)}
+                    count={statusCount(s.value)}
                   />
                 ))}
               </div>
-              <Menu
-                align="end"
-                trigger={
-                  <Button variant="ghost" size="sm" icon={ArrowDownUp} className="shrink-0">
-                    {sortLabel}
-                    <ChevronDown className="text-ink-3 size-3.5" strokeWidth={1.75} />
-                  </Button>
-                }
-              >
-                <Menu.RadioGroup value={sort} onValueChange={v => setSort(v as PdfSort)}>
-                  {PDF_SORTS.map(s => (
-                    <Menu.RadioItem key={s.value} value={s.value}>
-                      {pdfText(`sort.${s.value}`)}
-                    </Menu.RadioItem>
-                  ))}
-                </Menu.RadioGroup>
-              </Menu>
-              <Segmented
-                label={pdfText("layout.label")}
-                size="sm"
-                value={layout}
-                onValueChange={(v: PdfLayout) => setLayout(v)}
-                className="shrink-0"
-              >
-                <Segmented.Item value="cover" icon={LayoutGrid} label={pdfText("layout.cover")} />
-                <Segmented.Item value="list" icon={List} label={pdfText("layout.list")} />
-              </Segmented>
-            </div>
+              <div className="flex h-9 flex-none items-center gap-1">
+                <Menu
+                  trigger={
+                    <Button variant="ghost" size="sm" className="shrink-0">
+                      {pdfText(`source.${source}`)}
+                      <ChevronDown className="text-ink-3 size-3.5" strokeWidth={1.75} />
+                    </Button>
+                  }
+                >
+                  <Menu.RadioGroup value={source} onValueChange={v => setSource(v as PdfSource)}>
+                    {PDF_SOURCES.map(s => (
+                      <Menu.RadioItem key={s.value} value={s.value}>
+                        {pdfText(`source.${s.value}`)}
+                      </Menu.RadioItem>
+                    ))}
+                  </Menu.RadioGroup>
+                </Menu>
+                <Menu
+                  trigger={
+                    <Button variant="ghost" size="sm" icon={ArrowDownUp} className="shrink-0">
+                      {sortLabel}
+                      <ChevronDown className="text-ink-3 size-3.5" strokeWidth={1.75} />
+                    </Button>
+                  }
+                >
+                  <Menu.RadioGroup value={sort} onValueChange={v => setSort(v as PdfSort)}>
+                    {PDF_SORTS.map(s => (
+                      <Menu.RadioItem key={s.value} value={s.value}>
+                        {pdfText(`sort.${s.value}`)}
+                      </Menu.RadioItem>
+                    ))}
+                  </Menu.RadioGroup>
+                </Menu>
+                {tag && status === "all" && (
+                  <span className="px-2">
+                    <Checkbox
+                      checked={includeArchived}
+                      onChange={e => setIncludeArchived(e.target.checked)}
+                      label={
+                        <span className="text-tau-meta text-ink-2">
+                          {pdfText("status.includeArchived")}
+                        </span>
+                      }
+                    />
+                  </span>
+                )}
+                <span className="flex-1" />
+                <div role="group" aria-label={pdfText("layout.label")} className="flex gap-0.5">
+                  <IconButton
+                    aria-pressed={layout === "cover"}
+                    title={pdfText("layout.coverTitle")}
+                    onClick={() => setLayout("cover")}
+                    className={cn(layout === "cover" && "bg-selected text-ink-1")}
+                  >
+                    <LayoutGrid className="size-[15px]" strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    aria-pressed={layout === "list"}
+                    title={pdfText("layout.list")}
+                    onClick={() => setLayout("list")}
+                    className={cn(layout === "list" && "bg-selected text-ink-1")}
+                  >
+                    <List className="size-[15px]" strokeWidth={1.75} />
+                  </IconButton>
+                </div>
+              </div>
+              <BatchActionBar
+                entries={selectedEntries}
+                tree={tree}
+                onToggleTag={(tagPath, add) => void toggleTagFor(selectedEntries, tagPath, add)}
+                onSetStatus={next => void setStatusFor(selectedEntries, next)}
+                onBuildIndex={() => buildIndexFor(selectedEntries)}
+                onCopyBibtex={() => void copyBibtex(selectedEntries)}
+                onDelete={() => setPendingDelete(selectedEntries)}
+                onCancel={selection.clear}
+              />
+            </>
           )}
         </div>
 
@@ -240,6 +471,20 @@ export function PdfsView() {
             />
           ) : (
             <>
+              {archivedInTag > 0 && visible.length === 0 && (
+                <div className="border-line-1 mb-4 flex items-center gap-3 rounded-[12px] border px-4 py-3">
+                  <Info className="text-ink-3 size-4 shrink-0" strokeWidth={1.75} />
+                  <span className="text-tau-meta text-ink-2 flex-1">
+                    {pdfText("archivedHint", {
+                      tag: tagLeaf(tag ?? ""),
+                      count: pdfValue(archivedInTag),
+                    })}
+                  </span>
+                  <Button variant="secondary" size="sm" onClick={() => setIncludeArchived(true)}>
+                    {pdfText("status.includeArchived")}
+                  </Button>
+                </div>
+              )}
               {!filtering && layout === "cover" && recent.length > 0 && (
                 <section className="mb-6">
                   <SectionTitle title={pdfText("sort.opened")} hint={pdfText("recent.hint")} />
@@ -254,45 +499,64 @@ export function PdfsView() {
                   </div>
                 </section>
               )}
-              <section>
-                <SectionTitle
-                  title={
-                    query.trim()
-                      ? pdfText("filter.query", { query: pdfValue(query.trim()) })
-                      : pdfText("source.all")
-                  }
-                  hint={pdfText("list.summary", {
-                    count: pdfValue(visible.length),
-                    sort: pdfValue(sortLabel),
-                  })}
-                />
-                {visible.length === 0 ? (
+              {visible.length === 0 ? (
+                archivedInTag > 0 ? null : (
                   <div className="flex flex-col items-center gap-2 py-16 text-center">
                     <SearchX className="text-ink-3 size-6" strokeWidth={1.5} />
-                    <p className="text-tau-meta text-ink-2">{pdfText("empty.filtered")}</p>
-                    <p className="text-tau-sm text-ink-3">{pdfText("empty.filteredHint")}</p>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="mt-1"
-                      onClick={() => {
-                        setQuery("");
-                        setSource("all");
-                      }}
-                    >
-                      {pdfText("filter.clear")}
-                    </Button>
+                    <p className="text-tau-meta text-ink-2">
+                      {status === "unsorted" && !query.trim()
+                        ? pdfText("empty.unsorted")
+                        : pdfText("empty.filtered")}
+                    </p>
+                    <p className="text-tau-sm text-ink-3">
+                      {status === "unsorted" && !query.trim()
+                        ? pdfText("empty.unsortedHint")
+                        : pdfText("empty.filteredHintMeta")}
+                    </p>
+                    {filtering && (
+                      <Button variant="secondary" size="sm" className="mt-1" onClick={clearFilters}>
+                        {pdfText("filter.clear")}
+                      </Button>
+                    )}
                   </div>
-                ) : layout === "list" ? (
-                  <PdfList entries={visible} sort={sort} onSort={setSort} actions={itemActions} />
-                ) : (
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-x-[22px] gap-y-6">
-                    {visible.map(entry => (
-                      <CoverTile key={entry.id} entry={entry} actions={itemActions} />
-                    ))}
-                  </div>
-                )}
-              </section>
+                )
+              ) : (
+                <section>
+                  <SectionTitle
+                    title={
+                      query.trim()
+                        ? pdfText("filter.query", { query: pdfValue(query.trim()) })
+                        : pdfText("section.all")
+                    }
+                    hint={pdfText("list.summary", {
+                      count: pdfValue(visible.length),
+                      sort: pdfValue(sortLabel),
+                    })}
+                  />
+                  {layout === "list" ? (
+                    <PdfList
+                      entries={visible}
+                      sort={sort}
+                      onSort={setSort}
+                      actions={itemActions}
+                      selection={selectionProps}
+                      tree={tree}
+                    />
+                  ) : (
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-x-[22px] gap-y-6">
+                      {visible.map(entry => (
+                        <CoverTile
+                          key={entry.id}
+                          entry={entry}
+                          actions={itemActions}
+                          selection={selectionProps}
+                          tree={tree}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
             </>
           )}
         </FadeScroll>
@@ -303,7 +567,11 @@ export function PdfsView() {
               <FileDown className="size-7" strokeWidth={1.5} />
               <span className="text-[15px] font-semibold">{pdfText("upload.dropTitle")}</span>
               <span className="text-tau-meta text-ink-2">
-                {shouldUpload ? pdfText("upload.cloudHint") : pdfText("upload.localHint")}
+                {tag
+                  ? pdfText("import.inheritHint", { tag })
+                  : shouldUpload
+                    ? pdfText("upload.cloudHint")
+                    : pdfText("upload.localHint")}
               </span>
             </div>
           </div>
@@ -318,29 +586,41 @@ export function PdfsView() {
         onUploadOnImportChange={setUploadOnImport}
         onClose={() => setAdding(null)}
         onFiles={importFiles}
-        onAddRemote={actions.addRemote}
+        onFolder={files => importScanned(scanDirectoryInput(files))}
+        inheritTag={tag}
+        onAddRemote={(url, fileName) => actions.addRemote(url, fileName, inheritTags)}
       />
-      <RenamePdfDialog
-        entry={renaming}
-        onClose={() => setRenaming(null)}
-        onSubmit={actions.rename}
+      <FolderImportDialog
+        files={folderImport}
+        inherit={tag}
+        onClose={() => setFolderImport(null)}
+        onImport={items => {
+          setFolderImport(null);
+          void actions.importFiles(items, shouldUpload);
+        }}
       />
+      <PdfInfoDialog entry={editing} tree={tree} onClose={() => setEditing(null)} />
       <ConfirmDialog
         open={pendingDelete !== null}
         onOpenChange={open => {
           if (!open) setPendingDelete(null);
         }}
-        title={pdfText("file.deleteTitle")}
-        context={pendingDelete?.title}
+        title={
+          pendingDelete && pendingDelete.length > 1
+            ? pdfText("batch.deleteTitle", { count: pdfValue(pendingDelete.length) })
+            : pdfText("file.deleteTitle")
+        }
+        context={pendingDelete?.length === 1 ? pendingDelete[0].title : undefined}
         description={
-          pendingDelete?.isLocal ? pdfText("file.keepLocalCopy") : pdfText("file.keepRemote")
+          pendingDelete?.every(e => !e.isLocal)
+            ? pdfText("file.keepRemote")
+            : pdfText("file.keepLocalCopy")
         }
         impact={
           pendingDelete
-            ? pdfText(
-                pendingDelete.annotationCount ? "file.deleteImpactCount" : "file.deleteImpact",
-                { count: pdfValue(pendingDelete.annotationCount) }
-              )
+            ? pdfText(deleteAnnotations ? "file.deleteImpactCount" : "file.deleteImpact", {
+                count: pdfValue(deleteAnnotations),
+              })
             : undefined
         }
         danger
@@ -349,9 +629,16 @@ export function PdfsView() {
         onConfirm={async () => {
           if (!pendingDelete) return;
           setDeleting(true);
+          let removed = 0;
           try {
-            await actions.remove(pendingDelete);
+            for (const entry of pendingDelete) {
+              await actions.remove(entry);
+              removed += 1;
+            }
+            if (pendingDelete.length > 1)
+              toast.success(pdfText("batch.deleted", { count: pdfValue(removed) }));
             setPendingDelete(null);
+            selection.clear();
           } catch (error) {
             console.error("[pdfs] 删除失败", error);
             toast.error(pdfText("feedback.deleteFailed"));

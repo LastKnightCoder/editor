@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PDF 管理增强 · 交互设计稿</title>
+<link rel="stylesheet" href="mockup/base.css" />
+<link rel="stylesheet" href="mockup/library.css" />
+<link rel="stylesheet" href="mockup/overlay.css" />
+</head>
+<body>
+<header class="doc-head">
+  <div class="doc-title">
+    <h1>PDF 管理增强 · 交互设计稿</h1>
+    <p>层级标签树 · 半自动阅读状态 · 批量整理 · 导入即归类 · 轻量学术元信息</p>
+  </div>
+  <nav class="scenes" id="scenes">
+    <button data-scene="browse" class="on">浏览</button>
+    <button data-scene="tag">标签筛选</button>
+    <button data-scene="archived">只剩归档</button>
+    <button data-scene="batch">批量整理</button>
+    <button data-scene="list">列表视图</button>
+    <button data-scene="info">单篇信息 · arXiv</button>
+    <button data-scene="import">文件夹导入</button>
+    <button data-scene="reader">阅读页联动</button>
+  </nav>
+  <button class="mode" id="mode">深色</button>
+</header>
+
+<main class="doc">
+  <div class="win" id="win">
+    <div id="app" class="app"></div>
+    <div id="layer"><div id="dlg"></div><div id="pop"></div><div id="toast"></div></div>
+  </div>
+
+  <section class="notes">
+    <div class="note">
+      <h3>标签树在侧栏</h3>
+      <p>PDF 在栈顶时，侧栏入口下展开层级标签树，计数含子标签。点名字筛选，再点一次回到全部；悬停行尾出现 ⋯，可重命名或删除，子标签跟着改。</p>
+    </div>
+    <div class="note">
+      <h3>状态 chips</h3>
+      <p>「全部」不含归档。「未整理」= 没有标签且没归档，打上任意标签就离开这里。某个标签下只剩归档时，给一句说明和「查看已归档」。</p>
+    </div>
+    <div class="note">
+      <h3>半自动阅读状态</h3>
+      <p>首次打开 → 在读；翻到末页 → 已读（单页文件不自动标）。已读、归档的重新打开不倒退。阅读页底栏「跳到末页」可以试，toast 带撤销。</p>
+    </div>
+    <div class="note">
+      <h3>批量整理</h3>
+      <p>悬停封面左上角勾选，<kbd>⌘</kbd> 点选、<kbd>Shift</kbd> 区间、<kbd>⌘A</kbd> 全选当前结果，<kbd>Esc</kbd> 先关弹层再退多选。操作条在筛选行下方展开，不压住内容。打标签是三态勾选：半勾 = 部分已有。</p>
+    </div>
+    <div class="note">
+      <h3>导入即整理</h3>
+      <p>侧栏选中标签时，导入的文件自动带上它。文件夹的子目录变成层级标签，可接在当前标签下或以文件夹名为起点。同内容文件不重复建，带了新标签就追加到已有条目。</p>
+    </div>
+    <div class="note">
+      <h3>单篇信息</h3>
+      <p>改名弹窗升级为「PDF 信息」：标题、标签、状态、作者、年份、出处、备注。DOI / arXiv 识别后逐字段对照，默认只补空字段。BibTeX 可复制，也可粘贴解析填入。这些改动都不动 update_time，阅读器不重载。</p>
+    </div>
+  </section>
+</main>
+
+<script src="mockup/icons.js"></script>
+<script src="mockup/data.js"></script>
+<script src="mockup/library.js"></script>
+<script src="mockup/overlay.js"></script>
+<script src="mockup/dialogs.js"></script>
+<script src="mockup/import.js"></script>
+<script src="mockup/reader.js"></script>
+<script src="mockup/actions.js"></script>
+<script src="mockup/main.js"></script>
+</body>
+</html>

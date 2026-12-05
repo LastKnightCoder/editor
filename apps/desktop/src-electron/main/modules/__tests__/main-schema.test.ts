@@ -131,6 +131,39 @@ it("历史载荷升级在版本标记写入失败时整体回滚，不留下半�
 });
 
 describe("主库当前基线", () => {
+  it("PDF 元数据升级补列并按阅读记录回填一次状态，保留旧行与 update_time", () => {
+    db.exec(`
+      CREATE TABLE pdfs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,create_time INTEGER NOT NULL,update_time INTEGER NOT NULL,
+        tags TEXT,content TEXT,is_local INTEGER NOT NULL,category TEXT DEFAULT 'default',
+        file_name TEXT,file_path TEXT,remote_url TEXT,page_count INTEGER,last_open_time INTEGER,last_page INTEGER
+      );
+      INSERT INTO pdfs(id,create_time,update_time,tags,is_local,file_name,page_count,last_open_time,last_page) VALUES
+        (1,1,7,'[]',1,'never.pdf',10,NULL,NULL),
+        (2,1,7,'[]',1,'midway.pdf',10,5,4),
+        (3,1,7,'["课程"]',1,'finished.pdf',10,5,10),
+        (4,1,7,'[]',1,'single.pdf',1,5,1);
+      CREATE TABLE schema_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL);
+      INSERT INTO schema_meta VALUES('main_schema_version','24',1),('main_schema_hash','old',1);
+    `);
+    ensureMainSchema(db);
+    const rows = () =>
+      db.prepare("SELECT id,update_time,tags,reading_status,title FROM pdfs ORDER BY id").all();
+    expect(rows()).toEqual([
+      { id: 1, update_time: 7, tags: "[]", reading_status: "unread", title: null },
+      { id: 2, update_time: 7, tags: "[]", reading_status: "reading", title: null },
+      { id: 3, update_time: 7, tags: '["课程"]', reading_status: "done", title: null },
+      { id: 4, update_time: 7, tags: "[]", reading_status: "reading", title: null },
+    ]);
+    // 回填只在补列时执行一次：用户之后手动改的状态不会被再次推断覆盖
+    db.exec("UPDATE pdfs SET reading_status='archived' WHERE id=1");
+    db.exec("UPDATE schema_meta SET value='old' WHERE key='main_schema_hash'");
+    ensureMainSchema(db);
+    expect(db.prepare("SELECT reading_status FROM pdfs WHERE id=1").get()).toEqual({
+      reading_status: "archived",
+    });
+  });
+
   it("地点升级在同一事务内补列并保留旧日程，失败可重试且只记录一次地点变更", () => {
     db.exec(`
       CREATE TABLE calendar_event (

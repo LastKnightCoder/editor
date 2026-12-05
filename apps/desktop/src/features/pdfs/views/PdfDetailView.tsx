@@ -4,12 +4,15 @@
  * 声明当前 PDF 上下文、getTurnContext（含可选标注块）与页内跳页回调，绝不改动 systemPrompt 或工具表。
  */
 
-import { pdfText, pdfFileTitle, usePdfI18n } from "../i18n";
+import { pdfDisplayTitle, pdfText, usePdfI18n } from "../i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileX, PanelLeft } from "lucide-react";
-import { Button, IconButton, Loading, cn } from "@tau/ui";
-import { readBinaryFile, recordPdfOpen, recordPdfPage } from "@/commands";
+import { Button, IconButton, Loading, cn, toast } from "@tau/ui";
+import { patchPdfMeta, recordPdfOpen, recordPdfPage } from "@/commands";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { getDatabaseConnection } from "@/services/command-context";
+import { captureLibraryFiles } from "@/services/library-files";
 import { syncLastPage } from "../lastPage";
 import { useShellStore } from "@/app/shellStore";
 import { useSidebarCollapsedWhile } from "@/app/useSidebarCollapsedWhile";
@@ -21,10 +24,17 @@ import {
   type ActivePageChatContext,
   type PdfFollowUpContext,
 } from "@/services/active-page-chat-context";
-import type { Pdf } from "@/types";
+import type { Pdf, PdfReadingStatus } from "@/types";
 import type { PdfCitationTarget } from "@/utils/pdfCitation";
 
-import { useDatabaseReady, usePdfDetail } from "../queries";
+import {
+  detailKey,
+  invalidatePdfMeta,
+  libraryKey,
+  useDatabaseReady,
+  usePdfDetail,
+} from "../queries";
+import { PdfReaderMeta } from "../components/PdfReaderMeta";
 import type { AnnotationFilter, PdfQuote } from "../reader/annotationModel";
 import { usePdfAnnotationList, usePdfIndex } from "../reader/data";
 import { buildAnnotationsContextBlock } from "../reader/pdfQuickAi";
@@ -41,6 +51,7 @@ import { saveThumbnailFromBytes } from "../thumbnails";
 const PAGE_KEY = "pdf-detail";
 /** 阅读位置写回的防抖：连续滚动只落最后的位置 */
 const PAGE_SAVE_DELAY = 1500;
+const READER_COMMANDS = { patchPdfMeta, recordPdfOpen, recordPdfPage, captureLibraryFiles };
 
 export function PdfDetailView() {
   const { t } = usePdfI18n();
@@ -48,7 +59,7 @@ export function PdfDetailView() {
   const { pdfId, annotation } = usePageParams<{ pdfId: number; annotation?: number }>();
   const { navigator } = usePage();
   const { pdf, loading } = usePdfDetail(pdfId);
-  const title = pdf ? pdfFileTitle(pdf.fileName) : null;
+  const title = pdf ? pdfDisplayTitle(pdf) : null;
   const leftOpen = useReaderPrefs(s => s.leftOpen);
   const toggleLeft = useReaderPrefs(s => s.toggleLeft);
   useSidebarCollapsedWhile(true);
@@ -80,6 +91,7 @@ export function PdfDetailView() {
             <span className="text-ink-1 min-w-0 truncate font-medium">{title}</span>
           </>
         )}
+        {pdf && <PdfReaderMeta key={pdf.id} pdf={pdf} />}
       </span>
     ),
     [navigator, title, pdf, leftOpen, toggleLeft, t]
@@ -125,19 +137,76 @@ function PdfReaderPage({ pdf, annotationId }: { pdf: Pdf; annotationId: number |
   const { navigator } = usePage();
   const client = useQueryClient();
   const { database } = useDatabaseReady();
+  const { commands, connectionId } = useDatabaseCommands(READER_COMMANDS, database);
   const file = usePdfFile(pdf);
   const index = usePdfIndex(pdf, file.resolvedPath);
   const annotationRecords = usePdfAnnotationList(pdf.id) ?? [];
-  const title = pdfFileTitle(pdf.fileName);
+  const title = pdfDisplayTitle(pdf);
 
-  const invalidateLibrary = useCallback(
-    () => client.invalidateQueries({ queryKey: ["pdfs", "library"] }),
-    [client]
+  const statusRef = useRef<PdfReadingStatus>(pdf.readingStatus ?? "unread");
+  statusRef.current = pdf.readingStatus ?? "unread";
+  const statusRequest = useRef(0);
+  const isCurrentConnection = useCallback(
+    () => getDatabaseConnection(database)?.connectionId === connectionId,
+    [database, connectionId]
+  );
+
+  const invalidateLibrary = useCallback(() => {
+    if (isCurrentConnection()) return client.invalidateQueries({ queryKey: libraryKey(database) });
+  }, [client, database, isCurrentConnection]);
+
+  const syncReadingStatus = useCallback(
+    (next: PdfReadingStatus) => {
+      if (!isCurrentConnection()) return;
+      statusRef.current = next;
+      client.setQueryData<Pdf | null>(detailKey(database, pdf.id), prev =>
+        prev ? { ...prev, readingStatus: next } : prev
+      );
+      void invalidateLibrary();
+    },
+    [client, database, pdf.id, invalidateLibrary, isCurrentConnection]
+  );
+
+  const undoStatus = useCallback(
+    (previous: PdfReadingStatus) => {
+      const request = ++statusRequest.current;
+      void commands
+        .patchPdfMeta(pdf.id, { readingStatus: previous })
+        .then(() => {
+          if (request !== statusRequest.current || !isCurrentConnection()) return;
+          syncReadingStatus(previous);
+          return invalidatePdfMeta(client, database);
+        })
+        .catch(() => {
+          toast.error(pdfText("batch.failed"));
+        });
+    },
+    [commands, pdf.id, client, database, syncReadingStatus, isCurrentConnection]
   );
 
   useEffect(() => {
-    void recordPdfOpen(pdf.id).then(invalidateLibrary);
-  }, [pdf.id, invalidateLibrary]);
+    const before = statusRef.current;
+    const request = ++statusRequest.current;
+    void commands
+      .recordPdfOpen(pdf.id)
+      .then(next => {
+        if (request !== statusRequest.current || !isCurrentConnection()) return;
+        if (next && next !== before) {
+          syncReadingStatus(next);
+          if (before === "unread" && next === "reading") {
+            toast.success(pdfText("reader.autoReading"), {
+              action: {
+                label: pdfText("action.undo"),
+                onClick: () => undoStatus(before),
+              },
+            });
+          }
+        } else {
+          void invalidateLibrary();
+        }
+      })
+      .catch(error => console.warn("[pdfs] 记录打开状态失败", error));
+  }, [commands, pdf.id, syncReadingStatus, undoStatus, invalidateLibrary, isCurrentConnection]);
 
   const [jumpTarget, setJumpTarget] = useState<PdfCitationTarget | null>(null);
   const [jumpAnnotationRequest, setJumpAnnotationRequest] = useState<{
@@ -171,42 +240,99 @@ function PdfReaderPage({ pdf, annotationId }: { pdf: Pdf; annotationId: number |
     page && page > 0 ? page : (initialPosition?.page ?? pdf.lastPage ?? 1)
   );
 
-  const pendingPosition = useRef<ReadingPosition | null>(null);
-  const savedPage = useRef(pdf.lastPage ?? null);
+  const pendingPosition = useRef<{
+    database: string;
+    connectionId: string | undefined;
+    position: ReadingPosition;
+  } | null>(null);
+  const savedPage = useRef({ database, connectionId, page: pdf.lastPage ?? null });
+  if (savedPage.current.database !== database || savedPage.current.connectionId !== connectionId) {
+    savedPage.current = { database, connectionId, page: null };
+  }
   const saveTimer = useRef<number | null>(null);
+  const persistPage = useCallback(
+    (pageNumber: number) => {
+      const before = statusRef.current;
+      const request = ++statusRequest.current;
+      return commands
+        .recordPdfPage(pdf.id, pageNumber)
+        .then(next => {
+          if (request !== statusRequest.current || !isCurrentConnection()) return;
+          if (next && next !== before) {
+            syncReadingStatus(next);
+            if (before === "reading" && next === "done") {
+              toast.success(pdfText("reader.autoDone"), {
+                action: { label: pdfText("action.undo"), onClick: () => undoStatus(before) },
+              });
+            }
+          } else void invalidateLibrary();
+        })
+        .catch(error => {
+          if (isCurrentConnection() && savedPage.current.page === pageNumber)
+            savedPage.current.page = null;
+          console.warn("[pdfs] 记录阅读位置失败", error);
+        });
+    },
+    [commands, pdf.id, syncReadingStatus, undoStatus, invalidateLibrary, isCurrentConnection]
+  );
+
+  const previousPageCount = useRef(pdf.pageCount ?? null);
+  useEffect(() => {
+    const wasUnknown = previousPageCount.current === null;
+    const pageCount = pdf.pageCount ?? null;
+    const lastPage = savedPage.current.page;
+    previousPageCount.current = pageCount;
+    if (
+      wasUnknown &&
+      pageCount !== null &&
+      pageCount > 1 &&
+      lastPage !== null &&
+      lastPage >= pageCount
+    )
+      void persistPage(lastPage);
+  }, [pdf.pageCount, persistPage]);
+
   const flushPosition = useCallback(() => {
+    const pending = pendingPosition.current;
+    if (pending && (pending.database !== database || pending.connectionId !== connectionId)) return;
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = null;
-    const position = pendingPosition.current;
-    if (position === null) return;
     pendingPosition.current = null;
+    if (!pending || !isCurrentConnection()) return;
+    const { position } = pending;
     useReadingPositions.getState().save(pdf.id, position);
-    if (position.page === savedPage.current) return;
-    savedPage.current = position.page;
+    if (position.page === savedPage.current.page) return;
+    savedPage.current.page = position.page;
     syncLastPage(client, database, pdf.id, position.page);
-    void recordPdfPage(pdf.id, position.page).then(invalidateLibrary);
-  }, [pdf.id, client, database, invalidateLibrary]);
+    void persistPage(position.page);
+  }, [pdf.id, client, database, connectionId, persistPage, isCurrentConnection]);
   // 卸载或保活隐藏（effect 停驻）时立即写回
   useEffect(() => flushPosition, [flushPosition]);
 
   const onPositionChange = useCallback(
     (position: ReadingPosition) => {
-      pendingPosition.current = position;
+      if (!isCurrentConnection()) return;
+      pendingPosition.current = { database, connectionId, position };
       setCurrentPage(prev => (prev === position.page ? prev : position.page));
       if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
       saveTimer.current = window.setTimeout(flushPosition, PAGE_SAVE_DELAY);
     },
-    [flushPosition]
+    [database, connectionId, flushPosition, isCurrentConnection]
   );
 
   // 还没有缩略图（页数为空即从未生成）：文件就位后补一张
   const needsThumbnail = pdf.pageCount == null;
   useEffect(() => {
     if (!needsThumbnail || !file.resolvedPath) return;
-    void readBinaryFile(file.resolvedPath)
-      .then(bytes => saveThumbnailFromBytes(pdf.id, bytes))
-      .then(invalidateLibrary);
-  }, [needsThumbnail, file.resolvedPath, pdf.id, invalidateLibrary]);
+    const filePath = file.resolvedPath;
+    void commands
+      .captureLibraryFiles()
+      .then(async ({ context, commands: files }) => {
+        await saveThumbnailFromBytes(pdf.id, await files.readBinaryFile(filePath), context);
+        if (isCurrentConnection()) await invalidatePdfMeta(client, database);
+      })
+      .catch(error => console.warn("[pdfs] 补充缩略图失败", error));
+  }, [commands, needsThumbnail, file.resolvedPath, pdf.id, client, database, isCurrentConnection]);
 
   const chatOpen = useShellStore(s => s.assistView === "chat");
 

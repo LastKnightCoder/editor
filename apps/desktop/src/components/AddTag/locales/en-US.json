@@ -37,5 +37,10 @@
   "amount.article_one": "{{amount}} article",
   "amount.article_other": "{{amount}} articles",
   "amount.todo_one": "{{amount}} task",
-  "amount.todo_other": "{{amount}} tasks"
+  "amount.todo_other": "{{amount}} tasks",
+  "amount.pdf_one": "{{amount}} PDF",
+  "amount.pdf_other": "{{amount}} PDFs",
+  "delete.pdf": "This tag will be removed from all PDFs. The files will remain.",
+  "delete.pdfTree": "This tag and its child tags will be removed from all PDFs. The files will remain.",
+  "child.menu": "New child tag…"
 }
