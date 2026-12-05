@@ -1,4 +1,5 @@
 import { pluginTranslator, usePluginI18n, pluginPermission, pluginError } from "./i18n";
+import { pluginControlsTranslator, usePluginControlsI18n } from "./controls.i18n";
 import { PluginOperations } from "./PluginOperations";
 import {
   createSettingsDraftController,
@@ -17,6 +18,7 @@ import {
   Layers,
   MoreHorizontal,
   ShieldAlert,
+  ShieldCheck,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { comparePluginVersions } from "@tau/plugins/package";
@@ -42,7 +44,11 @@ import { PluginChangesBanner } from "./components/PluginChangesBanner";
 import { PluginIcon } from "./components/PluginIcon";
 import { PluginManageSheet } from "./components/PluginManageSheet";
 import { PluginSettingsCard } from "./components/PluginSettingsCard";
-import { SettingsDraftBar, SettingsLeaveSheet } from "./components/SettingsDraftBar";
+import {
+  SettingsDraftBar,
+  SettingsLeaveSheet,
+  useSettingsDraftSnapshot,
+} from "./components/SettingsDraftBar";
 import { PluginMarkdown } from "./components/PluginMarkdown";
 import { ReleaseHistoryList } from "./components/ReleaseHistoryList";
 import { StoreActionButton } from "./components/StoreActionButton";
@@ -50,9 +56,9 @@ import { TargetSummary } from "./components/TargetSummary";
 import { PLATFORM_LABELS, categoryLabel } from "./components/centerDisplay";
 import {
   STATUS_DISPLAY,
-  TONE_CLASS,
   hasPendingChange,
   lifecycleOf,
+  type StatusTone,
 } from "./components/pluginStatus";
 import { storePrimaryAction, storeActionReason, storeTaskPhase } from "./components/storeActions";
 import {
@@ -63,16 +69,26 @@ import {
   useMobileCenterVersions,
 } from "./data/center-queries";
 import { usePluginManager, type ManagedPluginItem } from "./data/usePluginManager";
+
 const t = pluginTranslator.t;
+const tc = pluginControlsTranslator.t;
 
 type DetailTab = "intro" | "settings" | "permissions" | "versions";
+
+const STATUS_DOT: Record<StatusTone, string> = {
+  ok: "bg-ok",
+  warn: "bg-warn",
+  danger: "bg-danger",
+  info: "bg-info",
+  neutral: "bg-ink-3",
+};
 
 const swallow = (action: Promise<unknown>) => void action.catch(() => undefined);
 const open = (url: string) => swallow(openUrl(url));
 
 /**
- * 插件详情：商店资料与已安装管理合一。头部回答「是什么、能不能用、在不在运行」，
- * 下方分段标签承载介绍、设置、权限与版本；资料取本平台最高声明版本，安装取选版结果。
+ * 插件详情：商店资料与已安装管理合一。顶部直出身份、定位与主操作，
+ * 下方吸顶分段标签与连续纸面承载介绍、设置、权限与版本。
  * 未连上插件中心时（开发安装、离线）只展示本机已安装信息。
  */
 export function PluginDetail() {
@@ -88,8 +104,10 @@ export function PluginDetail() {
   const runtime = useMobilePlugins();
   const idPrefix = useId();
   const [tab, setActiveTab] = useState<DetailTab>("intro");
+  const [scrolledPastHero, setScrolledPastHero] = useState(false);
   // 设置分区的草稿跟随详情页实例：切 tab、切分组、返回都先问
   const [draft] = useState(() => createSettingsDraftController());
+  const draftSnapshot = useSettingsDraftSnapshot(draft);
   useEffect(() => () => draft.dispose(), [draft]);
   const setTab = (next: DetailTab) =>
     void draft.confirmLeave().then(leave => leave && setActiveTab(next));
@@ -141,13 +159,16 @@ export function PluginDetail() {
     );
 
   const manifest = center?.content.manifest;
-  const name = resolvePluginMetadata(
+  const resolvedMeta = resolvePluginMetadata(
     {
       name: manifest?.name ?? installed?.name ?? pluginId,
+      description: manifest?.description,
       i18n: manifest?.i18n ?? installed?.i18n,
     },
     locale
-  ).name;
+  );
+  const name = resolvedMeta.name;
+  const description = resolvedMeta.description ?? "";
   const primary = storePrimaryAction({
     compatibleVersion: compatible?.version ?? null,
     installed,
@@ -159,16 +180,37 @@ export function PluginDetail() {
     installed?.permissions ??
       (manifest && "permissions" in manifest ? (manifest.permissions ?? []) : [])
   );
-  const tabs: { key: DetailTab; label: string }[] = [
+  const status = installed ? lifecycleOf(installed, phase, task?.error) : null;
+  const hasStoreAction = !installed || primary.kind !== "installed" || !!phase;
+  const hasUpdate = primary.kind === "update";
+  const hasPendingPermissions = Boolean(
+    installed && runtime?.permissions && runtime.permissions.pendingFor(pluginId).length > 0
+  );
+  const fullyCompatible = Boolean(
+    resolution.data && latest && compatible && compatible.version === latest.version
+  );
+
+  const tabs: { key: DetailTab; label: string; dot?: boolean }[] = [
     { key: "intro", label: t("detail.intro") },
-    ...(installed ? [{ key: "settings" as const, label: t("common.settings") }] : []),
-    { key: "permissions", label: t("detail.permissions") },
-    { key: "versions", label: t("detail.versions") },
+    ...(installed
+      ? [{ key: "settings" as const, label: t("common.settings"), dot: draftSnapshot.dirty }]
+      : []),
+    { key: "permissions", label: t("detail.permissions"), dot: hasPendingPermissions },
+    { key: "versions", label: t("detail.versions"), dot: hasUpdate },
   ];
   const activeTab = tabs.some(item => item.key === tab) ? tab : "intro";
+  const contributions =
+    installed?.active && runtime?.contributions ? runtime.contributions(pluginId) : null;
+  const mcpSourceId = runtime?.aiMcp?.getSnapshot().find(state => state.pluginId === pluginId)?.id;
 
   return (
     <PluginPageShell
+      bleed
+      title={scrolledPastHero ? name : undefined}
+      onScroll={event => {
+        const past = event.currentTarget.scrollTop > 56;
+        if (past !== scrolledPastHero) setScrolledPastHero(past);
+      }}
       actions={
         <>
           <PageHeaderButton
@@ -186,22 +228,20 @@ export function PluginDetail() {
         </>
       }
     >
-      <div className="flex flex-col gap-3 pb-8">
+      {/* 头部决策区：身份、简介、单一操作行与异常提示，直接落在 bg-page 上 */}
+      <div className="flex shrink-0 flex-col gap-3.5 px-5 pt-2 pb-4">
         <Hero
           pluginId={pluginId}
           name={name}
+          description={description}
           publisher={center?.publisher.login ?? null}
           version={installed?.version ?? latest?.version ?? null}
-          installed={installed}
-          phase={phase}
-          taskError={task?.error}
+          size={center ? formatSize(center.size) : null}
           category={manifest?.categories?.[0] ?? null}
         />
+
         <div className="flex items-center gap-2.5">
-          {installed && manager.managementEnabled && (
-            <EnableSwitch item={installed} manager={manager} />
-          )}
-          {(!installed || primary.kind !== "installed" || phase) && (
+          {hasStoreAction && (
             <StoreActionButton
               size="lg"
               primary={primary}
@@ -211,19 +251,30 @@ export function PluginDetail() {
               onRetry={() => swallow(install.retry(pluginId))}
             />
           )}
+          {installed && status && (
+            <StatusControl
+              item={installed}
+              status={status}
+              manager={manager}
+              compact={hasStoreAction}
+            />
+          )}
         </div>
+
         {storeActionReason(primary) && (
           <p className="text-ink-3 text-[12px]">{storeActionReason(primary)}</p>
         )}
         {installed && hasPendingChange(installed) && <PluginChangesBanner changes={[name]} />}
         {installed?.error && (
-          <p role="alert" className="text-danger text-[12.5px] break-words">
+          <p
+            role="alert"
+            className="bg-danger-soft text-danger rounded-[12px] px-3.5 py-2.5 text-[12.5px] leading-relaxed break-words"
+          >
             {installed.errorCode ? t(installed.errorCode) : installed.error}
           </p>
         )}
-        {latest && center && <Stats release={center} host={host?.platform ?? null} />}
         {host && resolution.isPending ? (
-          <p className="text-ink-3 px-1 text-[12px]">{t("detail.checking")}</p>
+          <p className="text-ink-3 text-[12px]">{t("detail.checking")}</p>
         ) : resolution.data && latest ? (
           <CompatibilityNote
             latestVersion={latest.version}
@@ -235,117 +286,58 @@ export function PluginDetail() {
             {t("detail.checkFailed", { error: pluginError(resolution.error) })}
           </p>
         ) : !host && config.data ? (
-          <p className="text-ink-3 px-1 text-[12px]">{t("detail.mobileUnsupported")}</p>
+          <p className="text-ink-3 text-[12px]">{t("detail.mobileUnsupported")}</p>
         ) : null}
-
-        <DetailTabs idPrefix={idPrefix} items={tabs} value={activeTab} onChange={setTab} />
-        <div
-          role="tabpanel"
-          id={`${idPrefix}-panel-${activeTab}`}
-          aria-labelledby={`${idPrefix}-tab-${activeTab}`}
-          className="flex flex-col gap-3"
-        >
-          {activeTab === "intro" && (
-            <IntroTab
-              pluginId={pluginId}
-              release={center}
-              installedLocales={installed?.locales}
-              loading={!!latest && release.isPending}
-              editor={!!installed?.editor}
-            />
-          )}
-          {activeTab === "settings" && installed && (
-            <SettingsTab runtime={runtime} item={installed} draft={draft} />
-          )}
-          {activeTab === "permissions" && runtime?.data && installed && (
-            <PluginOperations
-              data={runtime.data}
-              pluginId={pluginId}
-              database={runtime.workspaceId}
-            />
-          )}
-          {activeTab === "permissions" && runtime?.permissions && installed && (
-            <PluginPermissionControls
-              broker={runtime.permissions}
-              database={runtime.workspaceId}
-              pluginId={pluginId}
-              pluginName={installed.name ?? pluginId}
-              permissions={permissions}
-            />
-          )}
-          {activeTab === "permissions" && (
-            <PermissionsTab
-              permissions={permissions}
-              contributions={installed?.active && runtime ? runtime.contributions(pluginId) : null}
-              installed={!!installed}
-              pluginId={pluginId}
-              mcpSourceId={
-                runtime?.aiMcp?.getSnapshot().find(state => state.pluginId === pluginId)?.id
-              }
-            />
-          )}
-          {activeTab === "versions" && (
-            <section className="flex flex-col gap-3">
-              {history.length > 0 ? (
-                <div className="bg-surface overflow-hidden rounded-2xl">
-                  <ReleaseHistoryList
-                    platformLabel={host ? PLATFORM_LABELS[host.platform] : t("detail.thisPlatform")}
-                    items={history.map((item, index) => {
-                      const minAppVersion = host && item.targets[host.platform]?.minAppVersion;
-                      return {
-                        releaseId: item.releaseId,
-                        version: item.version,
-                        publishedAt: item.publishedAt,
-                        declared: !host || !!item.targets[host.platform],
-                        requiredAppVersion:
-                          host &&
-                          minAppVersion &&
-                          comparePluginVersions(host.appVersion, minAppVersion) < 0
-                            ? minAppVersion
-                            : undefined,
-                        latest: index === 0,
-                        compatible: item.releaseId === compatible?.releaseId,
-                        installed: item.version === installed?.version,
-                      };
-                    })}
-                  />
-                </div>
-              ) : (
-                <p className="text-ink-3 px-1 text-[13px]">
-                  {versions.isPending
-                    ? t("detail.loadingVersions")
-                    : t("detail.versionsUnavailable")}
-                </p>
-              )}
-              {versions.hasNextPage && (
-                <Button
-                  className="min-h-11 self-center"
-                  loading={versions.isFetchingNextPage}
-                  onClick={() => void versions.fetchNextPage()}
-                >
-                  {t("detail.moreVersions")}
-                </Button>
-              )}
-              <p className="text-ink-3 px-1 text-[12px]">{t("detail.versionHint")}</p>
-              {center?.content.changelog && (
-                <Group title={t("detail.changelog")}>
-                  <PluginMarkdown source={center.content.changelog} />
-                </Group>
-              )}
-              {latest && (
-                <details className="bg-surface rounded-2xl px-3.5 py-3">
-                  <summary className="text-ink-2 cursor-pointer text-[13px] font-semibold">
-                    {t("detail.compatibilityDetails")}
-                  </summary>
-                  <div className="pt-3">
-                    <TargetSummary targets={latest.targets} platform={host?.platform ?? null} />
-                  </div>
-                </details>
-              )}
-            </section>
-          )}
-        </div>
       </div>
+
+      <DetailTabs idPrefix={idPrefix} items={tabs} value={activeTab} onChange={setTab} />
+
+      {/* 连续纸面正文区：统一 bg-surface 铺满底部，以细分隔线和留白分层 */}
+      <div
+        role="tabpanel"
+        id={`${idPrefix}-panel-${activeTab}`}
+        aria-labelledby={`${idPrefix}-tab-${activeTab}`}
+        className="bg-surface flex flex-1 flex-col gap-5 px-5 pt-4 pb-[calc(2.5rem+var(--mobile-screen-safe-bottom))]"
+      >
+        {activeTab === "intro" && (
+          <IntroTab
+            pluginId={pluginId}
+            release={center}
+            host={host?.platform ?? null}
+            fullyCompatible={fullyCompatible}
+            installedLocales={installed?.locales}
+            loading={!!latest && release.isPending}
+            editor={!!installed?.editor}
+            installed={!!installed}
+            contributions={contributions}
+            mcpSourceId={mcpSourceId}
+          />
+        )}
+        {activeTab === "settings" && installed && (
+          <SettingsTab runtime={runtime} item={installed} manager={manager} draft={draft} />
+        )}
+        {activeTab === "permissions" && (
+          <PermissionsTab
+            pluginId={pluginId}
+            pluginName={installed?.name ?? name}
+            permissions={permissions}
+            installed={!!installed}
+            runtime={runtime}
+          />
+        )}
+        {activeTab === "versions" && (
+          <VersionsTab
+            history={history}
+            host={host}
+            latest={latest}
+            center={center}
+            compatible={compatible}
+            installed={installed}
+            versions={versions}
+          />
+        )}
+      </div>
+
       {installing && (
         <CenterInstallSheet
           pluginId={pluginId}
@@ -370,68 +362,96 @@ export function PluginDetail() {
 function Hero({
   pluginId,
   name,
+  description,
   publisher,
   version,
-  installed,
-  phase,
-  taskError,
+  size,
   category,
 }: {
   pluginId: string;
   name: string;
+  description: string;
   publisher: string | null;
   version: string | null;
-  installed: ManagedPluginItem | null;
-  phase: ReturnType<typeof storeTaskPhase>;
-  taskError: unknown;
+  size: string | null;
   category: Parameters<typeof categoryLabel>[0] | null;
 }) {
   usePluginI18n();
-  const status = installed ? lifecycleOf(installed, phase, taskError) : null;
+  const meta = [publisher && `@${publisher}`, category && categoryLabel(category), size].filter(
+    Boolean
+  );
   return (
-    <header className="flex items-center gap-3.5 pt-1">
-      <PluginIcon id={pluginId} name={name} size="xl" />
-      <div className="min-w-0 flex-1">
-        <h1 className="text-ink-1 text-[21px] leading-tight font-extrabold">{name}</h1>
-        <p className="text-ink-2 mt-0.5 truncate text-[12.5px]">
-          {[publisher && `@${publisher}`, version && `v${version}`].filter(Boolean).join(" · ")}
-        </p>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {status && (
-            <span
-              className={cn(
-                "rounded-full px-2 py-px text-[11px] font-semibold",
-                TONE_CLASS[STATUS_DISPLAY[status.kind].tone]
-              )}
-            >
-              {STATUS_DISPLAY[status.kind].label}
-            </span>
-          )}
-          {category && (
-            <span className="bg-surface text-ink-2 rounded-full px-2 py-px text-[11px] font-semibold">
-              {categoryLabel(category)}
-            </span>
+    <header className="flex items-start gap-3.5">
+      <PluginIcon id={pluginId} name={name} size="lg" />
+      <div className="min-w-0 flex-1 pt-0.5">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <h1 className="text-ink-1 text-[20px] leading-tight font-extrabold tracking-tight">
+            {name}
+          </h1>
+          {version && (
+            <span className="text-ink-3 font-mono text-[12px] font-medium">v{version}</span>
           )}
         </div>
+        {description && (
+          <p className="text-ink-2 mt-1 line-clamp-2 text-[13px] leading-[1.45]">{description}</p>
+        )}
+        {meta.length > 0 && (
+          <p className="text-ink-3 mt-1.5 truncate text-[12px]">{meta.join(" · ")}</p>
+        )}
       </div>
     </header>
   );
 }
 
-function EnableSwitch({
+function StatusControl({
   item,
+  status,
   manager,
+  compact,
 }: {
   item: ManagedPluginItem;
+  status: ReturnType<typeof lifecycleOf>;
   manager: ReturnType<typeof usePluginManager>;
+  compact: boolean;
 }) {
   const { locale } = usePluginI18n();
+  const display = STATUS_DISPLAY[status.kind];
   const kind = item.enabled ? "disable" : "enable";
-  return (
-    <label className="bg-surface flex h-11 min-w-0 flex-1 items-center gap-3 rounded-[14px] px-3.5">
-      <span className="text-ink-1 flex-1 text-[14px] font-semibold">
-        {item.enabled ? t("state.active") : t("state.disabled")}
+  const indicator = (
+    <span className="flex min-w-0 items-center gap-2">
+      <span aria-hidden className={cn("size-2 shrink-0 rounded-full", STATUS_DOT[display.tone])} />
+      <span
+        className={cn(
+          "truncate font-semibold",
+          compact ? "text-ink-2 text-[12.5px]" : "text-ink-1 text-[13.5px]"
+        )}
+      >
+        {display.label}
       </span>
+    </span>
+  );
+
+  if (!manager.managementEnabled) {
+    return (
+      <div
+        className={cn(
+          "bg-surface border-line-1 flex h-11 items-center rounded-[13px] border px-3.5",
+          compact ? "shrink-0" : "min-w-0 flex-1"
+        )}
+      >
+        {indicator}
+      </div>
+    );
+  }
+
+  return (
+    <label
+      className={cn(
+        "bg-surface border-line-1 flex h-11 items-center justify-between gap-2.5 rounded-[13px] border",
+        compact ? "shrink-0 px-3" : "min-w-0 flex-1 px-3.5"
+      )}
+    >
+      {indicator}
       <Switch
         aria-label={t(item.enabled ? "manage.disableName" : "manage.enableName", {
           name: resolvePluginMetadata(item, locale).name,
@@ -444,114 +464,164 @@ function EnableSwitch({
   );
 }
 
-function Stats({
-  release,
-  host,
-}: {
-  release: CenterRelease;
-  host: keyof CenterRelease["targets"] | null;
-}) {
-  const { locale } = usePluginI18n();
-  const minApp = host ? release.targets[host]?.minAppVersion : undefined;
-  const cells: [string, string][] = [
-    [t("detail.version"), `v${release.version}`],
-    [t("detail.size"), formatSize(release.size)],
-    ...(minApp ? ([[t("detail.requireTau"), `≥ ${minApp}`]] as [string, string][]) : []),
-    [
-      t("detail.published"),
-      new Intl.DateTimeFormat(locale, {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        timeZone: "UTC",
-      }).format(new Date(release.publishedAt)),
-    ],
-  ];
-  return (
-    <dl
-      className={cn(
-        "bg-surface grid rounded-2xl py-2.5",
-        cells.length === 4 ? "grid-cols-4" : "grid-cols-3"
-      )}
-    >
-      {cells.map(([label, value], index) => (
-        <div
-          key={index}
-          className={cn(
-            "flex min-w-0 flex-col items-center px-1",
-            index > 0 && "border-line-2 border-l"
-          )}
-        >
-          <dd className="text-ink-1 max-w-full truncate text-[13.5px] font-bold tabular-nums">
-            {value}
-          </dd>
-          <dt className="text-ink-3 text-[10.5px]">{label}</dt>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  usePluginI18n();
-  return (
-    <section className="flex flex-col gap-1.5">
-      <h2 className="text-ink-3 px-1 text-[12px] font-semibold">{title}</h2>
-      <div className="bg-surface rounded-2xl px-3.5 py-3">{children}</div>
-    </section>
-  );
-}
-
 function InfoRow({ label, children }: { label: string; children: ReactNode }) {
   usePluginI18n();
   return (
-    <div className="border-line-2 flex items-center justify-between gap-3 py-2.5 text-[13px] [&+&]:border-t">
+    <div className="border-line-2 flex items-center justify-between gap-4 py-2.5 text-[13px] [&+&]:border-t">
       <dt className="text-ink-3 shrink-0">{label}</dt>
-      <dd className="text-ink-1 flex min-w-0 items-center gap-1 truncate">{children}</dd>
+      <dd className="text-ink-1 flex min-w-0 items-center justify-end gap-1 truncate text-right">
+        {children}
+      </dd>
     </div>
   );
 }
 
+const CONTRIBUTION_LABELS = {
+  get elements() {
+    return t("detail.contentBlocks");
+  },
+  get pages() {
+    return t("category.page");
+  },
+  get entries() {
+    return t("contribution.navigation");
+  },
+  get settings() {
+    return t("detail.settingsPage");
+  },
+  get homePanels() {
+    return t("detail.todayCards");
+  },
+  skills: "Skill",
+  mcp: "MCP",
+} as const;
+
 function IntroTab({
   pluginId,
   release,
+  host,
+  fullyCompatible,
   installedLocales,
   loading,
   editor,
+  installed,
+  contributions,
+  mcpSourceId,
 }: {
   pluginId: string;
   release: CenterRelease | null;
+  host: keyof CenterRelease["targets"] | null;
+  fullyCompatible: boolean;
   installedLocales?: readonly string[];
   loading: boolean;
   editor: boolean;
+  installed: boolean;
+  contributions: Record<keyof typeof CONTRIBUTION_LABELS, number> | null;
+  mcpSourceId?: string;
 }) {
   const { locale } = usePluginI18n();
+  const navigator = useNavigator();
   const manifest = release?.content.manifest;
-  const description = manifest ? resolvePluginMetadata(manifest, locale).description : "";
   const readme = release ? resolvePluginReadme(release.content, locale) : "";
   const declaredLocales = manifest?.locales ?? installedLocales;
+  const minApp = host ? release?.targets[host]?.minAppVersion : undefined;
+  const published = release
+    ? new Intl.DateTimeFormat(locale, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      }).format(new Date(release.publishedAt))
+    : null;
+
+  const openers: Partial<Record<keyof typeof CONTRIBUTION_LABELS, () => void>> = MOBILE_AI_ENABLED
+    ? {
+        skills: () => navigator.push("aiSkills", { sourceId: pluginId }),
+        ...(mcpSourceId
+          ? { mcp: () => navigator.push("aiMcpDetail", { sourceId: mcpSourceId }) }
+          : {}),
+      }
+    : {};
+  const provided = contributions
+    ? (Object.keys(CONTRIBUTION_LABELS) as (keyof typeof CONTRIBUTION_LABELS)[]).filter(
+        key => (MOBILE_AI_ENABLED || (key !== "skills" && key !== "mcp")) && contributions[key] > 0
+      )
+    : [];
+
   return (
     <>
-      {release && description ? (
-        <p className="text-ink-2 px-1 text-[13.5px] leading-relaxed">{description}</p>
-      ) : null}
-      {readme ? (
-        <PluginMarkdown source={readme} />
-      ) : (
-        <p className="text-ink-3 px-1 text-[13px]">
-          {loading
-            ? t("detail.reading")
-            : release
-              ? t("detail.noReadme")
-              : t("detail.offlineReadme")}
-        </p>
+      {installed && (
+        <section className="flex flex-col gap-2">
+          <h2 className="text-ink-1 text-[13px] font-bold">{t("detail.provides")}</h2>
+          {provided.length > 0 ? (
+            <ul className="flex flex-wrap gap-2">
+              {provided.map(key => {
+                const openTarget = openers[key];
+                const label = (
+                  <>
+                    {CONTRIBUTION_LABELS[key]}
+                    <span className="text-ink-3 text-[12px] tabular-nums">
+                      {contributions?.[key]}
+                    </span>
+                    {openTarget && <ChevronRight size={13} className="text-ink-3" aria-hidden />}
+                  </>
+                );
+                const className =
+                  "bg-page text-ink-1 inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium";
+                return (
+                  <li key={key}>
+                    {openTarget ? (
+                      <button type="button" className={className} onClick={openTarget}>
+                        {label}
+                      </button>
+                    ) : (
+                      <span className={className}>{label}</span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="text-ink-3 flex items-center gap-1.5 text-[12.5px]">
+              <Layers size={14} aria-hidden />
+              {contributions ? t("detail.noContributions") : t("detail.enabledVisible")}
+            </p>
+          )}
+        </section>
       )}
-      {editor && <p className="text-ink-3 px-1 text-[12px]">{t("detail.searchHint")}</p>}
-      <Group title={t("detail.info")}>
+
+      <section className={cn("flex flex-col gap-2.5", installed && "border-line-2 border-t pt-4")}>
+        <h2 className="text-ink-1 text-[13px] font-bold">{t("detail.readme")}</h2>
+        {readme ? (
+          <PluginMarkdown source={readme} />
+        ) : (
+          <p className="text-ink-3 text-[13px]">
+            {loading
+              ? t("detail.reading")
+              : release
+                ? t("detail.noReadme")
+                : t("detail.offlineReadme")}
+          </p>
+        )}
+        {editor && (
+          <p className="text-ink-3 text-[12px] leading-relaxed">{t("detail.searchHint")}</p>
+        )}
+      </section>
+
+      <section className="border-line-2 flex flex-col gap-1 border-t pt-4">
+        <h2 className="text-ink-1 pb-1 text-[13px] font-bold">{t("detail.info")}</h2>
         <dl>
-          <InfoRow label={t("detail.pluginId")}>
-            <span className="truncate font-mono text-[12px]">{pluginId}</span>
-          </InfoRow>
+          {published && <InfoRow label={t("detail.published")}>{published}</InfoRow>}
+          {release && <InfoRow label={t("detail.size")}>{formatSize(release.size)}</InfoRow>}
+          {minApp && (
+            <InfoRow label={t("detail.requireTau")}>
+              <span className="truncate">
+                {fullyCompatible
+                  ? `Tau ≥ ${minApp} · ${t("compatibility.full")}`
+                  : `Tau ≥ ${minApp}`}
+              </span>
+            </InfoRow>
+          )}
           {manifest?.categories?.length ? (
             <InfoRow label={t("category.label")}>
               {manifest.categories.map(categoryLabel).join("、")}
@@ -564,11 +634,14 @@ function IntroTab({
               )}
             </InfoRow>
           ) : null}
+          <InfoRow label={t("detail.pluginId")}>
+            <span className="truncate font-mono text-[12px]">{pluginId}</span>
+          </InfoRow>
           {release?.repository && (
             <InfoRow label={t("detail.source")}>
               <button
                 type="button"
-                className="text-accent-text flex min-w-0 items-center gap-1"
+                className="text-accent-text flex min-w-0 items-center gap-1 font-medium"
                 onClick={() => open(release.repository)}
               >
                 <Github size={13} className="shrink-0" aria-hidden />
@@ -584,7 +657,7 @@ function IntroTab({
             </InfoRow>
           )}
         </dl>
-      </Group>
+      </section>
     </>
   );
 }
@@ -592,10 +665,12 @@ function IntroTab({
 function SettingsTab({
   runtime,
   item,
+  manager,
   draft,
 }: {
   runtime: MobilePluginRuntime | null;
   item: ManagedPluginItem;
+  manager: ReturnType<typeof usePluginManager>;
   draft: SettingsDraftController;
 }) {
   usePluginI18n();
@@ -609,10 +684,21 @@ function SettingsTab({
     return phase === "starting" ? (
       <Loading minHeight={160} label={t("center.pluginLoading")} />
     ) : (
-      <p className="text-ink-3 px-1 py-4 text-[13px]">{t("detail.settingsUnavailable")}</p>
+      <div className="flex flex-col items-center gap-3 py-8 text-center">
+        <p className="text-ink-2 text-[13px] leading-relaxed">{t("detail.settingsUnavailable")}</p>
+        {manager.managementEnabled && !item.enabled && item.actions.enable.allowed && (
+          <Button
+            size="sm"
+            variant="soft"
+            onClick={() => swallow(manager.actions.run("enable", item.id))}
+          >
+            {t("common.enable")}
+          </Button>
+        )}
+      </div>
     );
   if (!sections.length)
-    return <p className="text-ink-3 px-1 py-4 text-[13px]">{t("detail.noSettings")}</p>;
+    return <p className="text-ink-3 py-8 text-center text-[13px]">{t("detail.noSettings")}</p>;
   const [id, active] = sections.find(([key]) => key === selected) ?? sections[0];
   const Component = active.definition.component;
   return (
@@ -655,7 +741,7 @@ function SettingsTab({
         ) : Component ? (
           <SettingsDraftProvider controller={draft}>
             <ErrorBoundary key={id}>
-              <PluginSettingsCard>
+              <PluginSettingsCard plain>
                 <PluginPageComponentScope context={active.context} guard={draft.confirmLeave}>
                   <Component context={active.context} />
                 </PluginPageComponentScope>
@@ -670,114 +756,172 @@ function SettingsTab({
   );
 }
 
-const CONTRIBUTION_LABELS = {
-  get elements() {
-    return t("detail.contentBlocks");
-  },
-  get pages() {
-    return t("category.page");
-  },
-  get entries() {
-    return t("contribution.navigation");
-  },
-  get settings() {
-    return t("detail.settingsPage");
-  },
-  get homePanels() {
-    return t("detail.todayCards");
-  },
-  skills: "Skill",
-  mcp: "MCP",
-} as const;
-
 function PermissionsTab({
-  permissions,
-  contributions,
-  installed,
   pluginId,
-  mcpSourceId,
+  pluginName,
+  permissions,
+  installed,
+  runtime,
 }: {
-  permissions: readonly string[];
-  contributions: Record<keyof typeof CONTRIBUTION_LABELS, number> | null;
-  installed: boolean;
   pluginId: string;
-  mcpSourceId?: string;
+  pluginName: string;
+  permissions: readonly string[];
+  installed: boolean;
+  runtime: MobilePluginRuntime | null;
 }) {
   usePluginI18n();
-  const navigator = useNavigator();
-  // Skill 与 MCP 可点：直达对应管理页，其余贡献只展示数量
-  const openers: Partial<Record<keyof typeof CONTRIBUTION_LABELS, () => void>> = MOBILE_AI_ENABLED
-    ? {
-        skills: () => navigator.push("aiSkills", { sourceId: pluginId }),
-        ...(mcpSourceId
-          ? { mcp: () => navigator.push("aiMcpDetail", { sourceId: mcpSourceId }) }
-          : {}),
-      }
-    : {};
-  const provided = contributions
-    ? (Object.keys(CONTRIBUTION_LABELS) as (keyof typeof CONTRIBUTION_LABELS)[]).filter(
-        key => (MOBILE_AI_ENABLED || (key !== "skills" && key !== "mcp")) && contributions[key] > 0
-      )
-    : [];
+  usePluginControlsI18n();
+  const described = describeCenterPermissions([...permissions]);
+  const liveControls = Boolean(installed && runtime?.permissions);
+
   return (
     <>
-      {installed && (
-        <section className="flex flex-col gap-1.5">
-          <h2 className="text-ink-3 px-1 text-[12px] font-semibold">{t("detail.provides")}</h2>
-          {provided.length ? (
-            <ul className="flex flex-wrap gap-2">
-              {provided.map(key => {
-                const open = openers[key];
-                const label = (
-                  <>
-                    {CONTRIBUTION_LABELS[key]}
-                    <span className="text-ink-3 tabular-nums">{contributions?.[key]}</span>
-                    {open && <ChevronRight size={12} className="text-ink-3" aria-hidden />}
-                  </>
-                );
-                const className =
-                  "bg-surface text-ink-1 flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px]";
-                return (
-                  <li key={key}>
-                    {open ? (
-                      <button type="button" className={className} onClick={open}>
-                        {label}
-                      </button>
-                    ) : (
-                      <span className={className}>{label}</span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+      {liveControls && runtime?.permissions ? (
+        <PluginPermissionControls
+          broker={runtime.permissions}
+          database={runtime.workspaceId}
+          pluginId={pluginId}
+          pluginName={pluginName}
+          permissions={permissions}
+        />
+      ) : (
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-ink-1 text-[13px] font-bold">{t("detail.permissionsDeclared")}</h2>
+            {described.length > 0 && (
+              <span className="text-ink-3 text-[12px] tabular-nums">{described.length}</span>
+            )}
+          </div>
+          {described.length === 0 ? (
+            <div className="bg-ok-soft flex items-start gap-3 rounded-[14px] p-3.5">
+              <ShieldCheck size={18} className="text-ok mt-0.5 shrink-0" aria-hidden />
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-ink-1 text-[13.5px] font-bold">
+                  {t("install.noPermissions")}
+                </div>
+                <p className="text-ink-2 text-[12.5px] leading-relaxed">
+                  {t("detail.noPermissionsHint")}
+                </p>
+              </div>
+            </div>
           ) : (
-            <p className="text-ink-3 flex items-center gap-2 px-1 text-[12.5px]">
-              <Layers size={14} aria-hidden />
-              {contributions ? t("detail.noContributions") : t("detail.enabledVisible")}
-            </p>
+            <ul className="divide-line-2 flex flex-col divide-y">
+              {described.map(item => (
+                <li
+                  key={item.permission}
+                  className="flex items-center justify-between gap-3 py-3 first:pt-1"
+                >
+                  <span className="text-ink-1 text-[13.5px] font-medium">
+                    {pluginPermission(item.permission)}
+                  </span>
+                  <span className="bg-hover text-ink-3 shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold">
+                    {tc("permission.ask")}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       )}
-      <Group title={t("detail.permissionsDeclared")}>
-        {permissions.length ? (
-          <ul className="flex flex-col">
-            {describeCenterPermissions(permissions).map(item => (
-              <li
-                key={item.permission}
-                className="border-line-2 text-ink-1 py-2 text-[13px] [&+&]:border-t"
-              >
-                {pluginPermission(item.permission)}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-ink-3 text-[13px]">{t("install.noPermissions")}</p>
-        )}
-      </Group>
-      <div className="bg-warn-soft text-ink-2 flex gap-2 rounded-[14px] px-3 py-2.5 text-[11.5px] leading-relaxed">
-        <ShieldAlert size={16} className="text-warn mt-0.5 shrink-0" aria-hidden />
+
+      {installed && runtime?.data && (
+        <PluginOperations data={runtime.data} pluginId={pluginId} database={runtime.workspaceId} />
+      )}
+
+      <footer className="border-line-2 text-ink-3 flex items-start gap-2 border-t pt-4 text-[12px] leading-relaxed">
+        <ShieldAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
         <span>{t("detail.riskMobile")}</span>
-      </div>
+      </footer>
+    </>
+  );
+}
+
+function VersionsTab({
+  history,
+  host,
+  latest,
+  center,
+  compatible,
+  installed,
+  versions,
+}: {
+  history: readonly CenterRelease[];
+  host: NonNullable<ReturnType<typeof useMobileCenterConfig>["data"]>["host"];
+  latest: CenterRelease | null;
+  center: CenterRelease | null;
+  compatible: CenterRelease | null;
+  installed: ManagedPluginItem | null;
+  versions: ReturnType<typeof useMobileCenterVersions>;
+}) {
+  usePluginI18n();
+  return (
+    <>
+      {center?.content.changelog && (
+        <section className="flex flex-col gap-2.5">
+          <h2 className="text-ink-1 text-[13px] font-bold">{t("detail.changelog")}</h2>
+          <PluginMarkdown source={center.content.changelog} />
+        </section>
+      )}
+
+      <section
+        className={cn(
+          "flex flex-col gap-3",
+          center?.content.changelog && "border-line-2 border-t pt-4"
+        )}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-ink-1 text-[13px] font-bold">{t("version.history")}</h2>
+          {history.length > 0 && (
+            <span className="text-ink-3 text-[12px] tabular-nums">{history.length}</span>
+          )}
+        </div>
+        {history.length > 0 ? (
+          <ReleaseHistoryList
+            platformLabel={host ? PLATFORM_LABELS[host.platform] : t("detail.thisPlatform")}
+            items={history.map((item, index) => {
+              const minAppVersion = host && item.targets[host.platform]?.minAppVersion;
+              return {
+                releaseId: item.releaseId,
+                version: item.version,
+                publishedAt: item.publishedAt,
+                declared: !host || !!item.targets[host.platform],
+                requiredAppVersion:
+                  host && minAppVersion && comparePluginVersions(host.appVersion, minAppVersion) < 0
+                    ? minAppVersion
+                    : undefined,
+                latest: index === 0,
+                compatible: item.releaseId === compatible?.releaseId,
+                installed: item.version === installed?.version,
+              };
+            })}
+          />
+        ) : (
+          <p className="text-ink-3 text-[13px]">
+            {versions.isPending ? t("detail.loadingVersions") : t("detail.versionsUnavailable")}
+          </p>
+        )}
+        {versions.hasNextPage && (
+          <Button
+            className="min-h-11 self-center"
+            loading={versions.isFetchingNextPage}
+            onClick={() => void versions.fetchNextPage()}
+          >
+            {t("detail.moreVersions")}
+          </Button>
+        )}
+      </section>
+
+      {latest && (
+        <section className="border-line-2 flex flex-col gap-2.5 border-t pt-4">
+          <h2 className="text-ink-1 text-[13px] font-bold">{t("detail.compatibilityDetails")}</h2>
+          <TargetSummary
+            targets={latest.targets}
+            platform={host?.platform ?? null}
+            appVersion={host?.appVersion ?? null}
+          />
+          <p className="text-ink-3 text-[12px] leading-relaxed">{t("detail.versionHint")}</p>
+        </section>
+      )}
     </>
   );
 }

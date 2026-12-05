@@ -1,6 +1,6 @@
 import { pluginControlsTranslator, usePluginControlsI18n } from "./controls.i18n";
 import { MobileProviderSettings } from "./ProviderSettings";
-import { useCallback, useMemo, useRef, useEffect, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useEffect, type ReactNode, type UIEvent } from "react";
 import { normalizePageParams } from "@tau/plugins/host";
 import type { PluginPageContext } from "@tau/plugins";
 import { ErrorBoundary, Loading, PortalScope, UiHostProvider, UiProvider } from "@tau/ui";
@@ -18,11 +18,16 @@ export function PluginPageShell({
   title,
   actions,
   header,
+  bleed = false,
+  onScroll,
   children,
 }: {
   title?: ReactNode;
   actions?: ReactNode;
   header?: ReactNode;
+  /** 通栏滚动布局：移除左右内边距并由内容区承接底部安全区（如详情页连续纸面）。 */
+  bleed?: boolean;
+  onScroll?: (event: UIEvent<HTMLDivElement>) => void;
   children: ReactNode;
 }) {
   usePluginControlsI18n();
@@ -40,11 +45,16 @@ export function PluginPageShell({
   );
   return (
     <div className="bg-page fixed inset-0">
-      <div className="mobile-kb-screen flex flex-col pb-[var(--mobile-screen-safe-bottom)]">
+      <div
+        className={`mobile-kb-screen flex flex-col ${bleed ? "" : "pb-[var(--mobile-screen-safe-bottom)]"}`}
+      >
         <PageHeader title={title} onBack={() => void navigator.goBack("ui")} actions={actions}>
           {header}
         </PageHeader>
-        <div className="min-h-0 flex-1 overflow-auto overscroll-y-contain px-4">
+        <div
+          onScroll={onScroll}
+          className={`min-h-0 flex-1 overflow-auto overscroll-y-contain ${bleed ? "flex flex-col" : "px-4"}`}
+        >
           <PortalScope>
             <UiHostProvider registerDismiss={registerDismiss}>
               <UiProvider className="contents">{children}</UiProvider>

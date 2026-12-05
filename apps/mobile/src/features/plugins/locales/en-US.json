@@ -264,5 +264,11 @@
   "install.updateBatch_other": "Update {{amount}} plugins",
   "manage.installFinished": "The installation has ended",
   "detail.version": "Version",
+  "detail.readme": "Documentation",
+  "detail.noPermissionsHint": "This plugin does not request access to read, modify, or delete your notes.",
+  "target.currentDevice": "This device",
+  "target.supported": "Supported · Tau {{version}}+",
+  "target.notDeclared": "Not declared",
+  "target.needVersion": "Requires Tau {{version}}+",
   "action.failed": "Plugin action failed: {{error}}"
 }

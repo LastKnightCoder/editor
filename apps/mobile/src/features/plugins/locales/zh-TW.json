@@ -261,5 +261,11 @@
   "install.confirmUpdateVersion": "更新 v{{version}}",
   "manage.installFinished": "安裝操作已結束",
   "detail.version": "版本",
+  "detail.readme": "使用說明",
+  "detail.noPermissionsHint": "此外掛未宣告讀取、修改或刪除筆記庫內容的權限，僅在其提供的功能區執行。",
+  "target.currentDevice": "本機",
+  "target.supported": "支援 · Tau {{version}}+",
+  "target.notDeclared": "未宣告支援",
+  "target.needVersion": "需要 Tau {{version}}+",
   "action.failed": "外掛操作失敗：{{error}}"
 }

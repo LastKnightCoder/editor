@@ -10,7 +10,7 @@ export function DetailTabs<Key extends string>({
   onChange,
 }: {
   idPrefix: string;
-  items: readonly { key: Key; label: string }[];
+  items: readonly { key: Key; label: string; dot?: boolean }[];
   value: Key;
   onChange: (key: Key) => void;
 }) {
@@ -19,7 +19,7 @@ export function DetailTabs<Key extends string>({
     <div
       role="tablist"
       aria-label={t("detail.title")}
-      className="bg-page border-line-2 sticky top-0 z-10 -mx-4 flex gap-5 overflow-x-auto border-b px-5 pt-3"
+      className="bg-page border-line-1 sticky top-0 z-10 flex shrink-0 gap-6 overflow-x-auto border-b px-5"
     >
       {items.map(item => {
         const active = item.key === value;
@@ -34,15 +34,16 @@ export function DetailTabs<Key extends string>({
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(item.key)}
             className={cn(
-              "relative shrink-0 whitespace-nowrap pb-2.5 text-[14px]",
-              active ? "text-ink-1 font-extrabold" : "text-ink-3 font-semibold"
+              "relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap py-2.5 text-[14px] transition-colors",
+              active ? "text-ink-1 font-bold" : "text-ink-3 font-medium"
             )}
           >
-            {item.label}
+            <span>{item.label}</span>
+            {item.dot && <span aria-hidden className="bg-accent size-1.5 rounded-full" />}
             {active && (
               <span
                 aria-hidden
-                className="bg-accent absolute inset-x-0 -bottom-px h-[2.5px] rounded-full"
+                className="bg-accent absolute inset-x-0 bottom-0 h-[2.5px] rounded-full"
               />
             )}
           </button>

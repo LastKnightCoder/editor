@@ -33,7 +33,7 @@ function describe(item: ReleaseHistoryItem, platformLabel: string) {
     .join(" · ");
 }
 
-/** 版本历史：只读展示，不把历史列表当推荐版本；标记由逻辑层给出。 */
+/** 版本历史：只读时间线展示，不把历史列表当推荐版本；标记由逻辑层给出。 */
 export function ReleaseHistoryList({
   platformLabel,
   items,
@@ -45,31 +45,33 @@ export function ReleaseHistoryList({
   if (!items.length)
     return <p className="text-ink-3 py-6 text-center text-[13px]">{t("version.empty")}</p>;
   return (
-    <ol aria-label={t("version.history")} className="flex flex-col">
-      {items.map(item => (
-        <li
-          key={item.releaseId}
-          // 分隔线从圆点后起画，与左侧圆点列对齐
-          className="not-first:before:border-line-1 relative py-[11px] pr-3.5 pl-[34px] not-first:before:absolute not-first:before:top-0 not-first:before:right-0 not-first:before:left-[34px] not-first:before:border-t not-first:before:content-['']"
-        >
+    <ol aria-label={t("version.history")} className="relative flex flex-col gap-4">
+      {items.map((item, index) => (
+        <li key={item.releaseId} className="relative pl-5">
+          {index < items.length - 1 && (
+            <span
+              aria-hidden
+              className="bg-line-1 absolute top-4 bottom-[-20px] left-[4.5px] w-[1.5px]"
+            />
+          )}
           <span
             aria-hidden
             className={cn(
-              "absolute top-[18px] left-3.5 size-2 rounded-full",
+              "absolute top-[6px] left-0 size-[10px] rounded-full",
               item.installed ? "bg-accent ring-accent-soft ring-[3px]" : "bg-line-1"
             )}
           />
-          <div className="flex items-center gap-1.5">
-            <span className="text-ink-1 font-mono text-[14px] font-semibold">v{item.version}</span>
-            {item.latest && (
-              <Mark className="bg-accent-soft text-accent-text">{t("version.latest")}</Mark>
-            )}
-            {item.installed && (
-              <Mark className="bg-info-soft text-info">{t("version.current")}</Mark>
-            )}
-          </div>
-          <p className="text-ink-3 text-[12px]">
-            <time dateTime={item.publishedAt}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-ink-1 font-mono text-[14px] font-bold">v{item.version}</span>
+              {item.latest && (
+                <Mark className="bg-accent-soft text-accent-text">{t("version.latest")}</Mark>
+              )}
+              {item.installed && (
+                <Mark className="bg-info-soft text-info">{t("version.current")}</Mark>
+              )}
+            </div>
+            <time dateTime={item.publishedAt} className="text-ink-3 shrink-0 text-[12px]">
               {new Intl.DateTimeFormat(locale, {
                 year: "numeric",
                 month: "short",
@@ -77,8 +79,10 @@ export function ReleaseHistoryList({
                 timeZone: "UTC",
               }).format(new Date(item.publishedAt))}
             </time>
-            {describe(item, platformLabel) && ` · ${describe(item, platformLabel)}`}
-          </p>
+          </div>
+          {describe(item, platformLabel) && (
+            <p className="text-ink-3 mt-0.5 text-[12px]">{describe(item, platformLabel)}</p>
+          )}
         </li>
       ))}
     </ol>
