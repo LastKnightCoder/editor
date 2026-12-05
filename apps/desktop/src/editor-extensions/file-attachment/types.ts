@@ -6,6 +6,7 @@ export interface FileAttachmentElement {
   filePath: string;
   localFilePath?: string;
   isLocal: boolean;
+  fileSize?: number;
   uuid: string;
   children: Descendant[];
 }

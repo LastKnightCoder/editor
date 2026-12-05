@@ -4,6 +4,7 @@ import type { LibraryFileContext } from "@/commands/contracts/library-storage";
 import * as fileCommands from "@/commands/file";
 import { bindDatabaseCommands } from "@/services/command-context";
 import { resolveLibraryResourcePath, toLibraryResourceReference } from "@tau/shared/resource-path";
+import { extractAttachmentExtension } from "@tau/shared/file-attachment";
 import { getRemoteResourceMapping, rememberRemoteResource } from "@/commands/library-storage";
 import { v4 as uuid } from "uuid";
 import { isLocalMediaPath, resolveLocalMediaPath } from "./localMediaPath";
@@ -48,7 +49,10 @@ export const remoteResourceToLocal = async (
   const context = input ?? (await captureLibraryFiles()).context;
   const resolved = resolveLibraryResourcePath(url, context);
   if (isLocalMediaPath(resolved)) return resolveLocalMediaPath(resolved, context);
-  const { pathExists, createDir, writeBinaryFile } = bindDatabaseCommands(fileCommands, context);
+  const { pathExists, createDir, readBinaryFile, writeBinaryFile } = bindDatabaseCommands(
+    fileCommands,
+    context
+  );
   if (!fileName) {
     fileName = await getFileBaseName(url);
     // 微信公众号图片，需要特殊处理
@@ -65,8 +69,23 @@ export const remoteResourceToLocal = async (
     }
   }
 
+  const fileExtension = extractAttachmentExtension(fileName).toLowerCase();
   const cached = await getCachedRemoteResource(url, context);
-  if (cached) return cached;
+  if (cached) {
+    if (!fileExtension || (await getFileExtension(cached)).toLowerCase() === fileExtension) {
+      return cached;
+    }
+    // 保留旧缓存供已有消费者使用，新路径补齐默认应用识别所需的扩展名。
+    const namedCache = `${cached}.${fileExtension}`;
+    if (!(await pathExists(namedCache))) {
+      await writeBinaryFile(namedCache, await readBinaryFile(cached));
+    }
+    await bindDatabaseCommands({ rememberRemoteResource }, context).rememberRemoteResource(
+      url,
+      namedCache
+    );
+    return namedCache;
+  }
   const sep = await bindDatabaseCommands(fileCommands, context).getSep();
   const configDirPath = context.directory;
 
@@ -91,7 +110,7 @@ export const remoteResourceToLocal = async (
   }
   const remoteContent = await response.arrayBuffer();
 
-  const ext = await getFileExtension(url);
+  const ext = fileExtension || (await getFileExtension(url));
   const cacheKey = await generateCacheKey(url);
   const resourcePath = resourceDirPath + sep + cacheKey + (ext ? "." + ext : "");
   await writeBinaryFile(resourcePath, new Uint8Array(remoteContent));

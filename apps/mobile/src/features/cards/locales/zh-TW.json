@@ -50,5 +50,19 @@
   "capture.saveFailed": "快速捕獲儲存失敗，請稍後重試",
   "capture.clearFailed": "清除快速捕獲內容失敗，請稍後重試",
   "capture.emptyDeleteFailed": "刪除空白捕獲卡片失敗",
-  "detail.reference": "引用 #{{id}}"
+  "detail.reference": "引用 #{{id}}",
+  "attachment.source.library": "庫內附件",
+  "attachment.source.local": "本機",
+  "attachment.source.remote": "雲端",
+  "attachment.category.pdf": "PDF 文件",
+  "attachment.category.sheet": "試算表",
+  "attachment.category.doc": "文件",
+  "attachment.category.slide": "簡報",
+  "attachment.category.archive": "壓縮檔",
+  "attachment.category.design": "設計檔案",
+  "attachment.category.code": "程式碼檔案",
+  "attachment.category.image": "圖片檔案",
+  "attachment.category.audio": "音訊檔案",
+  "attachment.category.video": "影片檔案",
+  "attachment.category.file": "附件檔案"
 }

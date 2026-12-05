@@ -7,6 +7,7 @@
  */
 // 深路径：@tau/shared 根入口会带出 React 组件，主进程不能引
 import { markdownCustomDirectives } from "@tau/shared/markdown-directives";
+import { normalizeAttachmentFileSize } from "@tau/shared/file-attachment";
 import type { MarkdownCodec, MarkdownSerializer } from "@tau/markdown";
 import {
   formatVLCitationDirective,
@@ -75,6 +76,8 @@ const fileAttachmentSerializer: Serializer = {
     attributes.push(`filePath="${element.filePath}"`);
     if (element.localFilePath) attributes.push(`localFilePath="${element.localFilePath}"`);
     attributes.push(`isLocal=${element.isLocal}`);
+    const fileSize = normalizeAttachmentFileSize(element.fileSize);
+    if (fileSize !== undefined) attributes.push(`fileSize=${fileSize}`);
     attributes.push(`uuid="${element.uuid}"`);
     return `:::file-attachment{${attributes.join(" ")}}\n:::`;
   },

@@ -21,8 +21,8 @@ const items: IBlockPanelListItem[] = [
       const close = showMediaNode(
         <SelectFileModal
           open
-          onOk={(filePath: string, isLocal: boolean, fileName) => {
-            insertFileAttachment(editor, filePath, isLocal, fileName);
+          onOk={(filePath: string, isLocal: boolean, fileName, fileSize) => {
+            insertFileAttachment(editor, filePath, isLocal, fileName, fileSize);
             close();
           }}
           onCancel={() => close()}

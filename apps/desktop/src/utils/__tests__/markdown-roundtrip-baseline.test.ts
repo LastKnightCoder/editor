@@ -4,6 +4,7 @@ import type { Descendant } from "slate";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { desktopContentPlugins } from "../../../shared/content-plugins";
 import { htmlDefinition } from "../../test-fixtures/plugin-packages";
+import type { FileAttachmentElement } from "../../editor-extensions/file-attachment/types";
 
 import {
   getMarkdown,
@@ -30,6 +31,30 @@ const stable = (value: unknown) =>
 describe("Markdown 往返基准", () => {
   beforeEach(() => desktopContentPlugins.install([htmlDefinition]));
   afterEach(() => desktopContentPlugins.install([]));
+  it("附件大小的非负安全整数往返保真，旧节点与非法大小保持旧格式", () => {
+    const legacy: FileAttachmentElement = {
+      type: "file-attachment",
+      fileName: "报告.pdf",
+      filePath: "~/.editor/resources/report.pdf",
+      isLocal: false,
+      uuid: "file-size-roundtrip",
+      children: [{ type: "formatted", text: "" }],
+    };
+    for (const fileSize of [0, 1, 1024, Number.MAX_SAFE_INTEGER]) {
+      const node = { ...legacy, fileSize };
+      expect(importFromMarkdown(getMarkdown([node]))).toEqual([node]);
+      expect(getMarkdownWithPositions([node]).markdown).toBe(getMarkdown([node]));
+    }
+    const legacyMarkdown = getMarkdown([legacy]);
+    expect(importFromMarkdown(legacyMarkdown)).toEqual([legacy]);
+    for (const fileSize of [NaN, Infinity, -1, 0.1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(getMarkdown([{ ...legacy, fileSize }])).toBe(legacyMarkdown);
+    }
+    for (const fileSize of ["NaN", "Infinity", "-1", "1.5", "12bytes", "9007199254740992"]) {
+      const source = legacyMarkdown.replace(" uuid=", ` fileSize=${fileSize} uuid=`);
+      expect(importFromMarkdown(source)).toEqual([legacy]);
+    }
+  });
   it("表格内未知文本字段的竖线不增加列，正文与元数据均保真", () => {
     const leaf = { type: "formatted", text: "a|b", vendor: { label: "x|y", literal: "&#124;" } };
     const value = [

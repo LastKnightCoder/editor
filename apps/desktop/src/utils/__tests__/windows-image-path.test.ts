@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   sep: "\\",
   writeBinaryFile: vi.fn(),
   files: new Map<string, Uint8Array>(),
+  remoteMappings: new Map<string, string>(),
   readBinaryFile: vi.fn(),
   convertFileSrc: vi.fn(async (path: string) => `preview:${path}`),
   fetch: vi.fn(),
@@ -38,7 +39,7 @@ vi.mock("@/commands", () => ({
   getEditorDir: async () => mocks.editor,
   getHomeDir: async () => mocks.home,
   getSep: async () => mocks.sep,
-  pathExists: async () => true,
+  pathExists: async (path: string) => mocks.files.has(path),
   createDir: vi.fn(),
   writeBinaryFile: mocks.writeBinaryFile,
   generateCacheKey: async () => "han-cishi-timeline_2d52c36",
@@ -55,13 +56,15 @@ vi.mock("@/commands/file", () => ({
   readBinaryFile: mocks.readBinaryFile,
   convertFileSrc: mocks.convertFileSrc,
   getSep: async () => mocks.sep,
-  pathExists: async () => true,
+  pathExists: async (path: string) => mocks.files.has(path),
   createDir: vi.fn(),
   writeBinaryFile: mocks.writeBinaryFile,
 }));
 vi.mock("@/commands/library-storage", () => ({
-  getRemoteResourceMapping: async () => null,
-  rememberRemoteResource: vi.fn(),
+  getRemoteResourceMapping: async (url: string) => mocks.remoteMappings.get(url) ?? null,
+  rememberRemoteResource: async (url: string, path: string) => {
+    mocks.remoteMappings.set(url, path);
+  },
   readLibraryFileContext: async () => ({
     directory: mocks.editor,
     home: mocks.home,
@@ -81,10 +84,19 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("File", NodeFile);
   mocks.files.clear();
+  mocks.remoteMappings.clear();
+  mocks.writeBinaryFile.mockImplementation(async (path: string, bytes: Uint8Array) => {
+    mocks.files.set(path, bytes);
+  });
+  mocks.readBinaryFile.mockImplementation(async (path: string) => {
+    const bytes = mocks.files.get(path);
+    if (!bytes) throw new Error(`测试文件不存在：${path}`);
+    return bytes;
+  });
   mocks.home = "C:\\Users\\Administrator";
   mocks.editor = `${mocks.home}\\.editor`;
   mocks.sep = "\\";
-  mocks.fetch.mockResolvedValue(new Response(Uint8Array.of(37, 80, 68, 70)));
+  mocks.fetch.mockImplementation(async () => new Response(Uint8Array.of(37, 80, 68, 70)));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -122,6 +134,31 @@ describe("资源下载入口的本地路径", () => {
     const cached = await remoteResourceToLocal(url);
     expect(mocks.fetch).toHaveBeenCalledWith(url, expect.objectContaining({ method: "GET" }));
     expect(mocks.writeBinaryFile).toHaveBeenCalledWith(cached, Uint8Array.of(37, 80, 68, 70));
+  });
+
+  it("下载接口无后缀或带服务端后缀时，缓存保留附件文件名的扩展名", async () => {
+    for (const url of ["https://files.test/download?id=42", "https://files.test/download.php"]) {
+      const path = await remoteResourceToLocal(url, "报告.PDF");
+      expect(win32.extname(path)).toBe(".pdf");
+      expect(mocks.files.get(path)).toEqual(Uint8Array.of(37, 80, 68, 70));
+      expect(await remoteResourceToLocal(url, "报告.PDF")).toBe(path);
+    }
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["", ".php"])("旧缓存补齐附件扩展名后可离线复用，保留原文件：%s", async suffix => {
+    const url = "https://files.test/download?id=42";
+    const oldPath = `${mocks.editor}\\remote-resources\\cached${suffix}`;
+    const bytes = Uint8Array.of(37, 80, 68, 70);
+    mocks.files.set(oldPath, bytes);
+    mocks.remoteMappings.set(url, oldPath);
+    const path = await remoteResourceToLocal(url, "报告.pdf");
+    expect(win32.extname(path)).toBe(".pdf");
+    expect(mocks.files.get(path)).toEqual(bytes);
+    expect(mocks.files.get(oldPath)).toEqual(bytes);
+    expect(await remoteResourceToLocal(url, "报告.pdf")).toBe(path);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.writeBinaryFile).toHaveBeenCalledTimes(1);
   });
 });
 

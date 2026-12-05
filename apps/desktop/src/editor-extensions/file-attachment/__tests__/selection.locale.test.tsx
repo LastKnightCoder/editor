@@ -86,7 +86,8 @@ it("附件选择和在途上传跨语保留同一文件与开关，只提交原�
     expect(confirm).toHaveBeenCalledExactlyOnceWith(
       "https://example.com/original?name=原文",
       false,
-      "报告 原文.bin"
+      "报告 原文.bin",
+      4
     );
     expect(io.upload).toHaveBeenCalledTimes(1);
   } finally {

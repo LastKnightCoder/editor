@@ -1,4 +1,4 @@
-import { defineElement, defineExtension, type ElementRenderProps } from "@tau/editor";
+import { defineElement, defineExtension } from "@tau/editor";
 import { fileAttachmentElementDefinition } from "../element-definitions";
 
 import FileAttachment from "./components/FileAttachment";
@@ -12,11 +12,8 @@ const fileAttachmentExtension = defineExtension({
   elements: [
     defineElement<FileAttachmentElement>({
       ...fileAttachmentElementDefinition,
-      render: ({ attributes, element, children }: ElementRenderProps<FileAttachmentElement>) => (
-        <FileAttachment element={element} attributes={attributes}>
-          {children}
-        </FileAttachment>
-      ),
+      render: FileAttachment,
+      frame: true,
       drag: true,
       // 任意文件拖入的兜底认领（accept:*，装配顺序在内置 image/audio/video 之后）
       ingest: fileAttachmentIngestSpec,

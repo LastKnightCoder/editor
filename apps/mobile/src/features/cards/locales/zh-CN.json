@@ -50,5 +50,19 @@
   "capture.saveFailed": "快速捕获保存失败，请稍后重试",
   "capture.clearFailed": "清空快速捕获内容失败，请稍后重试",
   "capture.emptyDeleteFailed": "删除空白捕获卡片失败",
-  "detail.reference": "引用 #{{id}}"
+  "detail.reference": "引用 #{{id}}",
+  "attachment.source.library": "库内附件",
+  "attachment.source.local": "本地",
+  "attachment.source.remote": "云端",
+  "attachment.category.pdf": "PDF 文档",
+  "attachment.category.sheet": "电子表格",
+  "attachment.category.doc": "文档",
+  "attachment.category.slide": "演示文稿",
+  "attachment.category.archive": "压缩包",
+  "attachment.category.design": "设计文件",
+  "attachment.category.code": "代码文件",
+  "attachment.category.image": "图片文件",
+  "attachment.category.audio": "音频文件",
+  "attachment.category.video": "视频文件",
+  "attachment.category.file": "附件文件"
 }

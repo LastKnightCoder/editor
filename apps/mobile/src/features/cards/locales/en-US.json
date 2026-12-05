@@ -54,5 +54,19 @@
   "capture.saveFailed": "Could not save quick capture. Please retry.",
   "capture.clearFailed": "Could not clear quick capture. Please retry.",
   "capture.emptyDeleteFailed": "Could not delete the empty capture card",
-  "detail.reference": "Ref #{{id}}"
+  "detail.reference": "Ref #{{id}}",
+  "attachment.source.library": "Library attachment",
+  "attachment.source.local": "Local",
+  "attachment.source.remote": "Cloud",
+  "attachment.category.pdf": "PDF document",
+  "attachment.category.sheet": "Spreadsheet",
+  "attachment.category.doc": "Document",
+  "attachment.category.slide": "Presentation",
+  "attachment.category.archive": "Archive",
+  "attachment.category.design": "Design file",
+  "attachment.category.code": "Code file",
+  "attachment.category.image": "Image file",
+  "attachment.category.audio": "Audio file",
+  "attachment.category.video": "Video file",
+  "attachment.category.file": "Attachment"
 }

@@ -17,7 +17,7 @@ export const fileAttachmentIngestSpec = {
         try {
           const url = await uploadResource(file);
           if (!url) throw new Error("上传失败");
-          await insertFileAttachment(ctx.editor, url, false, file.name);
+          await insertFileAttachment(ctx.editor, url, false, file.name, file.size);
         } catch (error) {
           console.error("附件上传失败:", error);
           notifierOf(ctx.editor).error(

@@ -20,12 +20,14 @@ export const markdownCustomDirectives: Record<
   (attributes: Record<string, string | undefined>) => Descendant | null
 > = {
   "file-attachment": attributes => {
+    const fileSize = parseDirectiveInteger(attributes.fileSize, 0);
     const element = {
       type: "file-attachment",
       fileName: attributes.fileName || "",
       filePath: attributes.filePath || "",
       localFilePath: attributes.localFilePath,
       isLocal: attributes.isLocal === "true",
+      ...(fileSize !== undefined ? { fileSize } : {}),
       uuid: attributes.uuid || uuid(),
       children: [{ type: "formatted", text: "" }],
     };

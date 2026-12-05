@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useLocalStorageState } from "ahooks";
 import { Check, Paperclip, Upload } from "lucide-react";
 import { Button, Dialog, DialogBody, Spinner, Switch, cn, toast } from "@tau/ui";
+import { formatAttachmentFileSize } from "@tau/shared/file-attachment";
 import { selectFile, readBinaryFile, getFileBaseName } from "@/commands";
 import useUploadResource from "@/hooks/useUploadResource.ts";
 
@@ -9,7 +10,7 @@ import { fileAttachmentTranslator, useFileAttachmentI18n } from "../../i18n";
 
 interface SelectFileModalProps {
   open: boolean;
-  onOk: (filePath: string, isLocal: boolean, fileName?: string) => void;
+  onOk: (filePath: string, isLocal: boolean, fileName?: string, fileSize?: number) => void;
   onCancel: () => void;
 }
 
@@ -44,7 +45,7 @@ const SelectFileModal = ({ open, onOk, onCancel }: SelectFileModalProps) => {
     setSubmitting(true);
     try {
       const realFilePath = isUpload ? await uploadFile(file) : filePath;
-      if (realFilePath) onOk(realFilePath, !isUpload, fileName);
+      if (realFilePath) onOk(realFilePath, !isUpload, fileName, file.size);
     } finally {
       setSubmitting(false);
     }
@@ -97,7 +98,9 @@ const SelectFileModal = ({ open, onOk, onCancel }: SelectFileModalProps) => {
               {fileName || t("select.local")}
             </span>
             <span className="text-tau-sm text-ink-3 max-w-full truncate" title={filePath}>
-              {filePath || t("select.anyType")}
+              {file
+                ? [formatAttachmentFileSize(file.size), filePath].filter(Boolean).join(" · ")
+                : t("select.anyType")}
             </span>
           </button>
           <Switch
