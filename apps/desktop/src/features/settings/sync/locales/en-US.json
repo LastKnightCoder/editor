@@ -140,7 +140,7 @@
   "unified.resourceSummaryLarge": "{{amount}} large to review",
   "unified.resourceSummaryFailed": "{{amount}} failed",
   "rules.title": "Sync rules & large files",
-  "rules.description": "Applied immediately; keep large videos or PDFs from slowing down routine syncs",
+  "rules.description": "Keep large videos or PDFs from slowing down routine syncs",
   "rules.launchCheck.title": "Check for cloud updates on launch",
   "rules.launchCheck.description": "Silently checks remote version in the background and notifies without blocking startup or quit",
   "rules.threshold.title": "Large file prompt threshold",

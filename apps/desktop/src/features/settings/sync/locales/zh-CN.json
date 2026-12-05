@@ -137,7 +137,7 @@
   "unified.resourceSummaryLarge": "{{amount}} 个大文件待确认",
   "unified.resourceSummaryFailed": "{{amount}} 个失败",
   "rules.title": "同步规则与大文件保护",
-  "rules.description": "即时生效；避免视频、大型文档等附件拖慢常规同步",
+  "rules.description": "避免视频、大型文档等附件拖慢常规同步",
   "rules.launchCheck.title": "启动时静默检查云端更新",
   "rules.launchCheck.description": "打开应用时后台检查云端版本，有更新时轻提醒；不阻塞打开或退出",
   "rules.threshold.title": "单文件提醒阈值",

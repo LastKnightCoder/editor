@@ -137,7 +137,7 @@
   "unified.resourceSummaryLarge": "{{amount}} 個大檔案待確認",
   "unified.resourceSummaryFailed": "{{amount}} 個失敗",
   "rules.title": "同步規則與大檔案保護",
-  "rules.description": "即時生效；避免影片、大型文件等附件拖慢常規同步",
+  "rules.description": "避免影片、大型文件等附件拖慢常規同步",
   "rules.launchCheck.title": "啟動時靜默檢查雲端更新",
   "rules.launchCheck.description": "開啟應用時在背景檢查雲端版本，有更新時輕提醒；不阻塞開啟或退出",
   "rules.threshold.title": "單檔案提醒閾值",
