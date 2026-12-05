@@ -175,4 +175,4 @@ AI 制卡和问答题的 AI 评判用的是同一个「闪卡」模型，在「�
 有些卡片已经过时，或者你发现题目本身有问题、还没空改，又不想删掉，就可以暂停。暂停的卡片不会出现在复习队列里，复习记录也会保留，以后随时可以「恢复复习」。
 :::
 
-闪卡的素材多半来自读书划线和 Notebook，见 [收集与阅读](/docs/reading/) 和 [Notebook](/docs/notebook/)；想让旧卡片之外的内容也常被翻出来，试试 [漫步](/docs/walk/)。
+闪卡的素材多半来自读书划线和 Notebook，见 [PDF 阅读](/docs/pdf/)、[Tau 伴读](/docs/browser-companion/) 和 [Notebook](/docs/notebook/)；想让旧卡片之外的内容也常被翻出来，试试 [漫步](/docs/walk/)。

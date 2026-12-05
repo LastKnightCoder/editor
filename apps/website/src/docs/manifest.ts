@@ -107,9 +107,14 @@ const DOC_GROUPS: DocGroup[] = [
     title: "学习",
     items: [
       {
-        slug: "reading",
-        title: "收集与阅读",
-        summary: "网页、PDF 与书里的划线，带着出处收进 Tau。",
+        slug: "pdf",
+        title: "PDF 阅读",
+        summary: "整理教材与论文、五色划线与页边批注、边读边写，还能就选区和图表问 AI。",
+      },
+      {
+        slug: "browser-companion",
+        title: "Tau 伴读",
+        summary: "Chrome 与 Edge 浏览器扩展：网页划线、批注、整页剪藏、多标签页 AI 对比问答。",
       },
       {
         slug: "video-notes",

@@ -129,7 +129,7 @@ describe("浏览器扩展", () => {
     expect(html).toContain(
       `href="${RELEASE_BASE_URL}/browser-extension/Tau-Companion-v0.1.0-chrome.zip"`
     );
-    expect(html).toContain('href="/docs/reading/#安装与连接"');
+    expect(html).toContain('href="/docs/browser-companion/#安装与连接"');
   });
 
   it("安装包未发布（404）时只保留商店入口", async () => {

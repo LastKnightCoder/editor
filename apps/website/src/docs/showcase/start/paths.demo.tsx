@@ -28,9 +28,14 @@ const PATHS: Path[] = [
     who: "读书、上课，系统地学习一个主题",
     steps: [
       {
-        slug: "reading",
-        title: "收集与阅读",
-        why: "保存划线和批注，并保留出处",
+        slug: "pdf",
+        title: "PDF 阅读",
+        why: "整理教材论文，划线批注并保留出处",
+      },
+      {
+        slug: "browser-companion",
+        title: "Tau 伴读",
+        why: "在浏览器里给网页划线、批注和剪藏",
       },
       { slug: "notebook", title: "Notebook", why: "围绕资料提问，整理大纲" },
       { slug: "cards", title: "卡片", why: "用自己的话记录理解" },

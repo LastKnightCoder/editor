@@ -18,7 +18,7 @@ Tau 的功能不少，刚开始不用全部了解。在下面找一条和你的�
 
 适合在读一本书、上一门课，想把读到的东西真正记住的人。
 
-先读：[收集与阅读](/docs/reading/) → [Notebook](/docs/notebook/) → [卡片](/docs/cards/) → [闪卡复习](/docs/flashcards/)
+先读：[PDF 阅读](/docs/pdf/) → [Tau 伴读](/docs/browser-companion/) → [Notebook](/docs/notebook/) → [卡片](/docs/cards/) → [闪卡复习](/docs/flashcards/)
 
 第一周可以试：
 

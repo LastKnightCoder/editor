@@ -35,7 +35,10 @@ const STAGES: Stage[] = [
       { icon: Globe, label: "Tau 伴读" },
       { icon: BookMarked, label: "PDF 划线" },
     ],
-    docs: [{ slug: "reading", title: "收集与阅读" }],
+    docs: [
+      { slug: "pdf", title: "PDF 阅读" },
+      { slug: "browser-companion", title: "Tau 伴读" },
+    ],
   },
   {
     name: "消化",

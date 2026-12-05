@@ -139,7 +139,7 @@ const feedDir = (feed: string) => feed.slice(0, feed.lastIndexOf("/"));
 
 /** 浏览器扩展的发布清单（scripts/publish-extension.mjs 生成），压缩包与清单同目录 */
 const EXTENSION_FEED = "browser-extension/latest.json";
-const EXTENSION_GUIDE_HREF = "/docs/reading/#安装与连接";
+const EXTENSION_GUIDE_HREF = "/docs/browser-companion/#安装与连接";
 const EXTENSION_STORE_URL =
   "https://chromewebstore.google.com/detail/mbdcbomgaodigplfofojigpeompcjlni";
 
