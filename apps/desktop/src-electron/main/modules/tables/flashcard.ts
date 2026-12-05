@@ -400,7 +400,7 @@ class FlashcardTable {
 
   /**
    * 删除指定卡片的全部引用行，返回释放其 content 引用计数的回调。
-   * 释放走 ContentTable.deleteContent：计数减一，归零时按 contents 回收逻辑级联清理。
+   * 释放走 ContentTable.deleteContent：计数减一，归零后保留正文。
    */
   private static detachReferences(db: Database.Database, cardIds: number[]): () => void {
     if (!cardIds.length) return () => {};

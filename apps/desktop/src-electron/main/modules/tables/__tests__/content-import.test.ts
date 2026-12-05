@@ -52,7 +52,7 @@ it("creates an independently owned editable body and returns the committed revis
   expect(body?.refCount).toBe(1);
   ContentImportTable.undo(db, receipt);
   expect(db.prepare("SELECT id FROM articles").all()).toEqual([]);
-  expect(ContentTable.getContentById(db, receipt.contentId)).toBeNull();
+  expect(ContentTable.getContentById(db, receipt.contentId)).toEqual({ ...body, refCount: 0 });
 });
 
 it("rolls back the database, table, view and operation records when initial row writing fails", async () => {
@@ -244,7 +244,7 @@ it("stores source dates and properties with the body and rolls back malformed or
   ).toThrow("JSON");
   expect(db.prepare("SELECT title FROM articles ORDER BY id").all()).toEqual([{ title: "Keep" }]);
   ContentImportTable.undo(db, receipt);
-  expect(db.prepare("SELECT content_id FROM content_import_origins").all()).toEqual([]);
+  expect(ContentTable.getContentById(db, receipt.contentId)?.importOrigin).toEqual(origin);
 });
 
 it("commits missing and duplicate checklist identities before task projection observes the body", async () => {

@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS contents (
 -- 正文的 AI 元信息（卡片 / 文章 / 项目文档，按 content_id，共用正文的投影共用一份）。
 -- meta 为 JSON：{ title, summary, concepts[], claims[] }；schema_ver 低于当前的只补缺字段；
 -- text_digest 为生成时正文纯文本的 MinHash 指纹，正文大改才重算；model = providerId/modelId。
--- 正文真正删除时同事务删除，连库对账兜底清理孤儿行。
+-- 正文释放后保留，连库对账只清理正文已不存在的孤儿行。
 CREATE TABLE IF NOT EXISTS content_ai_meta (
         content_id INTEGER PRIMARY KEY,
         schema_ver INTEGER NOT NULL,
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS content_ai_insights (
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL
       );
--- 引用计数归零但暂缓删除的正文：开库回收超过宽限期且仍为 0 的条目（D-136）
+-- 引用归零只登记待释放，不自动物理删除正文；重新持有时撤销登记。
 CREATE TABLE IF NOT EXISTS content_pending_releases (
         content_id INTEGER PRIMARY KEY,
         released_at INTEGER NOT NULL

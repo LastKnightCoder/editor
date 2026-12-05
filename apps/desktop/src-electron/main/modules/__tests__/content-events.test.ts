@@ -36,7 +36,7 @@ describe("正文写入总线", () => {
     db.close();
   });
 
-  it("新建、修改、引用计数归零删除各发一次事件", () => {
+  it("新建与修改发布事件，释放最后持有不发布正文删除事件", () => {
     const id = ContentTable.createContent(db, { content: doc("a") });
     ContentTable.updateContent(db, id, { content: doc("b") });
     ContentTable.incrementRefCount(db, id);
@@ -46,7 +46,11 @@ describe("正文写入总线", () => {
       [id, "update"],
     ]);
     ContentTable.deleteContent(db, id);
-    expect(events.at(-1)).toMatchObject({ contentId: id, action: "delete", dbName: ":memory:" });
+    expect(events.map(e => [e.contentId, e.action])).toEqual([
+      [id, "create"],
+      [id, "update"],
+    ]);
+    expect(ContentTable.getContentById(db, id)?.content).toEqual(doc("b"));
   });
 
   it("监听器抛错不影响写入与其他监听器", () => {
@@ -99,9 +103,9 @@ describe("正文写入点白名单", () => {
   const WRITE_SQL =
     /INSERT\s+INTO\s+contents\b|DELETE\s+FROM\s+contents\b|UPDATE\s+contents\s+SET[^"'`]*\bcontent\s*=/gi;
   const ALLOWED: Record<string, number> = {
-    // createContent / deleteContent / patchNodes（发事件）+ patchNodes 静默分支
+    // createContent / patchNodes（发事件）+ patchNodes 静默分支
     //（只补勾选项 taskId，不算编辑、不改 update_time，其他派生数据不读 taskId，故不发事件）
-    "main/modules/tables/content.ts": 4,
+    "main/modules/tables/content.ts": 3,
     "main/modules/tables/content-replacement.ts": 1,
     "main/modules/tables/content-document.ts": 1,
     // 首次拆块只切换存储布局；正文变化由调用方完成投影后统一通知。

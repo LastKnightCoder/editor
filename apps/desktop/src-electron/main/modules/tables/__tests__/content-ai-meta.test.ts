@@ -47,15 +47,15 @@ describe("content_ai_meta", () => {
     expect(ContentAiMetaTable.get(db, id)).toMatchObject({ updateTime: 300, textDigest: "d2" });
   });
 
-  it("正文引用计数归零时同事务删除元信息，未归零时保留", () => {
+  it("正文引用计数归零后保留元信息", () => {
     const id = addContent();
     ContentTable.incrementRefCount(db, id);
     ContentAiMetaTable.upsert(db, { contentId: id, textDigest: "d", meta: META, model: "p/m" });
     ContentTable.deleteContent(db, id);
     expect(ContentAiMetaTable.get(db, id)).not.toBeNull();
     ContentTable.deleteContent(db, id);
-    expect(ContentAiMetaTable.get(db, id)).toBeNull();
-    expect(ContentTable.getContentById(db, id)).toBeNull();
+    expect(ContentAiMetaTable.get(db, id)?.meta).toEqual(META);
+    expect(ContentTable.getContentById(db, id)?.refCount).toBe(0);
   });
 
   it("对账清理正文已不存在的孤儿行", () => {

@@ -6,7 +6,7 @@ import schema from "@tau/db-schema/schema/main.sql?raw";
 vi.mock("electron");
 vi.mock("../../video-note-index-queue");
 
-import ContentTable, { CONTENT_RELEASE_GRACE_MS } from "../content";
+import ContentTable from "../content";
 import DataTableTable from "../data-table";
 import { must } from "../../../test-support";
 
@@ -62,7 +62,7 @@ describe("数据表正文引用差集同步（D-136）", () => {
     expect(table.id).toBeGreaterThan(0);
   });
 
-  it("applyChanges 删除富文本列进入待回收，撤销重加即恢复，超宽限期回收也不删", () => {
+  it("applyChanges 删除富文本列释放持有，撤销重加即恢复", () => {
     const contentId = pendingContent();
     const table = DataTableTable.create(db, {
       columns: [RICH_TEXT_COLUMN],
@@ -95,16 +95,10 @@ describe("数据表正文引用差集同步（D-136）", () => {
     expect(restored.rows[0].rt).toEqual(cell(contentId));
     expect(refCount(contentId)).toBe(1);
     expect(pendingAt(contentId)).toBeUndefined();
-
-    const purged = ContentTable.collectPendingReleases(db, {
-      now: 10 ** 13,
-      graceMs: CONTENT_RELEASE_GRACE_MS,
-    });
-    expect(purged).toBe(0);
     expect(contentExists(contentId)).toBe(true);
   });
 
-  it("applyChanges 删除行：富文本与 detailContentId 都延迟回收，超宽限期后删除", () => {
+  it("applyChanges 删除行后保留富文本与详情正文", () => {
     const cellContentId = pendingContent();
     const detailContentId = pendingContent();
     const table = DataTableTable.create(db, {
@@ -122,14 +116,6 @@ describe("数据表正文引用差集同步（D-136）", () => {
     expect(pendingAt(detailContentId)).toBeTruthy();
     expect(contentExists(cellContentId)).toBe(true);
     expect(contentExists(detailContentId)).toBe(true);
-
-    const purged = ContentTable.collectPendingReleases(db, {
-      now: 10 ** 13,
-      graceMs: CONTENT_RELEASE_GRACE_MS,
-    });
-    expect(purged).toBe(2);
-    expect(contentExists(cellContentId)).toBe(false);
-    expect(contentExists(detailContentId)).toBe(false);
   });
 
   it("patchRow 修改 detailContentId：0 → 新 id 时 retain，id → 0 时 release", () => {

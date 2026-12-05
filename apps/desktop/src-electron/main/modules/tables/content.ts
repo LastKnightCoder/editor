@@ -1,23 +1,16 @@
 import { asynchronousDatabaseCommand } from "../database-command";
-import { hasDurableEntityHold } from "../durable-entity-holds";
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { releaseContentDeferred } from "./content-release";
 import { ContentIdentityTable } from "./content-identity";
-import { dfs, getContentLength } from "@/utils/helper.ts";
-import { whiteboardEmbedPageId } from "@/entity/whiteboard-refs";
+import { getContentLength } from "@/utils/helper.ts";
 import { IContent, ICreateContent, IUpdateContent } from "@/types";
 import { Descendant } from "slate";
 import { basename } from "node:path";
 
 import Operation from "./operation";
 import { readContentImportOrigin } from "./content-import-origin";
-import WhiteboardContentTable from "./white-board-content";
-import ContentAiMetaTable from "./content-ai-meta";
-import ContentAiInsightsTable from "./content-ai-insights";
-import ContentLinkTable from "./content-link";
-import ComposeBoardTable from "./compose-board";
 import { assertContentIsLocal, findCollaborationBinding } from "../collaboration-guard";
 import { emitContentWritten } from "../content-events";
 import {
@@ -46,7 +39,7 @@ import { ContentCreation } from "../content-ownership/content-creation";
 import { readContractDictionaries, readContractDictionary } from "../content-contract-store";
 import type { SqliteRow } from "../../types/table";
 
-/** 引用归零后延迟回收的宽限期：窗口内撤销重新引用即可救回正文（D-136） */
+/** 数据表与白板页引用归零后的回收宽限期。 */
 export const CONTENT_RELEASE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export default class ContentTable {
@@ -425,66 +418,15 @@ export default class ContentTable {
     return patched;
   }
 
+  /** 只释放持有；引用归零后保留正文及关联数据，不执行物理删除。 */
   static deleteContent(db: Database.Database, contentId: number): number {
     assertContentIsLocal(db, contentId);
-    // 元信息与正文同生同灭：引用计数归零时在同一事务里一并删除
-    return db.transaction(() => this.releaseContent(db, contentId))();
-  }
-
-  private static releaseContent(db: Database.Database, contentId: number): number {
-    // 先减少引用计数
-    const decrementStmt = db.prepare("UPDATE contents SET ref_count = ref_count - 1 WHERE id = ?");
-    decrementStmt.run(contentId);
-
-    // 查询当前引用计数
-    const refCountStmt = db.prepare("SELECT ref_count FROM content_snapshots WHERE id = ?");
-    const result = refCountStmt.get(contentId) as { ref_count: number } | undefined;
-
-    // 如果引用计数为0，则删除
-    if (result && result.ref_count <= 0) {
-      return this.purgeContent(db, contentId);
-    }
-
+    db.transaction(() => this.releaseDeferred(db, contentId))();
     return 0;
   }
 
-  /** 真正删除正文并级联清理关联行（不检查引用计数），releaseContent 硬删与延迟回收共用 */
-  private static purgeContent(db: Database.Database, contentId: number): number {
-    const deleteStmt = db.prepare("DELETE FROM contents WHERE id = ?");
-    db.prepare("DELETE FROM doc_task_settings WHERE content_id = ?").run(contentId);
-    db.prepare("DELETE FROM content_pending_releases WHERE content_id = ?").run(contentId);
-    Operation.insertOperation(db, "content", "delete", contentId, Date.now());
-    // 删除嵌入的白板内容
-    const content = this.getContentById(db, contentId);
-    const stored = ContentDocumentTable.read(db, contentId);
-    if (stored)
-      ContentDocumentTable.commit(
-        db,
-        contentId,
-        { ...stored, content: [] },
-        { expectedRevision: stored.revision, count: 0 }
-      );
-    const whiteboardContentIds: number[] = [];
-    dfs(stored ? [] : content?.content || [], node => {
-      const pageId = node.type === "whiteboard" ? whiteboardEmbedPageId(node) : undefined;
-      if (pageId) whiteboardContentIds.push(pageId as number);
-    });
-    whiteboardContentIds.forEach(id => {
-      WhiteboardContentTable.deleteWhiteboard(db, id);
-    });
-
-    ContentAiMetaTable.delete(db, contentId);
-    ContentAiInsightsTable.delete(db, contentId);
-    ContentLinkTable.releaseContent(db, contentId);
-    ComposeBoardTable.releaseContent(db, contentId);
-    const changes = deleteStmt.run(contentId).changes;
-    emitContentWritten(db, contentId, "delete");
-    return changes;
-  }
-
   static incrementRefCount(db: Database.Database, contentId: number): void {
-    const stmt = db.prepare("UPDATE contents SET ref_count = ref_count + 1 WHERE id = ?");
-    stmt.run(contentId);
+    this.retain(db, contentId);
   }
 
   static decrementRefCount(db: Database.Database, contentId: number): void {
@@ -494,7 +436,7 @@ export default class ContentTable {
     stmt.run(contentId);
   }
 
-  /** 撤销登记并重新引用：宽限期内把正文从待回收救回（D-136） */
+  /** 重新引用并撤销待释放登记。 */
   static retain(db: Database.Database, contentId: number): void {
     db.prepare("UPDATE contents SET ref_count = ref_count + 1 WHERE id = ?").run(contentId);
     db.prepare("DELETE FROM content_pending_releases WHERE content_id = ?").run(contentId);
@@ -502,36 +444,6 @@ export default class ContentTable {
 
   /** 延迟释放：引用减 1（不低于 0），归零只登记待回收不删正文；已登记则保留更早的 released_at */
   static releaseDeferred = releaseContentDeferred;
-
-  /** 回收超过宽限期且引用仍为 0 的待回收正文，返回实际删除的正文数；单条失败只记日志不阻断 */
-  static collectPendingReleases(
-    db: Database.Database,
-    options: { now: number; graceMs: number }
-  ): number {
-    const dueRows = db
-      .prepare("SELECT content_id FROM content_pending_releases WHERE released_at <= ?")
-      .all(options.now - options.graceMs) as Array<{ content_id: number }>;
-    let purged = 0;
-    for (const { content_id: contentId } of dueRows) {
-      if (hasDurableEntityHold(db, "content", contentId)) continue;
-      try {
-        // better-sqlite3 事务可嵌套（自动降级为 savepoint），外层已有事务时也能安全调用
-        purged += db.transaction(() => {
-          const row = db
-            .prepare("SELECT ref_count FROM content_snapshots WHERE id = ?")
-            .get(contentId) as { ref_count: number } | undefined;
-          if (!row || row.ref_count > 0) {
-            db.prepare("DELETE FROM content_pending_releases WHERE content_id = ?").run(contentId);
-            return 0;
-          }
-          return this.purgeContent(db, contentId);
-        })();
-      } catch (error) {
-        console.error(`[content] 回收待释放正文失败: contentId=${contentId}`, error);
-      }
-    }
-    return purged;
-  }
 
   static searchContentByText(db: Database.Database, text: string, limit = 100): IContent[] {
     const stmt = db.prepare(

@@ -6,7 +6,7 @@ import schema from "@tau/db-schema/schema/main.sql?raw";
 vi.mock("electron");
 vi.mock("../../video-note-index-queue");
 
-import ContentTable, { CONTENT_RELEASE_GRACE_MS } from "../content";
+import ContentTable from "../content";
 import ContentAiMetaTable from "../content-ai-meta";
 import { must } from "../../../test-support";
 
@@ -17,7 +17,7 @@ const META = {
   claims: [],
 };
 
-describe("content_pending_releases 延迟回收", () => {
+describe("正文释放与保留", () => {
   let db: Database.Database;
 
   beforeEach(() => {
@@ -72,74 +72,33 @@ describe("content_pending_releases 延迟回收", () => {
     expect(must(pendingAt(id), "pendingAt(id)").released_at).toBe(first);
   });
 
-  it("collectPendingReleases 删除超宽限期且为 0 的正文，级联同 deleteContent", () => {
-    const id = ContentTable.createPendingContent(db, { content: [] });
+  it("普通删除归零后仍保留正文与元信息，重复释放不改变已有登记", () => {
+    const content = [{ type: "paragraph", children: [{ text: "需要保留的正文" }] }];
+    const id = ContentTable.createContent(db, { content: content as never });
     ContentAiMetaTable.upsert(db, { contentId: id, textDigest: "d", meta: META, model: "p/m" });
-
-    const releasedAt = 1000;
-    db.prepare("UPDATE content_pending_releases SET released_at = ? WHERE content_id = ?").run(
-      releasedAt,
-      id
-    );
-
-    const purged = ContentTable.collectPendingReleases(db, {
-      now: releasedAt + CONTENT_RELEASE_GRACE_MS - 1,
-      graceMs: CONTENT_RELEASE_GRACE_MS,
-    });
-    expect(purged).toBe(0);
-    expect(ContentTable.getContentById(db, id)).not.toBeNull();
-
-    const purgedNow = ContentTable.collectPendingReleases(db, {
-      now: releasedAt + CONTENT_RELEASE_GRACE_MS,
-      graceMs: CONTENT_RELEASE_GRACE_MS,
-    });
-    expect(purgedNow).toBe(1);
-    expect(ContentTable.getContentById(db, id)).toBeNull();
-    expect(ContentAiMetaTable.get(db, id)).toBeNull();
-    expect(pendingAt(id)).toBeUndefined();
-  });
-
-  it("collectPendingReleases 对超期但 ref_count > 0 的只删登记", () => {
-    const id = ContentTable.createPendingContent(db, { content: [] });
-    ContentTable.retain(db, id);
-    db.prepare("INSERT INTO content_pending_releases (content_id, released_at) VALUES (?, ?)").run(
-      id,
-      1
-    );
-
-    const purged = ContentTable.collectPendingReleases(db, {
-      now: 10 ** 12,
-      graceMs: CONTENT_RELEASE_GRACE_MS,
-    });
-    expect(purged).toBe(0);
-    expect(refCount(id)).toBe(1);
-    expect(ContentTable.getContentById(db, id)).not.toBeNull();
-    expect(pendingAt(id)).toBeUndefined();
-  });
-
-  it("collectPendingReleases 对正文已不存在的登记只删登记", () => {
-    db.prepare("INSERT INTO content_pending_releases (content_id, released_at) VALUES (?, ?)").run(
-      999,
-      1
-    );
-
-    const purged = ContentTable.collectPendingReleases(db, {
-      now: 10 ** 12,
-      graceMs: CONTENT_RELEASE_GRACE_MS,
-    });
-    expect(purged).toBe(0);
-    expect(pendingAt(999)).toBeUndefined();
-  });
-
-  it("deleteContent 真删正文时清掉待回收登记", () => {
-    const id = ContentTable.createContent(db, { content: [] });
+    const before = ContentTable.getContentById(db, id);
+    const meta = ContentAiMetaTable.get(db, id);
     db.prepare("INSERT INTO content_pending_releases (content_id, released_at) VALUES (?, ?)").run(
       id,
       1
     );
 
     ContentTable.deleteContent(db, id);
-    expect(ContentTable.getContentById(db, id)).toBeNull();
+    ContentTable.deleteContent(db, id);
+
+    expect(refCount(id)).toBe(0);
+    expect(ContentTable.getContentById(db, id)).toEqual({ ...before, refCount: 0 });
+    expect(ContentAiMetaTable.get(db, id)).toEqual(meta);
+    expect(pendingAt(id)).toEqual({ released_at: 1 });
+  });
+
+  it("普通持有入口重新引用保留正文时撤销待释放登记", () => {
+    const id = ContentTable.createContent(db, { content: [] });
+    ContentTable.deleteContent(db, id);
+    ContentTable.incrementRefCount(db, id);
+
+    expect(refCount(id)).toBe(1);
     expect(pendingAt(id)).toBeUndefined();
+    expect(ContentTable.getContentById(db, id)?.content).toEqual([]);
   });
 });

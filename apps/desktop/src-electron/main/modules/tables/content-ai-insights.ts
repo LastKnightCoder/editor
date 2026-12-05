@@ -2,7 +2,7 @@
  * 正文的 AI 洞见（主库 content_ai_insights）：按 content_id 存一次分析的结果与每条的处理状态。
  *
  * 只由主进程 content-insights 写入；重新分析时保留已处理的（按类型 + 对方 + 原文片段匹配），
- * 「不相关」的不再出现。正文真正删除时由 ContentTable.deleteContent 同事务删除，连库对账清孤儿。
+ * 「不相关」的不再出现。正文释放后保留洞见，连库对账只清理正文已不存在的孤儿行。
  */
 
 import type Database from "better-sqlite3";
@@ -146,10 +146,6 @@ export default class ContentAiInsightsTable {
       );
       return true;
     })();
-  }
-
-  static delete(db: Database.Database, contentId: number): void {
-    db.prepare(`DELETE FROM content_ai_insights WHERE content_id = ?`).run(contentId);
   }
 
   static removeOrphans(db: Database.Database): number {

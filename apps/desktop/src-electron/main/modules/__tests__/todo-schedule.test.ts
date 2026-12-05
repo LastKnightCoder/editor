@@ -386,7 +386,7 @@ describe("安排（calendar_event.todo_item_id）", () => {
     expect(restored.detailContentId).toBe(contentId);
     CalendarEventTable.deleteEvent(db, other.event.id);
     expect(ContentTable.getContentById(db, contentId)?.refCount).toBe(1);
-    expect(ContentTable.getContentById(db, other.contentId)).toBeNull();
+    expect(ContentTable.getContentById(db, other.contentId)?.refCount).toBe(0);
   });
 
   it("撤销凭据不能跨连接使用或重复重放", () => {
@@ -456,7 +456,9 @@ describe("安排（calendar_event.todo_item_id）", () => {
       expect(
         db.prepare("SELECT id FROM todo_item WHERE id=?").get(created.item.id)
       ).toBeUndefined();
-      expect(ContentTable.getContentById(db, Number(created.item.descriptionContentId))).toBeNull();
+      expect(
+        ContentTable.getContentById(db, Number(created.item.descriptionContentId))?.refCount
+      ).toBe(0);
       expect(() => TodoItemTable.undoCreateWithSchedule(db, created.undo)).toThrow(/UNDO_STALE/);
     } finally {
       vi.useRealTimers();

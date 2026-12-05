@@ -521,7 +521,7 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
 
     ProjectTable.removeRootProjectItem(db, project.id, child.id);
     expect(ProjectTable.getProjectItem(db, child.id)).toBeNull();
-    expect(ContentTable.getContentById(db, child.contentId)).toBeNull();
+    expect(ContentTable.getContentById(db, child.contentId)?.refCount).toBe(0);
     expect(ProjectTable.getProject(db, project.id).children).toEqual([parent.id]);
   });
 
@@ -596,7 +596,7 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     expect(memberships.all()).toEqual([JSON.stringify([last.id]), JSON.stringify([last.id])]);
     expect([stored(root.contentId).ref_count, stored(child.contentId).ref_count]).toEqual([2, 1]);
     const before = projectOwnershipSnapshot();
-    // 子文档先回收。仅在保留卡片持有的根正文减为一个持有时截断释放。
+    // 子文档先释放。仅在保留卡片持有的根正文减为一个持有时截断释放。
     db.exec(`CREATE TEMP TRIGGER reject_project_subtree_release AFTER UPDATE OF ref_count ON contents
       WHEN OLD.ref_count = 2 AND NEW.ref_count = 1
       BEGIN SELECT RAISE(ABORT, '基准注入：项目子树正文释放失败'); END`);
@@ -614,10 +614,11 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     expect(db.prepare("SELECT id FROM project_item ORDER BY id").all()).toEqual([]);
     expect(db.prepare("SELECT id, ref_count FROM contents ORDER BY id").all()).toEqual([
       { id: card.contentId, ref_count: 1 },
+      { id: child.contentId, ref_count: 0 },
     ]);
     expect(
       db.prepare("SELECT content_id FROM content_documents ORDER BY content_id").all()
-    ).toEqual([{ content_id: card.contentId }]);
+    ).toEqual([{ content_id: card.contentId }, { content_id: child.contentId }]);
   });
 
   it("解除两个项目共用父条目的唯一子挂载会释放子条目及正文", () => {
@@ -664,10 +665,11 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     expect(item.get(child.id)).toBeUndefined();
     expect(db.prepare("SELECT id, ref_count FROM contents ORDER BY id").all()).toEqual([
       { id: parent.contentId, ref_count: 1 },
+      { id: child.contentId, ref_count: 0 },
     ]);
     expect(
       db.prepare("SELECT content_id FROM content_documents ORDER BY content_id").all()
-    ).toEqual([{ content_id: parent.contentId }]);
+    ).toEqual([{ content_id: parent.contentId }, { content_id: child.contentId }]);
   });
 
   it("删除某个共用入口保留剩余正文，最后一个入口的延迟释放保留可恢复正文", () => {

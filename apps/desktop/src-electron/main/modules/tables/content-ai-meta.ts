@@ -1,8 +1,8 @@
 /**
  * 正文的 AI 元信息（主库 content_ai_meta，KL-053）：按 content_id 存一份，共用正文的投影共用。
  *
- * 只由主进程 content-ai-queue 写入；正文真正删除时由 ContentTable.deleteContent 同事务删除，
- * 对账时再清理孤儿行兜底。update_time 是最后一次生成或核对（正文改动未达重算条件）的时间。
+ * 只由主进程 content-ai-queue 写入，正文释放后保留，对账时清理正文已不存在的孤儿行。
+ * update_time 是最后一次生成或核对（正文改动未达重算条件）的时间。
  */
 
 import type Database from "better-sqlite3";
@@ -135,11 +135,7 @@ export default class ContentAiMetaTable {
     );
   }
 
-  static delete(db: Database.Database, contentId: number): void {
-    db.prepare(`DELETE FROM content_ai_meta WHERE content_id = ?`).run(contentId);
-  }
-
-  /** 正文已不存在的行（迁移、移动端或 CLI 删正文时不经 deleteContent） */
+  /** 清理正文已不存在的孤儿行。 */
   static removeOrphans(db: Database.Database): number {
     return db
       .prepare(

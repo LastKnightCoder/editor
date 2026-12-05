@@ -129,7 +129,7 @@ describe("同一思路写成卡片", () => {
     expect(KnowledgeAiInsightsTable.get(db, asked)?.result.marks[0].status).toBe("linked");
   });
 
-  it("撤回还空着的卡片：连接随正文释放、删谱系与卡片，标记回到未处理", () => {
+  it("撤回空卡片后保留正文与连接，移除卡片和谱系并重开标记", () => {
     const a = card();
     const nodeId = savePattern([card$(a), { kind: "project-item", id: 3 }]);
     const { card: created } = createPatternCard(db, nodeId, "p1");
@@ -137,7 +137,7 @@ describe("同一思路写成卡片", () => {
     const result = discardPatternCard(db, nodeId, "p1", created.id);
     expect(result?.card.id).toBe(created.id);
     expect(CardTable.getCardById(db, created.id)).toBeFalsy();
-    expect(linkedContentsOf(a)).toEqual(new Set());
+    expect(linkedContentsOf(a)).toEqual(new Set([created.contentId]));
     expect(EntityLineageTable.derivedOf(db, [{ kind: "project-item", id: 3 }])).toEqual([]);
     expect(statusOf(nodeId)).toBe("open");
   });
@@ -166,7 +166,7 @@ describe("同一思路写成卡片", () => {
     db.exec(`CREATE TEMP TRIGGER reject_pattern_reopen BEFORE UPDATE OF result ON knowledge_ai_insights
       WHEN NEW.id = ${nodeId} AND json_extract(NEW.result, '$.marks[0].status') = 'open'
         AND NOT EXISTS (SELECT 1 FROM cards WHERE id = ${created.id})
-        AND NOT EXISTS (SELECT 1 FROM contents WHERE id = ${created.contentId})
+        AND EXISTS (SELECT 1 FROM contents WHERE id = ${created.contentId} AND ref_count = 0)
       BEGIN SELECT RAISE(ABORT, '基准注入：恢复模式卡片标记失败'); END`);
     const discard = () => discardPatternCard(db, nodeId, "p1", created.id);
     expect(discard).toThrow("基准注入：恢复模式卡片标记失败");
@@ -176,8 +176,8 @@ describe("同一思路写成卡片", () => {
     expect(discard()?.card.id).toBe(created.id);
     expect(snapshot()).toMatchObject({
       card: null,
-      body: undefined,
-      connections: new Set(),
+      body: { ref_count: 0 },
+      connections: new Set([created.contentId]),
       lineage: [],
       status: "open",
     });

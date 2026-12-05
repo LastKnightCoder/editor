@@ -37,7 +37,7 @@ describe("WhiteboardContentTable content ref counting", () => {
     db.close();
   });
 
-  it("无资源索引表时可删除带媒体的正文与白板", () => {
+  it("无资源索引表时释放媒体正文仍保留原文，白板页回收照常", () => {
     const contentId = ContentTable.createContent(db, {
       content: [
         { type: "image", url: "/saved.png", children: [{ text: "" }] },
@@ -45,7 +45,11 @@ describe("WhiteboardContentTable content ref counting", () => {
       ] as any,
       count: 0,
     });
-    expect(ContentTable.deleteContent(db, contentId)).toBe(1);
+    ContentTable.deleteContent(db, contentId);
+    expect(ContentTable.getContentById(db, contentId)?.content).toMatchObject([
+      { type: "image", url: "/saved.png" },
+      { type: "audio", src: "/saved.mp3" },
+    ]);
     const board = WhiteboardContentTable.createWhiteboardContent(db, {
       name: "媒体白板",
       imgUrl: "",

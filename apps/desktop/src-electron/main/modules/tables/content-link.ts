@@ -275,12 +275,4 @@ export default class ContentLinkTable {
     }
     return ids.map(contentId => ({ contentId, targets: neighbors.get(contentId) ?? [] }));
   }
-
-  /** 正文删除（引用计数归零）时释放两侧的边；由 ContentTable.releaseContent 调用 */
-  static releaseContent(db: Database.Database, contentId: number): void {
-    db.prepare(`DELETE FROM content_links WHERE content_id = ? OR target_content_id = ?`).run(
-      contentId,
-      contentId
-    );
-  }
 }

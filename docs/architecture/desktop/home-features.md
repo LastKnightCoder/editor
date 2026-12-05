@@ -165,9 +165,9 @@ AI 的「内容连接工具」由 `mcp/providers/content-link-tools.ts` 默认�
 
 行详情关闭或切换前等待正文插槽 flush。异步正文创建和关联再次核对库与行身份；无法关联的临时正文交给回收流程，不因迟到回调重建行或释放错误引用。正文事件按所属库重新读取，未知归属的事件快照不直接写入缓存。
 
-**正文持有**：表字段通过 model 的 `contentRefs` 声明正文引用。主进程 `DataTableTable` 在创建、更新、差量写入和引用变化的同一事务内计算差量并 retain / releaseDeferred，渲染端不维护引用计数。新正文使用 `createPendingContent`，正式关联时才持有；释放到零后登记延迟回收，7 天宽限期内的撤销或复活可恢复持有。没有 tableId 的卡片宿主仍按实体自身的正文协议处理。
+**正文持有**：表字段通过 model 的 `contentRefs` 声明正文引用。主进程 `DataTableTable` 在创建、更新、差量写入和引用变化的同一事务内计算差量并 retain / releaseDeferred，渲染端不维护引用计数。新正文使用 `createPendingContent`，正式关联时才持有；释放到零后登记待释放并保留正文，撤销或复活可恢复持有。没有 tableId 的卡片宿主仍按实体自身的正文协议处理。
 
-**表回收**：`data_tables.ref_count` 只是提示。到期回收必须对账数据库实体、项目条目、正文数据库节点，以及本机协作和撤销历史中的真实持有；仍被引用则恢复计数并告警，持有查询未就绪或失败时保守保留。maintenance 先回收表，再处理正文，避免同批误删仍需保留的正文。新增 tableId 持有位置必须接入同一对账。
+**表回收**：`data_tables.ref_count` 只是提示。到期回收必须对账数据库实体、项目条目、正文数据库节点，以及本机协作和撤销历史中的真实持有；仍被引用则恢复计数并告警，持有查询未就绪或失败时保守保留。maintenance 回收表时，按实际引用复活的表重新持有其正文；正文保留规则见[正文持久化](/docs/architecture/content-storage.md#正文的业务持有)。新增 tableId 持有位置必须接入同一对账。
 
 查询生成的独立数据库和正文查询块共用 QueryDatabasePanel，只读数据与可编辑显示配置分开，协议见 [实时查询数据库](/docs/architecture/query-database.md)。数据库列表行数和 Notebook 资料数由列表查询聚合，原库实际写入成功后再失效对应列表，失败不通知。
 

@@ -45,7 +45,7 @@ describe("VibeLearningProjectTable.remove", () => {
     db.close();
   });
 
-  it("删除学习项目时应清理资源/聊天/笔记/测验及笔记内容", () => {
+  it("删除学习项目时清理资源、聊天、笔记与测验条目并保留笔记正文", () => {
     const project = VibeLearningProjectTable.create(db, {
       title: "VL 项目 A",
       desc: [],
@@ -145,11 +145,9 @@ describe("VibeLearningProjectTable.remove", () => {
         .prepare("SELECT COUNT(*) as count FROM vl_quiz_item WHERE quiz_set_id = ?")
         .get(quizSet.id) as { count: number }
     ).toEqual({ count: 0 });
-    expect(
-      db.prepare("SELECT COUNT(*) as count FROM contents WHERE id = ?").get(noteContentId) as {
-        count: number;
-      }
-    ).toEqual({ count: 0 });
+    expect(db.prepare("SELECT ref_count FROM contents WHERE id = ?").get(noteContentId)).toEqual({
+      ref_count: 0,
+    });
   });
 
   it("删除后新建学习项目应使用新 ID，且不会读取到旧项目残留", () => {

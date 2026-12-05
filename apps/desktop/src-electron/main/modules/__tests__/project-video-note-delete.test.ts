@@ -127,13 +127,9 @@ describe("ProjectTable.deleteProject", () => {
       ).count
     ).toBe(0);
     expect(ChatSessionTable.getById(db, "video-chat")).toBeNull();
-    expect(
-      (
-        db.prepare("SELECT COUNT(*) as count FROM contents WHERE id = ?").get(contentId) as {
-          count: number;
-        }
-      ).count
-    ).toBe(0);
+    expect(db.prepare("SELECT ref_count FROM contents WHERE id = ?").get(contentId)).toEqual({
+      ref_count: 0,
+    });
   });
 
   it("项目整删失败时回滚，重试只释放本项目独有条目并保留其他挂载和孤儿", () => {
@@ -205,6 +201,6 @@ describe("ProjectTable.deleteProject", () => {
 
     expect(ProjectTable.deleteProjectItemsNotInAnyProject(db)).toBe(1);
     expect(ProjectTable.getProjectItem(db, orphanId)).toBeNull();
-    expect(body(orphanContentId)).toBeUndefined();
+    expect(body(orphanContentId)).toEqual({ ref_count: 0 });
   });
 });

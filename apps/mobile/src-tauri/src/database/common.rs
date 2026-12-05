@@ -159,7 +159,7 @@ pub(crate) fn insert_content_record(
     Ok(content_id)
 }
 
-/// 引用归零进入已有延迟回收队列，正文与契约保留到持有检查通过之后。
+/// 引用归零只登记待释放，保留正文与契约。
 pub(crate) fn release_content_reference(tx: &Connection, content_id: i64) -> Result<(), String> {
     use rusqlite::OptionalExtension;
     if content_id <= 0 {

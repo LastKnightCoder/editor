@@ -178,7 +178,7 @@ describe("DiaryTable", () => {
     unregisterContentSession(session);
   });
 
-  it("删除单个 segment 时先解除 diary_segments 外键再删除 content", () => {
+  it("删除单个日记片段时移除片段并保留正文", () => {
     const entry = DiaryTable.createDiaryEntry(db, {
       type: "daily",
       date: "2026-06-22",
@@ -194,10 +194,10 @@ describe("DiaryTable", () => {
     const deletedSegment = db
       .prepare("SELECT id FROM diary_segments WHERE id = ?")
       .get(firstSegment.id);
-    const deletedContent = ContentTable.getContentById(db, firstSegment.contentId);
+    const retainedContent = ContentTable.getContentById(db, firstSegment.contentId);
 
     expect(deletedSegment).toBeUndefined();
-    expect(deletedContent).toBeNull();
+    expect(retainedContent).toMatchObject({ refCount: 0, content: paragraph("第一段") });
   });
 
   it("删除旧数据迁移出的 segment 时会清理 diary_entries.content_id 残留引用", () => {
@@ -222,10 +222,10 @@ describe("DiaryTable", () => {
       .get(entry.id) as { content_id: number | null };
 
     expect(entryRow.content_id).toBeNull();
-    expect(ContentTable.getContentById(db, segment.contentId)).toBeNull();
+    expect(ContentTable.getContentById(db, segment.contentId)?.refCount).toBe(0);
   });
 
-  it("删除 diary entry 时逐段解除外键再删除 content", () => {
+  it("删除日记时移除全部片段并保留各段正文", () => {
     const entry = DiaryTable.createDiaryEntry(db, {
       type: "daily",
       date: "2026-06-23",
@@ -241,12 +241,15 @@ describe("DiaryTable", () => {
     const remainingSegments = db
       .prepare("SELECT COUNT(*) as count FROM diary_segments WHERE diary_id = ?")
       .get(entry.id) as { count: number };
-    const remainingContents = contentIds
-      .map(contentId => ContentTable.getContentById(db, contentId))
-      .filter(Boolean);
+    const remainingContents = contentIds.map(contentId =>
+      ContentTable.getContentById(db, contentId)
+    );
 
     expect(remainingSegments.count).toBe(0);
-    expect(remainingContents).toHaveLength(0);
+    expect(remainingContents).toMatchObject([
+      { refCount: 0, content: paragraph("第一段") },
+      { refCount: 0, content: paragraph("第二段") },
+    ]);
   });
 
   // 产品设计：标签与具体 segment 绑定，同一天多条日记各自独立打标签

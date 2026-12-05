@@ -240,18 +240,12 @@ describe("data_table_pending_releases 物理回收（D-136 追记）", () => {
     expect(tablePendingAt(other.id)).toBeTruthy();
   });
 
-  it("表复活先于正文回收：富文本正文在随后的 collectPendingReleases 中被救回", () => {
+  it("表按实际引用复活时重新持有富文本正文", () => {
     const { tableId, contentId } = releasedTable();
     // 正文侧同样拨到期，模拟同批待回收
     db.prepare("UPDATE content_pending_releases SET released_at = ? WHERE content_id = ?").run(
       1000,
       contentId
-    );
-    // 另一篇无关正文到期，验证正文回收本身仍在工作
-    const orphanId = ContentTable.createPendingContent(db, { content: [] });
-    db.prepare("UPDATE content_pending_releases SET released_at = ? WHERE content_id = ?").run(
-      1000,
-      orphanId
     );
     // 复活依据：某篇正文里的 database 块仍指向该表
     ContentTable.createContent(db, {
@@ -261,13 +255,7 @@ describe("data_table_pending_releases 物理回收（D-136 追记）", () => {
     expect(collect()).toBe(0);
     expect(tableRefCount(tableId)).toBe(1);
 
-    const purged = ContentTable.collectPendingReleases(db, {
-      now: 1000 + CONTENT_RELEASE_GRACE_MS,
-      graceMs: CONTENT_RELEASE_GRACE_MS,
-    });
-    expect(purged).toBe(1);
     expect(contentExists(contentId)).toBe(true);
     expect(refCount(contentId)).toBe(1);
-    expect(contentExists(orphanId)).toBe(false);
   });
 });

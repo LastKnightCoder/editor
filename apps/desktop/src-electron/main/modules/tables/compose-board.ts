@@ -2,8 +2,8 @@
  * 创作模式素材板（主库 compose_boards）：一份正文一页白板画布。
  *
  * 只建 white_board_contents 一页、不建 white_boards 行，所以不出现在任何白板列表（同项目白板条目）。
- * 按 contents.id 绑定：共用正文的身份（文章、项目文档…）共享同一块。正文真正删除时由
- * ContentTable.deleteContent 同事务释放；旧端删除正文漏释放的，连库对账清孤儿。
+ * 按 contents.id 绑定：共用正文的身份（文章、项目文档…）共享同一块，正文释放后继续保留。
+ * 正文已不存在的孤儿素材板在连库时对账清理。
  */
 
 import type Database from "better-sqlite3";

@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS contents (
 -- 正文的 AI 元信息（卡片 / 文章 / 项目文档，按 content_id，共用正文的投影共用一份）。
 -- meta 为 JSON：{ title, summary, concepts[], claims[] }；schema_ver 低于当前的只补缺字段；
 -- text_digest 为生成时正文纯文本的 MinHash 指纹，正文大改才重算；model = providerId/modelId。
--- 正文真正删除时同事务删除，连库对账兜底清理孤儿行。
+-- 正文释放后保留，连库对账只清理正文已不存在的孤儿行。
 CREATE TABLE IF NOT EXISTS content_ai_meta (
         content_id INTEGER PRIMARY KEY,
         schema_ver INTEGER NOT NULL,
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS content_ai_insights (
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL
       );
--- 引用计数归零但暂缓删除的正文：开库回收超过宽限期且仍为 0 的条目（D-136）
+-- 引用归零只登记待释放，不自动物理删除正文；重新持有时撤销登记。
 CREATE TABLE IF NOT EXISTS content_pending_releases (
         content_id INTEGER PRIMARY KEY,
         released_at INTEGER NOT NULL
@@ -460,7 +460,7 @@ CREATE TABLE IF NOT EXISTS chat_session (
       );
 -- 正文之间的显式连接（无向边，一行一条；content_id 规范化为较小一侧）。
 -- 连接绑定 contents.id：共用同一份正文的身份（卡片、文章、项目文档、日记，及从卡片创建
--- 而共用正文的项目文档）共享同一组连接。任一侧正文删除（引用计数归零）时整条边释放。
+-- 而共用正文的项目文档）共享同一组连接。正文引用归零后仍保留连接。
 CREATE TABLE IF NOT EXISTS content_links (
         content_id INTEGER NOT NULL,
         target_content_id INTEGER NOT NULL,

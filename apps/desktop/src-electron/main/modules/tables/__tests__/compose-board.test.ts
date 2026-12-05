@@ -76,12 +76,12 @@ describe("compose_boards", () => {
     expect(ComposeBoardTable.summary(db, contentId)).toEqual({ documents: 2 });
   });
 
-  it("正文删除时释放绑定并对页减计数；对账清孤儿", () => {
+  it("正文释放后保留素材板；对账只清理正文已不存在的孤儿", () => {
     const { pageId } = ComposeBoardTable.ensure(db, contentId);
     expect(ComposeBoardTable.contentIdsOfPages(db, [pageId]).get(pageId)).toBe(contentId);
     ContentTable.deleteContent(db, contentId);
-    expect(ComposeBoardTable.get(db, contentId)).toBeNull();
-    expect(refCount(db, pageId)).toBe(0);
+    expect(ComposeBoardTable.get(db, contentId)).toMatchObject({ contentId, pageId });
+    expect(refCount(db, pageId)).toBe(1);
 
     const other = ContentTable.createContent(db, { content: [] });
     const orphan = ComposeBoardTable.ensure(db, other);

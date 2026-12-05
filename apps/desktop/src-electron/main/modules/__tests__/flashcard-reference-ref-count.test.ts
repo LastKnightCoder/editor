@@ -151,7 +151,7 @@ describe("FlashcardTable 参考资料引用计数", () => {
     expect(copy.id).not.toBe(stored.id);
   });
 
-  it("删除闪卡时释放 content 引用并回收 custom 内容", () => {
+  it("删除闪卡时释放正文引用并保留自定义资料", () => {
     const card = createCard([contentRef(), customRef("摘录")]);
     const customId = customContentIdOf(card.id);
     expect(refCountOf(docContentId)).toBe(2);
@@ -160,7 +160,7 @@ describe("FlashcardTable 参考资料引用计数", () => {
     FlashcardTable.deleteFlashcard(db, card.id);
 
     expect(refCountOf(docContentId)).toBe(1);
-    expect(refCountOf(customId)).toBeUndefined();
+    expect(refCountOf(customId)).toBe(0);
   });
 
   it("更新引用时释放旧引用，重复保存不再累加计数", () => {
@@ -177,12 +177,12 @@ describe("FlashcardTable 参考资料引用计数", () => {
     } as any);
 
     expect(refCountOf(docContentId)).toBe(2);
-    expect(refCountOf(oldCustomId)).toBeUndefined();
-    const contentRows = db.prepare("SELECT COUNT(*) AS n FROM contents").get() as {
-      n: number;
-    };
-    // 文档正文 + 当前一份 custom 内容
-    expect(contentRows.n).toBe(2);
+    expect(refCountOf(oldCustomId)).toBe(0);
+    expect(ContentTable.getContentById(db, oldCustomId)?.content).toEqual(paragraph("v1"));
+    expect(FlashcardTable.getFlashcard(db, card.id)?.references).toMatchObject([
+      { contentId: docContentId },
+      { content: { content: paragraph("v3") } },
+    ]);
   });
 
   it("闪卡是最后持有者时，保留同一引用的更新不会误删内容", () => {
@@ -206,7 +206,7 @@ describe("FlashcardTable 参考资料引用计数", () => {
     FlashcardTable.updateFlashcard(db, { id: card.id, references: [] } as any);
 
     expect(refCountOf(docContentId)).toBe(1);
-    expect(refCountOf(customId)).toBeUndefined();
+    expect(refCountOf(customId)).toBe(0);
   });
 
   it("删除卡组时释放组内所有闪卡的引用", () => {
@@ -218,7 +218,7 @@ describe("FlashcardTable 参考资料引用计数", () => {
     FlashcardTable.deleteDeck(db, deckId);
 
     expect(refCountOf(docContentId)).toBe(1);
-    customIds.forEach(id => expect(refCountOf(id)).toBeUndefined());
+    customIds.forEach(id => expect(refCountOf(id)).toBe(0));
     const refRows = db.prepare("SELECT COUNT(*) AS n FROM flashcard_references").get() as {
       n: number;
     };

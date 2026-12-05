@@ -101,7 +101,7 @@ describe("content_ai_insights", () => {
     expect(row.result.marks[0].status).toBe("open");
   });
 
-  it("正文删除时同事务删除；对账清孤儿", () => {
+  it("正文释放后保留洞见；对账只清理正文已不存在的孤儿", () => {
     ContentAiInsightsTable.save(db, {
       contentId,
       textDigest: "d",
@@ -109,7 +109,7 @@ describe("content_ai_insights", () => {
       model: "p/m",
     });
     ContentTable.deleteContent(db, contentId);
-    expect(ContentAiInsightsTable.get(db, contentId)).toBeNull();
+    expect(ContentAiInsightsTable.get(db, contentId)?.result).toEqual(result([]));
     ContentAiInsightsTable.save(db, {
       contentId: 999,
       textDigest: "d",
