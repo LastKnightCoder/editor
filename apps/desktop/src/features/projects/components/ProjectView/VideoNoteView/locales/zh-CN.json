@@ -31,5 +31,22 @@
   "note.timestamp": "插入时间戳",
   "note.screenshotShortcut": "截取当前帧（⌘⇧S）",
   "note.screenshot": "截取当前帧",
-  "menu.transcribe": "开始转录"
+  "menu.transcribe": "开始转录",
+  "shimo.native": "本地笔记",
+  "shimo.external": "石墨文档",
+  "shimo.bind": "绑定石墨文档",
+  "shimo.change": "更换石墨文档",
+  "shimo.bindTitle": "绑定石墨文档",
+  "shimo.changeTitle": "更换石墨文档",
+  "shimo.description": "在视频笔记右栏切换为石墨网页编辑器，Tau 本地笔记内容会保留。",
+  "shimo.urlLabel": "石墨文档地址",
+  "shimo.invalidUrl": "请输入有效的 HTTP(S) 石墨文档地址",
+  "shimo.saveFailed": "保存石墨文档绑定失败",
+  "shimo.unbind": "解除绑定",
+  "shimo.cancel": "取消",
+  "shimo.save": "保存",
+  "shimo.limitations": "绑定仅保存在当前设备。石墨模式下不能插入 Tau 时间戳、截帧或转录摘录。",
+  "shimo.loadFailed": "石墨文档加载失败",
+  "shimo.retry": "重试",
+  "shimo.backToNative": "切回本地笔记"
 }

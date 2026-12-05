@@ -94,6 +94,8 @@
 
 视频笔记（`video_notes` / `video_note_item`）与音频笔记（`audio_note_sources` / `audio_note_entries`）数据独立，界面共用 `components/MediaNote/`：`TranscriptColumn`（播放器插槽 + 跟随转录、划选摘录、字幕拖入、说话人行）、`MediaNotesStage`（多篇笔记，条目读写由 `MediaNoteItemsApi` 注入，工具按钮与编辑器扩展由宿主给出）、`useMediaNoteTranscription`（取本地文件、写库、平台字幕与保存前再加工由宿主传入）、`noteMarkers`（扫描正文时间点生成刻度）。视频页的 `MaterialColumn` / `NotesStage` 与音频页 `AudioNoteView` 都是这些部件的薄包装；两页都有 `embedded` 模式供白板抽屉使用（上半转录、下半笔记，对话盖在上面，不接管项目文档树与 ⌘J），视频嵌入时不放播放器，转录跟随、时间戳与截帧都作用于画布上的视频元素（`externalVideoElement`），⋯ 里不出「挂载字幕」；对话面板与转录工具按 `media` 切换会话 scope（`video-note-chat` / `audio-note-chat`）、提示词与文案。
 
+`MediaNotesStage` 的正文渲染可由宿主的 `renderBody` 替换为外部编辑器；条目、标题、分享、删除和原生正文仍由通用笔记栏管理。外部模式不贡献当前条目的播放器 markers，并拒绝转录摘录、时间戳与截帧插入。视频笔记的石墨模式使用 `EmbeddedWebView`：它从网页右栏抽离 Electron webview 的事件、导航、加载失败和按 guest ID 过滤的 Escape，统一使用 `persist:web-dock` 与主进程 `web-dock-guest` 安全边界；WebDock 仅保留 assist 栈与工具栏适配。石墨绑定与当前模式按资料库名与 `video_note_item.id` 存于当前设备 localStorage，不写入原生正文、不随资料库同步；本地/石墨切换保留原生 Slate 编辑器实例与绑定，只有可见正文互斥，解除绑定才清除两者。
+
 音频笔记的来源 `meta_info` 为本地文件（只存路径）、远程地址、资料库内录音（`recording` + `resourcePath`）或音频插件引用。播放与转录要本地文件：远程地址走 `remote-audio-cache`，插件音频走主进程 `online-audio-cache`（身份 = 插件 ID + 规范化引用，索引与文件同在资料库下 `online-audio-cache/`，索引只存文件名）；未缓存时先用插件直链在线播放并后台缓存。波形峰值由主进程 `audio-peaks` 用 ffmpeg 解码为 8 kHz 单声道、每 0.25 秒一个峰值，按路径 + 大小 + 修改时间缓存在应用目录；取不到时退成普通进度条。表名避开已退役旧音频笔记的 `audio_notes` / `audio_note_item`；实体 kind 与项目条目类型为 `audio-note`，编号高水位计入旧记录。
 
 录音会话为渲染端应用级单例（`AudioNoteView/recordingSession.ts`），MediaRecorder 每秒一段 Opus/WebM 经主进程 `audio-recording` 追加到资料库 `recordings/<会话>.webm.part`，旁写 JSON 记所属笔记；结束时 ffmpeg `-c copy` 重新封装补时长与索引后移入 `resources/`（失败保留原文件）并写回 `meta_info`，页面随后自动转录；启动后存在的会话可恢复或丢弃。

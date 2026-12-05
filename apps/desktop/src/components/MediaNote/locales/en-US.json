@@ -31,6 +31,7 @@
   "error.noteLoading": "The note is still loading. Try again shortly",
   "error.titleSave": "Could not save title",
   "error.noteDelete": "Could not delete note",
+  "error.externalNoteUnsupported": "This note uses an external editor. Switch back to the native Tau note before inserting timestamps, frame captures, or transcript quotes",
   "transcript.segments_one": "{{number}} segment",
   "transcript.segments_other": "{{number}} segments",
   "transcript.chapters_one": "{{number}} chapter",

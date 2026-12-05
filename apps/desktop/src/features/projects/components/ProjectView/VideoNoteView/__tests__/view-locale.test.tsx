@@ -167,6 +167,7 @@ it("笔记换语保留未保存标题、焦点选区与编辑器，标记只存�
   await mount(
     <NotesStage
       videoNoteId={7}
+      databaseName="test.db"
       videoController={new VideoController(() => null)}
       onMarkersChange={markers}
     />
@@ -217,7 +218,12 @@ it("跨说话人摘录一次创建一篇笔记，并保留各段署名和时间�
   });
   const ref = createRef<NotesStageHandle>();
   await mount(
-    <NotesStage ref={ref} videoNoteId={7} videoController={new VideoController(() => null)} />
+    <NotesStage
+      ref={ref}
+      videoNoteId={7}
+      databaseName="test.db"
+      videoController={new VideoController(() => null)}
+    />
   );
   await act(async () => {
     ref.current?.insertQuotes([

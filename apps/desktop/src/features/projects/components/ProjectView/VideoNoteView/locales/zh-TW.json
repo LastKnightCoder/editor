@@ -31,5 +31,22 @@
   "note.timestamp": "插入時間戳記",
   "note.screenshotShortcut": "擷取目前畫面（⌘⇧S）",
   "note.screenshot": "擷取目前畫面",
-  "menu.transcribe": "開始轉錄"
+  "menu.transcribe": "開始轉錄",
+  "shimo.native": "本機筆記",
+  "shimo.external": "石墨文件",
+  "shimo.bind": "綁定石墨文件",
+  "shimo.change": "更換石墨文件",
+  "shimo.bindTitle": "綁定石墨文件",
+  "shimo.changeTitle": "更換石墨文件",
+  "shimo.description": "在影片筆記右欄切換為石墨網頁編輯器，Tau 本機筆記內容會保留。",
+  "shimo.urlLabel": "石墨文件網址",
+  "shimo.invalidUrl": "請輸入有效的 HTTP(S) 石墨文件網址",
+  "shimo.saveFailed": "儲存石墨文件綁定失敗",
+  "shimo.unbind": "解除綁定",
+  "shimo.cancel": "取消",
+  "shimo.save": "儲存",
+  "shimo.limitations": "綁定僅儲存在目前裝置。石墨模式下不能插入 Tau 時間戳記、擷取畫面或轉錄摘錄。",
+  "shimo.loadFailed": "石墨文件載入失敗",
+  "shimo.retry": "重試",
+  "shimo.backToNative": "切回本機筆記"
 }

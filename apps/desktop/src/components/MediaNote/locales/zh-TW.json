@@ -33,6 +33,7 @@
   "error.noteLoading": "筆記仍在載入，請稍後再試",
   "error.titleSave": "儲存標題失敗",
   "error.noteDelete": "刪除失敗",
+  "error.externalNoteUnsupported": "目前筆記使用外部編輯器，請先切回 Tau 本機筆記再插入時間戳記、擷取畫面或轉錄摘錄",
   "transcript.pendingHint.video": "可以先開始記筆記，時間戳記和擷取畫面不依賴轉錄",
   "transcript.emptyAi.video": "也能讓 AI 根據影片內容回答",
   "note.emptyHint.video": "邊看邊記，一鍵插入時間戳記和擷取畫面",

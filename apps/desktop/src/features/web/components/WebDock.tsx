@@ -22,36 +22,13 @@ import { Button, IconButton, cn, toast } from "@tau/ui";
 import type { AssistViewProps } from "@/app/assistViews";
 import { useShellStore } from "@/app/shellStore";
 import { openExternal } from "@/commands";
-import { on, off } from "@/electron";
 import { useOverlayDismiss, usePage } from "@/page/PageProvider";
-import { WEB_DOCK_ESCAPE, WEB_DOCK_PARTITION } from "../../../../shared/web-dock";
+import EmbeddedWebView, {
+  type EmbeddedWebViewFailure,
+  type EmbeddedWebViewHandle,
+  type EmbeddedWebViewHistory,
+} from "@/components/EmbeddedWebView";
 import type { WebDockParams } from "../openInDock";
-
-interface DockWebviewElement extends HTMLWebViewElement {
-  loadURL(url: string): Promise<void>;
-  reload(): void;
-  stop(): void;
-  goBack(): void;
-  goForward(): void;
-  canGoBack(): boolean;
-  canGoForward(): boolean;
-  getWebContentsId(): number;
-}
-
-type WebviewEvent = Event & {
-  url?: string;
-  title?: string;
-  isMainFrame?: boolean;
-  errorCode?: number;
-  errorDescription?: string;
-  validatedURL?: string;
-};
-
-/** 导航被新导航顶掉（ERR_ABORTED）不算失败 */
-const ERR_ABORTED = -3;
-
-// React 只会把字符串形式的 Electron 自定义属性写进 DOM。
-const popupAttribute: Record<string, string> = { allowpopups: "" };
 
 function hostOf(url: string) {
   try {
@@ -65,15 +42,15 @@ export function WebDock({ open, onClose, back, entry, update }: AssistViewProps)
   const request = entry.params as WebDockParams | undefined;
   const expanded = useShellStore(s => s.assistExpanded);
   const setExpanded = useShellStore(s => s.setAssistExpanded);
-  const webview = useRef<DockWebviewElement | null>(null);
+  const webview = useRef<EmbeddedWebViewHandle | null>(null);
   const ready = useRef(false);
-  const guestId = useRef<number | null>(null);
+  const pendingUrl = useRef<string | null>(null);
   const [src] = useState(() => request?.url ?? "about:blank");
   const [url, setUrl] = useState(src);
   const [title, setTitle] = useState("");
   const [loading, setLoading] = useState(true);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [history, setHistory] = useState({ back: false, forward: false });
+  const [failure, setFailure] = useState<EmbeddedWebViewFailure | null>(null);
+  const [history, setHistory] = useState<EmbeddedWebViewHistory>({ back: false, forward: false });
 
   // 栏内再次打开链接：同一个网页实例换地址（首个地址由 src 装载）
   const loadedRevision = useRef(entry.revision);
@@ -85,7 +62,7 @@ export function WebDock({ open, onClose, back, entry, update }: AssistViewProps)
     setTitle("");
     setFailure(null);
     if (ready.current) void webview.current?.loadURL(nextUrl).catch(() => undefined);
-    else webview.current?.setAttribute("src", nextUrl);
+    else pendingUrl.current = nextUrl;
   }, [entry.revision, nextUrl]);
 
   // 当前地址与标题回写栈项：返回按钮显示网页标题，收回后重建回到这一页
@@ -95,73 +72,8 @@ export function WebDock({ open, onClose, back, entry, update }: AssistViewProps)
     updateEntry.current({ params: { url } satisfies WebDockParams, label: title || hostOf(url) });
   }, [url, title]);
 
-  useEffect(() => {
-    const el = webview.current;
-    if (!el) return;
-    const syncHistory = () => setHistory({ back: el.canGoBack(), forward: el.canGoForward() });
-    const listeners: [string, (event: WebviewEvent) => void][] = [
-      [
-        "did-attach",
-        () => {
-          guestId.current = el.getWebContentsId();
-        },
-      ],
-      [
-        "dom-ready",
-        () => {
-          ready.current = true;
-          guestId.current = el.getWebContentsId();
-        },
-      ],
-      [
-        "did-start-loading",
-        () => {
-          setLoading(true);
-          setFailure(null);
-        },
-      ],
-      ["did-stop-loading", () => setLoading(false)],
-      [
-        "did-fail-load",
-        event => {
-          if (!event.isMainFrame || event.errorCode === ERR_ABORTED) return;
-          setFailure(event.errorDescription || "网页没有响应");
-          if (event.validatedURL) setUrl(event.validatedURL);
-        },
-      ],
-      ["page-title-updated", event => setTitle(event.title ?? "")],
-      [
-        "did-navigate",
-        event => {
-          if (event.url) setUrl(event.url);
-          syncHistory();
-        },
-      ],
-      [
-        "did-navigate-in-page",
-        event => {
-          if (event.isMainFrame !== false && event.url) setUrl(event.url);
-          syncHistory();
-        },
-      ],
-    ];
-    for (const [name, listener] of listeners) el.addEventListener(name, listener as EventListener);
-    return () => {
-      for (const [name, listener] of listeners)
-        el.removeEventListener(name, listener as EventListener);
-    };
-  }, []);
-
   useOverlayDismiss(() => setExpanded(false), open && expanded);
   const { dismissTopOverlay } = usePage();
-  useEffect(() => {
-    if (!open) return;
-    const onEscape = (_event: unknown, sourceId: number) => {
-      if (sourceId === guestId.current) dismissTopOverlay();
-    };
-    on(WEB_DOCK_ESCAPE, onEscape);
-    return () => off(WEB_DOCK_ESCAPE, onEscape);
-  }, [open, dismissTopOverlay]);
 
   const host = hostOf(url);
   const secure = url.startsWith("https:");
@@ -247,13 +159,26 @@ export function WebDock({ open, onClose, back, entry, update }: AssistViewProps)
             <i className="bg-accent animate-progress-flow absolute inset-y-0 block w-1/3 rounded-full" />
           </div>
         )}
-        <webview
-          ref={el => {
-            webview.current = el as DockWebviewElement | null;
+        <EmbeddedWebView
+          ref={webview}
+          initialSrc={src}
+          onLoadingChange={loading => {
+            setLoading(loading);
+            if (loading) setFailure(null);
           }}
-          src={src}
-          partition={WEB_DOCK_PARTITION}
-          {...popupAttribute}
+          onFailure={setFailure}
+          onTitleChange={setTitle}
+          onURLChange={setUrl}
+          onHistoryChange={setHistory}
+          onReady={() => {
+            ready.current = true;
+            const pending = pendingUrl.current;
+            pendingUrl.current = null;
+            if (pending) void webview.current?.loadURL(pending).catch(() => undefined);
+          }}
+          onEscape={() => {
+            if (open && expanded) dismissTopOverlay();
+          }}
           className={cn("h-full w-full", failure && "invisible")}
         />
         {failure && (
@@ -265,7 +190,7 @@ export function WebDock({ open, onClose, back, entry, update }: AssistViewProps)
               <WifiOff size={18} strokeWidth={1.75} />
             </span>
             <span className="text-tau-body text-ink-1 font-medium">无法打开 {host}</span>
-            <span className="text-tau-meta">{failure}</span>
+            <span className="text-tau-meta">{failure.message}</span>
             <div className="mt-2 flex gap-2">
               <Button size="sm" icon={RotateCw} onClick={retry}>
                 重试
