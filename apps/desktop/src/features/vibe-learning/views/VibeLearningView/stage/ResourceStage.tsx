@@ -6,11 +6,15 @@ import { notebookTranslator, useNotebookI18n } from "@/features/vibe-learning/i1
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  Check,
+  ChevronDown,
   CornerUpLeft,
   ExternalLink,
   ListTree,
   Loader2,
   MoreHorizontal,
+  Plus,
+  Quote,
   Sparkles,
   X,
 } from "lucide-react";
@@ -28,6 +32,7 @@ import { defaultTranscriptionSelection } from "@/utils/transcription";
 import {
   isOnlineVideoSourceType,
   type NoteSourceMeta,
+  type VLNote,
   type VLResource,
   type VLResourceCardSummary,
 } from "@/types/vibe-learning";
@@ -48,6 +53,8 @@ import {
 } from "@/app/plugins/notebook-outputs";
 import { isDocument, openResourceExternally, resourceIcon } from "../resourceKinds";
 import { MarkdownReader, type CitationJumpRequest, type MarkdownReaderRef } from "./MarkdownReader";
+import type { ExcerptTargetOption, ReadingExcerptPayload } from "./readingExcerpt";
+import { extractTranscriptTimeMs } from "../search/notebookSearch";
 import type { NotebookChatQuote } from "../ChatPanel";
 import { StageHeader } from "@/components/StageHeader";
 const t = notebookTranslator.t;
@@ -278,6 +285,15 @@ interface ResourceStageProps {
   jumpTarget?: CitationJumpRequest | null;
   returnNotice?: JumpReturnNotice | null;
   onAskQuote?: (quote: NotebookChatQuote) => void;
+  /** Notebook 现有笔记列表（供划词摘录切换目标笔记） */
+  notes?: VLNote[];
+  /** 当前 Notebook 记忆的摘录目标笔记 ID */
+  preferredExcerptNoteId?: number | null;
+  /** 划词摘录为带 :vlref 角标的笔记引用块 */
+  onExcerptQuote?: (
+    excerpt: ReadingExcerptPayload,
+    target: ExcerptTargetOption
+  ) => Promise<boolean> | boolean;
   /** 该资料的轻量名片（供顶部可折叠导读卡渲染） */
   card?: VLResourceCardSummary;
   cardsReady?: boolean;
@@ -296,6 +312,9 @@ export function ResourceStage(props: ResourceStageProps) {
     jumpTarget,
     returnNotice,
     onAskQuote,
+    notes = [],
+    preferredExcerptNoteId = null,
+    onExcerptQuote,
     card,
     cardsReady = false,
     onOpenUpgrade,
@@ -323,38 +342,60 @@ export function ResourceStage(props: ResourceStageProps) {
   const markdownReaderRef = useRef<MarkdownReaderRef>(null);
   const [selectionPill, setSelectionPill] = useState<{
     text: string;
+    startLine?: number;
+    endLine?: number;
+    timeMs?: number;
     x: number;
     y: number;
     bottom: number;
   } | null>(null);
+  const [excerptMenuOpen, setExcerptMenuOpen] = useState(false);
+  const [excerptSaving, setExcerptSaving] = useState(false);
+
+  const editableNotes = notes.filter(note => note.type === "note" && note.contentId > 0);
+  const defaultExcerptTitle = t("excerpt.defaultNoteTitle");
+  const resolvedExcerptNote =
+    (typeof preferredExcerptNoteId === "number"
+      ? editableNotes.find(note => note.id === preferredExcerptNoteId)
+      : undefined) ?? editableNotes.find(note => note.title.trim() === defaultExcerptTitle.trim());
+  const excerptTargetLabel = resolvedExcerptNote?.title || defaultExcerptTitle;
 
   useEffect(() => {
     setSelectionPill(null);
+    setExcerptMenuOpen(false);
     setTocOpen(false);
     setDocHeaders([]);
   }, [resource.id]);
 
-  // 阅读区划词浮出「问 AI」：只在选中非空文本时出现，点击外部或滚动即收起
+  // 阅读区划词浮出「问 AI / 摘录」：只在选中非空文本时出现，点击外部或滚动即收起
   useEffect(() => {
-    if (!onAskQuote) return;
-    const hide = () => setSelectionPill(null);
+    if (!onAskQuote && !onExcerptQuote) return;
+    const hide = () => {
+      setSelectionPill(null);
+      setExcerptMenuOpen(false);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") hide();
     };
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest("[data-vl-selection-pill]")) return;
+      if (target?.closest("[data-vl-selection-pill], [data-vl-excerpt-menu]")) return;
+      hide();
+    };
+    const onScroll = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("[data-vl-selection-pill], [data-vl-excerpt-menu]")) return;
       hide();
     };
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("scroll", hide, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
-  }, [onAskQuote]);
+  }, [onAskQuote, onExcerptQuote]);
 
   useLayoutEffect(() => {
     const pill = pillRef.current;
@@ -376,33 +417,62 @@ export function ResourceStage(props: ResourceStageProps) {
       event.target.closest("button, input, textarea, video, audio, [role=button]")
     )
       return;
-    if (!onAskQuote || !bodyHostRef.current) return;
+    if ((!onAskQuote && !onExcerptQuote) || !bodyHostRef.current) return;
     const selection = window.getSelection();
-    const text = (
-      markdownReaderRef.current?.getSelectedText() ??
-      selection?.toString() ??
-      ""
-    ).trim();
-    if (!selection || selection.rangeCount === 0 || text.length < 2) {
+    const snapshot = markdownReaderRef.current?.getSelectionSnapshot();
+    const rawText = (snapshot?.text ?? selection?.toString() ?? "").trim();
+    if (!selection || selection.rangeCount === 0 || rawText.length < 2) {
       setSelectionPill(null);
+      setExcerptMenuOpen(false);
       return;
     }
     const range = selection.getRangeAt(0);
     if (!bodyHostRef.current.contains(range.commonAncestorContainer)) {
       setSelectionPill(null);
+      setExcerptMenuOpen(false);
       return;
     }
     const rect = range.getBoundingClientRect();
     if (!rect.width && !rect.height) {
       setSelectionPill(null);
+      setExcerptMenuOpen(false);
       return;
     }
+    const timeMs = isMediaResource ? extractTranscriptTimeMs(rawText) : undefined;
+    setExcerptMenuOpen(false);
     setSelectionPill({
-      text: text.slice(0, 600),
+      text: rawText,
+      startLine: snapshot?.startLine,
+      endLine: snapshot?.endLine,
+      timeMs,
       x: rect.left + rect.width / 2,
       y: rect.top,
       bottom: rect.bottom,
     });
+  };
+
+  const triggerExcerpt = async (target: ExcerptTargetOption) => {
+    if (!selectionPill || !onExcerptQuote || excerptSaving) return;
+    setExcerptSaving(true);
+    try {
+      const saved = await onExcerptQuote(
+        {
+          resourceId: resource.id,
+          resourceName: resource.name,
+          text: selectionPill.text,
+          startLine: selectionPill.startLine,
+          endLine: selectionPill.endLine,
+          timeMs: selectionPill.timeMs,
+        },
+        target
+      );
+      if (!saved) return;
+      setSelectionPill(null);
+      setExcerptMenuOpen(false);
+      window.getSelection()?.removeAllRanges();
+    } finally {
+      setExcerptSaving(false);
+    }
   };
   const retry = async () => {
     setRetrying(true);
@@ -665,7 +735,7 @@ export function ResourceStage(props: ResourceStageProps) {
         {!isMarkdownBody && briefCard}
         {body}
       </div>
-      {selectionPill && onAskQuote && (
+      {selectionPill && (onAskQuote || onExcerptQuote) && (
         <div
           ref={pillRef}
           data-vl-selection-pill
@@ -673,25 +743,126 @@ export function ResourceStage(props: ResourceStageProps) {
             left: `${selectionPill.x}px`,
             top: `${selectionPill.y}px`,
           }}
-          className="bg-surface border-line-1 rounded-tau-md shadow-float fixed z-50 flex items-center border p-1"
+          className="bg-surface border-line-1 rounded-tau-md shadow-float fixed z-50 flex items-center gap-0.5 border p-1"
         >
-          <button
-            type="button"
-            onMouseDown={event => event.preventDefault()}
-            onClick={() => {
-              onAskQuote({
-                resourceId: resource.id,
-                sourceName: resource.name,
-                text: selectionPill.text,
-              });
-              setSelectionPill(null);
-              window.getSelection()?.removeAllRanges();
-            }}
-            className="text-tau-sm text-accent-text hover:bg-accent-soft inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 font-medium transition-colors"
-          >
-            <Sparkles className="size-3.5" strokeWidth={1.75} />
-            {t("reading.askAi")}
-          </button>
+          {onAskQuote && (
+            <button
+              type="button"
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
+                onAskQuote({
+                  resourceId: resource.id,
+                  sourceName: resource.name,
+                  text: selectionPill.text.slice(0, 600),
+                });
+                setSelectionPill(null);
+                setExcerptMenuOpen(false);
+                window.getSelection()?.removeAllRanges();
+              }}
+              className="text-tau-sm text-accent-text hover:bg-accent-soft inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 font-medium transition-colors"
+            >
+              <Sparkles className="size-3.5" strokeWidth={1.75} />
+              {t("reading.askAi")}
+            </button>
+          )}
+          {onAskQuote && onExcerptQuote && (
+            <span className="bg-line-1 mx-0.5 h-4 w-px shrink-0" aria-hidden="true" />
+          )}
+          {onExcerptQuote && (
+            <div className="relative flex items-center">
+              <button
+                type="button"
+                disabled={excerptSaving}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => void triggerExcerpt({ kind: "default" })}
+                className="text-tau-sm text-ink-1 hover:bg-hover inline-flex h-7 max-w-[190px] cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 font-medium transition-colors disabled:opacity-60"
+              >
+                {excerptSaving ? (
+                  <Loader2
+                    className="text-accent-text size-3.5 shrink-0 animate-spin"
+                    strokeWidth={1.75}
+                  />
+                ) : (
+                  <Quote className="text-accent-text size-3.5 shrink-0" strokeWidth={1.75} />
+                )}
+                <span className="truncate">
+                  {t("excerpt.action", { title: excerptTargetLabel })}
+                </span>
+              </button>
+              <Popover
+                open={excerptMenuOpen}
+                onOpenChange={setExcerptMenuOpen}
+                placement="bottom-end"
+                arrow={false}
+                trigger={
+                  <button
+                    type="button"
+                    disabled={excerptSaving}
+                    aria-label={t("excerpt.chooseTarget")}
+                    title={t("excerpt.chooseTarget")}
+                    onMouseDown={event => event.preventDefault()}
+                    className="text-ink-3 hover:bg-hover hover:text-ink-1 grid h-7 w-6 cursor-pointer place-items-center rounded-[7px] transition-colors disabled:opacity-60"
+                  >
+                    <ChevronDown className="size-3.5" strokeWidth={1.75} />
+                  </button>
+                }
+              >
+                <div data-vl-excerpt-menu className="w-[228px] p-1.5">
+                  <div className="text-tau-micro text-ink-3 px-2 pt-0.5 pb-1.5 font-medium">
+                    {t("excerpt.menuTitle")}
+                  </div>
+                  <div className="max-h-[180px] overflow-y-auto">
+                    {editableNotes.length === 0 ? (
+                      <button
+                        type="button"
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={() => void triggerExcerpt({ kind: "default" })}
+                        className="hover:bg-hover text-tau-sm text-ink-1 flex w-full cursor-pointer items-center justify-between gap-2 rounded-[7px] px-2 py-1.5 text-left transition-colors"
+                      >
+                        <span className="truncate">{defaultExcerptTitle}</span>
+                        <span className="text-tau-tiny text-accent-text shrink-0">
+                          {t("excerpt.defaultBadge")}
+                        </span>
+                      </button>
+                    ) : (
+                      editableNotes.map(note => {
+                        const isTarget = resolvedExcerptNote?.id === note.id;
+                        return (
+                          <button
+                            key={note.id}
+                            type="button"
+                            onMouseDown={event => event.preventDefault()}
+                            onClick={() => void triggerExcerpt({ kind: "note", noteId: note.id })}
+                            className="hover:bg-hover text-tau-sm text-ink-1 flex w-full cursor-pointer items-center justify-between gap-2 rounded-[7px] px-2 py-1.5 text-left transition-colors"
+                          >
+                            <span className="min-w-0 flex-1 truncate">
+                              {note.title || t("common.untitledNote")}
+                            </span>
+                            {isTarget && (
+                              <Check
+                                className="text-accent-text size-3.5 shrink-0"
+                                strokeWidth={2}
+                              />
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                  <div className="border-line-2 my-1 border-t" />
+                  <button
+                    type="button"
+                    onMouseDown={event => event.preventDefault()}
+                    onClick={() => void triggerExcerpt({ kind: "new" })}
+                    className="hover:bg-hover text-tau-sm text-accent-text flex w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-2 py-1.5 text-left font-medium transition-colors"
+                  >
+                    <Plus className="size-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>{t("excerpt.newNoteAction")}</span>
+                  </button>
+                </div>
+              </Popover>
+            </div>
+          )}
         </div>
       )}
       {resource.markdownPath && (

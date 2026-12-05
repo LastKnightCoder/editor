@@ -191,6 +191,11 @@ it("长文档启用虚拟视口时，尾部未挂载块的引用跳转与全局�
   if (!first || !last) throw new Error("缺少选区端点");
   window.getSelection()?.setBaseAndExtent(first, 0, last, last.textContent?.length ?? 0);
   expect(readerRef.current?.getSelectedText()).toBe(paragraphs.slice(0, 139).join("\n\n"));
+  expect(readerRef.current?.getSelectionSnapshot()).toMatchObject({
+    text: paragraphs.slice(0, 139).join("\n\n"),
+    startLine: 1,
+    endLine: targetLine,
+  });
 });
 
 it("切换资料时取消旧读取，迟到响应不能覆盖新资料", async () => {
@@ -329,4 +334,52 @@ it("换成无标题资料会清空目录并取消尚未执行的旧目录导航"
   await flushFrames();
   expect(headers.mock.lastCall?.[0]).toEqual([]);
   expect(scroll).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["[intro](https://example.com)\nsecond-line-anchor", "second-line-anchor", 2],
+  ["- first\n  continued-list-anchor\n- next", "continued-list-anchor", 2],
+  ["> first\n> continued-quote-anchor", "continued-quote-anchor", 2],
+  ["| first | second |\n| --- | --- |\n| table-anchor | value |", "table-anchor", 3],
+] as const)("规范化复杂块后选区仍映射到源行：%s", async (source, anchor, line) => {
+  read.mockResolvedValue(documentResult(source));
+  await render();
+  await flushFrames();
+  const text = [...host.querySelectorAll("[data-slate-string]")].find(el =>
+    el.textContent?.includes(anchor)
+  )?.firstChild;
+  if (!text) throw new Error("缺少选区端点");
+  const start = text.textContent?.indexOf(anchor) ?? 0;
+  window.getSelection()?.setBaseAndExtent(text, start, text, start + anchor.length);
+  expect(readerRef.current?.getSelectionSnapshot()).toMatchObject({
+    text: anchor,
+    startLine: line,
+    endLine: line,
+  });
+});
+
+it("链接前补齐空文本后，重复摘要的摘录仍能通过行号回跳原段", async () => {
+  read.mockResolvedValue(
+    documentResult(
+      "[first](https://example.com)\ncommon anchor phrase\n\n[second](https://example.com)\ncommon anchor phrase"
+    )
+  );
+  await render();
+  await flushFrames();
+  const text = [...host.querySelectorAll("[data-slate-string]")].find(el =>
+    el.textContent?.includes("common anchor phrase")
+  )?.firstChild;
+  if (!text) throw new Error("缺少选区端点");
+  const start = text.textContent?.indexOf("common anchor phrase") ?? 0;
+  window.getSelection()?.setBaseAndExtent(text, start, text, start + "common anchor phrase".length);
+  const snapshot = readerRef.current?.getSelectionSnapshot();
+  expect(snapshot).toMatchObject({ startLine: 2, endLine: 2, text: "common anchor phrase" });
+  await render({
+    resourceId: 7,
+    seq: 1,
+    startLine: snapshot?.startLine,
+    previewText: snapshot?.text,
+  });
+  await flushFrames();
+  expect(host.querySelector("[data-vl-cited]")?.textContent).toContain("first");
 });

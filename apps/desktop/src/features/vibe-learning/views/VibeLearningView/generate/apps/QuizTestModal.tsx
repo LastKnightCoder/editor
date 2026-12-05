@@ -4,7 +4,7 @@ import {
   useNotebookI18n,
   notebookError,
 } from "@/features/vibe-learning/i18n";
-import { memo, useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { memo, useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from "react";
 import {
   BookOpen,
   CheckCircle2,
@@ -14,6 +14,7 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  Layers,
   Sparkles,
   Trophy,
   Clock,
@@ -24,6 +25,7 @@ import {
   Button,
   Dialog,
   DialogBody,
+  Popover,
   Spinner,
   Textarea,
   Tooltip,
@@ -32,11 +34,14 @@ import {
   useRetainedValue,
 } from "@tau/ui";
 
+import { listFlashcardDecks, listFlashcards } from "@/commands/flashcard";
+import { bindDatabaseCommands } from "@/services/command-context";
+import { openPage } from "@/services/page-navigation";
 import { useQuizItems } from "../../../../quizQueries";
 import { useQuizSession } from "../../../../hooks/useQuizSession";
 import { ErrorState } from "@/components/ErrorState";
 import useTheme from "@/hooks/useTheme";
-import type { VLQuizSet, VLQuizItem, QuizAnswerRecord, VLQuizRecord } from "@/types";
+import type { FlashcardDeck, VLQuizSet, VLQuizItem, QuizAnswerRecord, VLQuizRecord } from "@/types";
 import type { VLResource } from "@/types/vibe-learning";
 import type { FlashcardBlankElement } from "@/editor-extensions/flashcard-blank/types";
 import RichTextRenderer from "@/features/vibe-learning/components/quiz/RichTextRenderer";
@@ -49,6 +54,7 @@ import {
   formatQuizPromptPlainText,
   type SuspendedQuizInfo,
 } from "./quizCitations";
+import { findMatchingDeckByName, importQuizItemsToFlashcardDeck } from "./quizToFlashcards";
 const t = notebookTranslator.t;
 
 interface QuizTestModalProps {
@@ -56,6 +62,9 @@ interface QuizTestModalProps {
   /** 挂起为顶部恢复条时隐藏弹窗但保留作答进度与会话 */
   suspended?: boolean;
   quizSet: VLQuizSet | null;
+  projectId?: number;
+  mainDbName?: string;
+  notebookTitle?: string;
   resources?: VLResource[];
   onClose: () => void;
   onSuspend?: (info: SuspendedQuizInfo) => void;
@@ -158,6 +167,9 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
     open,
     suspended = false,
     quizSet: requestedQuizSet,
+    projectId,
+    mainDbName,
+    notebookTitle,
     resources = [],
     onClose,
     onSuspend,
@@ -171,6 +183,31 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
   const { isDark } = useTheme();
   const resourceMap = useMemo(() => new Map(resources.map(r => [r.id, r])), [resources]);
   const [reviewFilter, setReviewFilter] = useState<"wrong" | "all">("wrong");
+  const [deckPopoverOpen, setDeckPopoverOpen] = useState(false);
+  const [decks, setDecks] = useState<FlashcardDeck[]>([]);
+  const [decksLoaded, setDecksLoaded] = useState(false);
+  const [selectedDeckValue, setSelectedDeckValue] = useState<string>("create");
+  const [importedIdsByDeck, setImportedIdsByDeck] = useState<Record<string, Set<number>>>({});
+  const deckWriteVersions = useRef(new Map<string, number>());
+  const deckListSeqRef = useRef(0);
+  const importLockRef = useRef<object | null>(null);
+  const scopeKey = JSON.stringify([mainDbName, quizSet?.id]);
+  const activeScopeRef = useRef<string | null>(scopeKey);
+  const selectedDeckKey = JSON.stringify([mainDbName, selectedDeckValue]);
+  const deckImportedIds = importedIdsByDeck[selectedDeckKey] ?? new Set<number>();
+  const [importingFlashcards, setImportingFlashcards] = useState(false);
+  const [importingItemId, setImportingItemId] = useState<number | null>(null);
+  const defaultDeckName = (notebookTitle || quizSet?.name || t("kind.quiz")).trim();
+
+  useLayoutEffect(() => {
+    activeScopeRef.current = scopeKey;
+    importLockRef.current = null;
+    setImportingFlashcards(false);
+    setImportingItemId(null);
+    return () => {
+      activeScopeRef.current = null;
+    };
+  }, [scopeKey]);
 
   const {
     testSession,
@@ -474,11 +511,170 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
     onAskAi(quote);
   });
 
-  const renderCitationActions = (item: VLQuizItem, questionIndex: number) => {
+  // 交卷进入结果页或打开牌组选择器时拉取牌组列表，用于按「牌组 + 测验题 ID」去重展示
+  const loadDecks = useMemoizedFn(async (): Promise<FlashcardDeck[]> => {
+    const scope = mainDbName ? { databaseName: mainDbName } : undefined;
+    const listDecks = scope
+      ? bindDatabaseCommands({ listFlashcardDecks }, scope).listFlashcardDecks
+      : listFlashcardDecks;
+    return listDecks();
+  });
+
+  useEffect(() => {
+    if (!visible || step !== "result") {
+      setDeckPopoverOpen(false);
+      return;
+    }
+    let cancelled = false;
+    const seq = ++deckListSeqRef.current;
+    void loadDecks()
+      .then(loaded => {
+        if (cancelled || seq !== deckListSeqRef.current) return;
+        setDecks(loaded);
+        setDecksLoaded(true);
+        const matched = findMatchingDeckByName(loaded, defaultDeckName);
+        setSelectedDeckValue(prev => {
+          if (prev !== "create" && loaded.some(d => String(d.id) === prev)) return prev;
+          return matched ? String(matched.id) : "create";
+        });
+      })
+      .catch(error => {
+        if (!cancelled) console.warn("[Quiz] 加载闪卡牌组失败", error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, step, loadDecks, mainDbName, defaultDeckName]);
+
+  useEffect(() => {
+    if (!visible || step !== "result") return;
+    const numericDeckId = selectedDeckValue === "create" ? null : Number(selectedDeckValue);
+    if (!numericDeckId || !Number.isFinite(numericDeckId)) {
+      return;
+    }
+    let cancelled = false;
+    const key = JSON.stringify([mainDbName, String(numericDeckId)]);
+    const version = deckWriteVersions.current.get(key) ?? 0;
+    const scope = mainDbName ? { databaseName: mainDbName } : undefined;
+    const listCards = scope
+      ? bindDatabaseCommands({ listFlashcards }, scope).listFlashcards
+      : listFlashcards;
+    void listCards({ deckId: numericDeckId })
+      .then(cards => {
+        if (cancelled || version !== (deckWriteVersions.current.get(key) ?? 0)) return;
+        const ids = new Set<number>();
+        for (const card of cards) {
+          if (typeof card.data?.sourceQuizItemId === "number") {
+            ids.add(card.data.sourceQuizItemId);
+          }
+        }
+        setImportedIdsByDeck(prev => ({ ...prev, [key]: ids }));
+      })
+      .catch(error => {
+        if (!cancelled) console.warn("[Quiz] 加载牌组已有卡片失败", error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, step, selectedDeckValue, mainDbName]);
+
+  const handleImportItemsToFlashcards = useMemoizedFn(
+    async (items: VLQuizItem[], singleItemId?: number) => {
+      if (items.length === 0 || importLockRef.current) return;
+      const operation = {};
+      importLockRef.current = operation;
+      const requestedDeckValue = selectedDeckValue;
+      setImportingFlashcards(true);
+      if (singleItemId !== undefined) setImportingItemId(singleItemId);
+      try {
+        const availableDecks = decksLoaded ? decks : await loadDecks();
+        if (activeScopeRef.current !== scopeKey) return;
+        const existingDeck =
+          selectedDeckValue !== "create"
+            ? availableDecks.find(d => String(d.id) === selectedDeckValue)
+            : findMatchingDeckByName(availableDecks, defaultDeckName);
+        if (selectedDeckValue !== "create" && !existingDeck)
+          throw new Error("目标牌组不存在，请重新选择");
+        const targetDeck = existingDeck
+          ? { kind: "existing" as const, deck: existingDeck }
+          : { kind: "create" as const, name: defaultDeckName };
+
+        const result = await importQuizItemsToFlashcardDeck({
+          items,
+          targetDeck,
+          context: {
+            databaseName: mainDbName,
+            projectId: projectId ?? quizSet?.projectId,
+            resources,
+          },
+        });
+
+        if (activeScopeRef.current !== scopeKey) return;
+        deckListSeqRef.current += 1;
+        setDecks(prev => {
+          const merged = new Map([...availableDecks, ...prev].map(deck => [deck.id, deck]));
+          merged.set(result.deck.id, result.deck);
+          return [...merged.values()];
+        });
+        setDecksLoaded(true);
+        setSelectedDeckValue(prev => (prev === requestedDeckValue ? String(result.deck.id) : prev));
+        const key = JSON.stringify([mainDbName, String(result.deck.id)]);
+        deckWriteVersions.current.set(key, (deckWriteVersions.current.get(key) ?? 0) + 1);
+        setImportedIdsByDeck(prev => ({
+          ...prev,
+          [key]: new Set([...(prev[key] ?? []), ...items.map(item => item.id)]),
+        }));
+        setDeckPopoverOpen(false);
+
+        if (result.importedIds.length === 0) {
+          toast.info(t("quiz.flashcardAllSkipped", { deck: result.deck.name }));
+        } else {
+          toast.success(
+            result.skippedCount > 0
+              ? t("quiz.flashcardImportedWithSkipped", {
+                  imported: notebookNumber(result.importedIds.length),
+                  skipped: notebookNumber(result.skippedCount),
+                  deck: result.deck.name,
+                })
+              : t("quiz.flashcardImported", {
+                  imported: notebookNumber(result.importedIds.length),
+                  deck: result.deck.name,
+                }),
+            {
+              action: {
+                label: t("quiz.flashcardOpenReview"),
+                onClick: () => {
+                  handleClose();
+                  openPage("flashcards");
+                },
+              },
+            }
+          );
+        }
+      } catch (error) {
+        console.error("Failed to import quiz items to flashcards:", error);
+        if (activeScopeRef.current === scopeKey) toast.error(t("quiz.flashcardImportFailed"));
+      } finally {
+        if (importLockRef.current === operation) {
+          importLockRef.current = null;
+          setImportingFlashcards(false);
+          setImportingItemId(null);
+        }
+      }
+    }
+  );
+
+  const renderCitationActions = (
+    item: VLQuizItem,
+    questionIndex: number,
+    options?: { showFlashcardAction?: boolean }
+  ) => {
     const citations = item.data.citations ?? [];
     const hasLocate = Boolean(onLocateCitation && citations.length > 0);
     const hasAskAi = Boolean(onAskAi);
-    if (citations.length === 0 && !hasAskAi) return null;
+    const showFlashcard = Boolean(options?.showFlashcardAction);
+    const alreadyInDeck = deckImportedIds.has(item.id);
+    if (citations.length === 0 && !hasAskAi && !showFlashcard) return null;
 
     return (
       <div className="border-line-2 mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
@@ -537,7 +733,7 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
           })}
         </div>
 
-        {(hasLocate || hasAskAi) && (
+        {(hasLocate || hasAskAi || showFlashcard) && (
           <div className="flex shrink-0 items-center gap-1">
             {hasLocate && citations[0] && (
               <button
@@ -559,6 +755,25 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
                 {t("quiz.askAi")}
               </button>
             )}
+            {showFlashcard &&
+              (alreadyInDeck ? (
+                <span className="bg-ok-soft text-ok text-tau-tiny inline-flex h-6 items-center gap-1 rounded-[6px] px-2 font-medium">
+                  <Check className="size-3" strokeWidth={2.2} />
+                  {t("quiz.flashcardAdded")}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={importingFlashcards}
+                  onClick={() => void handleImportItemsToFlashcards([item], item.id)}
+                  className="text-tau-micro border-line-1 text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm ease-tau-out inline-flex h-6 cursor-pointer items-center gap-1 border px-2 font-medium transition-colors duration-[140ms] disabled:opacity-60"
+                >
+                  <Layers className="size-3" strokeWidth={1.75} />
+                  {importingItemId === item.id
+                    ? t("quiz.flashcardImporting")
+                    : t("quiz.flashcardAddSingle")}
+                </button>
+              ))}
           </div>
         )}
       </div>
@@ -905,40 +1120,144 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
               isCorrect: Boolean(testSession.answers[item.id]?.isCorrect),
             }));
             const wrongEntries = allEntries.filter(entry => !entry.isCorrect);
+            const wrongItems = wrongEntries.map(entry => entry.item);
+            const pendingWrongCount = wrongItems.filter(
+              item => !deckImportedIds.has(item.id)
+            ).length;
+            const skippedWrongCount = wrongItems.length - pendingWrongCount;
+            const hasMatchingNotebookDeck = Boolean(findMatchingDeckByName(decks, defaultDeckName));
             const visibleEntries = reviewFilter === "wrong" ? wrongEntries : allEntries;
 
             return (
               <div className="mt-6 w-full text-left">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <h4 className="text-ink-1 text-tau-body m-0 font-semibold">
-                    {t("quiz.reviewTitle")}
-                  </h4>
-                  <div className="border-line-1 bg-hover/40 inline-flex items-center rounded-full border p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setReviewFilter("wrong")}
-                      className={cn(
-                        "text-tau-micro cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
-                        reviewFilter === "wrong"
-                          ? "bg-surface text-ink-1 shadow-xs"
-                          : "text-ink-3 hover:text-ink-2"
-                      )}
-                    >
-                      {t("quiz.reviewWrongOnly", { count: notebookNumber(wrongEntries.length) })}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReviewFilter("all")}
-                      className={cn(
-                        "text-tau-micro cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
-                        reviewFilter === "all"
-                          ? "bg-surface text-ink-1 shadow-xs"
-                          : "text-ink-3 hover:text-ink-2"
-                      )}
-                    >
-                      {t("quiz.reviewAll", { count: notebookNumber(allEntries.length) })}
-                    </button>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <h4 className="text-ink-1 text-tau-body m-0 font-semibold">
+                      {t("quiz.reviewTitle")}
+                    </h4>
+                    <div className="border-line-1 bg-hover/40 inline-flex items-center rounded-full border p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setReviewFilter("wrong")}
+                        className={cn(
+                          "text-tau-micro cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
+                          reviewFilter === "wrong"
+                            ? "bg-surface text-ink-1 shadow-xs"
+                            : "text-ink-3 hover:text-ink-2"
+                        )}
+                      >
+                        {t("quiz.reviewWrongOnly", { count: notebookNumber(wrongEntries.length) })}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReviewFilter("all")}
+                        className={cn(
+                          "text-tau-micro cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
+                          reviewFilter === "all"
+                            ? "bg-surface text-ink-1 shadow-xs"
+                            : "text-ink-3 hover:text-ink-2"
+                        )}
+                      >
+                        {t("quiz.reviewAll", { count: notebookNumber(allEntries.length) })}
+                      </button>
+                    </div>
                   </div>
+
+                  {wrongItems.length > 0 && (
+                    <Popover
+                      open={deckPopoverOpen}
+                      onOpenChange={setDeckPopoverOpen}
+                      placement="bottom-end"
+                      arrow={false}
+                      trigger={
+                        <button
+                          type="button"
+                          className={cn(
+                            "ease-tau-out text-tau-sm inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 font-medium transition-colors duration-[140ms]",
+                            pendingWrongCount === 0
+                              ? "bg-ok-soft text-ok"
+                              : "bg-accent text-ink-inverse hover:bg-accent-hover"
+                          )}
+                        >
+                          {pendingWrongCount === 0 ? (
+                            <Check className="size-3.5" strokeWidth={2.2} />
+                          ) : (
+                            <Layers className="size-3.5" strokeWidth={1.75} />
+                          )}
+                          <span>
+                            {pendingWrongCount === 0
+                              ? t("quiz.flashcardAllWrongAdded")
+                              : t("quiz.flashcardImportWrong", {
+                                  count: notebookNumber(pendingWrongCount),
+                                })}
+                          </span>
+                        </button>
+                      }
+                    >
+                      <div className="flex w-[288px] flex-col gap-2.5 p-3">
+                        <div className="text-tau-sm text-ink-1 font-semibold">
+                          {t("quiz.flashcardDeckTitle")}
+                        </div>
+                        <div className="flex flex-col gap-1">
+                          <label
+                            htmlFor="vl-quiz-flashcard-deck"
+                            className="text-tau-micro text-ink-3"
+                          >
+                            {t("quiz.flashcardDeckLabel")}
+                          </label>
+                          <select
+                            id="vl-quiz-flashcard-deck"
+                            value={selectedDeckValue}
+                            onChange={event => setSelectedDeckValue(event.target.value)}
+                            className="border-line-1 bg-surface text-ink-1 text-tau-sm h-8 w-full rounded-[8px] border px-2.5 outline-none focus-visible:shadow-[var(--tau-focus-ring)]"
+                          >
+                            {!hasMatchingNotebookDeck && (
+                              <option value="create">
+                                {t("quiz.flashcardCreateDeckOption", { name: defaultDeckName })}
+                              </option>
+                            )}
+                            {decks.map(deck => (
+                              <option key={deck.id} value={String(deck.id)}>
+                                {deck.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <p className="text-tau-micro text-ink-2 m-0 leading-relaxed">
+                          {pendingWrongCount === 0
+                            ? t("quiz.flashcardDedupAllDone", {
+                                count: notebookNumber(wrongItems.length),
+                              })
+                            : skippedWrongCount > 0
+                              ? t("quiz.flashcardDedupPartial", {
+                                  pending: notebookNumber(pendingWrongCount),
+                                  skipped: notebookNumber(skippedWrongCount),
+                                })
+                              : t("quiz.flashcardDedupReady", {
+                                  pending: notebookNumber(pendingWrongCount),
+                                })}
+                        </p>
+                        <div className="border-line-2 flex items-center justify-end gap-1.5 border-t pt-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setDeckPopoverOpen(false)}
+                          >
+                            {t("common.cancel")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            loading={importingFlashcards}
+                            disabled={pendingWrongCount === 0}
+                            onClick={() => void handleImportItemsToFlashcards(wrongItems)}
+                          >
+                            {t("quiz.flashcardConfirmImport")}
+                          </Button>
+                        </div>
+                      </div>
+                    </Popover>
+                  )}
                 </div>
 
                 {visibleEntries.length === 0 ? (
@@ -997,7 +1316,7 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
                               </p>
                             )}
                           </div>
-                          {renderCitationActions(item, idx)}
+                          {renderCitationActions(item, idx, { showFlashcardAction: true })}
                         </div>
                       );
                     })}

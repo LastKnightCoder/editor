@@ -8,31 +8,43 @@ export function createMarkdownContentPreparer(kit: EditorKit) {
       (extension.elements ?? []).map(spec => [spec.type, spec] as const)
     )
   );
-  return (content: Descendant[], editor?: Editor): Descendant[] => {
+  return (
+    content: Descendant[],
+    editor?: Editor,
+    onPreparedPath?: (source: number[], prepared: number[]) => void
+  ): Descendant[] => {
     const isInline = (node: Descendant | undefined) =>
       Element.isElement(node) &&
       elements.has(node.type) &&
       (editor ? editor.isInline(node) : elements.get(node.type)?.kind === "inline");
     const emptyText = (): Descendant => ({ type: "formatted", text: "" });
-    const prepare = (node: Descendant): Descendant => {
+    const prepare = (node: Descendant, source: number[], path: number[]): Descendant => {
+      onPreparedPath?.(source, path);
       if (!Element.isElement(node)) return node;
       const spec = elements.get(node.type);
       if (!spec || (editor ? editor.isVoid(node) : spec.isVoid)) return node;
-      let children = node.children.map(prepare);
-      if (children.length && children.every(child => Text.isText(child) || isInline(child))) {
+      let children: Descendant[];
+      if (
+        node.children.length &&
+        node.children.every(child => Text.isText(child) || isInline(child))
+      ) {
         const padded: Descendant[] = [];
-        for (const child of children) {
+        for (const [index, child] of node.children.entries()) {
           if (isInline(child) && !Text.isText(padded.at(-1))) padded.push(emptyText());
-          padded.push(child);
+          padded.push(prepare(child, [...source, index], [...path, padded.length]));
         }
         if (isInline(padded.at(-1))) padded.push(emptyText());
         children = padded;
+      } else {
+        children = node.children.map((child, index) =>
+          prepare(child, [...source, index], [...path, index])
+        );
       }
       return children.length === node.children.length &&
         children.every((child, index) => child === node.children[index])
         ? node
         : ({ ...node, children } as Descendant);
     };
-    return content.map(prepare);
+    return content.map((node, index) => prepare(node, [index], [index]));
   };
 }

@@ -17,7 +17,7 @@ import {
 } from "react";
 import { Loader2 } from "lucide-react";
 import { useMemoizedFn } from "ahooks";
-import { Editor as SlateEditor, type Descendant } from "slate";
+import { Editor as SlateEditor, Range as SlateRange, type Descendant } from "slate";
 import { ReactEditor } from "slate-react";
 import { Editor, type EditorRef } from "@tau/editor";
 import { PositionMapper } from "@tau/markdown";
@@ -44,6 +44,7 @@ import {
 import type { VLResource } from "@/types/vibe-learning";
 import type { VLCitationTarget } from "@/utils/vlCitation";
 import { resolveCitationBlockIndex } from "./citationPosition";
+import type { ReadingSelectionSnapshot } from "./readingExcerpt";
 
 const t = notebookTranslator.t;
 
@@ -64,6 +65,7 @@ interface MarkdownReaderProps {
 
 export interface MarkdownReaderRef {
   getSelectedText(): string | null;
+  getSelectionSnapshot(): ReadingSelectionSnapshot | null;
   scrollToHeading(headingIndex: number): void;
 }
 
@@ -219,34 +221,56 @@ export const MarkdownReader = forwardRef<MarkdownReaderRef, MarkdownReaderProps>
       schedule();
     });
 
-    useImperativeHandle(
-      ref,
-      () => ({
+    useImperativeHandle(ref, () => {
+      const readSelection = (): ReadingSelectionSnapshot | null => {
+        const editor = editorRef.current?.getEditor();
+        const root = editorRef.current?.getEditableElement();
+        const selection = root?.ownerDocument.getSelection();
+        if (
+          !editor ||
+          !root ||
+          !selection ||
+          selection.isCollapsed ||
+          !root.contains(selection.anchorNode) ||
+          !root.contains(selection.focusNode)
+        )
+          return null;
+        const range = ReactEditor.toSlateRange(editor, selection, {
+          exactMatch: false,
+          suppressThrow: true,
+        });
+        if (!range) return null;
+        const text = SlateEditor.fragment(editor, range).map(markdownNodeText).join("\n\n");
+        if (!text.trim()) return null;
+
+        const positionMap = docState?.positionMap;
+        if (!positionMap) return { text };
+
+        const [start, end] = SlateRange.edges(range);
+        const startMd =
+          positionMap.slateToMarkdown(start) ??
+          positionMap.slateToMarkdown({ path: [start.path[0], 0], offset: 0 });
+        const endMd =
+          positionMap.slateToMarkdown(end) ??
+          positionMap.slateToMarkdown({ path: [end.path[0], 0], offset: 0 });
+
+        const startLine = startMd ? startMd.line + 1 : undefined;
+        const endLine = endMd ? Math.max(startLine ?? 1, endMd.line + 1) : startLine;
+        return {
+          text,
+          ...(typeof startLine === "number" ? { startLine } : {}),
+          ...(typeof endLine === "number" ? { endLine } : {}),
+        };
+      };
+
+      return {
         getSelectedText() {
-          const editor = editorRef.current?.getEditor();
-          const root = editorRef.current?.getEditableElement();
-          const selection = root?.ownerDocument.getSelection();
-          if (
-            !editor ||
-            !root ||
-            !selection ||
-            selection.isCollapsed ||
-            !root.contains(selection.anchorNode) ||
-            !root.contains(selection.focusNode)
-          )
-            return null;
-          const range = ReactEditor.toSlateRange(editor, selection, {
-            exactMatch: false,
-            suppressThrow: true,
-          });
-          return range
-            ? SlateEditor.fragment(editor, range).map(markdownNodeText).join("\n\n")
-            : null;
+          return readSelection()?.text ?? null;
         },
+        getSelectionSnapshot: readSelection,
         scrollToHeading,
-      }),
-      [scrollToHeading]
-    );
+      };
+    }, [docState?.positionMap, scrollToHeading]);
 
     const applyHighlight = useMemoizedFn((el: HTMLElement) => {
       el.setAttribute("data-vl-cited", "true");
@@ -284,11 +308,30 @@ export const MarkdownReader = forwardRef<MarkdownReaderRef, MarkdownReaderProps>
             setLoading(false);
             return;
           }
-          const content = prepareContent(result.content);
+          const preparedPaths = new Map<string, number[]>();
+          const content = prepareContent(result.content, undefined, (source, prepared) => {
+            preparedPaths.set(source.join(","), prepared);
+          });
+          const preparedPath = (source: number[]) => {
+            for (let length = source.length; length > 0; length -= 1) {
+              const prefix = preparedPaths.get(source.slice(0, length).join(","));
+              if (prefix) return [...prefix, ...source.slice(length)];
+            }
+            return source;
+          };
           const positionMap = new PositionMapper();
           for (const mapping of result.mappings) {
-            if (mapping.type === "text") positionMap.addTextMapping(mapping);
-            else positionMap.addElementMapping(mapping);
+            if (mapping.type === "text") {
+              positionMap.addTextMapping({
+                ...mapping,
+                slateTextPath: preparedPath(mapping.slateTextPath),
+              });
+            } else {
+              positionMap.addElementMapping({
+                ...mapping,
+                slateElementPath: preparedPath(mapping.slateElementPath),
+              });
+            }
           }
           const useViewport = needsMarkdownViewport(content);
 

@@ -35,6 +35,8 @@ export interface FlashcardData {
   referenceNotes?: string;
   /** Notebook 测验题目对应的原文溯源坐标列表 */
   citations?: VLCitationTarget[];
+  /** 来自 Notebook 测验的源题 ID，用于同牌组防重复导入 */
+  sourceQuizItemId?: number;
 }
 
 export type FlashcardReferenceType = "content" | "custom";
@@ -133,6 +135,18 @@ export interface CreateFlashcardInput {
   tags?: string[];
   difficulty?: FlashcardDifficulty;
   references?: FlashcardReferenceInput[];
+}
+
+export interface ImportQuizFlashcardsInput {
+  targetDeck: { kind: "existing"; deckId: number } | { kind: "create"; name: string };
+  cards: Array<Omit<CreateFlashcardInput, "deckId" | "references">>;
+}
+
+export interface ImportQuizFlashcardsResult {
+  deck: FlashcardDeck;
+  createdDeck: boolean;
+  importedIds: number[];
+  skippedCount: number;
 }
 
 export interface UpdateFlashcardInput extends Partial<Omit<CreateFlashcardInput, "deckId">> {

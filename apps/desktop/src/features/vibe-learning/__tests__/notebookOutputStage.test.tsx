@@ -1,4 +1,4 @@
-import { act, useEffect, useRef, useState, type ReactNode } from "react";
+import { act, Activity, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -50,6 +50,11 @@ vi.mock("@tau/ui", () => ({
 }));
 vi.mock("../views/VibeLearningView/ChatPanel", () => ({ default: () => null }));
 vi.mock("../views/VibeLearningView/AddResourceModal", () => ({ default: () => null }));
+vi.mock("../views/VibeLearningView/search/NotebookSearchDialog", () => ({
+  NotebookSearchDialog: ({ open }: { open: boolean }) => (
+    <span data-notebook-search-open={String(open)} />
+  ),
+}));
 vi.mock("../views/VibeLearningView/generate", () => ({ default: () => null }));
 vi.mock("../views/VibeLearningView/tree/ResourceGroup", () => ({ ResourceGroup: () => null }));
 vi.mock("../views/VibeLearningView/tree/SourceRow", () => ({ SourceRow: () => null }));
@@ -221,4 +226,68 @@ it("外部导入按资料库和 Notebook 刷新资料，同时失效列表缓存
   expect(container.querySelector("output")?.value).toBe("0");
   await act(async () => update(null, { databaseName: "a.db", projectId: 7 }));
   expect(container.querySelector("output")?.value).toBe("1");
+});
+
+it("搜索快捷键尊重组合输入、模态和 Activity 隐藏态", async () => {
+  mocks.resources.mockResolvedValue([
+    { id: 1, projectId: 7, name: "source.md", resourceType: "md", markdownPath: "source.md" },
+  ]);
+  const show = async (mode: "visible" | "hidden") =>
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <Activity mode={mode}>
+            <VibeLearningView projectId={7} />
+          </Activity>
+        </QueryClientProvider>
+      )
+    );
+  const shortcut = async (options: KeyboardEventInit = {}) =>
+    act(async () =>
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "f",
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+          ...options,
+        })
+      )
+    );
+  await show("visible");
+  await waitFor(() =>
+    expect(container.querySelector("[data-notebook-search-open]")).not.toBeNull()
+  );
+  await shortcut({ isComposing: true });
+  expect(
+    container
+      .querySelector("[data-notebook-search-open]")
+      ?.getAttribute("data-notebook-search-open")
+  ).toBe("false");
+  const modal = document.createElement("div");
+  modal.setAttribute("aria-modal", "true");
+  modal.dataset.state = "open";
+  document.body.append(modal);
+  await shortcut();
+  modal.remove();
+  expect(
+    container
+      .querySelector("[data-notebook-search-open]")
+      ?.getAttribute("data-notebook-search-open")
+  ).toBe("false");
+  await show("hidden");
+  await shortcut();
+  await show("visible");
+  expect(
+    container
+      .querySelector("[data-notebook-search-open]")
+      ?.getAttribute("data-notebook-search-open")
+  ).toBe("false");
+  await shortcut();
+  expect(
+    container
+      .querySelector("[data-notebook-search-open]")
+      ?.getAttribute("data-notebook-search-open")
+  ).toBe("true");
 });

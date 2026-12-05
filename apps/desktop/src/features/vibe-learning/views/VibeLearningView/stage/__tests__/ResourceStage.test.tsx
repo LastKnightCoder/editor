@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { VLResource, VLResourceOutlineSection, VLResourceStatus } from "@/types/vibe-learning";
 import { notebookTranslator } from "@/features/vibe-learning/i18n";
+import type { ReadingExcerptPayload, ExcerptTargetOption } from "../readingExcerpt";
 import type { CitationJumpRequest } from "../MarkdownReader";
 import { ResourceStage } from "../ResourceStage";
 
@@ -204,4 +205,76 @@ it("只有已确认无名片且资料就绪时才提供补齐入口", async () =
   if (!generate) throw new Error("就绪资料未提供补齐入口");
   await act(async () => generate.click());
   expect(boundary.upgrade).toHaveBeenCalledTimes(1);
+});
+
+it("完整摘录写入失败保留选区，菜单内点击和滚动不收起，成功后才清理", async () => {
+  const text = "long selected excerpt ".repeat(100).trim();
+  const save = vi
+    .fn<(excerpt: ReadingExcerptPayload, target: ExcerptTargetOption) => Promise<boolean>>()
+    .mockResolvedValue(false);
+  await act(async () =>
+    root.render(
+      <ResourceStage
+        resource={{ ...resource, transcriptSegments: [{ start: 0, end: 1000, text }] }}
+        projectId={1}
+        mainDbName="main.db"
+        chatOpen={false}
+        onToggleChat={() => undefined}
+        onClose={() => undefined}
+        onGenerate={() => undefined}
+        onGenerateOutput={() => undefined}
+        notes={[
+          {
+            id: 42,
+            projectId: 1,
+            contentId: 77,
+            title: "Target",
+            type: "note",
+            createTime: 0,
+            updateTime: 0,
+          },
+        ]}
+        onExcerptQuote={save}
+      />
+    )
+  );
+  const selected = host.querySelector("[data-transcript-text]");
+  const node = selected?.firstChild;
+  const selection = window.getSelection();
+  if (!node || !selected || !selection) throw new Error("missing transcript selection");
+  selection.setBaseAndExtent(node, 0, node, text.length);
+  selection.getRangeAt(0).getBoundingClientRect = () => new DOMRect(100, 100, 200, 20);
+  await act(async () => selected.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })));
+  const primary = host.querySelector<HTMLButtonElement>("[data-vl-selection-pill] button");
+  if (!primary) throw new Error("missing excerpt action");
+  await act(async () => primary.click());
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ text }), { kind: "default" });
+  expect(selection.toString()).toBe(text);
+  expect(primary.isConnected).toBe(true);
+
+  const trigger = host.querySelector<HTMLButtonElement>(
+    "[data-vl-selection-pill] [aria-haspopup='dialog']"
+  );
+  if (!trigger) throw new Error("missing target chooser");
+  await act(async () => trigger.click());
+  await flushFrames();
+  const menu = document.querySelector("[data-vl-excerpt-menu]");
+  if (!menu) throw new Error("missing target menu");
+  await act(async () => {
+    menu.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    menu.dispatchEvent(new Event("scroll", { bubbles: true }));
+  });
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  const target = [...menu.querySelectorAll("button")].find(
+    button => button.textContent?.trim() === "Target"
+  );
+  if (!target) throw new Error("missing target note");
+  save.mockResolvedValue(true);
+  await act(async () => target.click());
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ text }), {
+    kind: "note",
+    noteId: 42,
+  });
+  expect(host.querySelector("[data-vl-selection-pill]")).toBeNull();
+  expect(selection.isCollapsed).toBe(true);
 });

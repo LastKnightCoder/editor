@@ -22,6 +22,7 @@ import {
   Pencil,
   Plus,
   RotateCw,
+  Search,
   Sparkles,
   Trash2,
   X,
@@ -319,6 +320,7 @@ interface ResourceGroupProps {
   scope?: NotebookChatScope;
   onOpen: (resource: VLResource, status: VLResourceStatus) => void;
   onAdd: (tab?: AddResourceTab) => void;
+  onOpenSearch?: () => void;
   onResourcesChange: () => void | Promise<void>;
   /** 资源被删除（阅读区若正打开它要关掉） */
   onDeleted: (resourceId: number) => void;
@@ -549,6 +551,17 @@ export const ResourceGroup = forwardRef<ResourceGroupRef, ResourceGroupProps>(
                 >
                   {t("scope.selectAll")}
                 </button>
+              )}
+              {ordered.length > 0 && props.onOpenSearch && (
+                <Tooltip content={t("search.triggerTooltip")} placement="bottom">
+                  <IconButton
+                    className="size-[24px]"
+                    aria-label={t("search.dialogTitle")}
+                    onClick={props.onOpenSearch}
+                  >
+                    <Search className="size-[14px]" strokeWidth={1.75} />
+                  </IconButton>
+                </Tooltip>
               )}
               {ordered.length > 0 && (
                 <Menu

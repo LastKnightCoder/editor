@@ -159,6 +159,7 @@ type OutputItem =
 interface OutputGroupProps {
   projectId: number;
   mainDbName: string;
+  notebookTitle?: string;
   notes: VLNote[];
   resources: VLResource[];
   /** 没有资料时空态只给说明，生成方式要等资料进来 */
@@ -661,6 +662,9 @@ export const OutputGroup = forwardRef<OutputGroupRef, OutputGroupProps>(
           open={testing !== null}
           suspended={props.quizSuspended}
           quizSet={testing}
+          projectId={props.projectId}
+          mainDbName={props.mainDbName}
+          notebookTitle={props.notebookTitle}
           resources={props.resources}
           onClose={() => {
             setTesting(null);

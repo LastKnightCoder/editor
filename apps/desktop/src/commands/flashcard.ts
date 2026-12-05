@@ -13,6 +13,8 @@ import {
   FlashcardUndoReviewPayload,
   FlashcardQueueRequest,
   FlashcardReviewStats,
+  ImportQuizFlashcardsInput,
+  ImportQuizFlashcardsResult,
 } from "@/types";
 
 export function listFlashcardDecks(): Promise<FlashcardDeck[]> {
@@ -49,6 +51,12 @@ export function listFlashcards(params?: {
 
 export function getFlashcard(id: number): Promise<Flashcard | null> {
   return invoke("flashcard:get-card", id);
+}
+
+export function importQuizFlashcards(
+  payload: ImportQuizFlashcardsInput
+): Promise<ImportQuizFlashcardsResult> {
+  return invoke("flashcard:import-quiz", payload);
 }
 
 async function prepareReferences(references: FlashcardReferenceInput[] | undefined) {

@@ -38,12 +38,18 @@ import { OutputGroup, type OutputGroupRef } from "./tree/OutputGroup";
 import { TaskStage } from "./stage/TaskStage";
 import { useNoteTask, usePluginOutputTask, useVLTaskStore } from "./tasks/store";
 import { ResourceStage } from "./stage/ResourceStage";
+import {
+  appendExcerptToNotebookNote,
+  type ExcerptTargetOption,
+  type ReadingExcerptPayload,
+} from "./stage/readingExcerpt";
 import type { CitationJumpRequest } from "./stage/MarkdownReader";
 import NoteEditorView from "./stage/NoteEditorView";
 import { PluginOutputStage } from "./stage/PluginOutputStage";
 import { canOpenInStage, openResourceExternally } from "./resourceKinds";
 import { useNotebookChatScope } from "./useNotebookChatScope";
 import { useResourceCards } from "./useResourceCards";
+import { NotebookSearchDialog } from "./search/NotebookSearchDialog";
 import type { VLCitationTarget } from "@/utils/vlCitation";
 import type { SuspendedQuizInfo } from "./generate/apps/quizCitations";
 import { notebookNumber } from "@/features/vibe-learning/i18n";
@@ -92,6 +98,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
   const citationSeq = useRef(0);
   const [chatQuote, setChatQuote] = useState<NotebookChatQuote | null>(null);
   const [suspendedQuiz, setSuspendedQuiz] = useState<SuspendedQuizInfo | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   const [treeWidth, setTreeWidth] = useLocalStorageState("vibe-learning-tree-width", {
     defaultValue: 256,
@@ -114,6 +121,10 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
   }, [requestedChatId, projectId, onChatOpened, setChatOpen]);
   const [opened, setOpened] = useLocalStorageState<Opened | null>(
     `vibe-learning-opened-${mainDbName}-${projectId}`,
+    { defaultValue: null }
+  );
+  const [preferredExcerptNoteId, setPreferredExcerptNoteId] = useLocalStorageState<number | null>(
+    `vibe-learning-excerpt-note-${mainDbName}-${projectId}`,
     { defaultValue: null }
   );
   const openedId = opened && "id" in opened ? opened.id : null;
@@ -305,13 +316,59 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
 
   useEffect(() => {
     setSuspendedQuiz(null);
+    setSearchOpen(false);
     outputRef.current?.endQuiz();
   }, [mainDbName, projectId]);
+
+  // Notebook 页内 ⌘⇧F / Ctrl+Shift+F 唤起跨资料检索（隐藏于 Activity 时自动解绑）
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented) return;
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "f") return;
+      if (resources.length === 0) return;
+      if (document.querySelector('[aria-modal="true"][data-state="open"]')) return;
+      event.preventDefault();
+      setSearchOpen(true);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [resources.length]);
 
   const handleAskQuote = useMemoizedFn((quote: NotebookChatQuote) => {
     setChatQuote(quote);
     setChatOpen(true);
   });
+
+  const handleExcerptQuote = useMemoizedFn(
+    async (excerpt: ReadingExcerptPayload, target: ExcerptTargetOption) => {
+      try {
+        const result = await appendExcerptToNotebookNote({
+          mainDbName,
+          projectId,
+          notes,
+          target,
+          preferredNoteId: preferredExcerptNoteId ?? null,
+          defaultTitle: t("excerpt.defaultNoteTitle"),
+          excerpt,
+        });
+        setPreferredExcerptNoteId(result.note.id);
+        setDraftNote(result.note);
+        void refreshNotes();
+        toast.success(t("excerpt.savedToast", { title: result.note.title }), {
+          action: {
+            label: t("excerpt.openNote"),
+            onClick: () => openStage({ kind: "note", id: result.note.id }),
+          },
+        });
+        return true;
+      } catch (error) {
+        console.error("Failed to save reading excerpt:", error);
+        toast.error(t("excerpt.saveFailed"));
+        return false;
+      }
+    }
+  );
 
   const handleResumeQuiz = useMemoizedFn(() => {
     setSuspendedQuiz(null);
@@ -480,6 +537,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
                 scope={chatScope}
                 onOpen={openResource}
                 onAdd={tab => setAddTab(tab ?? "file")}
+                onOpenSearch={() => setSearchOpen(true)}
                 onResourcesChange={refreshResources}
                 onDeleted={id => opened?.kind === "resource" && opened.id === id && setOpened(null)}
               />
@@ -487,6 +545,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
               <OutputGroup
                 projectId={projectId}
                 mainDbName={mainDbName}
+                notebookTitle={project.title}
                 notes={notes}
                 resources={resources}
                 hasResources={resources.length > 0}
@@ -575,6 +634,9 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
                       : null
                   }
                   onAskQuote={handleAskQuote}
+                  notes={notes}
+                  preferredExcerptNoteId={preferredExcerptNoteId ?? null}
+                  onExcerptQuote={handleExcerptQuote}
                   card={resourceCardMap?.get(openedResource.id)}
                   cardsReady={resourceCardsStatus === "ready"}
                   onOpenUpgrade={() => resourceGroupRef.current?.openUpgrade("cards-only")}
@@ -673,6 +735,15 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
         mainDbName={mainDbName}
         notebookTitle={project.title}
         onTaskStarted={handleTaskStarted}
+      />
+      <NotebookSearchDialog
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        projectId={projectId}
+        mainDbName={mainDbName}
+        resources={resources}
+        scope={chatScope}
+        onSelectHit={handleCitationClick}
       />
     </div>
   );

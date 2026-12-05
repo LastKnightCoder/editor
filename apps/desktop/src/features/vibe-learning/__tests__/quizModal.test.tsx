@@ -2,8 +2,20 @@ import { desktopLocaleSource } from "@/app/i18n/runtime";
 import { notebookTranslator, type NotebookMessageKey } from "../i18n";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CreateVLQuizRecordInput, VLQuizItem, VLQuizSet } from "@/types";
+
+const flashcards = vi.hoisted(() => ({ decks: vi.fn(), cards: vi.fn(), import: vi.fn() }));
+vi.mock("@/commands/flashcard", () => ({
+  listFlashcardDecks: flashcards.decks,
+  listFlashcards: flashcards.cards,
+  importQuizFlashcards: flashcards.import,
+}));
+beforeEach(() => {
+  flashcards.decks.mockReset().mockResolvedValue([]);
+  flashcards.cards.mockReset().mockResolvedValue([]);
+  flashcards.import.mockReset();
+});
 
 const { save, questions } = vi.hoisted(() => ({
   save: vi.fn(async (input: CreateVLQuizRecordInput) => ({ ...input, id: 1, createTime: 0 })),
@@ -468,5 +480,74 @@ it("问答提交后未自评也能带着真实答案问 AI，挂起恢复后仍�
     await act(async () => root.unmount());
     host.remove();
     questions.delete(51);
+  }
+});
+
+it("导入完成后迟到快照不能清掉已导入态，切牌组不沿用旧牌组状态", async () => {
+  let resolveInitial: ((value: unknown[]) => void) | undefined;
+  flashcards.decks.mockResolvedValue([
+    { id: 9, name: "Notebook" },
+    { id: 10, name: "Other" },
+  ]);
+  flashcards.cards
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveInitial = resolve;
+        })
+    )
+    .mockResolvedValue([]);
+  flashcards.import.mockResolvedValue({
+    deck: { id: 9, name: "Notebook" },
+    createdDeck: false,
+    importedIds: [45],
+    skippedCount: 0,
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const action = (key: NotebookMessageKey) => {
+    const button = [...document.querySelectorAll("[role='dialog'] button")].find(
+      el => el.textContent?.trim() === notebookTranslator.t(key)
+    );
+    if (!(button instanceof HTMLButtonElement)) throw new Error(`Missing ${key}`);
+    return button;
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <QuizTestModal
+          open
+          quizSet={quiz(45, 7)}
+          mainDbName="main.db"
+          notebookTitle="Notebook"
+          onClose={() => undefined}
+        />
+      )
+    );
+    await act(async () => action("quiz.false").click());
+    await act(async () => action("quiz.submit").click());
+    await act(async () => action("quiz.finish").click());
+    expect(flashcards.cards).toHaveBeenCalledTimes(1);
+    await act(async () => action("quiz.flashcardAddSingle").click());
+    await act(async () => resolveInitial?.([]));
+    expect(document.body.textContent).toContain(notebookTranslator.t("quiz.flashcardAdded"));
+    const trigger = [
+      ...document.querySelectorAll<HTMLButtonElement>("button[aria-haspopup='dialog']"),
+    ].find(button =>
+      button.textContent?.includes(notebookTranslator.t("quiz.flashcardAllWrongAdded"))
+    );
+    if (!trigger) throw new Error("missing import chooser");
+    await act(async () => trigger.click());
+    const select = document.querySelector<HTMLSelectElement>("#vl-quiz-flashcard-deck");
+    if (!select) throw new Error("missing deck selector");
+    await act(async () => {
+      select.value = "10";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(action("quiz.flashcardAddSingle").disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });

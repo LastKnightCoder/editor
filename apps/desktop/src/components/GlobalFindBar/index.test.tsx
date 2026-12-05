@@ -83,6 +83,31 @@ describe("GlobalFindBar", () => {
     document.body.innerHTML = "";
   });
 
+  it.each([{ shiftKey: true }, { isComposing: true }])(
+    "为其他快捷键和输入法组合态让出事件：%o",
+    options => {
+      const next = vi.fn();
+      window.addEventListener("keydown", next);
+      try {
+        act(() =>
+          document.body.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "f",
+              ctrlKey: true,
+              bubbles: true,
+              cancelable: true,
+              ...options,
+            })
+          )
+        );
+        expect(next).toHaveBeenCalledOnce();
+        expect(document.body.querySelector('input[aria-label="搜索当前窗口"]')).toBeNull();
+      } finally {
+        window.removeEventListener("keydown", next);
+      }
+    }
+  );
+
   it("有区域接管查找时 Ctrl+F 交给最后注册的接管者，接管者撤销后回到页内查找", () => {
     const ownerRoot = createRoot(document.createElement("div"));
     const page = vi.fn();
