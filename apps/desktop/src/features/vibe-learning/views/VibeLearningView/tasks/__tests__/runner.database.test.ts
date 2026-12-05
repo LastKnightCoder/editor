@@ -16,6 +16,8 @@ const state = vi.hoisted(() => {
     invoke,
     finish: null as null | ((text: string) => void),
     request: null as unknown,
+    update: null as null | ((text: string, turnId: string) => void),
+    reportHtml: "",
   };
 });
 vi.mock("@/commands", async importOriginal => ({
@@ -27,9 +29,10 @@ vi.mock("@/services/generation-orchestrator", () => ({
     _provider: unknown,
     _model: unknown,
     request: unknown,
-    callbacks: { onFinish(text: string): void }
+    callbacks: { onFinish(text: string): void; onUpdate(text: string, turnId: string): void }
   ) => {
     state.finish = callbacks.onFinish;
+    state.update = callbacks.onUpdate;
     state.request = request;
   },
 }));
@@ -58,7 +61,7 @@ vi.mock("@/tools/vibeLearningSearchTool", () => ({
 vi.mock("@/utils", async importOriginal => ({
   ...(await importOriginal<typeof import("@/utils")>()),
   getContentLength: () => 1,
-  getMarkdown: () => "",
+  getMarkdown: () => state.reportHtml,
   importFromMarkdown: (text: string) => [{ type: "paragraph", children: [{ text }] }],
 }));
 import useDynamicExtensionsStore from "@/stores/useDynamicExtensionsStore";
@@ -382,5 +385,108 @@ it("任务换语保留生成和插件阶段，complete/fail不重放且原任务
   } finally {
     desktopLocaleSource.setLocale(original);
     useVLTaskStore.getState().remove(started.taskId);
+  }
+});
+
+it("流式正文落库前清洗引用，最终保存等待在途流式写入完成", async () => {
+  // 回归：中途保存曾绕过来源校验，且未等待的写入可能在最终稿后完成。
+  vi.useFakeTimers();
+  const original = state.invoke.getMockImplementation();
+  if (!original) throw new Error("命令边界未初始化");
+  let release: (() => void) | undefined;
+  const writes: unknown[] = [];
+  state.invoke.mockImplementation(async (...args) => {
+    if (args[0] === "content:update") {
+      const payload = (args as unknown[])[2];
+      writes.push(payload);
+      if (writes.length === 1)
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+      return payload;
+    }
+    return original(args[0]);
+  });
+  let taskId: string | undefined;
+  try {
+    const started = await startVLTask({
+      kind: "outline",
+      projectId: 7,
+      mainDbName: "a",
+      resourceIds: [1],
+      resourceNames: ["A"],
+    });
+    taskId = started.taskId;
+    if (!state.update) throw new Error("生成回调未初始化");
+    state.update("partial :vlref[A]{resourceId=1} :vlref[越界]{resourceId=99}", "turn");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(writes).toHaveLength(1);
+    const first = JSON.stringify(writes[0]);
+    expect(first).toContain('"resourceId":1');
+    expect(first).toContain('"databaseName":"a"');
+    expect(first).not.toContain('"resourceId":99');
+    finishGeneration("final :vlref[A]{resourceId=1}");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes).toHaveLength(1);
+    if (!release) throw new Error("未出现流式写入");
+    release();
+    await vi.waitFor(() =>
+      expect(useVLTaskStore.getState().tasks[started.taskId].status).toBe("succeeded")
+    );
+    expect(writes).toHaveLength(2);
+    expect(JSON.stringify(writes[1])).toContain("final");
+  } finally {
+    release?.();
+    state.invoke.mockImplementation(original);
+    vi.useRealTimers();
+    if (taskId) useVLTaskStore.getState().remove(taskId);
+  }
+});
+
+it("编辑报告保留旧稿合法引用但不接受模型新增的范围外定位", async () => {
+  const original = state.invoke.getMockImplementation();
+  if (!original) throw new Error("命令边界未初始化");
+  const writes: unknown[] = [];
+  state.invoke.mockImplementation(async (...args) => {
+    if (args[0] === "vl-get-resources-by-project") return [{ id: 1 }, { id: 2 }];
+    if (args[0] === "content:update") {
+      writes.push((args as unknown[])[2]);
+    }
+    return original(args[0]);
+  });
+  state.reportHtml = "<html><body><p>:vlref[A]{resourceId=1 startLine=10}</p></body></html>";
+  let taskId: string | undefined;
+  try {
+    const started = await startVLTask({
+      kind: "report_edit",
+      projectId: 7,
+      mainDbName: "a",
+      resourceIds: [2],
+      resourceNames: ["B"],
+      note: {
+        id: 42,
+        contentId: 17,
+        projectId: 7,
+        title: "report",
+        type: "report",
+        createTime: 0,
+        updateTime: 0,
+      },
+    });
+    taskId = started.taskId;
+    finishGeneration(
+      "<html><body><p>:vlref[A]{resourceId=1 startLine=10} :vlref[伪造]{resourceId=1 startLine=99} :vlref[B]{resourceId=2}</p></body></html>"
+    );
+    await vi.waitFor(() =>
+      expect(useVLTaskStore.getState().tasks[started.taskId].status).toBe("succeeded")
+    );
+    const stored = JSON.stringify(writes);
+    expect(stored).toContain("startLine=10");
+    expect(stored).toContain("resourceId=2");
+    expect(stored).not.toContain("startLine=99");
+  } finally {
+    state.reportHtml = "";
+    state.invoke.mockImplementation(original);
+    if (taskId) useVLTaskStore.getState().remove(taskId);
   }
 });

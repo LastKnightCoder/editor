@@ -16,9 +16,13 @@ function previewText(value: Descendant[], maxLength: number): string {
   let length = 0;
   let found = false;
   const traverse = (node: Descendant): boolean => {
-    if (node.type === "formatted") {
+    if (node.type === "formatted" || node.type === "vl-citation") {
       found = true;
-      const text = bounded ? node.text.slice(0, limit - length) : node.text;
+      const value =
+        node.type === "vl-citation"
+          ? `[${node.label || node.resourceName || `#${node.resourceId}`}]`
+          : node.text;
+      const text = bounded ? value.slice(0, limit - length) : value;
       parts.push(text);
       length += text.length;
       return bounded && length >= limit;
@@ -50,6 +54,8 @@ export const getInlineElementText = (element: InlineElement | FormattedText): st
     case "styled-text":
     case "kbd":
       return Node.string(element);
+    case "vl-citation":
+      return `[${element.label || element.resourceName || `#${element.resourceId}`}]`;
     case "inline-image":
       return element.alt || "[Image]";
     default:

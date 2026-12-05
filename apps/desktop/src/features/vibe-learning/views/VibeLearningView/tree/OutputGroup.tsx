@@ -11,7 +11,7 @@ import {
  * 测验集点行即开始测验；插件停用后它的产物不列出。
  */
 
-import { forwardRef, useImperativeHandle, useMemo, useState } from "react";
+import { forwardRef, useImperativeHandle, useMemo, useState, useEffect } from "react";
 import {
   CircleHelp,
   History,
@@ -35,9 +35,12 @@ import {
   useQuizSets,
 } from "../../../quizQueries";
 import { ErrorState } from "@/components/ErrorState";
-import type { VLNote } from "@/types/vibe-learning";
+import type { VLNote, VLResource } from "@/types/vibe-learning";
 import type { VLQuizSet, VLQuizRecord } from "@/types";
 import type { PluginEntityRecord } from "@/types/plugin-entities";
+import type { VLCitationTarget } from "@/utils/vlCitation";
+import type { NotebookChatQuote } from "../ChatPanel";
+import type { SuspendedQuizInfo } from "../generate/apps/quizCitations";
 import { deleteVLNote, ensureVLNoteResource } from "@/commands/vibe-learning";
 import { deletePluginEntity } from "@/commands/plugin-entities";
 import {
@@ -157,6 +160,7 @@ interface OutputGroupProps {
   projectId: number;
   mainDbName: string;
   notes: VLNote[];
+  resources: VLResource[];
   /** 没有资料时空态只给说明，生成方式要等资料进来 */
   hasResources: boolean;
   activeNoteId: number | null;
@@ -177,6 +181,12 @@ interface OutputGroupProps {
   /** 阅读区正在看的任务（测验生成过程） */
   activeTaskId: string | null;
   onOpenTask: (taskId: string) => void;
+  /** 测验挂起与溯源联动 */
+  quizSuspended?: boolean;
+  onSuspendQuiz?: (info: SuspendedQuizInfo) => void;
+  onResumeQuiz?: () => void;
+  onLocateQuizCitation?: (target: VLCitationTarget) => void;
+  onAskAiFromQuiz?: (quote: NotebookChatQuote) => void;
 }
 
 function NoteRow({
@@ -359,12 +369,14 @@ function PluginOutputRow({
 export interface OutputGroupRef {
   /** 生成完成后从执行过程页直接开始测验 */
   startQuiz: (quizSetId: number) => void;
+  /** 结束当前进行中或挂起的测验会话 */
+  endQuiz: () => void;
 }
 
 export const OutputGroup = forwardRef<OutputGroupRef, OutputGroupProps>(
   function OutputGroup(props, ref) {
     useNotebookI18n();
-    const { projectId, mainDbName, notes, activeNoteId, onNotesChange } = props;
+    const { projectId, mainDbName, notes, activeNoteId, onNotesChange, onResumeQuiz } = props;
     const outputs = useNotebookOutputs();
     const [open, setOpen] = useState(true);
     const [pendingDelete, setPendingDelete] = useState<null | {
@@ -381,6 +393,18 @@ export const OutputGroup = forwardRef<OutputGroupRef, OutputGroupProps>(
     const scoresQuery = useQuizBestScores(projectId);
     const recordsQuery = useQuizRecords(recordsOf?.id, recordsOf !== null);
     const { deleteQuizSet } = useQuizMutations();
+
+    useEffect(() => {
+      if (
+        testing &&
+        quizQuery.isSuccess &&
+        !quizQuery.isFetching &&
+        !quizSets.some(set => set.id === testing.id)
+      ) {
+        setTesting(null);
+        onResumeQuiz?.();
+      }
+    }, [testing, quizQuery.isSuccess, quizQuery.isFetching, quizSets, onResumeQuiz]);
 
     const items = useMemo<OutputItem[]>(
       () =>
@@ -460,6 +484,10 @@ export const OutputGroup = forwardRef<OutputGroupRef, OutputGroupProps>(
         action: async () => {
           try {
             await deleteQuizSet(quizSet.id);
+            if (testing?.id === quizSet.id) {
+              setTesting(null);
+              props.onResumeQuiz?.();
+            }
           } catch (error) {
             toast.error(t("common.deleteFailed"));
             throw error;
@@ -494,6 +522,7 @@ export const OutputGroup = forwardRef<OutputGroupRef, OutputGroupProps>(
         toast.info(t("output.quizEmpty"));
         return;
       }
+      props.onResumeQuiz?.();
       setTesting(quizSet);
     });
 
@@ -501,6 +530,9 @@ export const OutputGroup = forwardRef<OutputGroupRef, OutputGroupProps>(
       startQuiz: quizSetId => {
         const quizSet = quizSets.find(q => q.id === quizSetId);
         if (quizSet) void handleStartTest(quizSet);
+      },
+      endQuiz: () => {
+        setTesting(null);
       },
     }));
 
@@ -627,10 +659,16 @@ export const OutputGroup = forwardRef<OutputGroupRef, OutputGroupProps>(
 
         <QuizTestModal
           open={testing !== null}
+          suspended={props.quizSuspended}
           quizSet={testing}
+          resources={props.resources}
           onClose={() => {
             setTesting(null);
+            props.onResumeQuiz?.();
           }}
+          onSuspend={props.onSuspendQuiz}
+          onLocateCitation={props.onLocateQuizCitation}
+          onAskAi={props.onAskAiFromQuiz}
         />
         <QuizEditModal
           open={editingQuiz !== null}

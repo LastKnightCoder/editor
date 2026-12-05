@@ -1,6 +1,7 @@
 import type { IContent } from "./content";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import type { Descendant } from "slate";
+import type { VLCitationTarget } from "@/utils/vlCitation";
 
 export type FlashcardType = "single-choice" | "multiple-choice" | "cloze" | "qa" | "boolean";
 
@@ -32,6 +33,8 @@ export interface FlashcardData {
   explanation?: string;
   hint?: string;
   referenceNotes?: string;
+  /** Notebook 测验题目对应的原文溯源坐标列表 */
+  citations?: VLCitationTarget[];
 }
 
 export type FlashcardReferenceType = "content" | "custom";

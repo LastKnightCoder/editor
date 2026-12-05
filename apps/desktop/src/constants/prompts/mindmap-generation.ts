@@ -67,7 +67,7 @@ ${VIBE_LEARNING_GENERATION_RULES}
 4. **节点简洁**：每个节点使用简短的关键词或短语，避免长句子
 5. **内容准确**：思维导图内容必须基于资料，不要编造信息
 6. **层级合理**：控制层级深度，一般 3-5 层为宜
-7. **直接输出**：只输出思维导图的 Markdown 列表，不要包含其他说明文字
+7. **直接输出**：只输出思维导图的 Markdown 列表，不要包含其他说明文字，也不要输出 \`:vlref\` 引用指令
 `;
 
 /**
@@ -75,7 +75,7 @@ ${VIBE_LEARNING_GENERATION_RULES}
  */
 export const MINDMAP_GENERATION_WITH_TOOLS_USER_PROMPT = (
   resourceNames: string[],
-  userPrompt?: string,
+  userPrompt?: string
 ): string => {
   return buildVibeLearningGenerationUserPrompt({
     title: "思维导图生成",

@@ -8,6 +8,11 @@
 // 深路径：@tau/shared 根入口会带出 React 组件，主进程不能引
 import { markdownCustomDirectives } from "@tau/shared/markdown-directives";
 import type { MarkdownCodec, MarkdownSerializer } from "@tau/markdown";
+import {
+  formatVLCitationDirective,
+  parseVLCitationDirective,
+  type VLCitationTarget,
+} from "./vlCitation.ts";
 
 type Serializer = Omit<MarkdownSerializer, "type">;
 
@@ -89,6 +94,23 @@ const summaryTimestampSerializer: Serializer = {
   toMarkdown: element => `:time{start=${element.start} end=${element.end}}`,
 };
 
+const vlCitationSerializer: Serializer = {
+  toMarkdown: element =>
+    formatVLCitationDirective({
+      databaseName: typeof element.databaseName === "string" ? element.databaseName : undefined,
+      projectId: typeof element.projectId === "number" ? element.projectId : undefined,
+      resourceId: typeof element.resourceId === "number" ? element.resourceId : 0,
+      resourceName: typeof element.resourceName === "string" ? element.resourceName : undefined,
+      startLine: typeof element.startLine === "number" ? element.startLine : undefined,
+      endLine: typeof element.endLine === "number" ? element.endLine : undefined,
+      startOffset: typeof element.startOffset === "number" ? element.startOffset : undefined,
+      endOffset: typeof element.endOffset === "number" ? element.endOffset : undefined,
+      timeMs: typeof element.timeMs === "number" ? element.timeMs : undefined,
+      label: typeof element.label === "string" ? element.label : undefined,
+      previewText: typeof element.previewText === "string" ? element.previewText : undefined,
+    } satisfies VLCitationTarget),
+};
+
 const pickDirectives = (...names: string[]) =>
   Object.fromEntries(names.map(name => [name, markdownCustomDirectives[name]]));
 
@@ -109,6 +131,19 @@ export const desktopMarkdownCodecs: MarkdownCodec[] = [
       element.children.length > 1
         ? [{ ...element, children: [{ type: "formatted", text: "" }] }]
         : null,
+  },
+  {
+    type: "vl-citation",
+    directives: {
+      vlref: (attributes, context) => {
+        const target = context ? parseVLCitationDirective(context.source) : null;
+        if (!target) return context ? null : markdownCustomDirectives.vlref(attributes);
+        return { type: "vl-citation", ...target, children: [{ type: "formatted", text: "" }] };
+      },
+    },
+    serializer: vlCitationSerializer,
+    isVoid: true,
+    normalize: element => [{ ...element, children: [{ type: "formatted", text: "" }] }],
   },
   { type: "chat-quote", serializer: chatQuoteSerializer, isVoid: true },
   {

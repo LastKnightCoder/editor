@@ -34,6 +34,31 @@ it("聊天引用的 Markdown 属性只解码一次", () => {
   });
 });
 
+it("Notebook 原文溯源引用 vl-citation 的 Markdown 导入导出往返", () => {
+  const source =
+    "核心结论见 :vlref[Raft L42–58｜Leader 选举规则]{resourceId=12 databaseName=main.db projectId=3 startLine=42 endLine=58}。";
+  const imported = md.importFromMarkdown(source);
+  expect(imported[0]).toMatchObject({
+    type: "paragraph",
+    children: [
+      { text: "核心结论见 " },
+      {
+        type: "vl-citation",
+        resourceId: 12,
+        databaseName: "main.db",
+        projectId: 3,
+        startLine: 42,
+        endLine: 58,
+        label: "Raft L42–58",
+        previewText: "Leader 选举规则",
+        children: [{ type: "formatted", text: "" }],
+      },
+      { text: "。" },
+    ],
+  });
+  expect(md.getMarkdown(imported).trim()).toBe(source);
+});
+
 describe("内置扩展 codec 覆盖", () => {
   it("类型不重复、覆盖完整（原内置序列化器 + void 表的并集）", () => {
     const types = editorMarkdownCodecs.map(codec => codec.type);
@@ -651,4 +676,48 @@ describe("插件围栏能力（walker 去类型化）", () => {
     const value = md.importFromMarkdown("```mylang\ndiagram A -> B\n```");
     expect(value[0]).toMatchObject({ type: "code-block", language: "mylang" });
   });
+});
+
+it.each([
+  { label: "A|B", previewText: "A|B" },
+  { label: "A｜B [C] {D} **E** C:\\dir", previewText: "摘要".repeat(60) + " \\ | ｜ [] {}" },
+  { label: "标签".repeat(40), previewText: "带  空格和标点的摘要 *内容*" },
+])("引用标签与摘要经过往返不截断、不改写字符：%o", fields => {
+  const citation = {
+    type: "vl-citation",
+    resourceId: 12,
+    databaseName: "中文 资料.db",
+    projectId: 3,
+    resourceName: "A|B.pdf",
+    startOffset: 0,
+    endOffset: 25,
+    timeMs: 0,
+    ...fields,
+    children: [{ type: "formatted", text: "" }],
+  };
+  const original = [{ type: "paragraph", children: [citation] }] as never;
+  const restored = md.importFromMarkdown(md.getMarkdown(original));
+  expect(restored).toEqual(original);
+});
+
+it.each(["12abc", "1e3", "1.5", "-2", "9007199254740992"])(
+  "导入不会把非法整数 %s 绑定到另一份资料",
+  resourceId => {
+    expect(
+      JSON.stringify(md.importFromMarkdown(`:vlref[A]{resourceId=${resourceId}}`))
+    ).not.toContain('"vl-citation"');
+  }
+);
+
+it("表格内引用的管道符不破坏单元格，代码中的指令不变为原子节点", () => {
+  const input =
+    "| 来源 | 备注 |\n| --- | --- |\n| :vlref[A\\|B｜摘录]{resourceId=1} | 文字 |\n\n`:vlref[代码]{resourceId=1}`\n\n```md\n:vlref[示例]{resourceId=1}\n```";
+  const imported = md.importFromMarkdown(input);
+  const restored = md.importFromMarkdown(md.getMarkdown(imported));
+  expect(restored.slice(0, 2)).toEqual(imported.slice(0, 2));
+  expect(restored[2]).toMatchObject({
+    type: "code-block",
+    children: [{ code: ":vlref[示例]{resourceId=1}" }],
+  });
+  expect(JSON.stringify(imported).match(/"type":"vl-citation"/g)).toHaveLength(1);
 });

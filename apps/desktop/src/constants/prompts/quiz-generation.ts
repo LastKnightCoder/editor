@@ -1,6 +1,7 @@
 import {
   buildVibeLearningGenerationUserPrompt,
   VIBE_LEARNING_GENERATION_RULES,
+  VL_QUIZ_CITATION_RULES,
 } from "./vibe-learning-generation";
 
 export const QUIZ_GENERATION_PROMPT = `
@@ -57,7 +58,8 @@ export const QUIZ_GENERATION_PROMPT = `
         { "id": "2", "label": "选项B", "isCorrect": false },
         { "id": "3", "label": "选项C", "isCorrect": false }
       ],
-      "explanation": "为什么这个答案是正确的"
+      "explanation": "为什么这个答案是正确的",
+      "citations": [":vlref[短标签｜原文摘要]{databaseName=库身份 projectId=项目ID resourceId=12 startLine=42 endLine=58}"]
     }
   },
   {
@@ -132,10 +134,7 @@ export const QUIZ_GENERATION_PROMPT = `
 10. **覆盖全面**：尽量覆盖材料中的主要知识点，避免只集中在某一部分
 `;
 
-export const QUIZ_GENERATION_USER_PROMPT = (
-  content: string,
-  userPrompt?: string,
-): string => {
+export const QUIZ_GENERATION_USER_PROMPT = (content: string, userPrompt?: string): string => {
   let prompt = `
 请分析以下内容并生成测验题：
 
@@ -175,6 +174,8 @@ export const QUIZ_GENERATION_WITH_TOOLS_PROMPT = `
 你是一位专业的教育测验设计师，擅长基于学习材料创建高质量的测验题目。你的任务是主动获取项目资料内容，然后生成多样化的测验题目来帮助学习者检验对知识点的掌握程度。
 
 ${VIBE_LEARNING_GENERATION_RULES}
+
+${VL_QUIZ_CITATION_RULES}
 
 ## 测验题质量标准
 每道测验题应：
@@ -226,7 +227,8 @@ ${VIBE_LEARNING_GENERATION_RULES}
         { "id": "2", "label": "选项B", "isCorrect": false },
         { "id": "3", "label": "选项C", "isCorrect": false }
       ],
-      "explanation": "为什么这个答案是正确的"
+      "explanation": "为什么这个答案是正确的",
+      "citations": [":vlref[短标签｜原文摘要]{databaseName=库身份 projectId=项目ID resourceId=12 startLine=42 endLine=58}"]
     }
   },
   {
@@ -286,7 +288,7 @@ ${VIBE_LEARNING_GENERATION_RULES}
 
 export const QUIZ_GENERATION_WITH_TOOLS_USER_PROMPT = (
   resourceNames: string[],
-  userPrompt?: string,
+  userPrompt?: string
 ): string => {
   return buildVibeLearningGenerationUserPrompt({
     title: "测验题生成",
@@ -295,6 +297,7 @@ export const QUIZ_GENERATION_WITH_TOOLS_USER_PROMPT = (
     extraReminders: [
       "测验题必须基于正文级证据，不要仅凭摘要或搜索片段命题",
       "尽量覆盖不同章节和主要知识点，避免题目集中在单一部分",
+      "每道题在 data.citations 中附 1–2 条从工具返回的 :vlref 原文引用指令（不要写进题干）",
     ],
     finalOutput: [
       "获取足够信息后，直接输出 JSON 数组格式的测验题",

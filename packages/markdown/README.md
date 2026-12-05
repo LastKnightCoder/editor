@@ -2,6 +2,8 @@
 
 `createMarkdownProcessor({ codecs, textCodecs })` 创建显式组合的处理器。元素语法由 codec 提供；未知节点与未知文本字段走保真载体。默认 `getMarkdown()` 完整转换正文，`getMarkdownWithPositions()` 完整生成转换结果与位置映射，两者不使用跨次缓存。
 
+directive 解析器的可选第二参数 `context.source` 提供该指令未经 Markdown 解码的源码，供需要保留标签转义的 codec 使用；嵌套导入的源码上下文彼此隔离。
+
 ## 只读正文的增量导出
 
 `createIncrementalSerializer({ codecs, textCodecs })` 返回会话独有的序列化函数，接收只读正文数组。策略中的 codec 必须是创建处理器时传入的同一对象，且由调用方保证不依赖节点/父节点以外的可变业务状态；脚注状态由框架单独维护。

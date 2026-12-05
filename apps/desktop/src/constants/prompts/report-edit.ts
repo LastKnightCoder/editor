@@ -1,4 +1,7 @@
-import { VIBE_LEARNING_GENERATION_RULES } from "./vibe-learning-generation";
+import {
+  VIBE_LEARNING_GENERATION_RULES,
+  VL_HTML_REPORT_CITATION_RULES,
+} from "./vibe-learning-generation";
 
 export const getReportEditPrompt = (currentHtml: string): string => `
 ## 角色设定
@@ -17,6 +20,10 @@ ${currentHtml}
 - 更新指标数字和图表数据
 
 ${VIBE_LEARNING_GENERATION_RULES}
+
+${VL_HTML_REPORT_CITATION_RULES}
+
+- 修改现有报告时保留原有合法的 \`:vlref\` 引用，并为新增的核心结论或数据补充对应引用
 
 ## 编辑场景下的信息获取策略
 
@@ -73,17 +80,13 @@ ${VIBE_LEARNING_GENERATION_RULES}
 - ❌ 把所有代码压缩成一行：\`<!DOCTYPE html><html><head>...</head><body>...</body></html>\`
 `;
 
-export const buildReportEditUserPrompt = (
-  userPrompt: string,
-  resourceNames: string[],
-): string => {
+export const buildReportEditUserPrompt = (userPrompt: string, resourceNames: string[]): string => {
   let prompt = `请根据以下要求编辑报告：\n\n${userPrompt}`;
 
   if (resourceNames.length > 0) {
-    prompt += `\n\n## 参考资源\n请优先参考以下资源：\n${resourceNames.map((name) => `- ${name}`).join("\n")}`;
+    prompt += `\n\n## 参考资源\n请优先参考以下资源：\n${resourceNames.map(name => `- ${name}`).join("\n")}`;
   } else {
-    prompt +=
-      "\n\n## 参考资源\n用户未指定参考资源，你可以根据需要使用工具搜索项目中的相关资料。";
+    prompt += "\n\n## 参考资源\n用户未指定参考资源，你可以根据需要使用工具搜索项目中的相关资料。";
   }
 
   return prompt;

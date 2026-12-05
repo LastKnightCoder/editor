@@ -64,6 +64,8 @@ interface MessageItemProps {
   pluginSessionId?: string;
   /** 主对话里传：消息动作行出现「引用到正文」；返回 null 表示这条还没保存 */
   getChatRef?: (messageIndex: number) => ChatRefPayload | null;
+  /** 宿主为助手消息追加的自定义动作（如 Notebook 一键存为笔记） */
+  renderAssistantExtraActions?: (text: string, messageIndex: number) => React.ReactNode;
   onSwitchVersion?: (messageIndex: number, versionIndex: number) => void;
   messageIndex: number;
   messageMeta?: MarkdownMessageMeta;
@@ -140,6 +142,7 @@ const MessageItem: React.FC<MessageItemProps> = memo(
     onCreateBranch,
     pluginSessionId,
     getChatRef,
+    renderAssistantExtraActions,
     onSwitchVersion,
     messageIndex,
     messageMeta,
@@ -197,15 +200,30 @@ const MessageItem: React.FC<MessageItemProps> = memo(
       [isVisible, markdownComponents, messageMeta]
     );
 
+    const answerText = useMemo(
+      () =>
+        assistantBlocks
+          .filter(block => block.type === "text")
+          .map(block => block.content)
+          .filter(content => content.trim())
+          .join("\n\n"),
+      [assistantBlocks]
+    );
+
     const rendererContext = useMemo(() => ({ markdownComponents }), [markdownComponents]);
 
     // 消息还没保存（没有记录 ID）时不列插件动作
     const messageIds = message.piEntryIds;
     const renderExtraActions = useMemo(
       () =>
-        (pluginSessionId && messageIds?.length) || getChatRef
+        (pluginSessionId && messageIds?.length) ||
+        getChatRef ||
+        (!isUser && renderAssistantExtraActions)
           ? (text: string) => (
               <>
+                {!isUser &&
+                  answerText.trim() &&
+                  renderAssistantExtraActions?.(answerText, messageIndex)}
                 {getChatRef && (
                   <ChatRefMenu
                     getPayload={() => getChatRef(messageIndex)}
@@ -235,7 +253,16 @@ const MessageItem: React.FC<MessageItemProps> = memo(
               </>
             )
           : undefined,
-      [pluginSessionId, messageIds, isUser, getChatRef, messageIndex, t]
+      [
+        pluginSessionId,
+        messageIds,
+        isUser,
+        getChatRef,
+        renderAssistantExtraActions,
+        answerText,
+        messageIndex,
+        t,
+      ]
     );
 
     const renderToolCall = useCallback(

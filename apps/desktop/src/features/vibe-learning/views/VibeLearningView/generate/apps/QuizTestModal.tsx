@@ -6,6 +6,7 @@ import {
 } from "@/features/vibe-learning/i18n";
 import { memo, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
+  BookOpen,
   CheckCircle2,
   XCircle,
   Circle,
@@ -13,6 +14,7 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  Sparkles,
   Trophy,
   Clock,
   Target,
@@ -24,6 +26,7 @@ import {
   DialogBody,
   Spinner,
   Textarea,
+  Tooltip,
   cn,
   toast,
   useRetainedValue,
@@ -34,15 +37,30 @@ import { useQuizSession } from "../../../../hooks/useQuizSession";
 import { ErrorState } from "@/components/ErrorState";
 import useTheme from "@/hooks/useTheme";
 import type { VLQuizSet, VLQuizItem, QuizAnswerRecord, VLQuizRecord } from "@/types";
+import type { VLResource } from "@/types/vibe-learning";
 import type { FlashcardBlankElement } from "@/editor-extensions/flashcard-blank/types";
 import RichTextRenderer from "@/features/vibe-learning/components/quiz/RichTextRenderer";
 import ClozeReviewRenderer from "@/features/vibe-learning/components/quiz/ClozeReviewRenderer";
+import { formatVLCitationLocation, type VLCitationTarget } from "@/utils/vlCitation";
+import type { NotebookChatQuote } from "../../ChatPanel";
+import {
+  buildQuizAskAiQuote,
+  formatQuizAnswerSummary,
+  formatQuizPromptPlainText,
+  type SuspendedQuizInfo,
+} from "./quizCitations";
 const t = notebookTranslator.t;
 
 interface QuizTestModalProps {
   open: boolean;
+  /** 挂起为顶部恢复条时隐藏弹窗但保留作答进度与会话 */
+  suspended?: boolean;
   quizSet: VLQuizSet | null;
+  resources?: VLResource[];
   onClose: () => void;
+  onSuspend?: (info: SuspendedQuizInfo) => void;
+  onLocateCitation?: (target: VLCitationTarget) => void;
+  onAskAi?: (quote: NotebookChatQuote) => void;
 }
 
 type ModalStep = "testing" | "result";
@@ -136,10 +154,23 @@ function optionTone(showResult: boolean, isSelected: boolean, isCorrect: boolean
 
 const QuizTestModal = memo((props: QuizTestModalProps) => {
   useNotebookI18n();
-  const { open, quizSet: requestedQuizSet, onClose } = props;
+  const {
+    open,
+    suspended = false,
+    quizSet: requestedQuizSet,
+    resources = [],
+    onClose,
+    onSuspend,
+    onLocateCitation,
+    onAskAi,
+  } = props;
+  const visible = open && !suspended;
+  const wasVisibleRef = useRef(visible);
   const quizSet = useRetainedValue(requestedQuizSet);
   const itemsQuery = useQuizItems(quizSet?.id, open);
   const { isDark } = useTheme();
+  const resourceMap = useMemo(() => new Map(resources.map(r => [r.id, r])), [resources]);
+  const [reviewFilter, setReviewFilter] = useState<"wrong" | "all">("wrong");
 
   const {
     testSession,
@@ -217,8 +248,15 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
       setQuizRecord(null);
       setDraftAnswer(null);
       setPendingSelfAssess({});
+      setReviewFilter("wrong");
+    } else if (!wasVisibleRef.current) {
+      cancelTest();
     }
   }, [open, quizSet?.id, cancelTest]);
+
+  useEffect(() => {
+    wasVisibleRef.current = visible;
+  }, [visible]);
 
   useEffect(() => {
     questionStartedAtRef.current = Date.now();
@@ -378,6 +416,7 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
       const record = await finishTest();
       if (!record) return;
       setQuizRecord(record);
+      setReviewFilter(record.correctCount < record.totalCount ? "wrong" : "all");
       setStep("result");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("quiz.saveFailed"));
@@ -390,8 +429,141 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
   });
 
   const handleAfterClose = useMemoizedFn(() => {
-    cancelTest();
+    // 挂起态关闭弹窗时保留作答会话，仅在真正结束测验（open=false）时清理
+    if (!open) {
+      cancelTest();
+    }
   });
+
+  const suspendForInteraction = useMemoizedFn(() => {
+    if (!quizSet || !progress) return;
+    onSuspend?.({
+      quizSetId: quizSet.id,
+      quizSetName: quizSet.name,
+      current: progress.current,
+      total: progress.total,
+      step,
+    });
+  });
+
+  const handleLocateCitation = useMemoizedFn((target: VLCitationTarget) => {
+    if (!onLocateCitation) return;
+    suspendForInteraction();
+    onLocateCitation(target);
+  });
+
+  const handleAskAiForItem = useMemoizedFn((item: VLQuizItem, questionIndex: number) => {
+    if (!onAskAi || !quizSet) return;
+    const pending = pendingSelfAssess[item.id];
+    const userAnswer =
+      testSession?.answers[item.id]?.userAnswer ??
+      (pending?.version === testSession?.version ? pending?.answer : undefined);
+    const quote = buildQuizAskAiQuote({
+      quizSetName: quizSet.name,
+      questionIndex,
+      item,
+      userAnswer,
+      resources,
+      labels: {
+        trueLabel: t("quiz.true"),
+        falseLabel: t("quiz.false"),
+        unansweredLabel: t("quiz.unanswered"),
+      },
+    });
+    suspendForInteraction();
+    onAskAi(quote);
+  });
+
+  const renderCitationActions = (item: VLQuizItem, questionIndex: number) => {
+    const citations = item.data.citations ?? [];
+    const hasLocate = Boolean(onLocateCitation && citations.length > 0);
+    const hasAskAi = Boolean(onAskAi);
+    if (citations.length === 0 && !hasAskAi) return null;
+
+    return (
+      <div className="border-line-2 mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {citations.length > 0 && (
+            <span className="text-ink-3 text-tau-micro mr-0.5 shrink-0">{t("quiz.source")}</span>
+          )}
+          {citations.map((citation, idx) => {
+            const resource = resourceMap.get(citation.resourceId);
+            const locationText = formatVLCitationLocation(citation);
+            const shortName = resource?.name.replace(/\.[^.]+$/, "");
+            const badgeText = shortName
+              ? locationText
+                ? `${shortName.slice(0, 10)}${shortName.length > 10 ? "…" : ""} · ${locationText}`
+                : `${shortName.slice(0, 12)}${shortName.length > 12 ? "…" : ""}`
+              : citation.label ||
+                (locationText
+                  ? `#${citation.resourceId} · ${locationText}`
+                  : `#${citation.resourceId}`);
+            const preview =
+              citation.previewText && citation.previewText !== citation.label
+                ? citation.previewText
+                : undefined;
+
+            return (
+              <Tooltip
+                key={`${citation.resourceId}-${citation.startLine ?? citation.timeMs ?? idx}`}
+                placement="top"
+                delay={200}
+                content={
+                  <span className="block max-w-[280px]">
+                    <span className="mb-0.5 flex items-baseline justify-between gap-2 font-medium">
+                      <span className="truncate">
+                        {resource?.name || citation.label || t("citation.missing")}
+                      </span>
+                      {locationText && (
+                        <span className="font-mono text-[11px] tabular-nums opacity-75">
+                          {locationText}
+                        </span>
+                      )}
+                    </span>
+                    {preview && <span className="line-clamp-3 block opacity-85">{preview}</span>}
+                    <span className="mt-1 block text-[11px] opacity-65">{t("citation.jump")}</span>
+                  </span>
+                }
+              >
+                <button
+                  type="button"
+                  onClick={() => handleLocateCitation(citation)}
+                  className="bg-accent-soft text-accent-text hover:bg-selected rounded-tau-sm text-tau-tiny ease-tau-out inline-flex cursor-pointer items-center px-1.5 py-0.5 leading-none font-medium tabular-nums transition-colors duration-[140ms]"
+                >
+                  {badgeText}
+                </button>
+              </Tooltip>
+            );
+          })}
+        </div>
+
+        {(hasLocate || hasAskAi) && (
+          <div className="flex shrink-0 items-center gap-1">
+            {hasLocate && citations[0] && (
+              <button
+                type="button"
+                onClick={() => handleLocateCitation(citations[0])}
+                className="text-tau-micro text-accent-text hover:bg-accent-soft rounded-tau-sm ease-tau-out inline-flex h-6 cursor-pointer items-center gap-1 px-2 font-medium transition-colors duration-[140ms]"
+              >
+                <BookOpen className="size-3" strokeWidth={1.75} />
+                {t("quiz.locateSource")}
+              </button>
+            )}
+            {hasAskAi && (
+              <button
+                type="button"
+                onClick={() => handleAskAiForItem(item, questionIndex)}
+                className="text-tau-micro text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm ease-tau-out inline-flex h-6 cursor-pointer items-center gap-1 px-2 font-medium transition-colors duration-[140ms]"
+              >
+                <Sparkles className="size-3" strokeWidth={1.75} />
+                {t("quiz.askAi")}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const canSubmitAnswer = useMemo(() => {
     if (showAnswer) return false;
@@ -614,6 +786,7 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
               {currentItem.data.explanation}
             </div>
           )}
+          {renderCitationActions(currentItem, testSession?.currentIndex ?? 0)}
         </div>
       );
     }
@@ -651,6 +824,7 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
             <p className="text-ink-2 text-tau-meta m-0 mt-1">{t("quiz.noExplanation")}</p>
           )
         )}
+        {renderCitationActions(currentItem, testSession?.currentIndex ?? 0)}
       </div>
     );
   };
@@ -719,6 +893,119 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
             );
           })}
         </div>
+
+        {/* 错题与逐题复盘 */}
+        {testSession &&
+          testSession.items.length > 0 &&
+          (() => {
+            const allEntries = testSession.items.map((item, idx) => ({
+              item,
+              idx,
+              answer: testSession.answers[item.id],
+              isCorrect: Boolean(testSession.answers[item.id]?.isCorrect),
+            }));
+            const wrongEntries = allEntries.filter(entry => !entry.isCorrect);
+            const visibleEntries = reviewFilter === "wrong" ? wrongEntries : allEntries;
+
+            return (
+              <div className="mt-6 w-full text-left">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h4 className="text-ink-1 text-tau-body m-0 font-semibold">
+                    {t("quiz.reviewTitle")}
+                  </h4>
+                  <div className="border-line-1 bg-hover/40 inline-flex items-center rounded-full border p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setReviewFilter("wrong")}
+                      className={cn(
+                        "text-tau-micro cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
+                        reviewFilter === "wrong"
+                          ? "bg-surface text-ink-1 shadow-xs"
+                          : "text-ink-3 hover:text-ink-2"
+                      )}
+                    >
+                      {t("quiz.reviewWrongOnly", { count: notebookNumber(wrongEntries.length) })}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReviewFilter("all")}
+                      className={cn(
+                        "text-tau-micro cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition-colors",
+                        reviewFilter === "all"
+                          ? "bg-surface text-ink-1 shadow-xs"
+                          : "text-ink-3 hover:text-ink-2"
+                      )}
+                    >
+                      {t("quiz.reviewAll", { count: notebookNumber(allEntries.length) })}
+                    </button>
+                  </div>
+                </div>
+
+                {visibleEntries.length === 0 ? (
+                  <p className="border-line-1 bg-hover/40 text-ink-2 text-tau-meta rounded-tau-md m-0 border px-4 py-4 text-center">
+                    {t("quiz.reviewNoWrong")}
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {visibleEntries.map(({ item, idx, answer, isCorrect }) => {
+                      const summary = formatQuizAnswerSummary(item, answer?.userAnswer, {
+                        trueLabel: t("quiz.true"),
+                        falseLabel: t("quiz.false"),
+                        unansweredLabel: t("quiz.unanswered"),
+                      });
+                      const promptText = formatQuizPromptPlainText(item.prompt, true);
+
+                      return (
+                        <div
+                          key={item.id}
+                          className="border-line-1 bg-hover/40 rounded-tau-md border px-3.5 py-3"
+                        >
+                          <div className="mb-1.5 flex items-start justify-between gap-2">
+                            <span className="text-ink-1 text-tau-body leading-snug font-medium">
+                              <span className="text-ink-3 mr-1.5 font-mono text-[12px] tabular-nums">
+                                #{idx + 1}
+                              </span>
+                              {promptText}
+                            </span>
+                            <span
+                              className={cn(
+                                "text-tau-tiny shrink-0 rounded-full px-2 py-0.5 font-medium",
+                                isCorrect ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"
+                              )}
+                            >
+                              {isCorrect
+                                ? t("quiz.reviewBadgeCorrect")
+                                : t("quiz.reviewBadgeWrong")}
+                            </span>
+                          </div>
+                          <div className="text-tau-meta text-ink-2 flex flex-col gap-1">
+                            <div>
+                              <span className="text-ink-3">{t("quiz.reviewYourAnswer")}</span>
+                              <span className={isCorrect ? "text-ok" : "text-danger"}>
+                                {summary.userLabel}
+                              </span>
+                            </div>
+                            {!isCorrect && (
+                              <div>
+                                <span className="text-ink-3">{t("quiz.reviewCorrectAnswer")}</span>
+                                <span className="text-ok">{summary.correctLabel}</span>
+                              </div>
+                            )}
+                            {item.data.explanation && (
+                              <p className="text-ink-2 m-0 mt-1 leading-relaxed">
+                                {item.data.explanation}
+                              </p>
+                            )}
+                          </div>
+                          {renderCitationActions(item, idx)}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
       </div>
     );
   };
@@ -726,8 +1013,8 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
   if (!currentItem || !progress) {
     return (
       <Dialog
-        open={open}
-        onOpenChange={next => !next && handleClose()}
+        open={visible}
+        onOpenChange={next => !next && !suspended && handleClose()}
         onAfterClose={handleAfterClose}
         title={quizSet?.name || t("kind.quiz")}
         width={680}
@@ -797,8 +1084,8 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
 
   return (
     <Dialog
-      open={open}
-      onOpenChange={next => !next && handleClose()}
+      open={visible}
+      onOpenChange={next => !next && !suspended && handleClose()}
       onAfterClose={handleAfterClose}
       title={quizSet?.name || t("kind.quiz")}
       icon={

@@ -75,3 +75,61 @@ describe("MessageItem 编辑按钮", () => {
     await unmount(root, container);
   });
 });
+
+it.each([true, false])(
+  "助手扩展动作只获得回答正文，不混入思考；是否有正文：%s",
+  async hasAnswer => {
+    const blocks = [
+      {
+        id: "reason",
+        turnId: "turn",
+        type: "reasoning" as const,
+        state: "final" as const,
+        content: "内部分析",
+      },
+      ...(hasAnswer
+        ? [
+            {
+              id: "answer",
+              turnId: "turn",
+              type: "text" as const,
+              state: "final" as const,
+              content: "回答 :vlref[原文]{resourceId=1}",
+            },
+          ]
+        : []),
+    ];
+    let received = "";
+    const { root, container } = await mount(
+      <MessageItem
+        message={{ role: Role.Assistant, content: "", assistant_blocks: blocks }}
+        isDark={false}
+        markdownComponents={{}}
+        isVisible
+        messageIndex={2}
+        renderAssistantExtraActions={text => (
+          <button
+            data-save-answer
+            onClick={() => {
+              received = text;
+            }}
+          >
+            save
+          </button>
+        )}
+      />
+    );
+    try {
+      const button = container.querySelector<HTMLButtonElement>("[data-save-answer]");
+      if (hasAnswer) {
+        if (!button) throw new Error("正文回答缺少保存动作");
+        await act(async () => button.click());
+        expect(received).toBe("回答 :vlref[原文]{resourceId=1}");
+      } else {
+        expect(button).toBeNull();
+      }
+    } finally {
+      await unmount(root, container);
+    }
+  }
+);

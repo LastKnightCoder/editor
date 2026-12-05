@@ -1,3 +1,4 @@
+import { useThemeStore } from "@tau/themes/react";
 import { notebookTranslator, notebookCount, useNotebookI18n } from "@/features/vibe-learning/i18n";
 import { isElectron } from "@/electron";
 import { useHtmlPreviewUrl } from "@/utils/html-preview";
@@ -28,7 +29,13 @@ import Editor from "@/components/ContentEditor";
 import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { ErrorBoundary } from "@tau/ui";
 import MindMapRenderer from "@/components/ChatSidebar/MindMapRenderer";
-import { VLNote } from "@/types/vibe-learning";
+import { VLNote, type VLResource } from "@/types/vibe-learning";
+import type { VLCitationTarget } from "@/utils/vlCitation";
+import {
+  enhanceReportHtmlWithCitations,
+  exportReportHtmlWithCitations,
+  parseReportCitationBridgePayload,
+} from "@/utils/reportCitations";
 import {
   createVLNote,
   updateVLNote,
@@ -85,6 +92,10 @@ interface NoteEditorViewProps {
   onEditReport?: (note: VLNote) => void;
   /** 有本次运行内的生成任务时：回看生成过程 */
   onShowTrace?: () => void;
+  /** 项目资料列表（供深度报告引用角标解析标题） */
+  resources?: VLResource[];
+  /** 深度报告点击引用角标跳转到原文 */
+  onCitationClick?: (target: VLCitationTarget) => void;
 }
 
 const NoteEditorView = memo((props: NoteEditorViewProps) => {
@@ -102,8 +113,12 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
     onEditPPT,
     onEditReport,
     onShowTrace,
+    resources,
+    onCitationClick,
   } = props;
   const { navigator } = usePage();
+  const themeKey = useThemeStore(state => state.theme);
+  const themeMode = useThemeStore(state => state.mode);
 
   const editorRef = useRef<EditorRef>(null);
   const [loading, setLoading] = useState(true);
@@ -178,8 +193,73 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
     return cleanReportHtmlContent(markdown);
   }, [isReport, content]);
 
+  const resourceNameMap = useMemo(
+    () => new Map((resources ?? []).map(item => [item.id, item.name])),
+    [resources]
+  );
+
+  const reportJumpHint = t("citation.jump");
+  const reportMissingLabel = t("citation.missing");
+  const reportPreviewHtml = useMemo(() => {
+    if (!reportHtmlContent) return "";
+    return enhanceReportHtmlWithCitations(reportHtmlContent, {
+      databaseName: mainDbName,
+      projectId,
+      resourceNames: resourceNameMap,
+      jumpHint: reportJumpHint,
+      missingLabel: reportMissingLabel,
+      theme: { key: themeKey, mode: themeMode },
+    });
+  }, [
+    reportHtmlContent,
+    mainDbName,
+    projectId,
+    resourceNameMap,
+    themeKey,
+    themeMode,
+    reportJumpHint,
+    reportMissingLabel,
+  ]);
+
   // 报告预览 URL
-  const reportPreviewUrl = useHtmlPreviewUrl(reportHtmlContent);
+  const reportPreviewUrl = useHtmlPreviewUrl(reportPreviewHtml);
+
+  const reportWebviewRef = useRef<HTMLElement | null>(null);
+  const reportIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const onCitationClickRef = useRef(onCitationClick);
+  onCitationClickRef.current = onCitationClick;
+
+  // 监听报告预览内的 :vlref 角标点击桥接事件（Electron webview 经 console-message，Web 经 postMessage）
+  useEffect(() => {
+    if (!isReport || !reportPreviewUrl) return;
+    if (isElectron) {
+      const webview = reportWebviewRef.current;
+      if (!webview) return;
+      const onConsoleMessage = (event: Event) => {
+        const message = (event as Event & { message?: unknown }).message;
+        const target = parseReportCitationBridgePayload(message, {
+          databaseName: mainDbName,
+          projectId,
+        });
+        if (target) onCitationClickRef.current?.(target);
+      };
+      webview.addEventListener("console-message", onConsoleMessage);
+      return () => webview.removeEventListener("console-message", onConsoleMessage);
+    }
+
+    const onWindowMessage = (event: MessageEvent) => {
+      if (!reportIframeRef.current || event.source !== reportIframeRef.current.contentWindow) {
+        return;
+      }
+      const target = parseReportCitationBridgePayload(event.data, {
+        databaseName: mainDbName,
+        projectId,
+      });
+      if (target) onCitationClickRef.current?.(target);
+    };
+    window.addEventListener("message", onWindowMessage);
+    return () => window.removeEventListener("message", onWindowMessage);
+  }, [isReport, reportPreviewUrl, mainDbName, projectId]);
 
   const mindMapExportRef = useRef<HTMLDivElement>(null);
   /** 导图 / PPT / 报告的画布区：全屏即对它调用系统全屏 */
@@ -455,7 +535,11 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
       return;
     }
     const filename = `${sanitizeFileName(title, "报告")}.html`;
-    downloadTextFile(reportHtmlContent, filename, "text/html;charset=utf-8");
+    downloadTextFile(
+      exportReportHtmlWithCitations(reportHtmlContent),
+      filename,
+      "text/html;charset=utf-8"
+    );
     toast.success(t("note.reportDownloaded"));
   });
 
@@ -949,6 +1033,9 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
               <div className="bg-surface h-full">
                 {isElectron ? (
                   <webview
+                    ref={el => {
+                      reportWebviewRef.current = el as HTMLElement | null;
+                    }}
                     src={reportPreviewUrl}
                     partition="persist:report-preview"
                     webpreferences="sandbox=true,contextIsolation=true,nodeIntegration=false"
@@ -961,6 +1048,7 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
                   />
                 ) : (
                   <iframe
+                    ref={reportIframeRef}
                     src={reportPreviewUrl}
                     className="h-full w-full border-0"
                     sandbox="allow-scripts allow-same-origin"

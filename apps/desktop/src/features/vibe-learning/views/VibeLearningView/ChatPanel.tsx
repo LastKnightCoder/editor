@@ -28,7 +28,7 @@ import {
 import type { ExtraProps } from "react-markdown";
 import { useMemoizedFn } from "ahooks";
 import "katex/dist/katex.min.css";
-import { Check, ChevronDown, Eye, Layers, SquarePen, X } from "lucide-react";
+import { Check, ChevronDown, Eye, FilePlus2, Layers, Loader2, SquarePen, X } from "lucide-react";
 
 import type { EditTextHandle } from "@tau/ui";
 import ChatDropdownSelector from "@/components/ChatDropdownSelector";
@@ -43,8 +43,17 @@ import type { ChatContainerHandle } from "@/components/ChatSidebar/ChatContainer
 
 import type { Descendant } from "slate";
 import type { MessageContentItem } from "@tau/shared";
-import type { VLResource, VLResourceCardSummary } from "@/types/vibe-learning";
-import { formatVLCitationLocation, type VLCitationTarget } from "@/utils/vlCitation";
+import type { VLNote, VLResource, VLResourceCardSummary } from "@/types/vibe-learning";
+import {
+  formatVLCitationLocation,
+  sanitizeVLCitationsInMarkdown,
+  stripVLCitationDirectives,
+  type VLCitationTarget,
+} from "@/utils/vlCitation";
+import { createContent } from "@/commands";
+import { createVLNote } from "@/commands/vibe-learning";
+import { bindDatabaseCommands } from "@/services/command-context";
+import { getContentLength, importFromMarkdown } from "@/utils";
 import { buildVLGoalSection } from "./chatGoal";
 import type { NotebookChatScope } from "./useNotebookChatScope";
 
@@ -263,6 +272,8 @@ interface ChatPanelProps {
   quote?: NotebookChatQuote | null;
   onClearQuote?: () => void;
   onCitationClick: (target: VLCitationTarget) => void;
+  /** 将对话里的助手回答一键存为 Notebook 笔记后通知宿主刷新并打开 */
+  onAnswerSavedToNote?: (note: VLNote) => void;
   /** 课题标题与目标描述（项目的 title / desc） */
   title: string;
   desc?: Descendant[];
@@ -280,6 +291,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
   quote,
   onClearQuote,
   onCitationClick,
+  onAnswerSavedToNote,
   title,
   desc,
   docked,
@@ -340,6 +352,86 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
   });
 
   const [sendLoading, setSendLoading] = useState(false);
+  const [savingMessageIndex, setSavingMessageIndex] = useState<number | null>(null);
+
+  const deriveNoteTitleFromMarkdown = (markdown: string): string => {
+    const cleaned = stripVLCitationDirectives(markdown);
+    const firstLine =
+      cleaned
+        .split(/\r?\n/)
+        .map(line =>
+          line
+            .replace(/^#+\s+/, "")
+            .replace(/^[-*+]\s+/, "")
+            .replace(/^\d+\.\s+/, "")
+            .replace(/^>\s+/, "")
+            .replace(/[*_`~]/g, "")
+            .trim()
+        )
+        .find(line => line.length > 0) ?? "";
+    if (!firstLine) return t("chat.savedNoteFallbackTitle");
+    return firstLine.length > 32 ? `${firstLine.slice(0, 31)}…` : firstLine;
+  };
+
+  const handleSaveAssistantMessageAsNote = useMemoizedFn(
+    async (markdown: string, messageIndex: number) => {
+      if (!markdown.trim() || savingMessageIndex !== null) return;
+      setSavingMessageIndex(messageIndex);
+      try {
+        const sanitized = sanitizeVLCitationsInMarkdown(markdown.trim(), {
+          databaseName: mainDbName,
+          projectId,
+          allowedResourceIds: resources.map(resource => resource.id),
+        });
+        if (!sanitized.trim()) return;
+        const nodes = importFromMarkdown(sanitized);
+        const noteTitle = deriveNoteTitleFromMarkdown(sanitized);
+        const dbCommands = bindDatabaseCommands(
+          { createContent, createVLNote },
+          { databaseName: mainDbName }
+        );
+        const contentId = await dbCommands.createContent(nodes, getContentLength(nodes));
+        if (!contentId) throw new Error("Failed to create note content");
+        const created = await dbCommands.createVLNote({
+          projectId,
+          contentId,
+          title: noteTitle,
+          type: "note",
+        });
+        toast.success(t("chat.savedToNote"));
+        onAnswerSavedToNote?.(created);
+      } catch (error) {
+        console.error("Failed to save assistant answer as note:", error);
+        toast.error(t("chat.saveAsNoteFailed"));
+      } finally {
+        setSavingMessageIndex(null);
+      }
+    }
+  );
+
+  const renderAssistantExtraActions = useCallback(
+    (text: string, messageIndex: number) => {
+      if (!text.trim()) return null;
+      const busy = savingMessageIndex === messageIndex;
+      return (
+        <Tooltip content={t("chat.saveAsNote")} placement="top">
+          <IconButton
+            aria-label={t("chat.saveAsNote")}
+            disabled={savingMessageIndex !== null}
+            onClick={() => void handleSaveAssistantMessageAsNote(text, messageIndex)}
+            className="size-[26px] [&_svg]:size-3.5"
+          >
+            {busy ? (
+              <Loader2 className="animate-spin" strokeWidth={1.75} />
+            ) : (
+              <FilePlus2 strokeWidth={1.75} />
+            )}
+          </IconButton>
+        </Tooltip>
+      );
+    },
+    [savingMessageIndex, handleSaveAssistantMessageAsNote]
+  );
 
   const quoteRef = useRef(quote);
   quoteRef.current = quote;
@@ -760,6 +852,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
               beforeSubmitUserMessage={beforeSubmitUserMessage}
               onUserContentSubmitted={onUserContentSubmitted}
               getTurnContext={getTurnContext}
+              renderAssistantExtraActions={renderAssistantExtraActions}
               compact={docked}
               contentMaxWidth={docked ? undefined : 760}
             />

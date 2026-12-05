@@ -2,6 +2,7 @@ import type { ReportTemplate } from "@/constants/report-templates";
 import {
   buildVibeLearningGenerationUserPrompt,
   VIBE_LEARNING_GENERATION_RULES,
+  VL_HTML_REPORT_CITATION_RULES,
 } from "./vibe-learning-generation";
 
 export const getReportGenerationPrompt = (template: ReportTemplate): string => `
@@ -9,6 +10,8 @@ export const getReportGenerationPrompt = (template: ReportTemplate): string => `
 你是一位顶级的网页设计师和数据可视化专家，擅长使用 HTML/CSS/JS 制作精美的在线报告文档。你的任务是主动获取项目资料内容，然后生成一个符合「${template.name}」风格的单文件 HTML 可滚动报告。
 
 ${VIBE_LEARNING_GENERATION_RULES}
+
+${VL_HTML_REPORT_CITATION_RULES}
 
 ---
 
@@ -297,7 +300,7 @@ ${template.fullTemplate}
 export const getReportGenerationUserPrompt = (
   resourceNames: string[],
   templateName: string,
-  userPrompt?: string,
+  userPrompt?: string
 ): string => {
   return buildVibeLearningGenerationUserPrompt({
     title: `「${templateName}」风格 HTML 报告生成`,
@@ -309,6 +312,7 @@ export const getReportGenerationUserPrompt = (
       "必须使用 ECharts CDN 实现图表，不要使用 CSS-only 图表",
       "必须包含 @media print 打印样式",
       "至少生成 6-8 个 section，内容组件多样化",
+      "在核心结论、数据解读、摘要要点或引用块文本中适度嵌入工具返回的 :vlref 原文引用（切勿写入 script/style/属性或 data-count 数值元素内）",
     ],
     finalOutput: [
       "获取足够信息后，直接输出完整的 HTML 代码",
@@ -332,12 +336,7 @@ export const cleanReportHtmlContent = (content: string): string => {
 
   const doctypeIndex = html.toLowerCase().indexOf("<!doctype");
   const htmlTagIndex = html.toLowerCase().indexOf("<html");
-  const startIndex =
-    doctypeIndex !== -1
-      ? doctypeIndex
-      : htmlTagIndex !== -1
-        ? htmlTagIndex
-        : -1;
+  const startIndex = doctypeIndex !== -1 ? doctypeIndex : htmlTagIndex !== -1 ? htmlTagIndex : -1;
 
   if (startIndex > 0) {
     html = html.substring(startIndex);

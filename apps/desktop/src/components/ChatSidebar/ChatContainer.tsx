@@ -134,6 +134,8 @@ interface ChatContainerProps {
   onUserContentSubmitted?: (content: MessageContentItem[], accepted: boolean) => void;
   /** 每轮发送/插话前附带的隐藏上下文（仅送给模型，不进入用户可见气泡，避免改动 systemPrompt 击穿缓存）。 */
   getTurnContext?: () => string | null | undefined;
+  /** 宿主为助手消息追加的自定义动作按钮 */
+  renderAssistantExtraActions?: (text: string, messageIndex: number) => React.ReactNode;
 }
 
 export type ChatContainerHandle = {
@@ -178,6 +180,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       beforeSubmitUserMessage,
       onUserContentSubmitted,
       getTurnContext,
+      renderAssistantExtraActions,
     },
     ref
   ) => {
@@ -917,6 +920,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
                       {...(chatScope === "main-chat" && actualChatRef.current.sessionFile
                         ? { getChatRef: getChatRefAt }
                         : {})}
+                      {...(renderAssistantExtraActions ? { renderAssistantExtraActions } : {})}
                       {...(!sendLoading ? { onSwitchVersion: handleSwitchVersion } : {})}
                       messageMeta={{
                         chatId: actualChatRef.current.id,

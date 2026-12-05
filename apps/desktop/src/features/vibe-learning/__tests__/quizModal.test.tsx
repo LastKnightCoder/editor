@@ -309,4 +309,164 @@ describe("测验弹窗接线", () => {
       questions.delete(31);
     }
   });
+
+  it("答完题后点击定位原文触发挂起并保留会话进度，恢复后交卷展示错题复盘", async () => {
+    save.mockClear();
+    const citation = {
+      databaseName: "main.db",
+      projectId: 9,
+      resourceId: 42,
+      startLine: 18,
+      endLine: 26,
+      label: "Raft L18–26",
+      previewText: "Leader 选举需要获得多数票",
+    };
+    questions.set(41, [
+      {
+        id: 201,
+        quizSetId: 41,
+        type: "boolean",
+        prompt: [{ type: "paragraph", children: [{ type: "formatted", text: "Raft 需要多数票" }] }],
+        detail: [],
+        data: {
+          booleanAnswer: true,
+          explanation: "只有获得多数节点投票才能成为 Leader。",
+          citations: [citation],
+        },
+        tags: [],
+        difficulty: "standard",
+        sortOrder: 0,
+        createTime: 0,
+        updateTime: 0,
+      },
+    ]);
+    const onSuspend = vi.fn();
+    const onLocateCitation = vi.fn();
+    const onAskAi = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const action = (key: NotebookMessageKey) => {
+      const label = notebookTranslator.t(key);
+      const element = Array.from(document.querySelectorAll('[role="dialog"] button')).find(
+        item => item.textContent?.trim() === label
+      );
+      if (!(element instanceof HTMLButtonElement)) throw new Error(`未找到操作：${label}`);
+      return element;
+    };
+    const renderModal = (suspended: boolean) => (
+      <QuizTestModal
+        open
+        suspended={suspended}
+        quizSet={quiz(41, 9)}
+        onClose={() => undefined}
+        onSuspend={onSuspend}
+        onLocateCitation={onLocateCitation}
+        onAskAi={onAskAi}
+      />
+    );
+    try {
+      await act(async () => root.render(renderModal(false)));
+      // 故意答错，验证解析区溯源 + 挂起恢复 + 交卷错题复盘
+      await act(async () => action("quiz.false").click());
+      await act(async () => action("quiz.submit").click());
+      await act(async () => action("quiz.locateSource").click());
+
+      expect(onSuspend).toHaveBeenCalledWith(
+        expect.objectContaining({ quizSetId: 41, current: 1, total: 1, step: "testing" })
+      );
+      expect(onLocateCitation).toHaveBeenCalledWith(citation);
+
+      // 挂起后再恢复：保留原已答状态，直接可交卷
+      await act(async () => root.render(renderModal(true)));
+      await act(async () => root.render(renderModal(false)));
+      await act(async () => action("quiz.finish").click());
+
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: 9, quizSetId: 41, correctCount: 0, score: 0 })
+      );
+      // 结果页出现错题复盘与对应「就这题问 AI」入口
+      await act(async () => action("quiz.askAi").click());
+      expect(onAskAi).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resourceId: 42,
+          sourceName: "测验 41",
+        })
+      );
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      questions.delete(41);
+    }
+  });
+});
+
+it("问答提交后未自评也能带着真实答案问 AI，挂起恢复后仍需自评才能交卷", async () => {
+  const base: VLQuizItem = {
+    id: 501,
+    quizSetId: 51,
+    type: "qa",
+    prompt: [],
+    detail: [],
+    data: { answer: "reference" },
+    tags: [],
+    difficulty: "standard",
+    sortOrder: 0,
+    createTime: 0,
+    updateTime: 0,
+  };
+  questions.set(51, [base]);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const ask = vi.fn();
+  const action = (key: NotebookMessageKey) => {
+    const button = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
+    ).find(node => node.textContent?.trim() === notebookTranslator.t(key));
+    if (!button) throw new Error(`未找到操作：${key}`);
+    return button;
+  };
+  const render = (open: boolean, suspended: boolean) => (
+    <QuizTestModal
+      open={open}
+      suspended={suspended}
+      quizSet={quiz(51, 9)}
+      onClose={() => undefined}
+      onSuspend={() => undefined}
+      onAskAi={ask}
+    />
+  );
+  try {
+    await act(async () => root.render(render(true, false)));
+    const input = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea');
+    if (!input) throw new Error("未找到答题输入框");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        input,
+        "my pending answer"
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => action("quiz.submit").click());
+    await act(async () => action("quiz.askAi").click());
+    expect(ask).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("my pending answer") })
+    );
+    await act(async () => root.render(render(true, true)));
+    await act(async () => root.render(render(true, false)));
+    expect(action("quiz.finish").disabled).toBe(true);
+    await act(async () => action("quiz.markCorrect").click());
+    expect(action("quiz.finish").disabled).toBe(false);
+    // 回归：挂起时关闭不会再触发退场回调，清理不能只依赖 onAfterClose。
+    await act(async () => root.render(render(true, true)));
+    await act(async () => root.render(render(false, true)));
+    await act(async () => root.render(render(true, false)));
+    expect(action("quiz.submit").disabled).toBe(true);
+    expect(document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')?.value).toBe("");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    questions.delete(51);
+  }
 });

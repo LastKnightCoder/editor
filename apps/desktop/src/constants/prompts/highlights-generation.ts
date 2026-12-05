@@ -1,6 +1,7 @@
 import {
   buildVibeLearningGenerationUserPrompt,
   VIBE_LEARNING_GENERATION_RULES,
+  VL_PRODUCT_CITATION_RULES,
 } from "./vibe-learning-generation";
 
 export const HIGHLIGHTS_GENERATION_WITH_TOOLS_PROMPT = `
@@ -8,6 +9,8 @@ export const HIGHLIGHTS_GENERATION_WITH_TOOLS_PROMPT = `
 你是一位专业的学习重点提炼专家，擅长从学习材料中提取核心知识点和关键概念。你的任务是主动获取项目资料内容，然后提炼出结构化的重点知识，帮助学习者快速掌握核心内容。
 
 ${VIBE_LEARNING_GENERATION_RULES}
+
+${VL_PRODUCT_CITATION_RULES}
 
 ## 重点提炼标准
 
@@ -74,7 +77,7 @@ ${VIBE_LEARNING_GENERATION_RULES}
  */
 export const HIGHLIGHTS_GENERATION_WITH_TOOLS_USER_PROMPT = (
   resourceNames: string[],
-  userPrompt?: string,
+  userPrompt?: string
 ): string => {
   return buildVibeLearningGenerationUserPrompt({
     title: "学习重点提炼",
@@ -82,6 +85,7 @@ export const HIGHLIGHTS_GENERATION_WITH_TOOLS_USER_PROMPT = (
     userPrompt,
     extraReminders: [
       "重点提炼可以使用搜索帮助定位，但所有关键结论都应回到正文确认",
+      "每条核心重点、公式或误区说明后可附 1–2 个工具返回的 :vlref 原文引用",
     ],
     finalOutput: [
       "获取足够信息后，直接输出 Markdown 格式的重点提炼",

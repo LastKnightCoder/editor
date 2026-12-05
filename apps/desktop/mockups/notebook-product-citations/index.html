@@ -1,0 +1,1452 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Notebook · 产物与测验接入 :vlref 引用溯源 · 交互设计稿</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  :root {
+    --panel-tint: rgba(67, 57, 44, 0.026);
+    --accent-whisper: rgba(169, 86, 45, 0.06);
+    --cite-flash: rgba(217, 119, 87, 0.14);
+  }
+  [data-theme="cocoa"] {
+    --panel-tint: rgba(236, 226, 208, 0.035);
+    --accent-whisper: hsla(22, 62%, 65%, 0.09);
+    --cite-flash: hsla(22, 62%, 65%, 0.16);
+  }
+
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink-1);
+    font: 13.5px/1.65 var(--font);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── 顶部样板间控制条 ── */
+  .mock-bar {
+    position: sticky;
+    top: 0;
+    z-index: 70;
+    gap: 8px 14px;
+  }
+  .mock-bar .seg {
+    display: inline-flex;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .mock-bar .seg button {
+    padding: 3px 9px;
+    border-radius: 5px;
+    font-size: 12px;
+    color: #cfc5b4;
+    transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .mock-bar .seg button:hover { color: #fff; }
+  .mock-bar .seg button.on {
+    background: rgba(255, 255, 255, 0.18);
+    color: #fff;
+    font-weight: 500;
+  }
+  .mock-bar .sep {
+    width: 1px;
+    height: 14px;
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  /* ── 外框 ── */
+  .stage-outer {
+    flex: 1;
+    max-width: 1380px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 16px 20px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .app-shell {
+    background: var(--page);
+    border: 1px solid var(--line-1);
+    border-radius: 16px;
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    height: 770px;
+    position: relative;
+  }
+  .win-bar {
+    height: 44px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid var(--line-1);
+    background: var(--page);
+    flex-shrink: 0;
+  }
+  .traffic { display: flex; gap: 7px; margin-right: 6px; }
+  .traffic span { width: 11px; height: 11px; border-radius: 50%; background: var(--line-2); }
+  .win-crumb { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+  .win-crumb strong { color: var(--ink-1); font-weight: 560; }
+
+  .paper-wrap {
+    flex: 1;
+    min-height: 0;
+    padding: 8px 14px 14px;
+    display: flex;
+  }
+  .paper-card {
+    flex: 1;
+    min-height: 0;
+    background: var(--surface);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    border: 1px solid var(--line-1);
+    display: flex;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* ── 左栏 ── */
+  .tree-pane {
+    width: 244px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--line-1);
+    padding: 12px 8px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    gap: 2px;
+  }
+  .group-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-3);
+    padding: 6px 8px 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .tree-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 31px;
+    padding: 0 8px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+    cursor: pointer;
+    transition: background 120ms var(--ease), color 120ms var(--ease);
+  }
+  .tree-item:hover { background: var(--hover); color: var(--ink-1); }
+  .tree-item.active { background: var(--selected); color: var(--ink-1); font-weight: 560; }
+  .tree-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tree-sep { height: 10px; }
+
+  /* ── 中栏：阅读/产物区 ── */
+  .center-pane {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    background: var(--surface);
+  }
+  .stage-header {
+    height: 50px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--line-1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .sh-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .sh-title { font-size: 14px; font-weight: 600; color: var(--ink-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sh-badge {
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 99px;
+    background: var(--panel-tint);
+    border: 1px solid var(--line-1);
+    color: var(--ink-3);
+    flex-shrink: 0;
+  }
+  .sh-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+  /* 返回条 & 测验挂起条 */
+  .top-ribbon {
+    padding: 7px 18px;
+    border-bottom: 1px solid var(--line-1);
+    background: var(--panel-tint);
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--ink-2);
+    flex-shrink: 0;
+  }
+  .top-ribbon.open { display: flex; }
+  .top-ribbon.quiz-paused {
+    background: var(--accent-whisper);
+    border-bottom-color: rgba(169, 86, 45, 0.2);
+  }
+  .ribbon-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .ribbon-actions { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .ribbon-btn {
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 560;
+    color: var(--accent-text);
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    transition: background 120ms var(--ease);
+  }
+  .ribbon-btn:hover { background: var(--accent-soft); }
+  .ribbon-btn.primary {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  .ribbon-btn.primary:hover { filter: brightness(0.95); }
+
+  /* 正文画布 */
+  .doc-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 26px 40px 64px;
+  }
+  .doc-inner {
+    max-width: 680px;
+    margin: 0 auto;
+  }
+  .doc-h1 {
+    margin: 0 0 10px;
+    font-size: 21px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    color: var(--ink-1);
+  }
+  .doc-meta {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-bottom: 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .doc-h2 {
+    margin: 24px 0 8px;
+    font-size: 15.5px;
+    font-weight: 600;
+    color: var(--ink-1);
+  }
+  .doc-p {
+    margin: 0 0 12px;
+    font-size: 14px;
+    line-height: 1.78;
+    color: var(--ink-1);
+  }
+  .doc-ul {
+    margin: 0 0 14px;
+    padding-left: 18px;
+  }
+  .doc-ul li {
+    margin-bottom: 8px;
+    font-size: 14px;
+    line-height: 1.72;
+  }
+
+  /* ── 统一的暖纸 :vlref 行内引用徽章 ── */
+  .vl-cite {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 6px;
+    margin: 0 2px;
+    height: 20px;
+    line-height: 18px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--accent-text);
+    background: var(--accent-whisper);
+    border: 1px solid rgba(169, 86, 45, 0.22);
+    vertical-align: baseline;
+    cursor: pointer;
+    position: relative;
+    transition: background 120ms var(--ease), border-color 120ms var(--ease);
+  }
+  .vl-cite:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  .vl-cite svg { width: 10px; height: 10px; flex-shrink: 0; }
+
+  /* 悬浮摘录 Tooltip */
+  .cite-tooltip {
+    position: fixed;
+    z-index: 90;
+    width: 310px;
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    box-shadow: var(--shadow-float);
+    padding: 10px 12px;
+    pointer-events: none;
+    display: none;
+  }
+  .cite-tooltip.open { display: block; }
+  .ct-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-1);
+    margin-bottom: 5px;
+  }
+  .ct-loc {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--accent-text);
+    background: var(--accent-whisper);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .ct-excerpt {
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--ink-2);
+    margin: 0;
+  }
+  .ct-foot {
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+
+  /* 原文段落高亮态 */
+  .src-para {
+    padding: 8px 12px;
+    margin: 0 -12px 10px;
+    border-radius: 8px;
+    border-left: 2.5px solid transparent;
+    transition: background 240ms var(--ease), border-color 240ms var(--ease);
+  }
+  .src-para.cited {
+    background: var(--cite-flash);
+    border-left-color: var(--accent);
+  }
+  .line-tag {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    margin-right: 8px;
+    user-select: none;
+  }
+
+  /* 深度报告预览风格（Batch 2 示意） */
+  .report-hero {
+    border: 1px solid var(--line-1);
+    background: var(--panel-tint);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 20px;
+  }
+  .report-kicker {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent-text);
+    margin-bottom: 6px;
+  }
+  .report-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    margin: 14px 0 18px;
+  }
+  .report-stat {
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    padding: 12px 14px;
+    background: var(--surface);
+  }
+  .report-stat .rs-k { font-size: 11.5px; color: var(--ink-3); }
+  .report-stat .rs-v { font-size: 14px; font-weight: 600; color: var(--ink-1); margin: 3px 0 5px; }
+  .report-stat .rs-d { font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+
+  /* ── 右栏：停靠对话栏 ── */
+  .chat-pane {
+    width: 348px;
+    flex-shrink: 0;
+    border-left: 1px solid var(--line-1);
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+  }
+  .chat-pane.collapsed { display: none; }
+  .chat-top {
+    height: 50px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--line-1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .chat-stream {
+    flex: 1;
+    padding: 14px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .msg-bubble {
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  .msg-ai {
+    background: var(--panel-tint);
+    border: 1px solid var(--line-1);
+    color: var(--ink-1);
+  }
+  .chat-composer {
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--line-1);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .quote-card {
+    border: 1px solid var(--line-1);
+    border-left: 2.5px solid var(--accent);
+    background: var(--panel-tint);
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-size: 11.5px;
+    display: none;
+  }
+  .quote-card.open { display: block; }
+  .qc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--accent-text);
+    font-weight: 600;
+    margin-bottom: 3px;
+  }
+  .qc-text {
+    color: var(--ink-2);
+    line-height: 1.5;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .composer-box {
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 12.5px;
+    color: var(--ink-1);
+    min-height: 54px;
+    background: var(--surface);
+  }
+  .composer-box.placeholder { color: var(--ink-3); }
+
+  /* ── 测验弹窗（QuizTestModal） ── */
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(24, 21, 18, 0.32);
+    backdrop-filter: blur(2px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+    padding: 20px;
+  }
+  [data-theme="cocoa"] .modal-backdrop { background: rgba(10, 9, 8, 0.56); }
+  .modal-backdrop.open { display: flex; }
+
+  .quiz-modal {
+    width: 100%;
+    max-width: 610px;
+    max-height: 690px;
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 14px;
+    box-shadow: var(--shadow-float);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .qm-head {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--line-1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .qm-title { font-size: 14.5px; font-weight: 600; color: var(--ink-1); }
+  .qm-progress { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .qm-body {
+    padding: 18px 22px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .q-tag-row { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-3); }
+  .q-pill {
+    padding: 1px 7px;
+    border-radius: 99px;
+    background: var(--panel-tint);
+    border: 1px solid var(--line-1);
+    color: var(--ink-2);
+  }
+  .q-stem { font-size: 15px; font-weight: 560; line-height: 1.65; color: var(--ink-1); margin: 0; }
+  .opt-list { display: flex; flex-direction: column; gap: 7px; }
+  .opt-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--line-1);
+    font-size: 13px;
+    color: var(--ink-1);
+  }
+  .opt-row.ok { border-color: var(--ok); background: var(--ok-soft); }
+  .opt-row.wrong { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+  .opt-row.muted { opacity: 0.58; color: var(--ink-2); }
+
+  /* 答题解析卡片（轻底色 + 原文依据 + 快捷动作） */
+  .explain-box {
+    border: 1px solid var(--line-1);
+    border-left: 3px solid var(--warn);
+    background: var(--panel-tint);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .eb-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--warn);
+  }
+  .eb-text {
+    font-size: 13px;
+    line-height: 1.65;
+    color: var(--ink-2);
+    margin: 0;
+  }
+  .eb-cites {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line-1);
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+  .eb-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+  }
+
+  /* 按钮 */
+  .btn {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 120ms var(--ease);
+  }
+  .btn-ghost {
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    color: var(--ink-2);
+  }
+  .btn-ghost:hover { background: var(--hover); color: var(--ink-1); }
+  .btn-accent-soft {
+    background: var(--accent-whisper);
+    border: 1px solid rgba(169, 86, 45, 0.24);
+    color: var(--accent-text);
+  }
+  .btn-accent-soft:hover { background: var(--accent-soft); }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { filter: brightness(0.95); }
+
+  /* 交卷结果与错题复盘 */
+  .result-top {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 12px 16px;
+    border: 1px solid var(--line-1);
+    background: var(--panel-tint);
+    border-radius: 11px;
+  }
+  .score-ring {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    border: 3px solid var(--info);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .score-ring strong { font-size: 24px; line-height: 1; color: var(--info); font-variant-numeric: tabular-nums; }
+  .score-ring span { font-size: 10.5px; color: var(--ink-3); margin-top: 2px; }
+  .result-stats { display: flex; flex-direction: column; gap: 3px; }
+  .result-stats h4 { margin: 0; font-size: 14.5px; color: var(--ink-1); }
+  .result-stats p { margin: 0; font-size: 12px; color: var(--ink-3); }
+
+  .review-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .filter-pills {
+    display: inline-flex;
+    gap: 4px;
+    background: var(--panel-tint);
+    border: 1px solid var(--line-1);
+    padding: 2px;
+    border-radius: 7px;
+  }
+  .filter-pills button {
+    font-size: 11.5px;
+    padding: 2px 8px;
+    border-radius: 5px;
+    color: var(--ink-3);
+  }
+  .filter-pills button.on {
+    background: var(--surface);
+    color: var(--ink-1);
+    font-weight: 560;
+    box-shadow: 0 1px 2px rgba(67, 57, 44, 0.08);
+  }
+  .review-list {
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .review-card {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line-2);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .review-card:last-child { border-bottom: none; }
+  .rc-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .rc-stem { font-size: 13px; font-weight: 560; color: var(--ink-1); line-height: 1.5; }
+  .rc-badge {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 99px;
+    flex-shrink: 0;
+  }
+  .rc-badge.wrong { background: var(--danger-soft); color: var(--danger); }
+  .rc-badge.ok { background: var(--ok-soft); color: var(--ok); }
+  .rc-ans { font-size: 12px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 12px; }
+  .rc-ans .bad { color: var(--danger); }
+  .rc-ans .good { color: var(--ok); font-weight: 500; }
+  .rc-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 4px;
+  }
+
+  .qm-foot {
+    padding: 12px 20px;
+    border-top: 1px solid var(--line-1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* 底部设计摘要 */
+  .spec-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .spec-card {
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .spec-card h4 { margin: 0 0 4px; font-size: 12.5px; color: var(--ink-1); }
+  .spec-card p { margin: 0; line-height: 1.55; }
+</style>
+</head>
+<body>
+  <div class="mock-bar">
+    <span class="badge">DESIGN MOCKUP</span>
+    <span>Notebook · 产物与测验接入 :vlref 引用溯源</span>
+    <span class="sep"></span>
+    <div class="seg" id="themeSeg">
+      <button type="button" data-theme="cream" class="on">Cream 浅纸</button>
+      <button type="button" data-theme="cocoa">Cocoa 深褐</button>
+    </div>
+    <span class="sep"></span>
+    <div class="seg" id="sceneSeg">
+      <button type="button" data-scene="product" class="on">① 产物溯源与返回</button>
+      <button type="button" data-scene="quiz-explain">② 测验解析·挂起回读·问AI</button>
+      <button type="button" data-scene="quiz-result">③ 交卷错题复盘</button>
+      <button type="button" data-scene="report">④ 深度报告角标(Batch 2)</button>
+    </div>
+  </div>
+
+  <div class="stage-outer">
+    <div class="app-shell">
+      <div class="win-bar">
+        <div class="traffic"><span></span><span></span><span></span></div>
+        <div class="win-crumb">
+          <span>Notebook</span>
+          <span>/</span>
+          <strong>分布式系统与共识算法</strong>
+        </div>
+      </div>
+
+      <div class="paper-wrap">
+        <div class="paper-card">
+          <!-- 左栏：资料与产物 -->
+          <aside class="tree-pane">
+            <div class="group-title"><span>资料</span><span>3</span></div>
+            <div class="tree-item" id="treeRes1" data-open="source-raft">
+              <i data-lucide="file-text" style="width:14px;height:14px;flex-shrink:0"></i>
+              <span>Raft 共识论文.pdf</span>
+            </div>
+            <div class="tree-item" id="treeRes2" data-open="source-etcd">
+              <i data-lucide="file-text" style="width:14px;height:14px;flex-shrink:0"></i>
+              <span>etcd Raft 工程笔记.md</span>
+            </div>
+            <div class="tree-item" id="treeRes3" data-open="source-mit">
+              <i data-lucide="clapperboard" style="width:14px;height:14px;flex-shrink:0"></i>
+              <span>MIT 6.824 Lecture 6.mp4</span>
+            </div>
+
+            <div class="tree-sep"></div>
+            <div class="group-title"><span>产物</span><span>3</span></div>
+            <div class="tree-item active" id="treeOut1" data-open="product">
+              <i data-lucide="sparkles" style="width:14px;height:14px;flex-shrink:0"></i>
+              <span>Raft 核心要点提炼</span>
+            </div>
+            <div class="tree-item" id="treeOut2" data-open="report">
+              <i data-lucide="file-bar-chart-2" style="width:14px;height:14px;flex-shrink:0"></i>
+              <span>共识算法横向对比报告</span>
+            </div>
+            <div class="tree-item" id="treeOut3" data-open="quiz-explain">
+              <i data-lucide="list-checks" style="width:14px;height:14px;flex-shrink:0"></i>
+              <span>Raft 安全性测验（8 题）</span>
+            </div>
+          </aside>
+
+          <!-- 中栏：产物 / 原文阅读区 -->
+          <section class="center-pane">
+            <header class="stage-header">
+              <div class="sh-left">
+                <i data-lucide="sparkles" id="stageIcon" style="width:15px;height:15px;color:var(--accent-text)"></i>
+                <span class="sh-title" id="stageTitle">Raft 核心要点提炼</span>
+                <span class="sh-badge" id="stageBadge">重点提炼 · Slate 富文本</span>
+              </div>
+              <div class="sh-actions">
+                <button type="button" class="btn btn-ghost" id="toggleChatBtn">
+                  <i data-lucide="message-square" style="width:13px;height:13px"></i>
+                  <span>对话栏</span>
+                </button>
+              </div>
+            </header>
+
+            <!-- 跨资料/产物返回条 -->
+            <div class="top-ribbon" id="returnRibbon">
+              <div class="ribbon-left">
+                <i data-lucide="corner-up-left" style="width:13px;height:13px;color:var(--accent-text)"></i>
+                <span id="returnRibbonText">已从「Raft 核心要点提炼」引用跳转至此</span>
+              </div>
+              <div class="ribbon-actions">
+                <button type="button" class="ribbon-btn" id="btnReturnProduct">返回产物</button>
+                <button type="button" class="btn btn-ghost" style="height:24px;padding:0 6px" id="btnCloseReturn">
+                  <i data-lucide="x" style="width:12px;height:12px"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- 测验挂起恢复条（测验中途跳回原文或问 AI 时出现） -->
+            <div class="top-ribbon quiz-paused" id="quizPausedRibbon">
+              <div class="ribbon-left">
+                <i data-lucide="pause-circle" style="width:14px;height:14px;color:var(--accent-text)"></i>
+                <span id="quizPausedText">测验已暂停：Raft 安全性测验（第 3 / 8 题，当前进度已保留）</span>
+              </div>
+              <div class="ribbon-actions">
+                <button type="button" class="ribbon-btn primary" id="btnResumeQuiz">回到测验</button>
+                <button type="button" class="ribbon-btn" id="btnDismissQuizPause">结束挂起</button>
+              </div>
+            </div>
+
+            <!-- 文档正文区 -->
+            <div class="doc-scroll">
+              <div class="doc-inner" id="docContent"></div>
+            </div>
+          </section>
+
+          <!-- 右栏：对话栏（演示「就这题问 AI」自动展开并带入错题引用） -->
+          <aside class="chat-pane" id="chatPane">
+            <div class="chat-top">
+              <span>Notebook 对话</span>
+              <span style="font-size:11.5px;color:var(--ink-3);font-weight:400">已选 3/3 份资料</span>
+            </div>
+            <div class="chat-stream" id="chatStream">
+              <div class="msg-bubble msg-ai">
+                在左侧点击产物或测验中的 <span class="vl-cite" data-cite="raft-commit"><i data-lucide="bookmark"></i>Raft论文 L248–260</span> 即可直接定位原文；在测验解析中点击「就这题问 AI」会把错题上下文挂载到下方输入框。
+              </div>
+            </div>
+            <div class="chat-composer">
+              <div class="quote-card" id="quoteCard">
+                <div class="qc-head">
+                  <span id="quoteCardTitle">来自测验错题 · 第 3 题</span>
+                  <button type="button" id="clearQuoteBtn" style="color:var(--ink-3)">
+                    <i data-lucide="x" style="width:12px;height:12px"></i>
+                  </button>
+                </div>
+                <div class="qc-text" id="quoteCardText"></div>
+              </div>
+              <div class="composer-box placeholder" id="composerBox">围绕当前资料或错题继续提问…</div>
+            </div>
+          </aside>
+
+          <!-- 测验弹窗（答题揭晓 + 交卷错题复盘） -->
+          <div class="modal-backdrop" id="quizModalBackdrop">
+            <div class="quiz-modal" role="dialog" aria-modal="true">
+              <div class="qm-head">
+                <span class="qm-title" id="qmTitle">Raft 安全性测验</span>
+                <span class="qm-progress" id="qmProgress">第 3 / 8 题</span>
+              </div>
+              <div class="qm-body" id="qmBody"></div>
+              <div class="qm-foot" id="qmFoot"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 设计原则说明 -->
+    <div class="spec-strip">
+      <div class="spec-card">
+        <h4>1. 统一视觉语言，编辑无损</h4>
+        <p>产物 Slate 节点、测验解析、深度报告全部复用与对话同源的暖纸 <code>:vlref</code> 行内徽章；在编辑器内作为不可拆分的原子节点，退格整体删除，导出 PDF/EPUB 自动降级为干净标注。</p>
+      </div>
+      <div class="spec-card">
+        <h4>2. 测验中途「挂起回读」不丢进度</h4>
+        <p>答题揭晓后点「定位原文」或「就这题问 AI」，测验弹窗收起为顶部暖纸恢复条，读完高亮段落或问完 AI 点「回到测验」原地回到当前题继续作答。</p>
+      </div>
+      <div class="spec-card">
+        <h4>3. 交卷页补齐「错题复盘」闭环</h4>
+        <p>成绩圆环下方列出每道错题的你的选择、正确答案、原文依据徽章与一键追问入口，把“测试发现盲区 → 回读原文 → 问 AI 搞懂”串成完整学习流。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全局悬停 Tooltip -->
+  <div class="cite-tooltip" id="citeTooltip">
+    <div class="ct-head">
+      <span id="ctSource"></span>
+      <span class="ct-loc" id="ctLoc"></span>
+    </div>
+    <p class="ct-excerpt" id="ctExcerpt"></p>
+    <div class="ct-foot">点击跳转至原资料对应段落</div>
+  </div>
+
+<script>
+const CITES = {
+  "raft-election": {
+    source: "Raft 共识论文.pdf",
+    docKey: "source-raft",
+    loc: "L118–132",
+    paraId: "p-raft-1",
+    excerpt: "Raft 使用随机化的选举超时（通常在 150ms–300ms 之间）来避免分票导致的持续选举僵局。",
+  },
+  "raft-commit": {
+    source: "Raft 共识论文.pdf",
+    docKey: "source-raft",
+    loc: "L248–260",
+    paraId: "p-raft-2",
+    excerpt: "Leader 绝不能仅通过计算副本数量来提交之前任期的日志条目；只有当前任期的日志通过多数派提交后，之前的日志才因日志匹配特性被间接提交。",
+  },
+  "etcd-prevote": {
+    source: "etcd Raft 工程笔记.md",
+    docKey: "source-etcd",
+    loc: "L64–78",
+    paraId: "p-etcd-1",
+    excerpt: "开启 PreVote 后，网络分区恢复的孤立节点在递增 term 前需先获得多数派预投票，防止高任期号打断健康 Leader。",
+  },
+  "mit-figure8": {
+    source: "MIT 6.824 Lecture 6.mp4",
+    docKey: "source-mit",
+    loc: "28:14",
+    paraId: "p-mit-1",
+    excerpt: "[28:14] Figure 8 展示了最经典的反例：如果新 Leader 直接按多数派提交旧任期日志，后续合法当选的新 Leader 可能会将其覆盖。",
+  },
+};
+
+let ui = {
+  view: "product", // product | report | source-raft | source-etcd | source-mit
+  highlightedPara: null,
+  returnTo: null, // { view, title }
+  quizModal: null, // null | "explain" | "result"
+  quizPausedFrom: null, // null | "explain" | "result"
+  resultFilter: "wrong", // wrong | all
+  chatOpen: true,
+  quote: null,
+};
+
+function citeBadge(key, label) {
+  return `<span class="vl-cite" data-cite="${key}"><i data-lucide="bookmark"></i>${label}</span>`;
+}
+
+function renderDoc() {
+  const el = document.getElementById("docContent");
+  const titleEl = document.getElementById("stageTitle");
+  const badgeEl = document.getElementById("stageBadge");
+
+  if (ui.view === "product") {
+    titleEl.textContent = "Raft 核心要点提炼";
+    badgeEl.textContent = "重点提炼 · Slate 富文本";
+    el.innerHTML = `
+      <h1 class="doc-h1">Raft 共识算法核心要点提炼</h1>
+      <div class="doc-meta">
+        <span>基于 3 份资料生成</span>
+        <span>·</span>
+        <span>含 4 处可溯源原文引用（悬停预览，单击直达）</span>
+      </div>
+
+      <h2 class="doc-h2">一、Leader 选举与防分票</h2>
+      <p class="doc-p">
+        Raft 将共识拆解为 Leader 选举、日志复制与安全性三个子问题。为解决多个 Follower 同时发起投票造成的分票僵局，节点采用 150ms–300ms 区间内的随机选举超时机制 ${citeBadge("raft-election", "Raft论文 L118–132")}。
+      </p>
+      <p class="doc-p">
+        在工程实践中，孤立节点重连时可能因 term 过高打断正常集群，etcd 通过引入 PreVote 预投票阶段规避无意义的任期暴涨 ${citeBadge("etcd-prevote", "etcd笔记 L64–78")}。
+      </p>
+
+      <h2 class="doc-h2">二、安全性最易错边界：旧任期日志提交规则</h2>
+      <ul class="doc-ul">
+        <li>
+          <strong>核心禁令</strong>：Leader 不能仅凭“已复制到多数派”就直接提交<strong>先前任期</strong>的日志条目，必须等到<strong>当前任期</strong>至少有一条日志被多数派复制提交后，再通过日志匹配特性间接提交旧任期日志 ${citeBadge("raft-commit", "Raft论文 L248–260")}。
+        </li>
+        <li>
+          <strong>经典反例（Figure 8）</strong>：若直接提交旧任期日志，拥有更高最新任期号的候选人仍可能合法赢得选举并将其覆盖，破坏已提交日志的持久性 ${citeBadge("mit-figure8", "MIT 6.824 28:14")}。
+        </li>
+      </ul>`;
+  } else if (ui.view === "report") {
+    titleEl.textContent = "共识算法横向对比报告";
+    badgeEl.textContent = "深度报告 · HTML 沙箱（Batch 2 示意）";
+    el.innerHTML = `
+      <div class="report-hero">
+        <div class="report-kicker">DEEP RESEARCH REPORT · CITATION ENABLED</div>
+        <h1 class="doc-h1" style="margin-bottom:6px">Raft 理论安全性与工程落地对比</h1>
+        <p class="doc-p" style="margin:0;color:var(--ink-2)">本报告每一项关键结论均保留 <code>:vlref</code> 原文锚点，点击角标可跨沙箱安全跳转至原资料定位。</p>
+      </div>
+      <div class="report-grid">
+        <div class="report-stat">
+          <div class="rs-k">活性保障机制</div>
+          <div class="rs-v">随机化选举超时 150–300ms</div>
+          <div class="rs-d">在多数网络延迟环境下单轮即可打破平票，无需复杂协调 ${citeBadge("raft-election", "Raft论文 L118")}</div>
+        </div>
+        <div class="report-stat">
+          <div class="rs-k">工程防抖动优化</div>
+          <div class="rs-v">PreVote 预投票机制</div>
+          <div class="rs-d">网络分区恢复后先探活再增任期，避免触发无谓切主 ${citeBadge("etcd-prevote", "etcd笔记 L64")}</div>
+        </div>
+      </div>
+      <h2 class="doc-h2">关键安全约束核验</h2>
+      <p class="doc-p">
+        论文第 5.4.2 节明确指出，仅依赖副本计数提交旧任期日志会导致 Figure 8 覆写事故 ${citeBadge("raft-commit", "Raft论文 L248–260")}；MIT 6.824 课程中亦通过时序推演验证了该边界条件 ${citeBadge("mit-figure8", "MIT 6.824 28:14")}。
+      </p>`;
+  } else if (ui.view === "source-raft") {
+    titleEl.textContent = "Raft 共识论文.pdf";
+    badgeEl.textContent = "原资料 · Markdown 视图";
+    el.innerHTML = `
+      <h1 class="doc-h1">In Search of an Understandable Consensus Algorithm</h1>
+      <h2 class="doc-h2">5.2 Leader election</h2>
+      <div class="src-para ${ui.highlightedPara === "p-raft-1" ? "cited" : ""}" id="p-raft-1">
+        <span class="line-tag">L118–132</span>
+        Raft uses randomized election timeouts to ensure that split votes are rare and that they are resolved quickly. To prevent split votes in the first place, election timeouts are chosen randomly from a fixed interval (e.g., 150–300ms).
+      </div>
+      <h2 class="doc-h2">5.4.2 Committing entries from previous terms</h2>
+      <div class="src-para ${ui.highlightedPara === "p-raft-2" ? "cited" : ""}" id="p-raft-2">
+        <span class="line-tag">L248–260</span>
+        Raft never commits log entries from previous terms by counting replicas. Only log entries from the leader's current term are committed by counting replicas; once an entry from the current term has been committed in this way, then all prior entries are committed indirectly because of the Log Matching Property.
+      </div>`;
+  } else if (ui.view === "source-etcd") {
+    titleEl.textContent = "etcd Raft 工程笔记.md";
+    badgeEl.textContent = "原资料 · Markdown 视图";
+    el.innerHTML = `
+      <h1 class="doc-h1">etcd/raft 工程实现要点</h1>
+      <h2 class="doc-h2">PreVote 防分区抖动</h2>
+      <div class="src-para ${ui.highlightedPara === "p-etcd-1" ? "cited" : ""}" id="p-etcd-1">
+        <span class="line-tag">L64–78</span>
+        开启 PreVote 后，网络分区中被隔离的节点在真正递增 currentTerm 发起正式选举前，必须先向集群广播 MsgPreVote 并拿到多数派认可，从而避免重连瞬间以过高任期号迫使健康 Leader 退位。
+      </div>`;
+  } else if (ui.view === "source-mit") {
+    titleEl.textContent = "MIT 6.824 Lecture 6.mp4";
+    badgeEl.textContent = "原资料 · 视频与逐字稿";
+    el.innerHTML = `
+      <h1 class="doc-h1">MIT 6.824 Lecture 6 — Fault Tolerance: Raft</h1>
+      <div class="src-para ${ui.highlightedPara === "p-mit-1" ? "cited" : ""}" id="p-mit-1">
+        <span class="line-tag">28:14</span>
+        <strong>[28:14]</strong> Let's walk through Figure 8 carefully: if a leader directly commits an entry from an older term just because it's on a majority of servers, another server with a higher last log term can still win an election and overwrite that committed entry.
+      </div>`;
+  }
+}
+
+function renderQuizModal() {
+  const backdrop = document.getElementById("quizModalBackdrop");
+  backdrop.classList.toggle("open", Boolean(ui.quizModal));
+  if (!ui.quizModal) return;
+
+  const title = document.getElementById("qmTitle");
+  const prog = document.getElementById("qmProgress");
+  const body = document.getElementById("qmBody");
+  const foot = document.getElementById("qmFoot");
+
+  if (ui.quizModal === "explain") {
+    title.textContent = "Raft 安全性测验";
+    prog.textContent = "第 3 / 8 题";
+    body.innerHTML = `
+      <div class="q-tag-row">
+        <span class="q-pill">单选题</span>
+        <span class="q-pill">标准难度</span>
+        <span>日志提交安全性</span>
+      </div>
+      <p class="q-stem">在 Raft 算法中，新当选的 Leader 发现一条来自<strong>先前任期</strong>的日志条目已经复制到集群多数派节点上，此时它应该怎么做？</p>
+      <div class="opt-list">
+        <div class="opt-row wrong">
+          <i data-lucide="x-circle" style="width:15px;height:15px;flex-shrink:0"></i>
+          <span>A. 立即将其标记为已提交并应用到状态机（你的选择）</span>
+        </div>
+        <div class="opt-row ok">
+          <i data-lucide="check-circle-2" style="width:15px;height:15px;color:var(--ok);flex-shrink:0"></i>
+          <span>B. 等待当前任期至少一条新日志复制到多数派提交后，再间接提交该旧日志（正确答案）</span>
+        </div>
+        <div class="opt-row muted">
+          <i data-lucide="circle" style="width:15px;height:15px;flex-shrink:0"></i>
+          <span>C. 直接丢弃所有先前任期的未提交日志</span>
+        </div>
+      </div>
+
+      <div class="explain-box">
+        <div class="eb-status">
+          <i data-lucide="alert-circle" style="width:15px;height:15px"></i>
+          <span>回答有误 · 看看原文依据</span>
+        </div>
+        <p class="eb-text">
+          Raft 严禁仅通过副本计数直接提交旧任期日志；否则在 Figure 8 场景下，该条目仍可能被后续合法当选的更高任期 Leader 覆盖。只有当前任期的日志通过多数派提交后，旧日志才由日志匹配特性获得安全保证。
+        </p>
+        <div class="eb-cites">
+          <span>原文依据：</span>
+          ${citeBadge("raft-commit", "Raft论文 L248–260")}
+          ${citeBadge("mit-figure8", "MIT 6.824 28:14")}
+        </div>
+        <div class="eb-actions">
+          <button type="button" class="btn btn-accent-soft" id="btnQuizLocate">
+            <i data-lucide="book-open" style="width:13px;height:13px"></i>
+            <span>定位原文（暂停测验）</span>
+          </button>
+          <button type="button" class="btn btn-ghost" id="btnQuizAskAi">
+            <i data-lucide="sparkles" style="width:13px;height:13px"></i>
+            <span>就这题问 AI</span>
+          </button>
+        </div>
+      </div>`;
+    foot.innerHTML = `
+      <button type="button" class="btn btn-ghost" id="btnCloseQuiz">关闭</button>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn btn-ghost" id="btnGotoResult">查看交卷错题复盘 →</button>
+        <button type="button" class="btn btn-primary" id="btnNextQ">下一题</button>
+      </div>`;
+  } else if (ui.quizModal === "result") {
+    title.textContent = "测验结果与错题复盘";
+    prog.textContent = "用时 04:12";
+
+    const items = [
+      {
+        idx: 3,
+        wrong: true,
+        stem: "新 Leader 发现先前任期日志已复制到多数派时，能否直接按副本数提交？",
+        yours: "A. 立即标记已提交",
+        correct: "B. 等当前任期日志提交后再间接提交",
+        citeKey: "raft-commit",
+        citeLabel: "Raft论文 L248–260",
+      },
+      {
+        idx: 6,
+        wrong: true,
+        stem: "etcd 引入 PreVote 预投票主要解决网络分区恢复时的什么问题？",
+        yours: "C. 加快日志快照压缩速度",
+        correct: "A. 防止孤立节点高任期打断健康 Leader",
+        citeKey: "etcd-prevote",
+        citeLabel: "etcd笔记 L64–78",
+      },
+      {
+        idx: 1,
+        wrong: false,
+        stem: "Raft 通过什么机制避免多节点同时竞选导致的分票僵局？",
+        yours: "B. 随机化选举超时（150–300ms）",
+        correct: "B. 随机化选举超时（150–300ms）",
+        citeKey: "raft-election",
+        citeLabel: "Raft论文 L118–132",
+      },
+    ];
+    const shown = ui.resultFilter === "wrong" ? items.filter(i => i.wrong) : items;
+
+    body.innerHTML = `
+      <div class="result-top">
+        <div class="score-ring">
+          <strong>75</strong>
+          <span>分</span>
+        </div>
+        <div class="result-stats">
+          <h4>掌握良好 · 发现 2 个核心薄弱点</h4>
+          <p>答对 6 / 8 题 · 点击下方错题的原文依据可直达资料精读，或一键带入对话追问</p>
+        </div>
+      </div>
+
+      <div class="review-head">
+        <span>题目复盘</span>
+        <div class="filter-pills">
+          <button type="button" class="${ui.resultFilter === "wrong" ? "on" : ""}" data-rfilter="wrong">仅看错题 (2)</button>
+          <button type="button" class="${ui.resultFilter === "all" ? "on" : ""}" data-rfilter="all">全部 (3 示意)</button>
+        </div>
+      </div>
+
+      <div class="review-list">
+        ${shown
+          .map(
+            item => `
+          <div class="review-card">
+            <div class="rc-top">
+              <span class="rc-stem">第 ${item.idx} 题 · ${item.stem}</span>
+              <span class="rc-badge ${item.wrong ? "wrong" : "ok"}">${item.wrong ? "答错" : "答对"}</span>
+            </div>
+            <div class="rc-ans">
+              <span>你的回答：<span class="${item.wrong ? "bad" : "good"}">${item.yours}</span></span>
+              ${item.wrong ? `<span>正确答案：<span class="good">${item.correct}</span></span>` : ""}
+            </div>
+            <div class="rc-foot">
+              <div>${citeBadge(item.citeKey, item.citeLabel)}</div>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="btn btn-ghost" style="height:26px;font-size:11.5px" data-rev-locate="${item.citeKey}">定位原文</button>
+                <button type="button" class="btn btn-accent-soft" style="height:26px;font-size:11.5px" data-rev-ask="${item.idx}">问 AI</button>
+              </div>
+            </div>
+          </div>`
+          )
+          .join("")}
+      </div>`;
+    foot.innerHTML = `
+      <button type="button" class="btn btn-ghost" id="btnBackExplain">← 返回单题解析</button>
+      <button type="button" class="btn btn-primary" id="btnCloseQuiz">完成复盘</button>`;
+  }
+}
+
+function renderChrome() {
+  // 左侧选中态
+  document.querySelectorAll(".tree-item").forEach(el => {
+    const key = el.dataset.open;
+    const isActive =
+      (ui.quizModal && key === "quiz-explain") || (!ui.quizModal && ui.view === key);
+    el.classList.toggle("active", isActive);
+  });
+
+  // 返回条
+  const ret = document.getElementById("returnRibbon");
+  ret.classList.toggle("open", Boolean(ui.returnTo) && !ui.quizPausedFrom);
+  if (ui.returnTo) {
+    document.getElementById("returnRibbonText").textContent = `已从「${ui.returnTo.title}」引用跳转至此`;
+  }
+
+  // 测验挂起条
+  const qRibbon = document.getElementById("quizPausedRibbon");
+  qRibbon.classList.toggle("open", Boolean(ui.quizPausedFrom) && !ui.quizModal);
+  if (ui.quizPausedFrom) {
+    document.getElementById("quizPausedText").textContent =
+      ui.quizPausedFrom === "result"
+        ? "测验复盘已挂起：Raft 安全性测验（75 分 · 2 道错题）"
+        : "测验已暂停：Raft 安全性测验（第 3 / 8 题，作答进度已保留）";
+  }
+
+  // 右侧对话栏与引用卡
+  document.getElementById("chatPane").classList.toggle("collapsed", !ui.chatOpen);
+  const qc = document.getElementById("quoteCard");
+  qc.classList.toggle("open", Boolean(ui.quote));
+  const box = document.getElementById("composerBox");
+  if (ui.quote) {
+    document.getElementById("quoteCardTitle").textContent = ui.quote.title;
+    document.getElementById("quoteCardText").textContent = ui.quote.text;
+    box.textContent = "帮我结合论文 Figure 8 直观解释为什么直接按多数派提交旧任期日志不安全？";
+    box.classList.remove("placeholder");
+  } else {
+    box.textContent = "围绕当前资料或错题继续提问…";
+    box.classList.add("placeholder");
+  }
+}
+
+function renderAll() {
+  renderDoc();
+  renderQuizModal();
+  renderChrome();
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function jumpToCite(key) {
+  const cite = CITES[key];
+  if (!cite) return;
+  if (ui.quizModal) {
+    ui.quizPausedFrom = ui.quizModal;
+    ui.quizModal = null;
+  } else if (ui.view === "product" || ui.view === "report") {
+    ui.returnTo = {
+      view: ui.view,
+      title: ui.view === "product" ? "Raft 核心要点提炼" : "共识算法横向对比报告",
+    };
+  }
+  ui.view = cite.docKey;
+  ui.highlightedPara = cite.paraId;
+  hideTooltip();
+  renderAll();
+}
+
+function askQuizQuestionInChat(stem, yours, correct) {
+  if (ui.quizModal) {
+    ui.quizPausedFrom = ui.quizModal;
+    ui.quizModal = null;
+  }
+  ui.chatOpen = true;
+  ui.quote = {
+    title: "来自测验错题 · Raft 安全性测验",
+    text: `题目：${stem}｜你的选择：${yours}｜正确答案：${correct}`,
+  };
+  renderAll();
+}
+
+// Tooltip 处理
+const tooltip = document.getElementById("citeTooltip");
+function showTooltip(target, key) {
+  const cite = CITES[key];
+  if (!cite) return;
+  document.getElementById("ctSource").textContent = cite.source;
+  document.getElementById("ctLoc").textContent = cite.loc;
+  document.getElementById("ctExcerpt").textContent = cite.excerpt;
+  tooltip.classList.add("open");
+  const rect = target.getBoundingClientRect();
+  const left = Math.min(window.innerWidth - 326, Math.max(12, rect.left));
+  const top = rect.top > 130 ? rect.top - tooltip.offsetHeight - 8 : rect.bottom + 8;
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${top}px`;
+}
+function hideTooltip() {
+  tooltip.classList.remove("open");
+}
+
+document.addEventListener("mouseover", e => {
+  const el = e.target.closest(".vl-cite[data-cite]");
+  if (el) showTooltip(el, el.dataset.cite);
+});
+document.addEventListener("mouseout", e => {
+  if (e.target.closest(".vl-cite[data-cite]")) hideTooltip();
+});
+
+document.addEventListener("click", e => {
+  const citeEl = e.target.closest(".vl-cite[data-cite]");
+  if (citeEl) {
+    jumpToCite(citeEl.dataset.cite);
+    return;
+  }
+  const treeEl = e.target.closest(".tree-item[data-open]");
+  if (treeEl) {
+    const target = treeEl.dataset.open;
+    ui.returnTo = null;
+    ui.highlightedPara = null;
+    if (target === "quiz-explain") {
+      ui.quizModal = "explain";
+    } else {
+      ui.quizModal = null;
+      ui.view = target;
+    }
+    renderAll();
+    return;
+  }
+  const filterBtn = e.target.closest("button[data-rfilter]");
+  if (filterBtn) {
+    ui.resultFilter = filterBtn.dataset.rfilter;
+    renderAll();
+    return;
+  }
+  const revLoc = e.target.closest("button[data-rev-locate]");
+  if (revLoc) {
+    jumpToCite(revLoc.dataset.revLocate);
+    return;
+  }
+  const revAsk = e.target.closest("button[data-rev-ask]");
+  if (revAsk) {
+    askQuizQuestionInChat(
+      revAsk.dataset.revAsk === "6"
+        ? "etcd 引入 PreVote 预投票主要解决网络分区恢复时的什么问题？"
+        : "新 Leader 发现先前任期日志已复制到多数派时，能否直接按副本数提交？",
+      revAsk.dataset.revAsk === "6" ? "C. 加快日志快照压缩速度" : "A. 立即标记已提交",
+      revAsk.dataset.revAsk === "6"
+        ? "A. 防止孤立节点高任期打断健康 Leader"
+        : "B. 等当前任期日志提交后再间接提交"
+    );
+    return;
+  }
+  if (e.target.closest("#btnQuizLocate")) {
+    jumpToCite("raft-commit");
+    return;
+  }
+  if (e.target.closest("#btnQuizAskAi")) {
+    askQuizQuestionInChat(
+      "新 Leader 发现先前任期日志已复制到多数派时，能否直接按副本数提交？",
+      "A. 立即标记已提交",
+      "B. 等当前任期日志提交后再间接提交"
+    );
+    return;
+  }
+  if (e.target.closest("#btnGotoResult")) {
+    ui.quizModal = "result";
+    renderAll();
+    return;
+  }
+  if (e.target.closest("#btnBackExplain")) {
+    ui.quizModal = "explain";
+    renderAll();
+    return;
+  }
+  if (e.target.closest("#btnCloseQuiz") || e.target.closest("#btnNextQ")) {
+    ui.quizModal = null;
+    renderAll();
+  }
+});
+
+document.getElementById("btnReturnProduct").addEventListener("click", () => {
+  if (!ui.returnTo) return;
+  ui.view = ui.returnTo.view;
+  ui.returnTo = null;
+  ui.highlightedPara = null;
+  renderAll();
+});
+document.getElementById("btnCloseReturn").addEventListener("click", () => {
+  ui.returnTo = null;
+  renderAll();
+});
+document.getElementById("btnResumeQuiz").addEventListener("click", () => {
+  ui.quizModal = ui.quizPausedFrom || "explain";
+  ui.quizPausedFrom = null;
+  renderAll();
+});
+document.getElementById("btnDismissQuizPause").addEventListener("click", () => {
+  ui.quizPausedFrom = null;
+  renderAll();
+});
+document.getElementById("toggleChatBtn").addEventListener("click", () => {
+  ui.chatOpen = !ui.chatOpen;
+  renderAll();
+});
+document.getElementById("clearQuoteBtn").addEventListener("click", () => {
+  ui.quote = null;
+  renderAll();
+});
+
+document.getElementById("themeSeg").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-theme]");
+  if (!btn) return;
+  document.documentElement.dataset.theme = btn.dataset.theme;
+  document.querySelectorAll("#themeSeg button").forEach(b => b.classList.toggle("on", b === btn));
+});
+
+document.getElementById("sceneSeg").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-scene]");
+  if (!btn) return;
+  const scene = btn.dataset.scene;
+  document.querySelectorAll("#sceneSeg button").forEach(b => b.classList.toggle("on", b === btn));
+  ui.returnTo = null;
+  ui.quizPausedFrom = null;
+  ui.highlightedPara = null;
+  ui.quote = null;
+  if (scene === "product") {
+    ui.view = "product";
+    ui.quizModal = null;
+  } else if (scene === "quiz-explain") {
+    ui.view = "source-raft";
+    ui.quizModal = "explain";
+  } else if (scene === "quiz-result") {
+    ui.view = "source-raft";
+    ui.quizModal = "result";
+    ui.resultFilter = "wrong";
+  } else if (scene === "report") {
+    ui.view = "report";
+    ui.quizModal = null;
+  }
+  renderAll();
+});
+
+renderAll();
+</script>
+</body>
+</html>

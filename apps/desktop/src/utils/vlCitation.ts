@@ -1,3 +1,9 @@
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkGfm from "remark-gfm";
+import remarkDirective from "remark-directive";
+import { parseDirectiveInteger } from "@tau/shared/markdown-directives";
+
 export interface VLCitationTarget {
   databaseName?: string;
   projectId?: number;
@@ -64,9 +70,17 @@ export const parseVLCitationLabel = (
 ): { label: string; previewText: string } | null => {
   const trimmed = rawLabel.trim();
   if (!trimmed) return null;
-  const wideSeparator = trimmed.indexOf("｜");
-  const sepIndex = wideSeparator >= 0 ? wideSeparator : trimmed.search(/(?<!\\)\|/);
-  const unescape = (value: string) => value.replace(/\\\|/g, "|");
+  const separators: { wide?: number; narrow?: number } = {};
+  for (let index = 0; index < trimmed.length; index++) {
+    if (trimmed[index] === "\\") {
+      index++;
+      continue;
+    }
+    if (trimmed[index] === "｜") separators.wide ??= index;
+    if (trimmed[index] === "|") separators.narrow ??= index;
+  }
+  const sepIndex = separators.wide ?? separators.narrow ?? -1;
+  const unescape = (value: string) => value.replace(/\\([\\[\]{}|｜*_`<>&])/g, "$1");
   if (sepIndex > 0) {
     const label = unescape(trimmed.slice(0, sepIndex).trim());
     const previewText = unescape(trimmed.slice(sepIndex + 1).trim());
@@ -166,4 +180,210 @@ export function citationTargetFromResult(
     timeMs: integer(item.timeMs, 0) ?? (previewText ? parseVLCitationTime(previewText) : undefined),
     previewText,
   };
+}
+
+export const VL_CITATION_DIRECTIVE_REGEX =
+  /:vlref\[((?:\\[\s\S]|[^\\\]])+)\]\{((?:"[^"]*"|'[^']*'|[^}"'])*)\}/g;
+
+const parseOptionalPositiveInt = (value: string | undefined) => parseDirectiveInteger(value, 1);
+const parseOptionalNonNegativeInt = (value: string | undefined) => parseDirectiveInteger(value, 0);
+
+const parseDirectiveAttrs = (raw: string): Record<string, string> => {
+  const attrs: Record<string, string> = {};
+  const attrRegex = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/g;
+  let match: RegExpExecArray | null;
+  while ((match = attrRegex.exec(raw)) !== null) {
+    attrs[match[1]] = match[2] ?? match[3] ?? match[4] ?? "";
+  }
+  return attrs;
+};
+
+const safeDecodeURIComponent = (value: string | undefined): string | undefined => {
+  if (!value) return undefined;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+/** 解析单条 :vlref[短标签｜摘要]{resourceId=... ...} 指令为结构化目标 */
+export function parseVLCitationDirective(
+  raw: string,
+  fallbackOrigin?: { databaseName?: string; projectId?: number }
+): VLCitationTarget | null {
+  const trimmed = raw.trim();
+  const match = new RegExp(`^${VL_CITATION_DIRECTIVE_REGEX.source}$`).exec(trimmed);
+  if (!match) return null;
+
+  const parsedLabel = parseVLCitationLabel(match[1]);
+  const attrs = parseDirectiveAttrs(match[2]);
+  const resourceId = parseOptionalPositiveInt(attrs.resourceId);
+  if (!resourceId) return null;
+
+  const databaseName = safeDecodeURIComponent(attrs.databaseName) || fallbackOrigin?.databaseName;
+  const parsedProjectId = parseOptionalPositiveInt(attrs.projectId);
+  if (attrs.projectId !== undefined && parsedProjectId === undefined) return null;
+  const projectId = parsedProjectId ?? fallbackOrigin?.projectId;
+  const startLine = parseOptionalPositiveInt(attrs.startLine);
+  const endLine = parseOptionalPositiveInt(attrs.endLine);
+  const startOffset = parseOptionalNonNegativeInt(attrs.startOffset);
+  const endOffset = parseOptionalNonNegativeInt(attrs.endOffset);
+  const timeMs = parseOptionalNonNegativeInt(attrs.timeMs);
+
+  const label = parsedLabel?.label?.trim() || undefined;
+  const previewText =
+    parsedLabel?.previewText && parsedLabel.previewText !== label
+      ? parsedLabel.previewText.trim()
+      : label;
+
+  return {
+    ...(databaseName ? { databaseName } : {}),
+    ...(projectId ? { projectId } : {}),
+    resourceId,
+    ...(attrs.resourceName ? { resourceName: safeDecodeURIComponent(attrs.resourceName) } : {}),
+    ...(startLine !== undefined ? { startLine } : {}),
+    ...(endLine !== undefined ? { endLine } : {}),
+    ...(startOffset !== undefined ? { startOffset } : {}),
+    ...(endOffset !== undefined ? { endOffset } : {}),
+    ...(timeMs !== undefined ? { timeMs } : {}),
+    ...(label ? { label } : {}),
+    ...(previewText ? { previewText } : {}),
+  };
+}
+
+/** 将结构化引用重新序列化为规范的 :vlref[...]{...} 指令 */
+export function formatVLCitationDirective(target: VLCitationTarget): string {
+  const loc = formatVLCitationLocation(target);
+  const fallbackHead =
+    [target.resourceName?.replace(/\.[^.]+$/, ""), loc].filter(Boolean).join(" ") ||
+    `资料 ${target.resourceId}`;
+  const escapeLabel = (value: string) => value.replace(/[\\[\]{}|｜*_`<>&]/g, "\\$&");
+  const head = escapeLabel(target.label || fallbackHead);
+  const preview =
+    target.previewText && target.previewText !== target.label
+      ? escapeLabel(target.previewText)
+      : "";
+  const label = preview ? `${head}｜${preview}` : head;
+
+  const attrs: string[] = [`resourceId=${Math.floor(target.resourceId)}`];
+  if (target.resourceName) attrs.push(`resourceName=${encodeURIComponent(target.resourceName)}`);
+  if (target.databaseName) attrs.push(`databaseName=${encodeURIComponent(target.databaseName)}`);
+  if (typeof target.projectId === "number" && target.projectId > 0) {
+    attrs.push(`projectId=${Math.floor(target.projectId)}`);
+  }
+  if (typeof target.startLine === "number" && target.startLine > 0) {
+    attrs.push(`startLine=${Math.floor(target.startLine)}`);
+  }
+  if (typeof target.endLine === "number" && target.endLine > 0) {
+    attrs.push(`endLine=${Math.floor(target.endLine)}`);
+  }
+  if (typeof target.startOffset === "number" && target.startOffset >= 0) {
+    attrs.push(`startOffset=${Math.floor(target.startOffset)}`);
+  }
+  if (typeof target.endOffset === "number" && target.endOffset >= 0) {
+    attrs.push(`endOffset=${Math.floor(target.endOffset)}`);
+  }
+  if (typeof target.timeMs === "number" && target.timeMs >= 0) {
+    attrs.push(`timeMs=${Math.floor(target.timeMs)}`);
+  }
+
+  return `:vlref[${label}]{${attrs.join(" ")}}`;
+}
+
+/** 剥离文本中的 :vlref[...] 指令（用于导图或测验解析去重） */
+export function stripVLCitationDirectives(text: string): string {
+  return text
+    .replace(VL_CITATION_DIRECTIVE_REGEX, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+([，。；：！？,.;:!?])/g, "$1")
+    .trim();
+}
+
+/** 从自由文本中提取所有合法的 :vlref[...] 引用 */
+export function extractVLCitationsFromText(
+  text: string,
+  options?: {
+    allowedResourceIds?: readonly number[];
+    databaseName?: string;
+    projectId?: number;
+  }
+): VLCitationTarget[] {
+  const results: VLCitationTarget[] = [];
+  const regex = new RegExp(VL_CITATION_DIRECTIVE_REGEX.source, "g");
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    const parsed = parseVLCitationDirective(match[0], {
+      databaseName: options?.databaseName,
+      projectId: options?.projectId,
+    });
+    if (!parsed) continue;
+    if (!isVLCitationInScope(parsed, options ?? {})) continue;
+    results.push({
+      ...parsed,
+      ...(options?.databaseName ? { databaseName: options.databaseName } : {}),
+      ...(options?.projectId ? { projectId: options.projectId } : {}),
+    });
+  }
+  return results;
+}
+
+export interface VLCitationScope {
+  allowedResourceIds?: readonly number[];
+  databaseName?: string;
+  projectId?: number;
+}
+
+/** 显式身份冲突必须拒绝，不能通过补齐来源把引用绑定到另一份资料。 */
+export function isVLCitationInScope(target: VLCitationTarget, scope: VLCitationScope): boolean {
+  return (
+    (scope.allowedResourceIds === undefined ||
+      scope.allowedResourceIds.includes(target.resourceId)) &&
+    (!target.databaseName ||
+      !scope.databaseName ||
+      target.databaseName.replace(/\.db$/, "") === scope.databaseName.replace(/\.db$/, "")) &&
+    (target.projectId === undefined ||
+      scope.projectId === undefined ||
+      target.projectId === scope.projectId)
+  );
+}
+
+const citationMarkdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkDirective);
+
+/** 只清洗真实的正文 directive；代码、转义字面量和其他 Markdown 结构保持原样。 */
+export function sanitizeVLCitationsInMarkdown(
+  markdown: string,
+  options: VLCitationScope & { databaseName: string; projectId: number }
+): string {
+  const edits: { start: number; end: number; text: string }[] = [];
+  const visit = (node: {
+    type: string;
+    name?: string;
+    position?: { start: { offset?: number }; end: { offset?: number } };
+    children?: (typeof node)[];
+  }) => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (
+      node.type === "textDirective" &&
+      node.name === "vlref" &&
+      start !== undefined &&
+      end !== undefined
+    ) {
+      const parsed = parseVLCitationDirective(markdown.slice(start, end), options);
+      edits.push({
+        start,
+        end,
+        text:
+          parsed && isVLCitationInScope(parsed, options) ? formatVLCitationDirective(parsed) : "",
+      });
+      return;
+    }
+    node.children?.forEach(visit);
+  };
+  visit(citationMarkdownParser.parse(markdown));
+  for (const edit of edits.reverse()) {
+    markdown = markdown.slice(0, edit.start) + edit.text + markdown.slice(edit.end);
+  }
+  return markdown;
 }

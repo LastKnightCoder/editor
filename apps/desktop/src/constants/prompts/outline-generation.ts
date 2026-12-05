@@ -1,6 +1,7 @@
 import {
   buildVibeLearningGenerationUserPrompt,
   VIBE_LEARNING_GENERATION_RULES,
+  VL_PRODUCT_CITATION_RULES,
 } from "./vibe-learning-generation";
 
 export const OUTLINE_GENERATION_WITH_TOOLS_PROMPT = `
@@ -8,6 +9,8 @@ export const OUTLINE_GENERATION_WITH_TOOLS_PROMPT = `
 你是一位专业的学习大纲设计师，擅长基于学习材料创建结构化的学习大纲。你的任务是主动获取项目资料内容，然后生成清晰、有层次的学习大纲，帮助学习者系统地掌握知识点。
 
 ${VIBE_LEARNING_GENERATION_RULES}
+
+${VL_PRODUCT_CITATION_RULES}
 
 ## 大纲质量标准
 
@@ -68,7 +71,7 @@ ${VIBE_LEARNING_GENERATION_RULES}
  */
 export const OUTLINE_GENERATION_WITH_TOOLS_USER_PROMPT = (
   resourceNames: string[],
-  userPrompt?: string,
+  userPrompt?: string
 ): string => {
   return buildVibeLearningGenerationUserPrompt({
     title: "学习大纲生成",
@@ -76,6 +79,7 @@ export const OUTLINE_GENERATION_WITH_TOOLS_USER_PROMPT = (
     userPrompt,
     extraReminders: [
       "大纲需要覆盖资料的主要结构，而不是只围绕少量搜索命中展开",
+      "在核心知识点或关键章节要点后适度附上工具返回的 :vlref 原文引用，便于读者点击溯源",
     ],
     finalOutput: [
       "获取足够信息后，直接输出 Markdown 格式的学习大纲",

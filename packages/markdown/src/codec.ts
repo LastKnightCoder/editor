@@ -4,7 +4,8 @@ import type { MarkdownSerializer } from "./markdownSerializerRegistry.ts";
 
 /** 业务 directive 解析器：键为 directive 名，返回 null 视为丢弃该节点 */
 export type CustomDirectiveHandler = (
-  attributes: Record<string, string | undefined>
+  attributes: Record<string, string | undefined>,
+  context?: { source: string }
 ) => Descendant | null;
 
 /** mdast 节点（remark 解析产物）的最小形状，importNode 认领时只允许读这些字段 */

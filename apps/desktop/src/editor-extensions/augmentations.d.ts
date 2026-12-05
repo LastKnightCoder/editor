@@ -1,5 +1,6 @@
 import type { ContentLinkElement } from "./content-link/types";
 import type { ChatQuoteElement, ChatRefElement } from "./chat-ref/types";
+import type { VLCitationElement } from "./vl-citation/types";
 import type { SkillRefElement } from "./skill-ref/types";
 import type { DatabaseElement } from "./database/types";
 import type { QueryDatabaseElement } from "./query-database/types";
@@ -16,6 +17,7 @@ declare module "@tau/editor/api" {
     "content-link": ContentLinkElement;
     "chat-ref": ChatRefElement;
     "chat-quote": ChatQuoteElement;
+    "vl-citation": VLCitationElement;
     "skill-ref": SkillRefElement;
     "file-attachment": FileAttachmentElement;
     "project-card-list": ProjectCardListElement;
@@ -31,6 +33,7 @@ declare module "@tau/editor/api" {
   interface ExtensionInlineElementMap {
     "content-link": ContentLinkElement;
     "chat-ref": ChatRefElement;
+    "vl-citation": VLCitationElement;
     "skill-ref": SkillRefElement;
     "flashcard-blank": FlashcardBlankElement;
     "video-timestamp": VideoTimestampElement;

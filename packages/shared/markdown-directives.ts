@@ -1,1 +1,4 @@
-export { markdownCustomDirectives } from "./src/utils/markdown-custom-directives.ts";
+export {
+  markdownCustomDirectives,
+  parseDirectiveInteger,
+} from "./src/utils/markdown-custom-directives.ts";

@@ -205,3 +205,26 @@ describe("createMarkdownProcessor codecs", () => {
     });
   });
 });
+
+it("directive 处理器收到未解码的源码，嵌套导入不改变外层来源", () => {
+  const sources: string[] = [];
+  const md = createMarkdownProcessor({
+    codecs: [
+      paragraphCodec,
+      {
+        type: "cite",
+        isVoid: true,
+        directives: {
+          cite: (_attrs, context) => {
+            if (!context) throw new Error("缺少 directive 源码上下文");
+            sources.push(context.source);
+            if (sources.length === 1) md.importFromMarkdown(":cite[内层]{id=2}");
+            return { type: "formatted", text: "引用" };
+          },
+        },
+      },
+    ],
+  });
+  md.importFromMarkdown(':cite[A\\|B]{id="1"} :cite[C\\[D\\]]{id=3}');
+  expect(sources).toEqual([':cite[A\\|B]{id="1"}', ":cite[内层]{id=2}", ":cite[C\\[D\\]]{id=3}"]);
+});

@@ -8,6 +8,13 @@ import { v4 as uuid } from "uuid";
  * customDirectives 注入（container / leaf / text 三种 directive 均支持）。
  */
 
+/** directive 数字属性必须完整表示十进制安全整数，不能接受数字前缀。 */
+export function parseDirectiveInteger(value: string | undefined, min: number): number | undefined {
+  if (!value || !/^\d+$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= min ? parsed : undefined;
+}
+
 export const markdownCustomDirectives: Record<
   string,
   (attributes: Record<string, string | undefined>) => Descendant | null
@@ -45,6 +52,39 @@ export const markdownCustomDirectives: Record<
       title: attributes.title || "",
       ...(attributes.label ? { label: attributes.label } : {}),
       ...(turn > 0 ? { turn } : {}),
+      children: [{ type: "formatted", text: "" }],
+    } as unknown as Descendant;
+  },
+  vlref: attributes => {
+    const resourceId = parseDirectiveInteger(attributes.resourceId, 1);
+    if (resourceId === undefined) return null;
+    const positiveInt = (value: string | undefined) => parseDirectiveInteger(value, 1);
+    const nonNegativeInt = (value: string | undefined) => parseDirectiveInteger(value, 0);
+    let databaseName: string | undefined;
+    if (attributes.databaseName) {
+      try {
+        databaseName = decodeURIComponent(attributes.databaseName);
+      } catch {
+        databaseName = attributes.databaseName;
+      }
+    }
+    const projectId = positiveInt(attributes.projectId);
+    const startLine = positiveInt(attributes.startLine);
+    const endLine = positiveInt(attributes.endLine);
+    const startOffset = nonNegativeInt(attributes.startOffset);
+    const endOffset = nonNegativeInt(attributes.endOffset);
+    const timeMs = nonNegativeInt(attributes.timeMs);
+
+    return {
+      type: "vl-citation",
+      ...(databaseName ? { databaseName } : {}),
+      ...(projectId !== undefined ? { projectId } : {}),
+      resourceId,
+      ...(startLine !== undefined ? { startLine } : {}),
+      ...(endLine !== undefined ? { endLine } : {}),
+      ...(startOffset !== undefined ? { startOffset } : {}),
+      ...(endOffset !== undefined ? { endOffset } : {}),
+      ...(timeMs !== undefined ? { timeMs } : {}),
       children: [{ type: "formatted", text: "" }],
     } as unknown as Descendant;
   },

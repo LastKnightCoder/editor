@@ -248,7 +248,12 @@ const markdownToDescendant = (
   if (node.type === "containerDirective") {
     const customContainerHandler = getCurrentParseContext().customDirectiveHandlers.get(node.name);
     if (customContainerHandler) {
-      return customContainerHandler(node.attributes || {});
+      return customContainerHandler(node.attributes || {}, {
+        source: getCurrentParseContext().source.slice(
+          node.position?.start?.offset,
+          node.position?.end?.offset
+        ),
+      });
     }
     const handlers = parseContext.containerDirectives;
     return Object.hasOwn(handlers, node.name) ? handlers[node.name](node) : null;
@@ -262,7 +267,12 @@ const markdownToDescendant = (
   } else if (node.type === "leafDirective") {
     const customLeafHandler = getCurrentParseContext().customDirectiveHandlers.get(node.name);
     if (customLeafHandler) {
-      return customLeafHandler(node.attributes || {});
+      return customLeafHandler(node.attributes || {}, {
+        source: getCurrentParseContext().source.slice(
+          node.position?.start?.offset,
+          node.position?.end?.offset
+        ),
+      });
     }
     return {
       type: "formatted",
@@ -271,7 +281,12 @@ const markdownToDescendant = (
   } else if (node.type === "textDirective") {
     const customTextHandler = getCurrentParseContext().customDirectiveHandlers.get(node.name);
     if (customTextHandler) {
-      return customTextHandler(node.attributes || {});
+      return customTextHandler(node.attributes || {}, {
+        source: getCurrentParseContext().source.slice(
+          node.position?.start?.offset,
+          node.position?.end?.offset
+        ),
+      });
     }
     return { type: "formatted", text: `:${node.name}` };
   } else if (node.type === "footnoteDefinition") {
@@ -307,6 +322,7 @@ export interface ImportFromMarkdownOptions {
 
 /** 单次导入的解析上下文：随导入调用入栈 / 出栈，嵌套导入（handler 内再次导入）互不干扰 */
 interface MarkdownParseContext {
+  source: string;
   textRegistry: MarkdownTextRegistry;
   footnoteDefinitions: Map<string, string>;
   containerDirectives: NonNullable<MarkdownCodec["containerDirectives"]>;
@@ -361,6 +377,7 @@ const withParseContext = <T>(
   run: () => T
 ): T => {
   parseContextStack.push({
+    source: "",
     textRegistry: config.textRegistry,
     footnoteDefinitions: new Map(),
     // 调用时传入的 customDirectives 覆盖处理器级 codec
@@ -601,6 +618,7 @@ const importWithPositionsInContext = (
   ignoreTypes: string[],
   trackPositions = true
 ): SlateWithPositions => {
+  getCurrentParseContext().source = markdown;
   const footnoteDefinitions = getCurrentParseContext().footnoteDefinitions;
 
   const positionMap = new PositionMapper();

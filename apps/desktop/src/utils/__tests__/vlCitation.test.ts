@@ -5,7 +5,14 @@ import remarkMath from "remark-math";
 import remarkPdfCitation from "@/utils/remark-pdf-citation";
 import { describe, expect, it } from "vitest";
 import remarkVlCitation from "@/utils/remark-vl-citation";
-import { buildVLCitationDirective, formatVLCitationLocation } from "@/utils/vlCitation";
+import {
+  buildVLCitationDirective,
+  formatVLCitationDirective,
+  formatVLCitationLocation,
+  parseVLCitationDirective,
+  sanitizeVLCitationsInMarkdown,
+  stripVLCitationDirectives,
+} from "@/utils/vlCitation";
 
 type AstNode = {
   type: string;
@@ -148,4 +155,97 @@ it("转义的引用冒号保持字面文本，邻接的真实引用仍可点击"
   const nodes = runPlugin("\\" + directive + "\n\n" + directive);
   expect(nodes.filter(node => node.type === "vlCitationReference")).toHaveLength(1);
   expect(nodes.some(node => node.type === "text" && node.value?.includes(directive))).toBe(true);
+});
+
+describe("parseVLCitationDirective / sanitizeVLCitationsInMarkdown / stripVLCitationDirectives", () => {
+  it("解析指令并补齐缺省库与项目归属，拒绝非法 resourceId", () => {
+    const parsed = parseVLCitationDirective(
+      ":vlref[Raft L10–20｜Leader 选举规则]{resourceId=5 startLine=10 endLine=20}",
+      { databaseName: "main.db", projectId: 3 }
+    );
+    expect(parsed).toEqual({
+      databaseName: "main.db",
+      projectId: 3,
+      resourceId: 5,
+      startLine: 10,
+      endLine: 20,
+      label: "Raft L10–20",
+      previewText: "Leader 选举规则",
+    });
+
+    expect(parseVLCitationDirective(":vlref[坏引用]{resourceId=0}")).toBeNull();
+    expect(parseVLCitationDirective(":vlref[缺ID]{startLine=2}")).toBeNull();
+  });
+
+  it("清洗 Markdown 时保留白名单引用、剔除幻觉引用，并跳过围栏代码块与行内代码", () => {
+    const input = [
+      "合法引用 :vlref[论文 L12｜结论]{resourceId=10 startLine=12} 与幻觉 :vlref[伪造]{resourceId=99 startLine=1}。",
+      "行内代码 `:vlref[示例]{resourceId=99}` 不应被改写。",
+      "```md",
+      ":vlref[代码块示例]{resourceId=99 startLine=2}",
+      "```",
+    ].join("\n");
+
+    const sanitized = sanitizeVLCitationsInMarkdown(input, {
+      allowedResourceIds: [10],
+      databaseName: "study.db",
+      projectId: 8,
+    });
+
+    expect(sanitized).toContain(
+      ":vlref[论文 L12｜结论]{resourceId=10 databaseName=study.db projectId=8 startLine=12}"
+    );
+    expect(sanitized).not.toContain(":vlref[伪造]");
+    expect(sanitized).toContain("`:vlref[示例]{resourceId=99}`");
+    expect(sanitized).toContain(":vlref[代码块示例]{resourceId=99 startLine=2}");
+  });
+
+  it("stripVLCitationDirectives 清除引用并收敛标点前多余空格", () => {
+    expect(
+      stripVLCitationDirectives("Raft 保证强一致性 :vlref[论文 L5]{resourceId=1 startLine=5} 。")
+    ).toBe("Raft 保证强一致性。");
+  });
+});
+
+it("清洗拒绝显式跨来源与范围外引用，只为缺失身份补齐当前来源", () => {
+  // 回归：跨库的同号资源曾被重写为当前库，跳转到错误原文。
+  const scope = { databaseName: "中文 资料.db", projectId: 3, allowedResourceIds: [1] };
+  const output = sanitizeVLCitationsInMarkdown(
+    [
+      ":vlref[保留]{resourceId=1}",
+      ":vlref[跨库]{resourceId=1 databaseName=other.db}",
+      ":vlref[跨项目]{resourceId=1 projectId=4}",
+      ":vlref[无效]{resourceId=1x}",
+      ":vlref[越界]{resourceId=2}",
+    ].join(" "),
+    scope
+  );
+  expect(output.trim()).toBe(formatVLCitationDirective({ ...scope, resourceId: 1, label: "保留" }));
+  expect(
+    sanitizeVLCitationsInMarkdown(":vlref[来源]{resourceId=1}", {
+      ...scope,
+      allowedResourceIds: [],
+    })
+  ).toBe("");
+});
+
+it.each([
+  "``literal ` :vlref[示例]{resourceId=99} ``",
+  "> ```md\n> :vlref[示例]{resourceId=99}\n> ```",
+  "    :vlref[示例]{resourceId=99}",
+  "\\:vlref[示例]{resourceId=99}",
+  "`跨行\n:vlref[示例]{resourceId=99}`",
+])("代码和转义字面量不参与引用清洗：%s", source => {
+  expect(
+    sanitizeVLCitationsInMarkdown(source, {
+      databaseName: "main.db",
+      projectId: 1,
+      allowedResourceIds: [],
+    })
+  ).toBe(source);
+});
+
+it("未闭合的引号属性不能产生部分解析的引用目标", () => {
+  expect(parseVLCitationDirective(':vlref[A]{resourceId="1}')).toBeNull();
+  expect(parseVLCitationDirective(":vlref[A]{resourceId='1}")).toBeNull();
 });

@@ -18,6 +18,13 @@ export const chatRefElementDefinition = {
   isVoid: true,
 } as const satisfies ElementContractDefinition;
 
+export const vlCitationElementDefinition = {
+  type: "vl-citation",
+  dataVersion: 1,
+  kind: "inline",
+  isVoid: true,
+} as const satisfies ElementContractDefinition;
+
 export const chatQuoteElementDefinition = {
   type: "chat-quote",
   dataVersion: 1,
@@ -95,6 +102,7 @@ export const projectCardListElementDefinition = {
 export const hostElementGroups = [
   { id: "host.content-link", elements: [contentLinkElementDefinition] },
   { id: "host.chat-ref", elements: [chatRefElementDefinition, chatQuoteElementDefinition] },
+  { id: "host.vl-citation", elements: [vlCitationElementDefinition] },
   { id: "host.file-attachment", elements: [fileAttachmentElementDefinition] },
   { id: "host.skill-ref", elements: [skillRefElementDefinition] },
   { id: "host.summary-timestamp", elements: [summaryTimestampElementDefinition] },

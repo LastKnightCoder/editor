@@ -5,6 +5,7 @@ import {
 import {
   buildVibeLearningGenerationUserPrompt,
   VIBE_LEARNING_GENERATION_RULES,
+  VL_PRODUCT_CITATION_RULES,
 } from "./vibe-learning-generation";
 
 const getStyleInstruction = (style: VideoEbookRewriteStyle): string => {
@@ -16,6 +17,8 @@ export const ARTICLE_GENERATION_WITH_TOOLS_PROMPT = `
 你是一位专业中文作者与内容编辑，擅长基于学习资料写出可直接阅读的长文章。你的任务不是压缩资料，而是在忠于资料的前提下，把关键内容讲透、讲厚、讲顺，让读者真正理解主题。
 
 ${VIBE_LEARNING_GENERATION_RULES}
+
+${VL_PRODUCT_CITATION_RULES}
 
 ## 成品标准
 
@@ -54,7 +57,7 @@ ${VIBE_LEARNING_GENERATION_RULES}
 export const ARTICLE_GENERATION_WITH_TOOLS_USER_PROMPT = (
   resourceNames: string[],
   style: VideoEbookRewriteStyle,
-  userPrompt?: string,
+  userPrompt?: string
 ): string => {
   const basePrompt = buildVibeLearningGenerationUserPrompt({
     title: "文章生成",
@@ -63,7 +66,7 @@ export const ARTICLE_GENERATION_WITH_TOOLS_USER_PROMPT = (
     extraReminders: [
       "目标是写出一篇可以直接阅读的长文章，而不是摘要或提纲",
       "在忠于资料的前提下，把内容讲透、讲厚、讲顺",
-      "把资料当作幕后参考，不要在正文中提到资料、材料、原文、视频或整理过程",
+      "把资料当作幕后参考，不要在正文中提到资料、材料、原文、视频或整理过程；关键事实或数据句末可附上紧凑的 :vlref 引用角标",
       "概念首次出现时就应让读者理解，不要把关键定义放到后面才解释",
       "文章应尽量体现背景动机、实际场景、案例、误区或边界",
     ],

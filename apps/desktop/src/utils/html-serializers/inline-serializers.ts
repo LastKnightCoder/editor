@@ -136,4 +136,16 @@ export const inlineSerializers: HtmlSerializer[] = [
       return `<span class="content-link">${childrenHtml || escapeHtml(element.contentTitle || "正文引用")}</span>`;
     },
   },
+
+  {
+    type: "vl-citation",
+    isBlock: false,
+    toHtml: element => {
+      const label =
+        (typeof element.label === "string" && element.label.trim()) ||
+        (typeof element.resourceName === "string" && element.resourceName.trim()) ||
+        (typeof element.resourceId === "number" ? `#${element.resourceId}` : "资料引用");
+      return `<span class="vl-citation">[${escapeHtml(label)}]</span>`;
+    },
+  },
 ];

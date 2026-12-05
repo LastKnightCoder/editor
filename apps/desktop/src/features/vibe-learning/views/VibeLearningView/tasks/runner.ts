@@ -9,7 +9,7 @@ import { PPTWorkspace } from "@/services/ppt/workspace";
 import { decodePPTFiles, type PPTFiles } from "@/services/ppt/document";
 import type { Descendant } from "slate";
 import { createContent, getContentById, replaceContent } from "@/commands";
-import { createVLNote, updateVLNote } from "@/commands/vibe-learning";
+import { createVLNote, updateVLNote, getVLResourcesByProjectId } from "@/commands/vibe-learning";
 import { createVLQuizSet, createVLQuizItemsBatch } from "@/commands/vl-quiz";
 import { bindDatabaseCommands } from "@/services/command-context";
 import { runGenerationTask, type GenerationRequest } from "@/services/generation-orchestrator";
@@ -27,6 +27,12 @@ import type { LLMModelSetting, LLMProviderSetting, PiThinkingLevel } from "@/typ
 import type { VLNote, VLNoteType } from "@/types/vibe-learning";
 import { getContentLength, getMarkdown } from "@/utils";
 import { parsePartialQuizPrompts, parseQuizResponse } from "./quizParse";
+import {
+  sanitizeVLCitationsInMarkdown,
+  stripVLCitationDirectives,
+  type VLCitationTarget,
+} from "@/utils/vlCitation";
+import { sanitizeVLCitationsInHtml, collectReportCitations } from "@/utils/reportCitations";
 import { addPluginLink } from "@/commands/plugin-links";
 import { locatePluginEntity } from "@/commands/plugin-entities";
 import type { JsonValue, PluginNotebookOutputPlan } from "@tau/plugins";
@@ -97,6 +103,7 @@ interface Runtime {
   /** 停止时中止：生成与插件产物的后续处理共用 */
   abort: AbortController;
   contentId?: number;
+  reportCitations?: VLCitationTarget[];
   ppt?: { workspace: PPTWorkspace; revision: string; original: Descendant[] };
   controller?: AbortController;
   cancelled: boolean;
@@ -108,6 +115,7 @@ const commandsFor = (databaseName: string, signal?: AbortSignal) =>
     {
       createContent,
       getContentById,
+      getVLResourcesByProjectId,
       replaceContent,
       createVLNote,
       updateVLNote,
@@ -409,6 +417,17 @@ export async function startVLTask(
     }
     ppt = { workspace, revision: current.revision, original: current.content };
   }
+  const reportCitations =
+    currentHtml === undefined
+      ? undefined
+      : collectReportCitations(currentHtml, {
+          databaseName: input.mainDbName,
+          projectId: input.projectId,
+          allowedResourceIds: (await commands.getVLResourcesByProjectId(input.projectId)).map(
+            resource => resource.id
+          ),
+        });
+  startSignal?.throwIfAborted();
   const noteId = reuse?.noteId ?? note?.id;
   startSignal?.throwIfAborted();
   store.put({
@@ -435,6 +454,7 @@ export async function startVLTask(
 
   const runtime: Runtime = {
     input,
+    reportCitations,
     ppt,
     contentId,
     plan,
@@ -495,6 +515,12 @@ async function executeInner(
   const taskTools = [tool, ...(runtime.ppt?.workspace.tools ?? [])];
   let liveSaved = "";
   let liveTimer: ReturnType<typeof setInterval> | null = null;
+  let liveWrite: Promise<unknown> = Promise.resolve();
+  const stopLiveSave = async () => {
+    if (liveTimer) clearInterval(liveTimer);
+    liveTimer = null;
+    await liveWrite;
+  };
 
   if (LIVE_SAVE.includes(input.kind) && runtime.contentId) {
     const contentId = runtime.contentId;
@@ -502,8 +528,13 @@ async function executeInner(
       const output = store().tasks[taskId]?.output ?? "";
       if (!output || output === liveSaved) return;
       liveSaved = output;
-      void commands
-        .replaceContent(contentId, { markdown: output })
+      const markdown = sanitizeVLCitationsInMarkdown(output, {
+        allowedResourceIds: input.resourceIds,
+        databaseName: input.mainDbName,
+        projectId: input.projectId,
+      });
+      liveWrite = liveWrite
+        .then(() => commands.replaceContent(contentId, { markdown }))
         .catch(error => console.error("[vl-task] 中途保存失败", error));
     }, 3000);
   }
@@ -706,6 +737,7 @@ async function executeInner(
       );
     });
   } catch (error) {
+    await stopLiveSave();
     // 已写出的正文照常落库（仅半截也可用的类型），产物不白费
     const partial = store().tasks[taskId]?.output ?? "";
     if (partial && KEEP_PARTIAL.includes(input.kind)) {
@@ -732,6 +764,7 @@ async function executeInner(
   }
 
   try {
+    await stopLiveSave();
     writer.flush();
     store().patch(taskId, { output: content, phase: "saving", phaseSource: "builtin" });
     await persist(taskId, runtime, content);
@@ -791,18 +824,38 @@ async function persist(taskId: string, runtime: Runtime, content: string) {
   switch (input.kind) {
     case "outline":
     case "highlights":
-    case "article":
+    case "article": {
+      if (contentId) {
+        const sanitized = sanitizeVLCitationsInMarkdown(content.trim(), {
+          allowedResourceIds: input.resourceIds,
+          databaseName: input.mainDbName,
+          projectId: input.projectId,
+        });
+        await commands.replaceContent(contentId, { markdown: sanitized });
+      }
+      return;
+    }
     case "mindmap":
-      if (contentId) await commands.replaceContent(contentId, { markdown: content.trim() });
+      if (contentId) {
+        await commands.replaceContent(contentId, {
+          markdown: stripVLCitationDirectives(content.trim()),
+        });
+      }
       return;
     case "ppt":
     case "ppt_edit":
       throw new NotebookUiError("task.uncheckedPpt", "缺少已检查的演示文稿");
     case "report":
     case "report_edit": {
-      const html = cleanReportHtmlContent(content);
-      if (!html.trim()) throw new NotebookUiError("task.htmlEmpty", "没有解析出可用的 HTML");
+      const cleanedHtml = cleanReportHtmlContent(content);
+      if (!cleanedHtml.trim()) throw new NotebookUiError("task.htmlEmpty", "没有解析出可用的 HTML");
       if (!contentId) return;
+      const html = sanitizeVLCitationsInHtml(cleanedHtml, {
+        retainedCitations: runtime.reportCitations,
+        allowedResourceIds: input.resourceIds,
+        databaseName: input.mainDbName,
+        projectId: input.projectId,
+      });
       await commands.replaceContent(contentId, { markdown: htmlNoteMarkdown(html) });
       const title = htmlTitle(html);
       if (task?.noteId && title) {
@@ -814,7 +867,11 @@ async function persist(taskId: string, runtime: Runtime, content: string) {
     case "quiz": {
       const quizSetId = task?.quizSetId;
       if (!quizSetId) return;
-      const items = parseQuizResponse(content);
+      const items = parseQuizResponse(content, {
+        allowedResourceIds: input.resourceIds,
+        databaseName: input.mainDbName,
+        projectId: input.projectId,
+      });
       if (items.length === 0) throw new NotebookUiError("task.noQuestions", "没有解析出题目");
       await commands.createVLQuizItemsBatch(
         items.map((item, index) => ({
