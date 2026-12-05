@@ -1,77 +1,43 @@
 import { describe, expect, it } from "vitest";
-import type { TodoRecurrence } from "../../../types";
-import { getStartOfDayTimestamp, isDateScheduledForRecurrence } from "../recurrence";
+import type { TodoRecurrenceDay } from "../../../types";
+import { buildRecurringHeatmap, summarizeRecurrenceDays } from "../recurrence";
 
-function createRecurrence(patch?: Partial<TodoRecurrence>): TodoRecurrence {
-  const now = Date.now();
-  return {
-    id: 1,
-    todoItemId: 101,
-    type: "daily",
-    interval: 1,
-    weekdays: null,
-    monthDay: null,
-    yearMonth: null,
-    yearDay: null,
-    excludeHolidays: false,
-    startDate: now,
-    endDate: null,
-    maxOccurrences: null,
-    createTime: now,
-    updateTime: now,
-    ...patch,
-  };
-}
+const day = (date: number) => new Date(2026, 9, date).getTime();
+const occurrence = (date: number, patch: Partial<TodoRecurrenceDay> = {}): TodoRecurrenceDay => ({
+  recurrenceId: 1,
+  scheduledDate: day(date),
+  originalScheduledDate: day(date),
+  completedAt: null,
+  skipped: false,
+  ...patch,
+});
 
-describe("todo/recurrence", () => {
-  it("daily 类型应按 interval 命中日期", () => {
-    const start = getStartOfDayTimestamp(new Date("2026-02-01T09:00:00"));
-    const recurrence = createRecurrence({
-      type: "daily",
-      interval: 2,
-      startDate: start,
-    });
-
+describe("后端周期实例的显示契约", () => {
+  it("跳过的日期仍保留在热力图中，并区分未完成与已完成", () => {
     expect(
-      isDateScheduledForRecurrence(
-        recurrence,
-        getStartOfDayTimestamp(new Date("2026-02-01T12:00:00"))
+      buildRecurringHeatmap(
+        [
+          occurrence(1, { skipped: true }),
+          occurrence(2),
+          occurrence(3, { completedAt: 123 }),
+          occurrence(4),
+        ],
+        day(4)
       )
-    ).toBe(true);
-    expect(
-      isDateScheduledForRecurrence(
-        recurrence,
-        getStartOfDayTimestamp(new Date("2026-02-02T12:00:00"))
-      )
-    ).toBe(false);
-    expect(
-      isDateScheduledForRecurrence(
-        recurrence,
-        getStartOfDayTimestamp(new Date("2026-02-03T12:00:00"))
-      )
-    ).toBe(true);
+    ).toEqual([
+      { date: day(1), status: "skipped" },
+      { date: day(2), status: "missed" },
+      { date: day(3), status: "completed" },
+      { date: day(4), status: "upcoming" },
+    ]);
   });
 
-  it("weekly 类型应按 weekday 与 interval 命中", () => {
-    const start = getStartOfDayTimestamp(new Date("2026-02-02T09:00:00"));
-    const recurrence = createRecurrence({
-      type: "weekly",
-      interval: 1,
-      startDate: start,
-      weekdays: [1, 3, 5],
-    });
-
+  it("同日多个实例未全部完成时不能把整日标为完成", () => {
+    const completed = occurrence(1, { completedAt: 123 });
+    expect(summarizeRecurrenceDays([completed, occurrence(1)])?.completedAt).toBeNull();
     expect(
-      isDateScheduledForRecurrence(
-        recurrence,
-        getStartOfDayTimestamp(new Date("2026-02-04T12:00:00"))
-      )
-    ).toBe(true);
-    expect(
-      isDateScheduledForRecurrence(
-        recurrence,
-        getStartOfDayTimestamp(new Date("2026-02-05T12:00:00"))
-      )
-    ).toBe(false);
+      summarizeRecurrenceDays([completed, occurrence(1, { completedAt: 456 })])?.completedAt
+    ).toBe(456);
+    expect(summarizeRecurrenceDays([])).toBeNull();
   });
 });

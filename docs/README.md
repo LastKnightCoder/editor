@@ -125,6 +125,8 @@ Notebook 阅读、跨资料检索、摘录与测验导入闪卡的契约见[桌�
 
 [Notebook 回答质量与上下文工程优化](./tasks/notebook-answer-quality/README.md) 记录 Notebook 检索瘦身、零成本目录大纲、标题感知与 Contextual Chunking 分块、Prefix Cache 保护及多文档调研的分阶段方案与验证计划。
 
+[待办与日程双端对齐（P0）](./tasks/todo-schedule-alignment/README.md) 记录移动端待办与日程相对 Schema v24 及桌面端的字段补齐、遗留清理、高危 Bug 修复、全局搜索与 AI 工具对齐方案及交互设计稿位置。
+
 ## notes/ — 一次性产物
 
 调研快照、审查结果与验证记录按日期命名，写完冻结，超期评估清理。活文档和代码不得依赖 notes，长期有效的内容应归入对应权威位置。

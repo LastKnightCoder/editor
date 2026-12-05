@@ -249,6 +249,40 @@ pub(crate) fn occurrences_for_metadata(
     zone: CalendarTimeZone,
     holidays: &HolidayDays,
 ) -> Result<Option<std::collections::BTreeMap<i64, i64>>, String> {
+    collect_metadata_occurrences(metadata, start, end, zone, holidays, false)
+}
+
+pub(crate) fn scheduled_occurrences(
+    tx: &Transaction<'_>,
+    todo_id: i64,
+    metadata: &Value,
+    start: i64,
+    end: i64,
+    zone: CalendarTimeZone,
+    holidays: &HolidayDays,
+) -> Result<std::collections::BTreeMap<i64, i64>, String> {
+    if let Some(days) = collect_metadata_occurrences(metadata, start, end, zone, holidays, true)? {
+        return Ok(days);
+    }
+    let Some(rule) = load_recurrence(tx, todo_id)? else {
+        return Ok(Default::default());
+    };
+    Ok(
+        generate_occurrences_in_window(&rule, start, end, zone, holidays)
+            .into_iter()
+            .map(|day| (day, day))
+            .collect(),
+    )
+}
+
+fn collect_metadata_occurrences(
+    metadata: &Value,
+    start: i64,
+    end: i64,
+    zone: CalendarTimeZone,
+    holidays: &HolidayDays,
+    include_skipped: bool,
+) -> Result<Option<std::collections::BTreeMap<i64, i64>>, String> {
     let Some(segments) = metadata["segments"]
         .as_array()
         .filter(|values| !values.is_empty())
@@ -313,7 +347,7 @@ pub(crate) fn occurrences_for_metadata(
             let (year, month, day) = civil_from_days(original);
             let state =
                 &metadata["occurrenceState"][format!("{series}/{year:04}-{month:02}-{day:02}")];
-            if state["skipped"].as_bool().unwrap_or(false) {
+            if !include_skipped && state["skipped"].as_bool().unwrap_or(false) {
                 continue;
             }
             let actual = if let Some(value) = state["scheduledAt"].as_str() {

@@ -87,7 +87,9 @@ export type UnifiedSearchResultType =
   | "project-item"
   | "diary-daily"
   | "plugin-entity"
-  | "flashcard";
+  | "flashcard"
+  | "todo"
+  | "calendar-event";
 
 export interface PluginEntityMetadata {
   pluginId: string;
@@ -349,6 +351,8 @@ export interface DiaryTagSetting {
 export type TodoItemType = "normal" | "deadline" | "planned" | "recurring";
 /** 可选的任务类型（类型选择器用） */
 export const SELECTABLE_TODO_TYPES = ["normal", "deadline", "recurring"] as const;
+export type TodoPriority = "none" | "low" | "medium" | "high";
+export const TODO_PRIORITIES: readonly TodoPriority[] = ["none", "low", "medium", "high"];
 
 /* ── 番茄专注（与桌面端 apps/desktop/src/types/pomodoro.ts 同构） ── */
 
@@ -490,6 +494,8 @@ export interface TodoItem {
   isArchived: boolean;
   createTime: number;
   updateTime: number;
+  priority: TodoPriority;
+  tags: string[];
   recurrence?: TodoRecurrence | null;
 }
 
@@ -500,6 +506,14 @@ export interface TodoRecurrenceCompletion {
   completedAt?: number | null;
   skipped: boolean;
   createTime: number;
+}
+
+export interface TodoRecurrenceDay {
+  recurrenceId: number;
+  scheduledDate: number;
+  originalScheduledDate: number;
+  completedAt: number | null;
+  skipped: boolean;
 }
 
 export interface TodoGroupStats {
@@ -539,6 +553,7 @@ export interface ListTodoItemsPayload {
 
 export interface ListTodoItemsByTypePayload {
   type: Exclude<TodoSystemGroupType, null>;
+  includeArchived?: boolean;
 }
 
 export interface CreateTodoItemPayload {
@@ -550,6 +565,8 @@ export interface CreateTodoItemPayload {
   startAt?: number | null;
   dueAt?: number | null;
   remindBefore?: number | null;
+  priority?: TodoPriority;
+  tags?: string[];
 }
 
 export type CreateRelativePosition = "child" | "above" | "below";
@@ -563,6 +580,8 @@ export interface CreateTodoItemRelativePayload {
   startAt?: number | null;
   dueAt?: number | null;
   remindBefore?: number | null;
+  priority?: TodoPriority;
+  tags?: string[];
 }
 
 export interface UpdateTodoItemPayload {
@@ -573,6 +592,8 @@ export interface UpdateTodoItemPayload {
   startAt?: number | null;
   dueAt?: number | null;
   remindBefore?: number | null;
+  priority?: TodoPriority;
+  tags?: string[];
 }
 
 export interface ToggleTodoCompletePayload {

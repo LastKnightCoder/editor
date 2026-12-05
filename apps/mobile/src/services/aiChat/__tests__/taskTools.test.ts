@@ -3,7 +3,9 @@ import type { AiToolExecutionContext } from "@tau/ai/contracts";
 
 const tauri = vi.hoisted(() => ({
   todoListGroups: vi.fn(),
+  todoListItems: vi.fn(),
   todoListItemsByType: vi.fn(),
+  todoGetItemById: vi.fn(),
   todoCreateItem: vi.fn(),
   todoUpdateItem: vi.fn(),
   todoToggleCompleteCascade: vi.fn(),
@@ -31,6 +33,7 @@ import {
   queryTodosTool,
   setTodoCompletedTool,
   updateTodoTool,
+  TASK_TOOLS,
 } from "../taskTools";
 import type { HostTool } from "../tool";
 
@@ -56,18 +59,61 @@ const item = (id: number, patch: object = {}) => ({
   ...patch,
 });
 
+it("日程更新与删除拒绝省略版本，并将并发版本冲突返回为可重试结果", async () => {
+  const event = {
+    id: 7,
+    title: "会议",
+    calendarId: 1,
+    calendarTitle: "工作",
+    isInSystemEvent: false,
+    startDate: day(2026, 12, 5),
+    endDate: null,
+    startTime: 540,
+    endTime: 600,
+    allDay: false,
+    detailContentId: 0,
+    color: null,
+    updateTime: 123,
+  };
+  tauri.calendarEventGetById.mockResolvedValue(event);
+  for (const name of ["update_calendar_event", "delete_calendar_event"]) {
+    const tool = TASK_TOOLS.find(tool => tool.name === name);
+    if (!tool) throw new Error("缺少日程写入工具");
+    expect(await run(tool, { eventId: "7", patch: { title: "新会议" } })).toMatchObject({
+      errorCode: "EVENT_REVISION_REQUIRED",
+    });
+    expect(
+      await run(tool, { eventId: "7", revision: "122", patch: { title: "新会议" } })
+    ).toMatchObject({ errorCode: "EVENT_REVISION_CONFLICT" });
+    tauri.calendarEventUpdate.mockRejectedValue("CALENDAR_EVENT_REVISION_CONFLICT: 已修改");
+    tauri.calendarEventDelete.mockRejectedValue("CALENDAR_EVENT_REVISION_CONFLICT: 已修改");
+    expect(
+      await run(tool, { eventId: "7", revision: "123", patch: { title: "新会议" } })
+    ).toMatchObject({ errorCode: "EVENT_REVISION_CONFLICT" });
+  }
+  expect(tauri.calendarEventUpdate).toHaveBeenCalledWith(
+    expect.objectContaining({ expectedUpdateTime: 123 })
+  );
+  expect(tauri.calendarEventDelete).toHaveBeenCalledWith(7, 123);
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   tauri.todoListGroups.mockResolvedValue([
     { id: 9, title: "全部", isSystem: true, isArchived: false },
     { id: 1, title: "工作", isSystem: false, isArchived: false },
   ]);
-  tauri.todoListItemsByType.mockResolvedValue([
+  const seed = [
     item(1, { dueAt: day(2026, 10, 29, 18) }),
     item(2, { title: "写周报", dueAt: day(2026, 11, 2) }),
     item(3, { parentId: 2 }),
     item(4, { isArchived: true }),
-  ]);
+  ];
+  tauri.todoListItemsByType.mockResolvedValue(seed);
+  tauri.todoListItems.mockResolvedValue(seed);
+  tauri.todoGetItemById.mockImplementation(
+    async (id: number) => seed.find(v => v.id === id) ?? null
+  );
 });
 
 it("解析本地时间：全天与定时，拒绝非法日期", () => {
@@ -97,6 +143,7 @@ it("create_todo 缺省落到第一个非系统清单，解析截止时间", asyn
     groupId: 1,
     parentId: null,
     title: "买牛奶",
+    type: "deadline",
     dueAt: day(2026, 10, 31, 9),
   });
   expect(result).toMatchObject({
@@ -125,7 +172,7 @@ it("有子待办时删除须明确 cascade；周期任务不支持单次完成",
   await run(deleteTodoTool, { taskRef: "2", revision: "102", children: "cascade" });
   expect(tauri.todoDeleteItemCascade).toHaveBeenCalledWith(2);
 
-  tauri.todoListItemsByType.mockResolvedValue([item(5, { recurrence: { id: 1 } })]);
+  tauri.todoGetItemById.mockResolvedValueOnce(item(5, { recurrence: { id: 1 } }));
   expect(
     await run(setTodoCompletedTool, { taskRef: "5", revision: "105", completed: true })
   ).toMatchObject({ errorCode: "RECURRING_UNSUPPORTED" });

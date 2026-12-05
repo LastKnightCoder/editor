@@ -4,10 +4,11 @@ import { useMobileContentKit } from "../../services/editorKit";
 import {
   Bell,
   CalendarDays,
-  Check,
   Clock,
   Flag,
+  Folder,
   MoreHorizontal,
+  Plus,
   RefreshCw,
   Trash2,
 } from "lucide-react";
@@ -16,13 +17,8 @@ import { Editor, type EditorRef } from "@tau/editor";
 import type { Descendant } from "slate";
 import * as tauri from "../../services/tauri";
 import { getQueryClient } from "../../router";
-import type {
-  RecurrenceType,
-  TodoItem,
-  TodoRecurrence,
-  TodoRecurrenceCompletion,
-} from "../../types";
-import { SELECTABLE_TODO_TYPES } from "../../types";
+import type { RecurrenceType, TodoItem, TodoPriority, TodoRecurrence } from "../../types";
+import { SELECTABLE_TODO_TYPES, TODO_PRIORITIES } from "../../types";
 import {
   EMPTY_EDITOR_CONTENT,
   getContentLength,
@@ -32,16 +28,21 @@ import {
 import { useEditContent } from "../../hooks/useEditContent";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import { clampText } from "../../utils/richTextText";
-import {
-  getStartOfDayTimestamp,
-  getTodayNormalized,
-  isDateScheduledForRecurrence,
-  isTodayScheduled,
-} from "./recurrence";
+import { getTodayNormalized, buildRecurringHeatmap, type HeatmapCell } from "./recurrence";
 import { toggleTodoComplete } from "./toggleComplete";
+import { TodoCheck } from "./TodoCheck";
+import {
+  PRIORITY_TONE,
+  PriorityIcon,
+  TodoTagPill,
+  normalizeTagList,
+} from "./components/TodoPriorityBadge";
+import { TagPickerSheet } from "./components/TagPickerSheet";
+import { RecurrenceSheet, type RecurrenceFormValue } from "./components/RecurrenceSheet";
+import { useLocalDay } from "../../hooks/useLocalDay";
 import { useRecurringTaskStatus } from "./useRecurringTaskStatus";
 import { useTodoStore } from "./store/useTodoStore";
-import { useTodoItems } from "./queries";
+import { useTodoGroups, useTodoItemById, useTodoItems, useTodoRecurrenceDays } from "./queries";
 import { ActionSheet } from "../../components/ActionSheet";
 import type { ActionSheetItem } from "../../components/ActionSheet";
 import { DateTimePickerSheet } from "../../components/DateTimePickerSheet";
@@ -68,13 +69,6 @@ type TodoDetailPageProps = {
   groupId?: number;
   onBack: () => void;
   onError: (error: unknown, fallback: string) => void;
-};
-
-type HeatmapCellStatus = "completed" | "skipped" | "missed" | "upcoming";
-
-type HeatmapCell = {
-  date: number;
-  status: HeatmapCellStatus;
 };
 
 const TYPE_LABELS: Record<TodoItem["type"], string> = {
@@ -108,34 +102,6 @@ function formatShortDateTime(
   }).format(ts);
 }
 
-function buildHeatmap(
-  recurrence: TodoRecurrence,
-  completions: TodoRecurrenceCompletion[]
-): HeatmapCell[] {
-  const completionMap = new Map<number, TodoRecurrenceCompletion>();
-  completions.forEach(completion => {
-    completionMap.set(getStartOfDayTimestamp(completion.scheduledDate), completion);
-  });
-  const today = getTodayNormalized();
-  const cells: HeatmapCell[] = [];
-  for (let offset = 29; offset >= 0; offset -= 1) {
-    // 归一化到本地零点再查表：DST 切换日一天不足 24h，直接用 today - n*24h 会落在前一日 23 点导致错判
-    const date = getStartOfDayTimestamp(today - offset * 24 * 60 * 60 * 1000);
-    if (!isDateScheduledForRecurrence(recurrence, date)) continue;
-    const completion = completionMap.get(date);
-    let status: HeatmapCellStatus = "upcoming";
-    if (completion?.completedAt != null) {
-      status = "completed";
-    } else if (completion?.skipped) {
-      status = "skipped";
-    } else if (date < today) {
-      status = "missed";
-    }
-    cells.push({ date, status });
-  }
-  return cells;
-}
-
 function recurrenceTypeLabel(type: RecurrenceType): string {
   if (type === "daily") return todoTranslator.t("recurrence.daily");
   if (type === "weekdays") return todoTranslator.t("recurrence.weekdays");
@@ -145,34 +111,57 @@ function recurrenceTypeLabel(type: RecurrenceType): string {
   return todoTranslator.t("recurrence.custom");
 }
 
-export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailPageProps) {
+export function TodoDetailPage({
+  todoId,
+  groupId: _groupId,
+  onBack,
+  onError,
+}: TodoDetailPageProps) {
   const { t: translate, locale } = useTodoI18n();
   const { t: reminderT } = useI18n(reminderMessages, mobileI18n);
   const contentKit = useMobileContentKit("edit");
   const store = useTodoStore();
   const scrollRef = useRef<HTMLDivElement>(null);
   useEdgeFade(scrollRef);
-  const activeGroupId = useTodoStore(state => state.activeGroupId);
-  const resolvedGroupId = groupId ?? activeGroupId ?? undefined;
-  const itemsQuery = useTodoItems({ groupId: resolvedGroupId });
-  // 依赖 query 缓存的稳定数组引用，而非每次渲染重建的包装对象
-  const current = useMemo(
-    () => itemsQuery.data?.find(item => item.id === todoId) ?? null,
-    [itemsQuery.data, todoId]
+  const itemQuery = useTodoItemById(todoId);
+  const groupsQuery = useTodoGroups();
+  const allItemsQuery = useTodoItems({ systemType: "all" });
+  const current = itemQuery.data ?? null;
+  const groups = groupsQuery.data ?? [];
+  const tagSuggestions = useMemo(
+    () => normalizeTagList((allItemsQuery.data ?? []).flatMap(item => item.tags ?? [])),
+    [allItemsQuery.data]
   );
   const recurringStatus = useRecurringTaskStatus(current);
+  const today = useLocalDay();
+  const historyStart = useMemo(() => {
+    const date = new Date(today);
+    date.setDate(date.getDate() - 29);
+    return date.getTime();
+  }, [today]);
+  const recurrenceDaysQuery = useTodoRecurrenceDays(
+    current?.type === "recurring" ? [todoId] : [],
+    historyStart,
+    today
+  );
+  const heatmap = useMemo(
+    () => buildRecurringHeatmap(recurrenceDaysQuery.data?.[todoId] ?? [], today),
+    [recurrenceDaysQuery.data, todoId, today]
+  );
+  const recurrenceCompletions = (recurrenceDaysQuery.data?.[todoId] ?? []).filter(
+    day => day.completedAt != null || day.skipped
+  );
 
   const [title, setTitle] = useState("");
   const [descriptionContentId, setDescriptionContentId] = useState<number | null>(null);
-  const [heatmap, setHeatmap] = useState<HeatmapCell[]>([]);
-  const [recurrenceCompletions, setRecurrenceCompletions] = useState<TodoRecurrenceCompletion[]>(
-    []
-  );
 
   // Sheets
+  const [groupSheetOpen, setGroupSheetOpen] = useState(false);
   const [typeSheetOpen, setTypeSheetOpen] = useState(false);
-  const [startTimeSheetOpen, setStartTimeSheetOpen] = useState(false);
+  const [prioritySheetOpen, setPrioritySheetOpen] = useState(false);
+  const [tagsSheetOpen, setTagsSheetOpen] = useState(false);
   const [dueTimeSheetOpen, setDueTimeSheetOpen] = useState(false);
+  const [recurrenceSheetOpen, setRecurrenceSheetOpen] = useState(false);
   const [reminderSheetOpen, setReminderSheetOpen] = useState(false);
   const [expectedReminderOffsets, setExpectedReminderOffsets] = useState<number[] | undefined>(
     undefined
@@ -236,10 +225,10 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
   }, [currentId, currentTitle, currentDescriptionContentId]);
 
   useEffect(() => {
-    if (current || !itemsQuery.error) return;
-    onError(itemsQuery.error, todoTranslator.t("error.detail"));
+    if (current || !itemQuery.error) return;
+    onError(itemQuery.error, todoTranslator.t("error.detail"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, itemsQuery.error]);
+  }, [current, itemQuery.error]);
 
   // 标题 textarea 自增高（rows=1 起点，换行自动撑高）
   useEffect(() => {
@@ -257,34 +246,9 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   useEffect(() => {
-    const recurrence = recurringStatus.recurrence;
-    if (!recurrence) {
-      setHeatmap([]);
-      setRecurrenceCompletions([]);
-      return;
-    }
-    let cancelled = false;
-    const loadCompletions = async () => {
-      try {
-        const endDate = getTodayNormalized();
-        const startDate = endDate - 60 * 24 * 60 * 60 * 1000;
-        const completions = await tauri.todoGetRecurrenceCompletions(
-          recurrence.id,
-          startDate,
-          endDate
-        );
-        if (cancelled) return;
-        setRecurrenceCompletions(completions);
-        setHeatmap(buildHeatmap(recurrence, completions));
-      } catch (error) {
-        if (!cancelled) onErrorRef.current(error, todoTranslator.t("error.records"));
-      }
-    };
-    void loadCompletions();
-    return () => {
-      cancelled = true;
-    };
-  }, [recurringStatus.recurrence]);
+    const error = recurrenceDaysQuery.error ?? recurringStatus.error;
+    if (error) onErrorRef.current(error, todoTranslator.t("error.records"));
+  }, [recurrenceDaysQuery.error, recurringStatus.error]);
 
   const handleSaveTitle = async () => {
     if (!current) return;
@@ -307,11 +271,28 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
       startAt: number | null;
       dueAt: number | null;
       remindBefore: number | null;
+      priority: TodoPriority;
+      tags: string[];
     }>
   ) => {
     if (!current) return;
     try {
       await store.updateItem({ id: current.id, ...patch });
+      return true;
+    } catch (error) {
+      onError(error, todoTranslator.t("error.update"));
+      return false;
+    }
+  };
+
+  const handleMoveGroup = async (toGroupId: number) => {
+    if (!current || toGroupId === current.groupId) return;
+    try {
+      await store.moveAndReorder({
+        id: current.id,
+        toGroupId,
+        toParentId: current.parentId,
+      });
     } catch (error) {
       onError(error, todoTranslator.t("error.update"));
     }
@@ -341,21 +322,6 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
     }
   };
 
-  const reloadRecurrence = async () => {
-    const recurrence = await tauri.todoGetRecurrenceByItem(todoId);
-    if (!recurrence) {
-      setHeatmap([]);
-      setRecurrenceCompletions([]);
-      return;
-    }
-    const endDate = getTodayNormalized();
-    const startDate = endDate - 60 * 24 * 60 * 60 * 1000;
-    const completions = await tauri.todoGetRecurrenceCompletions(recurrence.id, startDate, endDate);
-    setRecurrenceCompletions(completions);
-    setHeatmap(buildHeatmap(recurrence, completions));
-    // 完成状态变化由 invalidate 自动刷新订阅
-  };
-
   const handleEnsureRecurrence = async (): Promise<TodoRecurrence> => {
     if (!current) throw new Error("TODO_NOT_FOUND: todo item does not exist");
     const existing = await tauri.todoGetRecurrenceByItem(current.id);
@@ -372,20 +338,84 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
     if (!current || current.type !== "recurring") return;
     try {
       const recurrence = await handleEnsureRecurrence();
-      if (!isTodayScheduled(recurrence))
-        throw new Error("TODO_RECURRENCE_INVALID: today is not scheduled");
       const today = getTodayNormalized();
-      const completion = await tauri.todoGetRecurrenceCompletion(recurrence.id, today);
-      if (completion?.completedAt != null) {
+      const days = await tauri.todoGetRecurrenceDays([current.id], today, today);
+      if (days[current.id]?.length && days[current.id].every(day => day.completedAt != null)) {
         await tauri.todoUncompleteRecurrence(recurrence.id, today);
       } else {
         await tauri.todoCompleteRecurrence(recurrence.id, today);
       }
       // 直调 tauri 绕过了 store 封装，手动失效缓存让列表与统计同步刷新
       getQueryClient().invalidateQueries({ queryKey: ["todo"] });
-      await reloadRecurrence();
     } catch (error) {
       onError(error, todoTranslator.t("error.checkin"));
+    }
+  };
+
+  const handleSkipTodayRecurring = async () => {
+    if (!current || current.type !== "recurring") return;
+    try {
+      const recurrence = await handleEnsureRecurrence();
+      const today = getTodayNormalized();
+      if (recurringStatus.isTodaySkipped) {
+        await tauri.todoUncompleteRecurrence(recurrence.id, today);
+      } else {
+        await tauri.todoSkipRecurrence(recurrence.id, today);
+      }
+      getQueryClient().invalidateQueries({ queryKey: ["todo"] });
+    } catch (error) {
+      onError(error, todoTranslator.t("error.checkin"));
+    }
+  };
+
+  const handleSaveRecurrenceRule = async (value: RecurrenceFormValue) => {
+    if (!current) return;
+    try {
+      if (recurringStatus.recurrence) {
+        await tauri.todoUpdateRecurrence({
+          id: recurringStatus.recurrence.id,
+          type: value.type,
+          interval: value.interval,
+          weekdays: value.weekdays,
+          monthDay: value.monthDay,
+          yearMonth: value.yearMonth,
+          yearDay: value.yearDay,
+          excludeHolidays: value.excludeHolidays,
+          startDate: value.startDate,
+          endDate: value.endDate,
+          maxOccurrences: value.maxOccurrences,
+        });
+      } else {
+        await tauri.todoCreateRecurrence({
+          todoItemId: current.id,
+          type: value.type,
+          interval: value.interval,
+          weekdays: value.weekdays,
+          monthDay: value.monthDay,
+          yearMonth: value.yearMonth,
+          yearDay: value.yearDay,
+          excludeHolidays: value.excludeHolidays,
+          startDate: value.startDate,
+          endDate: value.endDate,
+          maxOccurrences: value.maxOccurrences,
+        });
+      }
+      getQueryClient().invalidateQueries({ queryKey: ["todo"] });
+    } catch (error) {
+      onError(error, todoTranslator.t("error.recurrenceSave"));
+      throw error;
+    }
+  };
+
+  const handleRemoveRecurrenceRule = async () => {
+    if (!current) return;
+    try {
+      await tauri.todoDeleteRecurrenceByItem(current.id);
+      await store.updateItem({ id: current.id, type: "normal" });
+      getQueryClient().invalidateQueries({ queryKey: ["todo"] });
+    } catch (error) {
+      onError(error, todoTranslator.t("error.recurrenceRemove"));
+      throw error;
     }
   };
 
@@ -398,7 +428,6 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
         await tauri.todoCompleteRecurrence(recurringStatus.recurrence.id, cell.date);
       }
       getQueryClient().invalidateQueries({ queryKey: ["todo"] });
-      await reloadRecurrence();
     } catch (error) {
       onError(error, todoTranslator.t("error.heatmap"));
     }
@@ -466,6 +495,17 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
     }
   };
 
+  if (itemQuery.isLoading && !current) {
+    return (
+      <div className="mobile-kb-screen bg-page fixed inset-0 z-50 flex flex-col">
+        <PageHeader title={translate("detail.title")} onBack={onBack} />
+        <div className="text-ink-3 flex flex-1 items-center justify-center text-sm">
+          {translate("loading")}
+        </div>
+      </div>
+    );
+  }
+
   if (!current) {
     return (
       <div className="mobile-kb-screen bg-page fixed inset-0 z-50 flex flex-col">
@@ -525,18 +565,18 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
         >
           {/* 标题编辑区：大完成圈 + 无边框标题输入 */}
           <div className="flex items-start gap-3 px-4 pt-3.5">
-            <button
-              type="button"
-              role="checkbox"
-              aria-checked={mainDone}
-              aria-label={mainDone ? translate("action.uncomplete") : translate("action.complete")}
-              onClick={handleToggleMain}
-              className={`mt-0.5 grid h-[27px] w-[27px] shrink-0 place-items-center rounded-full border-[2.5px] transition-all duration-200 ${
-                mainDone ? "border-accent bg-accent shadow-lift" : "border-ink-3/50 bg-surface"
-              }`}
-            >
-              {mainDone ? <Check size={14} strokeWidth={3.4} className="text-ink-inverse" /> : null}
-            </button>
+            <div className="mt-0.5">
+              <TodoCheck
+                size="lg"
+                checked={mainDone}
+                recurring={current.type === "recurring"}
+                overdue={isOverdue}
+                aria-label={
+                  mainDone ? translate("action.uncomplete") : translate("action.complete")
+                }
+                onToggle={handleToggleMain}
+              />
+            </div>
             <textarea
               ref={titleTextareaRef}
               value={title}
@@ -556,8 +596,18 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
             />
           </div>
 
-          {/* 属性胶囊行：点击弹 Sheet 修改，按类型展示相关字段 */}
+          {/* 属性胶囊行：分组 / 类型 / 优先级 / 截止或周期 / 提醒（已移除退役的 startAt 选择器） */}
           <div className="flex flex-wrap gap-1.5 pt-3 pr-4 pb-1 pl-[55px]">
+            {groups.length > 0 && current.parentId == null ? (
+              <button
+                type="button"
+                onClick={() => setGroupSheetOpen(true)}
+                className={`${chipBaseClass} bg-surface border-line-1 text-ink-2 border`}
+              >
+                <Folder size={12} />
+                {groups.find(g => g.id === current.groupId)?.title ?? translate("group.choose")}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setTypeSheetOpen(true)}
@@ -566,22 +616,26 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
               <Flag size={12} />
               {TYPE_LABELS[current.type]}
             </button>
-            {/* 时间/提醒胶囊常驻（recurring 除外——其日程由周期规则决定）：
-              未设置的字段以中性「设置 xx」胶囊占位，保证随时可补填 */}
+            <button
+              type="button"
+              onClick={() => setPrioritySheetOpen(true)}
+              className={`${chipBaseClass} ${PRIORITY_TONE[current.priority ?? "none"].chip}`}
+            >
+              {current.priority && current.priority !== "none" ? (
+                <PriorityIcon priority={current.priority} />
+              ) : null}
+              {current.priority && current.priority !== "none"
+                ? translate(`priority.full.${current.priority}`)
+                : translate("priority.set")}
+            </button>
+            {current.type === "planned" && current.startAt ? (
+              <span className={`${chipBaseClass} bg-tag-2-soft text-tag-2`}>
+                <CalendarDays size={12} />
+                {formatShortDateTime(current.startAt, locale)}
+              </span>
+            ) : null}
             {current.type !== "recurring" && (
               <>
-                <button
-                  type="button"
-                  onClick={() => setStartTimeSheetOpen(true)}
-                  className={`${chipBaseClass} ${
-                    current.startAt ? "bg-tag-2-soft text-tag-2" : "bg-page text-ink-3"
-                  }`}
-                >
-                  <CalendarDays size={12} />
-                  {current.startAt
-                    ? formatShortDateTime(current.startAt, locale)
-                    : translate("start.set")}
-                </button>
                 <button
                   type="button"
                   onClick={() => setDueTimeSheetOpen(true)}
@@ -616,14 +670,22 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
                 </button>
               </>
             )}
-            {current.type === "recurring" && recurringStatus.recurrence && (
-              <span className={`${chipBaseClass} bg-tag-1-soft text-tag-1`}>
+            {current.type === "recurring" && (
+              <button
+                type="button"
+                onClick={() => setRecurrenceSheetOpen(true)}
+                className={`${chipBaseClass} bg-tag-1-soft text-tag-1`}
+              >
                 <RefreshCw size={12} />
-                {translate("recurrence.summary", {
-                  type: recurrenceTypeLabel(recurringStatus.recurrence.type),
-                  amount: Math.max(1, recurringStatus.recurrence.interval).toLocaleString(locale),
-                })}
-              </span>
+                {recurringStatus.recurrence
+                  ? translate("recurrence.summary", {
+                      type: recurrenceTypeLabel(recurringStatus.recurrence.type),
+                      amount: Math.max(1, recurringStatus.recurrence.interval).toLocaleString(
+                        locale
+                      ),
+                    })
+                  : translate("recurrence.configure")}
+              </button>
             )}
             {current.type === "recurring" && (
               <button
@@ -639,6 +701,29 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
                 {reminderLabel}
               </button>
             )}
+          </div>
+
+          {/* 标签行 */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-1.5 pr-4 pb-0.5 pl-[55px]">
+            {(current.tags ?? []).map(tag => (
+              <TodoTagPill
+                key={tag}
+                tag={tag}
+                onRemove={() =>
+                  void handleUpdateItemField({
+                    tags: (current.tags ?? []).filter(t => t !== tag),
+                  })
+                }
+              />
+            ))}
+            <button
+              type="button"
+              onClick={() => setTagsSheetOpen(true)}
+              className="border-line-1 text-ink-3 active:text-ink-1 inline-flex h-[22px] items-center gap-0.5 rounded-full border border-dashed px-2 text-[11px] font-bold"
+            >
+              <Plus size={11} />
+              {translate("tags.add")}
+            </button>
           </div>
 
           {/* 元信息小字：创建/完成时间，与胶囊行左对齐（非交互，弱化为辅助信息） */}
@@ -667,21 +752,38 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
                       : translate("recurrence.none")}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleToggleTodayRecurring();
-                  }}
-                  className={`rounded-full px-5 py-2.5 text-sm font-bold transition-transform active:scale-95 ${
-                    recurringStatus.isTodayCompleted
-                      ? "bg-tag-1-soft text-tag-1"
-                      : "bg-accent shadow-lift text-ink-inverse"
-                  }`}
-                >
-                  {recurringStatus.isTodayCompleted
-                    ? translate("action.undoToday")
-                    : translate("action.today")}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleSkipTodayRecurring();
+                    }}
+                    className={`rounded-full px-3.5 py-2 text-xs font-bold transition-transform active:scale-95 ${
+                      recurringStatus.isTodaySkipped
+                        ? "bg-warn-soft text-warn"
+                        : "border-line-1 bg-page text-ink-2 border"
+                    }`}
+                  >
+                    {recurringStatus.isTodaySkipped
+                      ? translate("action.skippedToday")
+                      : translate("action.skipToday")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleToggleTodayRecurring();
+                    }}
+                    className={`rounded-full px-4 py-2 text-xs font-bold transition-transform active:scale-95 ${
+                      recurringStatus.isTodayCompleted
+                        ? "bg-tag-1-soft text-tag-1"
+                        : "bg-accent shadow-lift text-ink-inverse"
+                    }`}
+                  >
+                    {recurringStatus.isTodayCompleted
+                      ? translate("action.undoToday")
+                      : translate("action.today")}
+                  </button>
+                </div>
               </div>
               {recurringStatus.isLoading ? (
                 <div className="text-ink-2 mt-3 text-xs">{translate("recurrence.loading")}</div>
@@ -691,7 +793,11 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
                     recurringStatus.isTodayScheduled ? "recurrence.scheduled" : "recurrence.off",
                     {
                       status: translate(
-                        recurringStatus.isTodayCompleted ? "recurrence.done" : "recurrence.open"
+                        recurringStatus.isTodayCompleted
+                          ? "recurrence.done"
+                          : recurringStatus.isTodaySkipped
+                            ? "recurrence.skipped"
+                            : "recurrence.open"
                       ),
                     }
                   )}
@@ -848,35 +954,66 @@ export function TodoDetailPage({ todoId, groupId, onBack, onError }: TodoDetailP
         }}
       />
 
-      {/* 开始时间（未设置时默认落到今天 09:00） */}
-      <DateTimePickerSheet
-        open={startTimeSheetOpen}
-        title={translate("date.start")}
-        value={current.startAt ?? null}
-        defaultHour={9}
-        onConfirm={timestamp => {
-          void handleUpdateItemField({ startAt: timestamp });
-          setStartTimeSheetOpen(false);
-        }}
-        onClear={() => {
-          void handleUpdateItemField({ startAt: null });
-          setStartTimeSheetOpen(false);
-        }}
-        onClose={() => setStartTimeSheetOpen(false)}
+      {/* 分组选择 */}
+      <ActionSheet
+        open={groupSheetOpen}
+        title={translate("group.move")}
+        items={groups.map(group => ({
+          label: group.title,
+          selected: current.groupId === group.id,
+          onClick: () => void handleMoveGroup(group.id),
+        }))}
+        onClose={() => setGroupSheetOpen(false)}
       />
 
-      {/* 截止时间（未设置时默认落到今天 18:00） */}
+      {/* 优先级选择 */}
+      <ActionSheet
+        open={prioritySheetOpen}
+        title={translate("priority.choose")}
+        items={TODO_PRIORITIES.map(priority => ({
+          label: translate(`priority.full.${priority}`),
+          selected: (current.priority ?? "none") === priority,
+          onClick: () => void handleUpdateItemField({ priority }),
+        }))}
+        onClose={() => setPrioritySheetOpen(false)}
+      />
+
+      {/* 标签管理 */}
+      <TagPickerSheet
+        open={tagsSheetOpen}
+        value={current.tags ?? []}
+        suggestions={tagSuggestions}
+        onChange={tags => handleUpdateItemField({ tags })}
+        onClose={() => setTagsSheetOpen(false)}
+      />
+
+      {/* 周期规则编辑器 */}
+      <RecurrenceSheet
+        open={recurrenceSheetOpen}
+        recurrence={recurringStatus.recurrence}
+        onSave={handleSaveRecurrenceRule}
+        onRemove={handleRemoveRecurrenceRule}
+        onClose={() => setRecurrenceSheetOpen(false)}
+      />
+
+      {/* 截止时间（未设置时默认落到今天 18:00；普通任务设截止自动切为截止任务，清空切回普通） */}
       <DateTimePickerSheet
         open={dueTimeSheetOpen}
         title={translate("date.due")}
         value={current.dueAt ?? null}
         defaultHour={18}
         onConfirm={timestamp => {
-          void handleUpdateItemField({ dueAt: timestamp });
+          void handleUpdateItemField({
+            dueAt: timestamp,
+            ...(current.type === "normal" ? { type: "deadline" as const } : {}),
+          });
           setDueTimeSheetOpen(false);
         }}
         onClear={() => {
-          void handleUpdateItemField({ dueAt: null });
+          void handleUpdateItemField({
+            dueAt: null,
+            ...(current.type === "deadline" ? { type: "normal" as const } : {}),
+          });
           setDueTimeSheetOpen(false);
         }}
         onClose={() => setDueTimeSheetOpen(false)}

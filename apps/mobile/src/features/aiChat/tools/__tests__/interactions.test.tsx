@@ -8,13 +8,18 @@ import { mobileLocaleSource } from "../../../../services/i18n";
 import { toolT } from "../../tools.binding";
 import { ApprovalCard } from "../ApprovalCard";
 import { QuestionCard } from "../QuestionCard";
+import { useApprovalPreview } from "../approvalPreview";
 
 const reads = vi.hoisted(() => ({
   groups: vi.fn(async () => [{ id: 19, title: "待办清单", isArchived: false, isSystem: false }]),
+  item: vi.fn(),
+  siblings: vi.fn(async () => []),
 }));
 vi.mock("../../../../services/tauri", async original => ({
   ...(await original<object>()),
   todoListGroups: reads.groups,
+  todoGetItemById: reads.item,
+  todoListItems: reads.siblings,
 }));
 
 const approval = {
@@ -90,6 +95,45 @@ const click = async (element: HTMLElement | undefined | null) => {
   if (!element) throw new Error("missing action");
   await act(async () => element.click());
 };
+
+it("清空标签的审批仍包含新旧值，不能把清空动作隐藏", async () => {
+  const tag = "urgent-314";
+  reads.item.mockResolvedValue({
+    id: 1,
+    groupId: 19,
+    parentId: null,
+    title: "任务",
+    type: "normal",
+    isCompleted: false,
+    isArchived: false,
+    sortIndex: 0,
+    createTime: 1,
+    updateTime: 1,
+    priority: "none",
+    tags: [tag],
+    dueAt: null,
+    startAt: null,
+  });
+  let field: { value: string; before?: string } | undefined;
+  function Probe() {
+    const preview = useApprovalPreview("update_todo", { taskRef: "1", patch: { tags: [] } });
+    field = preview?.fields.find(value => value.id === "field.tags");
+    return null;
+  }
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <Probe />
+      </QueryClientProvider>
+    )
+  );
+  await act(async () => {
+    await vi.waitFor(() => expect(field?.before).toContain(tag));
+  });
+  if (!field) throw new Error("审批遗漏了清空标签的变更");
+  expect(field.value.length).toBeGreaterThan(0);
+  expect(field.value).not.toContain(tag);
+});
 
 it("审批换语保留字段节点和在途请求，等待宿主时不重复授权或读取预览", async () => {
   let finish!: () => void;

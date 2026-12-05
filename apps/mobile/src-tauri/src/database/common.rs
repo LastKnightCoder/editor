@@ -1,6 +1,14 @@
 use rusqlite::{params, Connection};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use tauri::AppHandle;
+
+/// 让 JSON 中的「字段存在且为 null」与「字段缺省」可区分（`None` = 不改，`Some(None)` = 清空）
+pub(crate) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
 
 /// 触发当前激活库的索引重建（异步，不阻塞命令返回）
 pub(crate) fn trigger_reconcile(app: &AppHandle) {

@@ -5,6 +5,8 @@
   "type.diary-daily": "Diary",
   "type.flashcard": "Flashcard",
   "type.plugin-entity": "Plugin content",
+  "type.todo": "Task",
+  "type.calendar-event": "Event",
   "type.content": "Content",
   "result.fallback": "{{type}} #{{id}}",
   "placeholder": "Search all content",

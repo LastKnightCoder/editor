@@ -81,6 +81,9 @@ export function HomeScreen() {
     void useTodoStore.getState().initialize(databaseName);
     navigator.push("todo");
   });
+  const onOpenTodoDetail = useMemoizedFn((todoId: number, groupId?: number) => {
+    navigator.push("todoDetail", { todoId, groupId });
+  });
   const onOpenPomodoro = useMemoizedFn(() => navigator.push("pomodoro"));
   const onOpenCalendar = useMemoizedFn(() => navigator.push("calendarHome"));
   const onOpenFlashcards = useMemoizedFn(() => navigator.push("flashcardHome"));
@@ -161,6 +164,7 @@ export function HomeScreen() {
             isLoadingCards={app.cards.isLoadingCards}
             onOpenCards={onOpenCards}
             onOpenTodo={onOpenTodo}
+            onOpenTodoDetail={onOpenTodoDetail}
             onOpenPomodoro={onOpenPomodoro}
             onOpenCalendar={onOpenCalendar}
             onOpenFlashcards={onOpenFlashcards}

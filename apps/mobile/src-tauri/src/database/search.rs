@@ -329,6 +329,8 @@ const SEARCH_TYPES: &[&str] = &[
     "diary-daily",
     "flashcard",
     "plugin-entity",
+    "todo",
+    "calendar-event",
 ];
 
 fn normalize_search_types(types: Option<&[String]>) -> Vec<String> {
@@ -570,6 +572,85 @@ fn hydrate_unified_result(
                 plugin_entity: None,
             }))
         }
+        "todo" => conn
+            .query_row(
+                "SELECT ti.title, ti.group_id, g.title, ti.description_content_id,
+                        MAX(ti.update_time, COALESCE(c.update_time, 0)), c.content, ti.tags
+                 FROM todo_item ti
+                 LEFT JOIN todo_group g ON g.id = ti.group_id
+                 LEFT JOIN content_snapshots c ON c.id = ti.description_content_id
+                 WHERE ti.id = ?1 AND ti.is_archived = 0",
+                params![id],
+                |row| {
+                    let body = content_excerpt(row.get(5)?);
+                    let tags = super::todo::parse_todo_tags(row.get(6)?);
+                    let tags_text = tags
+                        .iter()
+                        .map(|t| format!("#{t}"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let excerpt = if !body.is_empty() {
+                        body
+                    } else {
+                        truncate_excerpt(tags_text)
+                    };
+                    Ok(UnifiedSearchResult {
+                        id,
+                        result_type: result_type.to_string(),
+                        title: row.get(0)?,
+                        excerpt,
+                        content_id: row.get(3)?,
+                        update_time: row.get(4)?,
+                        score,
+                        date: None,
+                        container_id: row.get(1)?,
+                        container_title: row.get(2)?,
+                        plugin_entity: None,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| format!("DB_OPEN_FAILED: hydrate todo search result failed: {e}")),
+        "calendar-event" => conn
+            .query_row(
+                "SELECT e.title, e.calendar_id, c.title, e.detail_content_id,
+                        MAX(e.update_time, COALESCE(ct.update_time, 0)), ct.content, e.location
+                 FROM calendar_event e
+                 JOIN calendar c ON c.id = e.calendar_id
+                 LEFT JOIN calendar_group g ON g.id = c.group_id
+                 LEFT JOIN calendar_group pg ON pg.id = g.parent_group_id
+                 LEFT JOIN content_snapshots ct ON ct.id = e.detail_content_id AND e.detail_content_id > 0
+                 WHERE e.id = ?1
+                   AND c.archived = 0
+                   AND COALESCE(g.is_system, 0) = 0
+                   AND COALESCE(pg.is_system, 0) = 0",
+                params![id],
+                |row| {
+                    let detail_content_id: i64 = row.get(3)?;
+                    let body = content_excerpt(row.get(5)?);
+                    let location: Option<String> = row.get(6)?;
+                    let excerpt = [location.unwrap_or_default(), body]
+                        .into_iter()
+                        .filter(|part| !part.trim().is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    Ok(UnifiedSearchResult {
+                        id,
+                        result_type: result_type.to_string(),
+                        title: row.get(0)?,
+                        excerpt: truncate_excerpt(excerpt),
+                        content_id: (detail_content_id > 0).then_some(detail_content_id),
+                        update_time: row.get(4)?,
+                        score,
+                        date: None,
+                        container_id: row.get(1)?,
+                        container_title: row.get(2)?,
+                        plugin_entity: None,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| format!("DB_OPEN_FAILED: hydrate calendar event search result failed: {e}")),
         _ => Ok(None),
     };
     result
@@ -601,6 +682,24 @@ fn unified_like_sql() -> &'static str {
        SELECT 'plugin-entity:' || e.id, 'plugin-entity', MAX(e.update_time,c.update_time)
        FROM plugin_entities e JOIN content_snapshots c ON c.id=e.content_id
        WHERE e.title LIKE ?1 ESCAPE '\\' OR c.content LIKE ?1 ESCAPE '\\'
+       UNION ALL
+       SELECT 'todo:' || ti.id, 'todo', MAX(ti.update_time, COALESCE(c.update_time, 0))
+       FROM todo_item ti
+       LEFT JOIN content_snapshots c ON c.id = ti.description_content_id
+       LEFT JOIN todo_group g ON g.id = ti.group_id
+       WHERE ti.is_archived = 0
+         AND (ti.title LIKE ?1 ESCAPE '\\' OR ti.tags LIKE ?1 ESCAPE '\\' OR COALESCE(g.title, '') LIKE ?1 ESCAPE '\\' OR COALESCE(c.content, '') LIKE ?1 ESCAPE '\\')
+       UNION ALL
+       SELECT 'calendar-event:' || e.id, 'calendar-event', MAX(e.update_time, COALESCE(ct.update_time, 0))
+       FROM calendar_event e
+       JOIN calendar c ON c.id = e.calendar_id
+       LEFT JOIN calendar_group g ON g.id = c.group_id
+       LEFT JOIN calendar_group pg ON pg.id = g.parent_group_id
+       LEFT JOIN content_snapshots ct ON ct.id = e.detail_content_id AND e.detail_content_id > 0
+       WHERE c.archived = 0
+         AND COALESCE(g.is_system, 0) = 0
+         AND COALESCE(pg.is_system, 0) = 0
+         AND (e.title LIKE ?1 ESCAPE '\\' OR COALESCE(e.location, '') LIKE ?1 ESCAPE '\\' OR c.title LIKE ?1 ESCAPE '\\' OR COALESCE(ct.content, '') LIKE ?1 ESCAPE '\\')
      )"
 }
 
@@ -622,6 +721,8 @@ fn plugin_kind_filter(kinds: Option<&[PluginEntityKindFilter]>) -> Result<Option
 
 // 白名单与真实存在性在分页前过滤，不把插件未安装误认为内容已删除。
 const PLUGIN_KIND_FILTER: &str = "(type<>'plugin-entity' OR EXISTS(SELECT 1 FROM plugin_entities pe JOIN content_snapshots pc ON pc.id=pe.content_id WHERE prefixed_id='plugin-entity:'||pe.id AND (?2 IS NULL OR EXISTS(SELECT 1 FROM json_each(?2) allowed WHERE pe.plugin_id=json_extract(allowed.value,'$.pluginId') AND pe.kind=json_extract(allowed.value,'$.kind')))))";
+
+const TASK_RESULT_FILTER: &str = "(type<>'todo' OR EXISTS(SELECT 1 FROM todo_item ti WHERE prefixed_id='todo:'||ti.id AND ti.is_archived=0)) AND (type<>'calendar-event' OR EXISTS(SELECT 1 FROM calendar_event e JOIN calendar c ON c.id=e.calendar_id LEFT JOIN calendar_group g ON g.id=c.group_id LEFT JOIN calendar_group pg ON pg.id=g.parent_group_id WHERE prefixed_id='calendar-event:'||e.id AND c.archived=0 AND COALESCE(g.is_system,0)=0 AND COALESCE(pg.is_system,0)=0))";
 
 fn hit_id(prefixed_id: &str) -> Option<(&str, i64)> {
     let (result_type, raw_id) = prefixed_id.split_once(':')?;
@@ -663,14 +764,14 @@ pub fn query_unified_search(
         if let Some(match_query) = build_match_query(query) {
             let count_sql = format!(
                 "SELECT COUNT(1) FROM (SELECT prefixed_id FROM idx.content_fts
-                 WHERE content_fts MATCH ?1 AND type IN ({type_clause}) AND {PLUGIN_KIND_FILTER} GROUP BY prefixed_id)"
+                 WHERE content_fts MATCH ?1 AND type IN ({type_clause}) AND {PLUGIN_KIND_FILTER} AND {TASK_RESULT_FILTER} GROUP BY prefixed_id)"
             );
             let total = conn.query_row(&count_sql, params![match_query, allowed], |row| {
                 row.get::<_, u64>(0)
             });
             let result_sql = format!(
                 "SELECT prefixed_id, MIN(rank) FROM idx.content_fts
-                 WHERE content_fts MATCH ?1 AND type IN ({type_clause}) AND {PLUGIN_KIND_FILTER}
+                 WHERE content_fts MATCH ?1 AND type IN ({type_clause}) AND {PLUGIN_KIND_FILTER} AND {TASK_RESULT_FILTER}
                  GROUP BY prefixed_id ORDER BY MIN(rank) ASC,prefixed_id ASC LIMIT ?3 OFFSET ?4"
             );
             if let Ok(total) = total {
@@ -766,6 +867,11 @@ mod tests {
             CREATE TABLE flashcards (id INTEGER PRIMARY KEY, deck_id INTEGER, update_time INTEGER, prompt TEXT, detail TEXT, tags TEXT);
             CREATE TABLE flashcard_decks (id INTEGER PRIMARY KEY, name TEXT);
              CREATE TABLE plugin_entities(id INTEGER PRIMARY KEY,plugin_id TEXT,kind TEXT,content_id INTEGER,title TEXT,create_time INTEGER,update_time INTEGER);
+            CREATE TABLE todo_group (id INTEGER PRIMARY KEY, title TEXT);
+            CREATE TABLE todo_item (id INTEGER PRIMARY KEY, group_id INTEGER, title TEXT, description_content_id INTEGER, tags TEXT, is_archived INTEGER, update_time INTEGER);
+            CREATE TABLE calendar_group (id INTEGER PRIMARY KEY, is_system INTEGER, parent_group_id INTEGER);
+            CREATE TABLE calendar (id INTEGER PRIMARY KEY, title TEXT, archived INTEGER, group_id INTEGER);
+            CREATE TABLE calendar_event (id INTEGER PRIMARY KEY, calendar_id INTEGER, title TEXT, detail_content_id INTEGER, location TEXT, update_time INTEGER);
             INSERT INTO contents VALUES
               (1, '[{\"text\":\"卡片统一搜索\"}]', 10),
               (2, '[{\"text\":\"文章统一搜索\"}]', 20),
@@ -780,6 +886,13 @@ mod tests {
             INSERT INTO diary_segments VALUES (5, 5, 5, 1);
             INSERT INTO flashcard_decks VALUES (9, '算法面试');
             INSERT INTO flashcards VALUES (6, 9, 60, '[{\"type\":\"paragraph\",\"children\":[{\"type\":\"formatted\",\"text\":\"闪卡统一搜索\"}]}]', '[]', '[]');
+            INSERT INTO todo_group VALUES (10, '工作清单');
+            INSERT INTO todo_item VALUES (7, 10, '待办统一搜索', NULL, '[\"P0\"]', 0, 70);
+            INSERT INTO calendar_group VALUES (1, 0, NULL), (2, 1, NULL);
+            INSERT INTO calendar VALUES (11, '个人日程', 0, 1), (12, '截止任务', 0, 2);
+            INSERT INTO calendar_event VALUES
+              (8, 11, '日程统一搜索', 0, '会议室A', 80),
+              (9, 12, '系统投射统一搜索', 0, NULL, 90);
             ",
         )
         .unwrap();
@@ -787,12 +900,29 @@ mod tests {
         let (mode, total, items) =
             query_unified_search(&conn, "统一搜索", None, 1, 20, None).unwrap();
         assert_eq!(mode, "like");
-        assert_eq!(total, 5);
-        assert_eq!(items.len(), 5);
+        assert_eq!(total, 7);
+        assert_eq!(items.len(), 7);
         assert!(items.iter().any(|item| item.result_type == "card"));
         assert!(items.iter().any(|item| item.result_type == "article"));
         assert!(items.iter().any(|item| item.result_type == "project-item"));
         assert!(items.iter().any(|item| item.result_type == "diary-daily"));
+        let todo = items
+            .iter()
+            .find(|item| item.result_type == "todo")
+            .unwrap();
+        assert_eq!(todo.title, "待办统一搜索");
+        assert_eq!(todo.container_id, Some(10));
+        assert_eq!(todo.container_title.as_deref(), Some("工作清单"));
+        let event = items
+            .iter()
+            .find(|item| item.result_type == "calendar-event")
+            .unwrap();
+        assert_eq!(event.id, 8);
+        assert_eq!(event.container_title.as_deref(), Some("个人日程"));
+        // 系统日历投射事件不进入全局搜索结果，避免与待办重复
+        assert!(!items
+            .iter()
+            .any(|item| item.id == 9 && item.result_type == "calendar-event"));
         let flashcard = items
             .iter()
             .find(|item| item.result_type == "flashcard")
@@ -821,6 +951,10 @@ mod tests {
              CREATE TABLE flashcards (id INTEGER PRIMARY KEY, deck_id INTEGER, update_time INTEGER, prompt TEXT, detail TEXT, tags TEXT);
              CREATE TABLE flashcard_decks (id INTEGER PRIMARY KEY, name TEXT);
              CREATE TABLE plugin_entities(id INTEGER PRIMARY KEY,plugin_id TEXT,kind TEXT,content_id INTEGER,title TEXT,create_time INTEGER,update_time INTEGER);
+             CREATE TABLE todo_item(id INTEGER PRIMARY KEY,is_archived INTEGER);
+             CREATE TABLE calendar_group(id INTEGER PRIMARY KEY,is_system INTEGER,parent_group_id INTEGER);
+             CREATE TABLE calendar(id INTEGER PRIMARY KEY,archived INTEGER,group_id INTEGER);
+             CREATE TABLE calendar_event(id INTEGER PRIMARY KEY,calendar_id INTEGER);
              INSERT INTO contents VALUES (1, '[{\"text\":\"全文索引命中\"}]', 10);
              INSERT INTO articles VALUES (1, '文章标题', '', '[]', 1, 10, 0);
              INSERT INTO flashcard_decks VALUES (7, '英语高频词');
@@ -861,6 +995,51 @@ mod tests {
 #[cfg(test)]
 mod plugin_entity_tests {
     use super::*;
+
+    #[test]
+    fn stale_task_indexes_are_filtered_before_pagination() {
+        let conn = Connection::open_in_memory().unwrap();
+        super::super::migrator::ensure_main_schema(&conn).unwrap();
+        conn.execute_batch("INSERT INTO todo_group(id,title,create_time,update_time) VALUES(1,'工作',1,1);
+            INSERT INTO todo_item(id,group_id,title,is_archived,create_time,update_time) VALUES(1,1,'命中归档',1,1,1),(2,1,'命中保留',0,1,1);
+            INSERT INTO calendar_group(id,name,is_system,create_time,update_time) VALUES(1,'系统',1,1,1);
+            INSERT INTO calendar(id,title,color,archived,group_id,create_time,update_time) VALUES(1,'归档','blue',1,NULL,1,1),(2,'系统','blue',0,1,1,1),(3,'保留','blue',0,NULL,1,1);
+            INSERT INTO calendar_event(id,calendar_id,title,start_date,create_time,update_time) VALUES(1,1,'命中归档',0,1,1),(2,2,'命中系统',0,1,1),(3,3,'命中保留',0,1,1);
+            ATTACH DATABASE ':memory:' AS idx;
+            CREATE VIRTUAL TABLE idx.content_fts USING fts5(prefixed_id,update_time,content,type,title,chunk_index,tokenize='porter unicode61');
+            CREATE TABLE idx.index_meta(key TEXT PRIMARY KEY,value TEXT);
+            INSERT INTO idx.index_meta VALUES('rebuild_state','ready');").unwrap();
+        for (kind, id) in [
+            ("todo", 1),
+            ("todo", 2),
+            ("todo", 99),
+            ("calendar-event", 1),
+            ("calendar-event", 2),
+            ("calendar-event", 3),
+            ("calendar-event", 99),
+        ] {
+            conn.execute(
+                "INSERT INTO idx.content_fts VALUES(?1,1,'命中',?2,'命中',0)",
+                params![format!("{kind}:{id}"), kind],
+            )
+            .unwrap();
+        }
+        let types = vec!["todo".into(), "calendar-event".into()];
+        let first = query_unified_search(&conn, "命中", Some(&types), 1, 1, None).unwrap();
+        let second = query_unified_search(&conn, "命中", Some(&types), 2, 1, None).unwrap();
+        assert_eq!(first.0, "fts");
+        assert_eq!(first.1, 2);
+        let identities = [
+            (&first.2[0].result_type, first.2[0].id),
+            (&second.2[0].result_type, second.2[0].id),
+        ];
+        assert!(identities
+            .iter()
+            .any(|(kind, id)| kind.as_str() == "todo" && *id == 2));
+        assert!(identities
+            .iter()
+            .any(|(kind, id)| kind.as_str() == "calendar-event" && *id == 3));
+    }
     fn database() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         super::super::migrator::ensure_main_schema(&conn).unwrap();

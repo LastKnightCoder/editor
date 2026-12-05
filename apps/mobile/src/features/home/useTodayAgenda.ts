@@ -3,6 +3,7 @@ import { useMobileHomeI18n } from "./i18n";
 // 标题栏的「今天还有 N 件事」与清单共用本 hook，query 由 react-query 去重。
 
 import { useMemo } from "react";
+import { useLocalDay } from "../../hooks/useLocalDay";
 import { useDiaryEntries } from "../diary/queries";
 import { computeDailyStreak, getTodayDateKey } from "../diary/feedUtils";
 import {
@@ -15,7 +16,7 @@ import { useTodoGroupStats, useTodoSystemGroups } from "../todo/queries";
 import { usePomodoroTodaySummary } from "../pomodoro/queries";
 import { formatFocusDuration } from "../pomodoro/timer";
 import { useCalendarEventsByRange, useCalendars } from "../calendar/queries";
-import { addDays, formatTime, summarizeToday, todayStart } from "../calendar/utils";
+import { addDays, formatTime, summarizeToday } from "../calendar/utils";
 import type { DiaryEntry } from "../../types";
 
 export type AgendaKind = "calendar" | "flashcard" | "todo" | "diary" | "pomodoro";
@@ -52,7 +53,7 @@ export function useTodayAgenda() {
   const flashcardStatsQuery = useFlashcardReviewStats(1);
   const pomodoroSummaryQuery = usePomodoroTodaySummary();
   // 「今天」每次渲染重算，跨午夜后 queryKey 变化自动重新查询
-  const todayStartMs = todayStart();
+  const todayStartMs = useLocalDay();
   // 与日历主页可见性语义一致：按库内 visible 过滤
   const { data: calendars = null } = useCalendars();
   const visibleCalendarIds =

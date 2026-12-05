@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { useRouterContext } from "../router";
 import { useAppContext } from "../app/AppContext";
 import { useDiaryStore } from "../features/diary/store/useDiaryStore";
+import { useTodoStore } from "../features/todo/store/useTodoStore";
 import { getTodayDateKey } from "../features/diary/feedUtils";
 import { useInvalidateArticles } from "../features/articles/queries";
 import * as tauri from "../services/tauri";
@@ -14,7 +15,7 @@ import { useHoldGesture } from "../features/speechInput/useHoldGesture";
 import { useVoiceCapture } from "../features/speechInput/useVoiceCapture";
 import { VoiceCaptureCard } from "../features/speechInput/VoiceCaptureCard";
 
-export type QuickCreateKey = "card" | "article" | "calendar" | "diary" | "voice";
+export type QuickCreateKey = "card" | "article" | "calendar" | "todo" | "diary" | "voice";
 
 type QuickCreateOptions = {
   /** 轻点新建按钮（未达到长按时长）：由各自形态开合菜单 */
@@ -42,6 +43,11 @@ export function useQuickCreate(options: QuickCreateOptions) {
     if (key === "calendar") {
       // 预填今天：新建页自行取本地 0 点
       navigator.push("calendarEventEdit", { eventId: 0, prefillDate: Date.now() });
+      return;
+    }
+    if (key === "todo") {
+      useTodoStore.getState().requestOpenCreate();
+      navigator.push("todo", { openCreate: true });
       return;
     }
     if (key === "article") {

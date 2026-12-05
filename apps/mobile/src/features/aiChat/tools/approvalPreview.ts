@@ -28,16 +28,30 @@ const TODO_TOOLS = new Set(["update_todo", "set_todo_completed", "delete_todo"])
 const EVENT_TOOLS = new Set(["update_calendar_event", "delete_calendar_event"]);
 
 async function loadTodo(taskRef: number) {
-  const [groups, items] = await Promise.all([
+  const [groups, item] = await Promise.all([
     tauri.todoListGroups(),
-    tauri.todoListItemsByType({ type: "all" }),
+    tauri.todoGetItemById(taskRef),
   ]);
-  const item = items.find(value => value.id === taskRef);
   if (!item) return null;
+  const siblings = await tauri.todoListItems({ groupId: item.groupId });
   return {
     view: todoView(item, new Map(groups.map(group => [group.id, group.title]))),
-    children: items.filter(value => value.parentId === item.id).length,
+    children: siblings.filter(value => value.parentId === item.id).length,
   };
+}
+
+function formatPriorityLabel(priority: unknown, t: (key: ToolMessageKey) => string): string | null {
+  if (priority === "none") return t("priority.none");
+  if (priority === "low") return t("priority.low");
+  if (priority === "medium") return t("priority.medium");
+  if (priority === "high") return t("priority.high");
+  return null;
+}
+
+function formatTagsLabel(tags: unknown): string | null {
+  if (!Array.isArray(tags)) return null;
+  const list = tags.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+  return list.length > 0 ? list.map(tag => `#${tag.trim()}`).join(" ") : null;
 }
 
 function buildField(
@@ -104,6 +118,8 @@ export function useApprovalPreview(toolName: string, input: Data): ApprovalPrevi
         fields: [
           ...field("field.title", str(input.title)),
           ...field("field.due", formatDue(input.dueAt, context)),
+          ...field("field.priority", formatPriorityLabel(input.priority, t)),
+          ...field("field.tags", formatTagsLabel(input.tags)),
           ...field("field.group", group?.title),
         ],
       };
@@ -124,6 +140,20 @@ export function useApprovalPreview(toolName: string, input: Data): ApprovalPrevi
             ...(patch.dueAt !== undefined
               ? field("field.due", nextDue, formatDue(view.dueAt, context) ?? t("field.noDue"))
               : field("field.due", formatDue(view.dueAt, context))),
+            ...(patch.priority !== undefined
+              ? field(
+                  "field.priority",
+                  formatPriorityLabel(patch.priority, t),
+                  formatPriorityLabel(view.priority, t)
+                )
+              : []),
+            ...(patch.tags !== undefined
+              ? field(
+                  "field.tags",
+                  formatTagsLabel(patch.tags) ?? t("field.noTags"),
+                  formatTagsLabel(view.tags)
+                )
+              : []),
             ...field("field.group", view.group),
           ],
         };
@@ -165,6 +195,7 @@ export function useApprovalPreview(toolName: string, input: Data): ApprovalPrevi
             })
           ),
           ...field("field.calendar", calendar?.title),
+          ...field("field.location", str(input.location)),
         ],
       };
     }
@@ -199,6 +230,9 @@ export function useApprovalPreview(toolName: string, input: Data): ApprovalPrevi
             currentRange
           ),
           ...field("field.calendar", current.calendar),
+          ...(typeof patch.location === "string"
+            ? field("field.location", patch.location.trim() || "—", current.location ?? undefined)
+            : field("field.location", current.location)),
         ],
       };
     }

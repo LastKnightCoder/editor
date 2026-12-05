@@ -246,13 +246,7 @@ pub(super) fn occurrence(
     Ok((series, state))
 }
 fn normalize_tags<'a>(tags: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
-    let mut seen = std::collections::HashSet::new();
-    // Match JavaScript String.trim so synchronized tag names have the same identity.
-    tags.map(|tag| {
-        tag.trim_matches(|c: char| (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}')
-    })
-    .filter(|tag| !tag.is_empty() && seen.insert(*tag))
-    .collect()
+    super::todo::normalize_todo_tags(tags)
 }
 
 fn todo_metadata(fields: &Value) -> Result<(Option<&str>, Option<String>), String> {
@@ -1356,7 +1350,7 @@ pub(super) fn write_calendar(
         super::calendar::find_writable_user_calendar(&tx, row["calendar_id"].as_i64())?;
         if action == "delete" {
             let before = snapshots::capture_events(&tx, &[id])?;
-            super::calendar::delete_event_in_tx(&tx, id)?;
+            super::calendar::delete_event_in_tx(&tx, id, None)?;
             let after = snapshots::known(&tx, &before)?;
             snapshots::record(
                 &tx,

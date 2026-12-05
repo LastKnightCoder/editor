@@ -1,5 +1,5 @@
 import { useTodoI18n } from "../i18n";
-import { CalendarDays, Check, Clock, MoreHorizontal, RefreshCw } from "lucide-react";
+import { CalendarDays, Clock, MoreHorizontal, RefreshCw } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type {
@@ -7,7 +7,10 @@ import type {
   RefObject,
   TouchEvent as ReactTouchEvent,
 } from "react";
-import type { MoveAndReorderTodoItemPayload, TodoItem } from "../../../types";
+import type { MoveAndReorderTodoItemPayload, TodoItem, TodoRecurrenceDay } from "../../../types";
+import { TodoCheck } from "../TodoCheck";
+import { isItemCompletedToday } from "../toggleComplete";
+import { PriorityBadge, TodoTagPill } from "./TodoPriorityBadge";
 
 const LONG_PRESS_MS = 320;
 const TAP_GUARD_MS = 120;
@@ -21,6 +24,8 @@ const AUTO_SCROLL_STEP_PX = 18;
 type TodoItemTreeProps = {
   items: TodoItem[];
   allItems?: TodoItem[];
+  todayCompletions?: Record<number, TodoRecurrenceDay | null>;
+  activeTags?: string[];
   scrollContainerRef?: RefObject<HTMLDivElement | null>;
   isVisible?: boolean;
   onOpenDetail: (item: TodoItem) => void;
@@ -33,6 +38,9 @@ type TodoItemTreeProps = {
 type TodoItemRowProps = {
   item: TodoItem;
   depth: number;
+  isCompleted: boolean;
+  isTodaySkipped: boolean;
+  activeTags?: string[];
   isDragging: boolean;
   isDropBefore: boolean;
   isDropAfter: boolean;
@@ -270,6 +278,9 @@ function performAutoScroll(scrollElement: HTMLElement | null, clientY: number): 
 const TodoItemRow = memo(function TodoItemRow({
   item,
   depth,
+  isCompleted,
+  isTodaySkipped,
+  activeTags,
   isDragging,
   isDropBefore,
   isDropAfter,
@@ -286,11 +297,16 @@ const TodoItemRow = memo(function TodoItemRow({
   suppressTapRef,
 }: TodoItemRowProps) {
   const { t: translate, locale } = useTodoI18n();
+  const isRecurring = item.type === "recurring";
   const isOverdue =
-    !item.isCompleted &&
+    !isCompleted &&
+    !isRecurring &&
     item.dueAt != null &&
     Number.isFinite(item.dueAt) &&
     item.dueAt < Date.now();
+  const tags = item.tags ?? [];
+  const visibleTags = tags.slice(0, 2);
+  const extraTagCount = tags.length - visibleTags.length;
 
   return (
     <div
@@ -317,25 +333,15 @@ const TodoItemRow = memo(function TodoItemRow({
           isDragging ? "bg-accent-soft" : "active:bg-hover"
         } ${isDropChild ? "ring-accent/60 ring-2 ring-inset" : ""}`}
       >
-        <button
-          data-no-drag="true"
-          type="button"
-          role="checkbox"
-          aria-checked={item.isCompleted}
-          aria-label={
-            item.isCompleted ? translate("action.uncomplete") : translate("action.complete")
-          }
-          onClick={() => onToggleComplete(item, !item.isCompleted)}
-          className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 transition-all duration-200 ${
-            item.isCompleted
-              ? "border-accent bg-accent shadow-lift rotate-[360deg]"
-              : "border-ink-3/50 bg-surface"
-          }`}
-        >
-          {item.isCompleted ? (
-            <Check size={13} strokeWidth={3.4} className="text-ink-inverse" aria-hidden="true" />
-          ) : null}
-        </button>
+        <div className="mt-0.5">
+          <TodoCheck
+            checked={isCompleted}
+            recurring={isRecurring}
+            overdue={isOverdue}
+            aria-label={isCompleted ? translate("action.uncomplete") : translate("action.complete")}
+            onToggle={next => onToggleComplete(item, next)}
+          />
+        </div>
 
         <button
           type="button"
@@ -351,7 +357,7 @@ const TodoItemRow = memo(function TodoItemRow({
             <TypeIcon type={item.type} />
             <span
               className={`line-clamp-1 text-[14px] font-semibold ${
-                item.isCompleted
+                isCompleted
                   ? "text-ink-3 decoration-tag-5 line-through decoration-2"
                   : isOverdue
                     ? "text-tag-5"
@@ -360,10 +366,34 @@ const TodoItemRow = memo(function TodoItemRow({
             >
               {item.title}
             </span>
+            <PriorityBadge priority={item.priority} dimmed={isCompleted} />
           </div>
-          {item.dueAt ? (
-            <div className="text-ink-3 mt-0.5 pl-[19px] text-[10.5px] tabular-nums">
-              {new Date(item.dueAt).toLocaleString(locale)}
+          {item.dueAt || isRecurring || visibleTags.length > 0 ? (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-[19px]">
+              {item.dueAt ? (
+                <span
+                  className={`text-[10.5px] tabular-nums ${
+                    isOverdue ? "text-tag-5 font-semibold" : "text-ink-3"
+                  }`}
+                >
+                  {new Date(item.dueAt).toLocaleString(locale)}
+                </span>
+              ) : null}
+              {isRecurring && isCompleted ? (
+                <span className="text-ok text-[10.5px] font-semibold">
+                  {translate("recurrence.todayDone")}
+                </span>
+              ) : isRecurring && isTodaySkipped ? (
+                <span className="text-warn text-[10.5px] font-semibold">
+                  {translate("recurrence.skipped")}
+                </span>
+              ) : null}
+              {visibleTags.map(tag => (
+                <TodoTagPill key={tag} tag={tag} active={activeTags?.includes(tag)} />
+              ))}
+              {extraTagCount > 0 ? (
+                <span className="text-ink-3 text-[10.5px] font-semibold">+{extraTagCount}</span>
+              ) : null}
             </div>
           ) : null}
         </button>
@@ -394,6 +424,8 @@ const TodoItemRow = memo(function TodoItemRow({
 export function TodoItemTree({
   items,
   allItems,
+  todayCompletions,
+  activeTags,
   scrollContainerRef,
   isVisible = true,
   onOpenDetail,
@@ -834,6 +866,9 @@ export function TodoItemTree({
                 <TodoItemRow
                   item={item}
                   depth={depth}
+                  isCompleted={isItemCompletedToday(item, todayCompletions)}
+                  isTodaySkipped={Boolean(todayCompletions?.[item.id]?.skipped)}
+                  activeTags={activeTags}
                   isDragging={draggedId === item.id}
                   isDropBefore={dropHint?.hoverId === item.id && dropHint.placement === "before"}
                   isDropAfter={dropHint?.hoverId === item.id && dropHint.placement === "after"}

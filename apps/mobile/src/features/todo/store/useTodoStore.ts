@@ -16,6 +16,7 @@ import type {
   TodoGroup,
   TodoItem,
   TodoItemType,
+  TodoPriority,
   TodoSystemGroupType,
   ToggleTodoCompletePayload,
   UpdateTodoGroupPayload,
@@ -33,23 +34,29 @@ const TODO_SYSTEM_TYPES: Exclude<TodoSystemGroupType, null>[] = [
 
 const TODO_QUERY_STALE_MS = 30_000;
 
-type TodoFilterState = {
+export type TodoFilterState = {
   completed?: boolean;
   overdue?: boolean;
   keyword?: string;
   type?: TodoItemType | "all";
+  priorities?: TodoPriority[];
+  tags?: string[];
 };
 
 type TodoState = {
   activeGroupId: number | null;
   filters: TodoFilterState;
   initializing: boolean;
+  /** 全局 ＋ 入口请求弹出新建任务 Sheet 的单调计数（兼容 keepAlive 复用） */
+  pendingCreateRequest: number;
 
   initialize: (databaseName?: string | null) => Promise<void>;
   reloadAfterDatabaseChange: (databaseName?: string | null) => Promise<void>;
   setActiveGroup: (groupId: number | null) => void;
   setFilters: (patch: Partial<TodoFilterState>) => void;
   clearFilters: () => void;
+  requestOpenCreate: () => void;
+  clearCreateRequest: () => void;
 
   createGroup: (payload: CreateTodoGroupPayload) => Promise<TodoGroup>;
   updateGroup: (payload: UpdateTodoGroupPayload) => Promise<TodoGroup>;
@@ -77,6 +84,8 @@ function invalidateTodoQueries() {
 
 /** 缓存里查任务原状态（任一 items 订阅里有即可） */
 function cachedItem(id: number): TodoItem | undefined {
+  const direct = getQueryClient().getQueryData<TodoItem | null>(["todo", "item", id]);
+  if (direct) return direct;
   for (const [, items] of getQueryClient().getQueriesData<TodoItem[]>({
     queryKey: ["todo", "items"],
   })) {
@@ -171,6 +180,7 @@ export const useTodoStore = create<TodoState>()((set, get) => ({
   activeGroupId: null,
   filters: { type: "all" },
   initializing: false,
+  pendingCreateRequest: 0,
 
   initialize: async _databaseName => {
     if (get().initializing) return;
@@ -211,6 +221,12 @@ export const useTodoStore = create<TodoState>()((set, get) => ({
   clearFilters: () => {
     set({ filters: { type: "all" } });
   },
+  requestOpenCreate: () => {
+    set(state => ({ pendingCreateRequest: state.pendingCreateRequest + 1 }));
+  },
+  clearCreateRequest: () => {
+    set({ pendingCreateRequest: 0 });
+  },
 
   createGroup: async payload => {
     const group = await tauri.todoCreateGroup(payload);
@@ -248,7 +264,10 @@ export const useTodoStore = create<TodoState>()((set, get) => ({
     return item;
   },
   patchItemDescriptionContent: (todoId, _groupId, descriptionContent) => {
-    // 乐观更新所有 items 订阅缓存（group/system 两个 key 空间统一处理）
+    // 乐观更新单条与全部 items 订阅缓存
+    getQueryClient().setQueryData<TodoItem | null>(["todo", "item", todoId], prev =>
+      prev ? { ...prev, descriptionContent } : prev
+    );
     getQueryClient().setQueriesData<TodoItem[]>({ queryKey: ["todo", "items"] }, prev => {
       if (!Array.isArray(prev)) return prev;
       return prev.map(item => (item.id === todoId ? { ...item, descriptionContent } : item));

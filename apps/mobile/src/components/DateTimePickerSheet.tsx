@@ -21,6 +21,8 @@ type DateTimePickerSheetProps = {
   value: number | null;
   /** 未设置时的默认钟点（开始时间传 9、截止时间传 18 之类） */
   defaultHour?: number;
+  /** 仅选择日期（全天日程、周期截止日期等场景隐藏时分步进器） */
+  dateOnly?: boolean;
   /** 允许在 5 分钟 / 1 分钟步进之间切换 */
   allowFineStep?: boolean;
   stepLabel?: (stepMinutes: number) => string;
@@ -78,6 +80,7 @@ export function DateTimePickerSheet({
   title,
   value,
   defaultHour = 9,
+  dateOnly = false,
   allowFineStep = false,
   stepLabel,
   onConfirm,
@@ -227,89 +230,93 @@ export function DateTimePickerSheet({
         )}
       </div>
 
-      {/* 时间：时/分步进器 */}
-      <div className="mt-4 flex items-center justify-center gap-8">
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            aria-label={t("time.minusHour")}
-            onClick={() => patchTime({ hour: (draft.hour + 23) % 24 })}
-            className="bg-page text-ink-2 grid h-9 w-9 place-items-center rounded-full transition-transform active:scale-90"
-          >
-            <Minus size={15} />
-          </button>
-          <div className="w-[52px] text-center">
-            <span className="text-ink-1 text-[22px] font-extrabold tabular-nums">
-              {timeNumber.format(draft.hour)}
-            </span>
-            <span className="text-ink-3 ml-1 text-[11px] font-bold">{t("unit.hour")}</span>
+      {!dateOnly ? (
+        <>
+          {/* 时间：时/分步进器 */}
+          <div className="mt-4 flex items-center justify-center gap-8">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                aria-label={t("time.minusHour")}
+                onClick={() => patchTime({ hour: (draft.hour + 23) % 24 })}
+                className="bg-page text-ink-2 grid h-9 w-9 place-items-center rounded-full transition-transform active:scale-90"
+              >
+                <Minus size={15} />
+              </button>
+              <div className="w-[52px] text-center">
+                <span className="text-ink-1 text-[22px] font-extrabold tabular-nums">
+                  {timeNumber.format(draft.hour)}
+                </span>
+                <span className="text-ink-3 ml-1 text-[11px] font-bold">{t("unit.hour")}</span>
+              </div>
+              <button
+                type="button"
+                aria-label={t("time.plusHour")}
+                onClick={() => patchTime({ hour: (draft.hour + 1) % 24 })}
+                className="bg-page text-ink-2 grid h-9 w-9 place-items-center rounded-full transition-transform active:scale-90"
+              >
+                <Plus size={15} />
+              </button>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                aria-label={t("time.minusMinutes", { count: minuteStep })}
+                onClick={() => patchTime({ minute: shiftMinute(draft.minute, -minuteStep) })}
+                className="bg-page text-ink-2 grid h-9 w-9 place-items-center rounded-full transition-transform active:scale-90"
+              >
+                <Minus size={15} />
+              </button>
+              <div className="w-[52px] text-center">
+                <span className="text-ink-1 text-[22px] font-extrabold tabular-nums">
+                  {timeNumber.format(draft.minute)}
+                </span>
+                <span className="text-ink-3 ml-1 text-[11px] font-bold">{t("unit.minute")}</span>
+              </div>
+              <button
+                type="button"
+                aria-label={t("time.plusMinutes", { count: minuteStep })}
+                onClick={() => patchTime({ minute: shiftMinute(draft.minute, minuteStep) })}
+                className="bg-page text-ink-2 grid h-9 w-9 place-items-center rounded-full transition-transform active:scale-90"
+              >
+                <Plus size={15} />
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            aria-label={t("time.plusHour")}
-            onClick={() => patchTime({ hour: (draft.hour + 1) % 24 })}
-            className="bg-page text-ink-2 grid h-9 w-9 place-items-center rounded-full transition-transform active:scale-90"
-          >
-            <Plus size={15} />
-          </button>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            aria-label={t("time.minusMinutes", { count: minuteStep })}
-            onClick={() => patchTime({ minute: shiftMinute(draft.minute, -minuteStep) })}
-            className="bg-page text-ink-2 grid h-9 w-9 place-items-center rounded-full transition-transform active:scale-90"
-          >
-            <Minus size={15} />
-          </button>
-          <div className="w-[52px] text-center">
-            <span className="text-ink-1 text-[22px] font-extrabold tabular-nums">
-              {timeNumber.format(draft.minute)}
-            </span>
-            <span className="text-ink-3 ml-1 text-[11px] font-bold">{t("unit.minute")}</span>
-          </div>
-          <button
-            type="button"
-            aria-label={t("time.plusMinutes", { count: minuteStep })}
-            onClick={() => patchTime({ minute: shiftMinute(draft.minute, minuteStep) })}
-            className="bg-page text-ink-2 grid h-9 w-9 place-items-center rounded-full transition-transform active:scale-90"
-          >
-            <Plus size={15} />
-          </button>
-        </div>
-      </div>
 
-      {allowFineStep ? (
-        <div className="mt-2 flex justify-center">
-          <button
-            type="button"
-            onClick={() => setMinuteStep(prev => (prev === 5 ? 1 : 5))}
-            className="border-line-1 bg-surface text-ink-2 active:bg-hover rounded-full border px-3 py-1 text-[11.5px] font-semibold tabular-nums"
-          >
-            {stepLabel ? stepLabel(minuteStep) : `${minuteStep} min`}
-          </button>
-        </div>
+          {allowFineStep ? (
+            <div className="mt-2 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setMinuteStep(prev => (prev === 5 ? 1 : 5))}
+                className="border-line-1 bg-surface text-ink-2 active:bg-hover rounded-full border px-3 py-1 text-[11.5px] font-semibold tabular-nums"
+              >
+                {stepLabel ? stepLabel(minuteStep) : `${minuteStep} min`}
+              </button>
+            </div>
+          ) : null}
+
+          {/* 快捷时间 */}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {QUICK_TIMES.map(quick => {
+              const active = draft.hour === quick.hour && draft.minute === quick.minute;
+              return (
+                <button
+                  key={`${quick.hour}:${quick.minute}`}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => patchTime({ hour: quick.hour, minute: quick.minute })}
+                  className={`flex-1 rounded-full px-2 py-2 text-xs font-bold tabular-nums transition-all active:scale-95 ${
+                    active ? "bg-accent shadow-lift text-ink-inverse" : "bg-page text-ink-2"
+                  }`}
+                >
+                  {timeLabel(quick.hour, quick.minute)}
+                </button>
+              );
+            })}
+          </div>
+        </>
       ) : null}
-
-      {/* 快捷时间 */}
-      <div className="mt-3 flex flex-wrap gap-2">
-        {QUICK_TIMES.map(quick => {
-          const active = draft.hour === quick.hour && draft.minute === quick.minute;
-          return (
-            <button
-              key={`${quick.hour}:${quick.minute}`}
-              type="button"
-              aria-pressed={active}
-              onClick={() => patchTime({ hour: quick.hour, minute: quick.minute })}
-              className={`flex-1 rounded-full px-2 py-2 text-xs font-bold tabular-nums transition-all active:scale-95 ${
-                active ? "bg-accent shadow-lift text-ink-inverse" : "bg-page text-ink-2"
-              }`}
-            >
-              {timeLabel(quick.hour, quick.minute)}
-            </button>
-          );
-        })}
-      </div>
 
       {/* 操作 */}
       <div className="mt-5 flex gap-2.5">
@@ -326,7 +333,9 @@ export function DateTimePickerSheet({
           type="button"
           onClick={() => {
             onConfirm(
-              new Date(draft.year, draft.month, draft.day, draft.hour, draft.minute).getTime()
+              dateOnly
+                ? new Date(draft.year, draft.month, draft.day, 0, 0).getTime()
+                : new Date(draft.year, draft.month, draft.day, draft.hour, draft.minute).getTime()
             );
           }}
           className="shadow-lift text-ink-inverse bg-accent h-11 flex-1 rounded-full text-sm font-bold transition-transform active:scale-[0.98]"

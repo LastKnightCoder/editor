@@ -5,6 +5,8 @@
   "type.diary-daily": "日记",
   "type.flashcard": "闪卡",
   "type.plugin-entity": "插件内容",
+  "type.todo": "待办",
+  "type.calendar-event": "日程",
   "type.content": "内容",
   "result.fallback": "{{type}} #{{id}}",
   "placeholder": "搜索所有内容",

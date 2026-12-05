@@ -1,5 +1,5 @@
 // 日历可见性快捷过滤 chips（横向滚动）：色点 + 名称，off 态半透明；
-// 点击切换 visibleIds（localStorage 持久化由主页承载）。
+// 可见性由数据库派生，提交期间不重复切换同一日历。
 
 import { memo, useRef } from "react";
 import { useThemeStore } from "@tau/themes/react";
@@ -11,9 +11,15 @@ type CalendarFilterChipsProps = {
   calendars: Calendar[];
   visibleIds: number[];
   onToggle: (calendar: Calendar) => void;
+  isUpdating?: (id: number) => boolean;
 };
 
-function CalendarFilterChipsImpl({ calendars, visibleIds, onToggle }: CalendarFilterChipsProps) {
+function CalendarFilterChipsImpl({
+  calendars,
+  visibleIds,
+  onToggle,
+  isUpdating,
+}: CalendarFilterChipsProps) {
   const isDark = useThemeStore(s => s.mode === "dark");
   const scrollRef = useRef<HTMLDivElement>(null);
   useEdgeFadeX(scrollRef);
@@ -31,6 +37,7 @@ function CalendarFilterChipsImpl({ calendars, visibleIds, onToggle }: CalendarFi
               key={calendar.id}
               type="button"
               aria-pressed={on}
+              disabled={isUpdating?.(calendar.id)}
               onClick={() => onToggle(calendar)}
               className={`bg-surface shadow-card flex h-[30px] flex-none items-center gap-1.5 rounded-full px-3 text-[12px] font-bold transition ${
                 on ? "text-ink-2" : "text-ink-2 opacity-40"

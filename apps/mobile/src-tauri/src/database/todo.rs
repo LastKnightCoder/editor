@@ -66,6 +66,8 @@ pub struct TodoItem {
     pub is_archived: bool,
     pub create_time: i64,
     pub update_time: i64,
+    pub priority: String,
+    pub tags: Vec<String>,
     pub recurrence: Option<TodoRecurrence>,
 }
 
@@ -140,6 +142,8 @@ pub struct ListItemsPayload {
 pub struct ListItemsByTypePayload {
     #[serde(rename = "type")]
     pub item_type: String,
+    #[serde(default)]
+    pub include_archived: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -156,6 +160,10 @@ pub struct CreateTodoItemPayload {
     pub start_at: Option<i64>,
     pub due_at: Option<i64>,
     pub remind_before: Option<i64>,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -172,6 +180,10 @@ pub struct CreateTodoItemRelativePayload {
     pub start_at: Option<i64>,
     pub due_at: Option<i64>,
     pub remind_before: Option<i64>,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -181,10 +193,18 @@ pub struct UpdateTodoItemPayload {
     pub title: Option<String>,
     #[serde(rename = "type")]
     pub item_type: Option<String>,
-    pub description_content_id: Option<i64>,
-    pub start_at: Option<i64>,
-    pub due_at: Option<i64>,
-    pub remind_before: Option<i64>,
+    #[serde(default, deserialize_with = "super::common::present")]
+    pub description_content_id: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "super::common::present")]
+    pub start_at: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "super::common::present")]
+    pub due_at: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "super::common::present")]
+    pub remind_before: Option<Option<i64>>,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -247,14 +267,20 @@ pub struct UpdateTodoRecurrencePayload {
     #[serde(rename = "type")]
     pub recurrence_type: Option<String>,
     pub interval: Option<i64>,
-    pub weekdays: Option<Vec<i64>>,
-    pub month_day: Option<i64>,
-    pub year_month: Option<i64>,
-    pub year_day: Option<i64>,
+    #[serde(default, deserialize_with = "super::common::present")]
+    pub weekdays: Option<Option<Vec<i64>>>,
+    #[serde(default, deserialize_with = "super::common::present")]
+    pub month_day: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "super::common::present")]
+    pub year_month: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "super::common::present")]
+    pub year_day: Option<Option<i64>>,
     pub exclude_holidays: Option<bool>,
     pub start_date: Option<i64>,
-    pub end_date: Option<i64>,
-    pub max_occurrences: Option<i64>,
+    #[serde(default, deserialize_with = "super::common::present")]
+    pub end_date: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "super::common::present")]
+    pub max_occurrences: Option<Option<i64>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -346,8 +372,67 @@ fn parse_recurrence_row(row: &Row<'_>, offset: usize) -> rusqlite::Result<Option
     }))
 }
 
+pub(crate) const TODO_ITEM_SELECT: &str = "
+        SELECT
+          ti.id, ti.group_id, ti.parent_id, ti.title, ti.type, ti.description_content_id,
+          c.content AS description_content,
+          ti.is_completed, ti.start_at, ti.due_at, ti.remind_before, ti.completed_at,
+          ti.sort_index, ti.is_archived, ti.create_time, ti.update_time,
+          ti.priority, ti.tags,
+          tr.id, tr.todo_item_id, tr.type, tr.interval, tr.weekdays, tr.month_day, tr.year_month, tr.year_day,
+          tr.exclude_holidays, tr.start_date, tr.end_date, tr.max_occurrences, tr.create_time, tr.update_time
+        FROM todo_item ti
+        LEFT JOIN content_snapshots c ON c.id = ti.description_content_id
+        LEFT JOIN todo_recurrence tr ON tr.todo_item_id = ti.id";
+
+/// 与 JS String.prototype.trim 一致，保证同步与插件层的标签去重同口径
+pub(crate) fn normalize_todo_tags<'a>(tags: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut seen = std::collections::HashSet::new();
+    tags.map(|tag| {
+        tag.trim_matches(|c: char| (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}')
+    })
+    .filter(|tag| !tag.is_empty() && seen.insert(*tag))
+    .collect()
+}
+
+pub(crate) fn normalize_todo_priority(value: &str) -> Result<&'static str, String> {
+    match value {
+        "none" => Ok("none"),
+        "low" => Ok("low"),
+        "medium" => Ok("medium"),
+        "high" => Ok("high"),
+        _ => Err("TODO_PRIORITY_INVALID: 待办优先级无效".to_string()),
+    }
+}
+
+pub(crate) fn serialize_todo_tags(tags: &[String]) -> String {
+    let normalized = normalize_todo_tags(tags.iter().map(String::as_str));
+    serde_json::to_string(&normalized).unwrap_or_else(|_| "[]".to_string())
+}
+
+pub(crate) fn parse_todo_tags(raw: Option<String>) -> Vec<String> {
+    let Some(text) = raw else {
+        return Vec::new();
+    };
+    let Ok(items) = serde_json::from_str::<Vec<Value>>(&text) else {
+        return Vec::new();
+    };
+    normalize_todo_tags(items.iter().filter_map(Value::as_str))
+        .into_iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
 fn parse_item_row(row: &Row<'_>) -> rusqlite::Result<TodoItem> {
     let content_raw: Option<String> = row.get(6)?;
+    let priority_raw: Option<String> = row.get(16)?;
+    let priority = match priority_raw.as_deref() {
+        Some("low") => "low",
+        Some("medium") => "medium",
+        Some("high") => "high",
+        _ => "none",
+    }
+    .to_string();
     Ok(TodoItem {
         id: row.get(0)?,
         group_id: row.get(1)?,
@@ -365,7 +450,9 @@ fn parse_item_row(row: &Row<'_>) -> rusqlite::Result<TodoItem> {
         is_archived: parse_bool(row.get::<_, i64>(13)?),
         create_time: row.get(14)?,
         update_time: row.get(15)?,
-        recurrence: parse_recurrence_row(row, 16)?,
+        priority,
+        tags: parse_todo_tags(row.get::<_, Option<String>>(17)?),
+        recurrence: parse_recurrence_row(row, 18)?,
     })
 }
 
@@ -437,10 +524,13 @@ mod todo_groups;
 mod todo_items;
 #[path = "todo_recurrence.rs"]
 mod todo_recurrence;
+#[path = "todo_status.rs"]
+mod todo_status;
 
 pub use todo_groups::*;
 pub use todo_items::*;
 pub use todo_recurrence::*;
+pub use todo_status::*;
 
 #[tauri::command]
 pub fn create_content(app: AppHandle, payload: CreateContentPayload) -> Result<i64, String> {

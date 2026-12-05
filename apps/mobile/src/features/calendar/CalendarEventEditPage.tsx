@@ -413,13 +413,28 @@ export function CalendarEventEditPage({
                 role="switch"
                 aria-checked={draft.allDay}
                 aria-label={translate("event.allDay")}
-                // 全天与定时的提醒基准不同，切换后旧提醒失去含义；新建日程换成对应的默认提醒
+                // 全天与定时的提醒基准不同：关闭全天时补齐默认时段避免写出空时间，按原提醒状态套用对应默认提醒
                 onClick={() => {
                   const allDay = !draft.allDay;
                   const defaults = readReminderSettings();
+                  const hadReminders = draft.reminders.length > 0;
                   setValue({
                     allDay,
-                    reminders: isEdit ? [] : allDay ? defaults.allDay : defaults.event,
+                    ...(!allDay
+                      ? {
+                          startTime: draft.startTime ?? DEFAULT_START_MINUTE,
+                          endTime: draft.endTime ?? DEFAULT_END_MINUTE,
+                        }
+                      : {}),
+                    reminders: isEdit
+                      ? hadReminders
+                        ? allDay
+                          ? defaults.allDay
+                          : defaults.event
+                        : []
+                      : allDay
+                        ? defaults.allDay
+                        : defaults.event,
                   });
                 }}
                 className={`relative h-[30px] w-[50px] flex-none rounded-full transition-colors ${
@@ -605,9 +620,13 @@ export function CalendarEventEditPage({
       <DateTimePickerSheet
         open={picker === "start"}
         title={translate("event.startTime")}
-        value={atLocalTime(draft.startDate, draft.startTime)}
+        value={atLocalTime(draft.startDate, draft.startTime ?? DEFAULT_START_MINUTE)}
+        dateOnly={draft.allDay}
         onConfirm={timestamp => {
-          setValue({ startDate: dayStart(timestamp), startTime: minuteOf(timestamp) });
+          setValue({
+            startDate: dayStart(timestamp),
+            ...(draft.allDay ? {} : { startTime: minuteOf(timestamp) }),
+          });
           setPicker("none");
         }}
         onClose={() => setPicker("none")}
@@ -615,9 +634,13 @@ export function CalendarEventEditPage({
       <DateTimePickerSheet
         open={picker === "end"}
         title={translate("event.endTime")}
-        value={atLocalTime(draft.endDate ?? draft.startDate, draft.endTime)}
+        value={atLocalTime(draft.endDate ?? draft.startDate, draft.endTime ?? DEFAULT_END_MINUTE)}
+        dateOnly={draft.allDay}
         onConfirm={timestamp => {
-          setValue({ endDate: dayStart(timestamp), endTime: minuteOf(timestamp) });
+          setValue({
+            endDate: dayStart(timestamp),
+            ...(draft.allDay ? {} : { endTime: minuteOf(timestamp) }),
+          });
           setPicker("none");
         }}
         onClose={() => setPicker("none")}

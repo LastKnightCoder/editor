@@ -1,7 +1,14 @@
 // 全局新建菜单：底部 Dock 与左侧导航条共用，浮出位置由调用方决定。
 
 import type { CSSProperties } from "react";
-import { Article, BookOpen, CalendarPlus, Microphone, Stack } from "@phosphor-icons/react";
+import {
+  Article,
+  BookOpen,
+  CalendarPlus,
+  CheckSquare,
+  Microphone,
+  Stack,
+} from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import { useQuickCreateI18n, type QuickCreateMessageKey } from "./quick-create/i18n";
 import type { QuickCreateKey } from "./useQuickCreate";
@@ -11,6 +18,7 @@ type QuickCreateAction = { key: QuickCreateKey; message: QuickCreateMessageKey; 
 
 const CREATE_ACTIONS: readonly QuickCreateAction[] = [
   { key: "diary", message: "menu.diary", icon: BookOpen },
+  { key: "todo", message: "menu.todo", icon: CheckSquare },
   { key: "calendar", message: "menu.calendar", icon: CalendarPlus },
   { key: "article", message: "menu.article", icon: Article },
   { key: "card", message: "menu.card", icon: Stack },

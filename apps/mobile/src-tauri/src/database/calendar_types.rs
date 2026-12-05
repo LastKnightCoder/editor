@@ -1,5 +1,7 @@
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::database::common::present;
 
 // 日历域出参 DTO：字段名与桌面端 types/calendar.ts 对齐（serde camelCase）。
 // detailContent 透传 Slate JSON（Rust 不解析结构，闪卡同款约定）；
@@ -58,6 +60,12 @@ pub struct CalendarEventDto {
     pub is_in_system_event: bool,
     /// 地点文字（也可能是会议链接）
     pub location: Option<String>,
+    /// 关联的待办 ID（用户日历排期块或系统待办日历映射）
+    pub todo_item_id: Option<i64>,
+    pub create_time: i64,
+    pub update_time: i64,
+    pub start_time_zone: Option<String>,
+    pub end_time_zone: Option<String>,
 }
 
 // ── payload ──
@@ -84,13 +92,22 @@ pub struct UpdateCalendarPayload {
     pub pinned: Option<bool>,
     pub visible: Option<bool>,
     pub order_index: Option<i64>,
-    pub group_id: Option<i64>,
+    /// 缺省 = 不改；null = 移出分组
+    #[serde(default, deserialize_with = "present")]
+    pub group_id: Option<Option<i64>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarByIdPayload {
     pub id: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteCalendarEventPayload {
+    pub id: i64,
+    pub expected_update_time: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -116,6 +133,7 @@ pub struct CreateCalendarEventPayload {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCalendarEventPayload {
     pub id: i64,
+    pub expected_update_time: Option<i64>,
     pub calendar_id: i64,
     pub title: String,
     pub detail_content_id: Option<i64>,
@@ -131,11 +149,6 @@ pub struct UpdateCalendarEventPayload {
     /// 缺省 = 不改；null = 清除
     #[serde(default, deserialize_with = "present")]
     pub location: Option<Option<String>>,
-}
-
-/// 让「字段存在且为 null」与「字段缺省」可区分
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
 }
 
 #[cfg(test)]

@@ -5,9 +5,12 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  Clock,
   Eye,
+  Folder,
   FolderPlus,
   GitBranch,
+  Hash,
   ListFilter,
   ListTodo,
   Plus,
@@ -16,19 +19,30 @@ import {
 } from "lucide-react";
 import { PageHeader, PageHeaderButton } from "../../components/PageHeader";
 import { PageHeaderSearch } from "../../components/PageHeaderSearch";
-import type { MoveAndReorderTodoItemPayload, TodoGroup, TodoItem, TodoItemType } from "../../types";
-import { SELECTABLE_TODO_TYPES } from "../../types";
+import type {
+  MoveAndReorderTodoItemPayload,
+  TodoGroup,
+  TodoItem,
+  TodoItemType,
+  TodoPriority,
+  TodoRecurrenceDay,
+} from "../../types";
+import { SELECTABLE_TODO_TYPES, TODO_PRIORITIES } from "../../types";
 import { useEdgeFade } from "../../hooks/useScrollState";
-import { toggleTodoComplete } from "./toggleComplete";
-import { getTodoItemsCacheKey, useTodoStore } from "./store/useTodoStore";
+import { isItemCompletedToday, toggleTodoComplete } from "./toggleComplete";
+import { getTodoItemsCacheKey, type TodoFilterState, useTodoStore } from "./store/useTodoStore";
 import {
+  useTodayRecurringCompletions,
   useTodoGroupStats,
   useTodoGroups,
   useTodoItemsByCacheKey,
   useTodoSystemGroups,
 } from "./queries";
 import { TodoItemTree } from "./components/TodoItemTree";
+import { PRIORITY_TONE, PriorityIcon, normalizeTagList } from "./components/TodoPriorityBadge";
+import { TagPickerSheet } from "./components/TagPickerSheet";
 import { BottomSheet } from "../../components/BottomSheet";
+import { DateTimePickerSheet } from "../../components/DateTimePickerSheet";
 import { MobileConfirmDialog } from "../../components/MobileConfirmDialog";
 import { clampText } from "../../utils/richTextText";
 import { ActionSheet } from "../../components/ActionSheet";
@@ -84,27 +98,42 @@ const SYSTEM_GROUP_ORDER: Exclude<TodoGroup["systemType"], null>[] = [
 
 function applyFilters(
   items: TodoItem[],
-  filters: {
-    completed?: boolean;
-    overdue?: boolean;
-    keyword?: string;
-    type?: TodoItemType | "all";
-  }
+  filters: TodoFilterState,
+  todayCompletions?: Record<number, TodoRecurrenceDay | null>
 ) {
   const now = Date.now();
   const keyword = (filters.keyword ?? "").trim().toLowerCase();
+  const selectedPriorities = filters.priorities ?? [];
+  const selectedTags = filters.tags ?? [];
   return items.filter(item => {
-    if (filters.completed != null && item.isCompleted !== filters.completed) {
+    const done = isItemCompletedToday(item, todayCompletions);
+    if (filters.completed != null && done !== filters.completed) {
       return false;
     }
-    if (filters.overdue && (item.isCompleted || item.dueAt == null || item.dueAt >= now)) {
+    if (
+      filters.overdue &&
+      (done || item.type === "recurring" || item.dueAt == null || item.dueAt >= now)
+    ) {
       return false;
     }
     if (filters.type && filters.type !== "all" && item.type !== filters.type) {
       return false;
     }
-    if (keyword && !item.title.toLowerCase().includes(keyword)) {
+    if (selectedPriorities.length > 0 && !selectedPriorities.includes(item.priority ?? "none")) {
       return false;
+    }
+    if (selectedTags.length > 0) {
+      const itemTags = item.tags ?? [];
+      if (!selectedTags.every(tag => itemTags.includes(tag))) {
+        return false;
+      }
+    }
+    if (keyword) {
+      const matchTitle = item.title.toLowerCase().includes(keyword);
+      const matchTag = (item.tags ?? []).some(tag => tag.toLowerCase().includes(keyword));
+      if (!matchTitle && !matchTag) {
+        return false;
+      }
     }
     return true;
   });
@@ -122,6 +151,10 @@ export function TodoPage({
   const store = useTodoStore();
   const [newTitle, setNewTitle] = useState("");
   const [newType, setNewType] = useState<TodoItemType>("normal");
+  const [newPriority, setNewPriority] = useState<TodoPriority>("none");
+  const [newTags, setNewTags] = useState<string[]>([]);
+  const [newDueAt, setNewDueAt] = useState<number | null>(null);
+  const [newGroupId, setNewGroupId] = useState<number | null>(null);
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [createItemSheetOpen, setCreateItemSheetOpen] = useState(false);
   const createItemInputRef = useRef<HTMLInputElement>(null);
@@ -131,8 +164,12 @@ export function TodoPage({
   const [newGroupTitle, setNewGroupTitle] = useState("");
   const groupInputRef = useRef<HTMLInputElement>(null);
 
-  // Type ActionSheet (for new item sheet)
+  // Pickers inside create item sheet
   const [typeSheetOpen, setTypeSheetOpen] = useState(false);
+  const [createGroupSheetOpen, setCreateGroupSheetOpen] = useState(false);
+  const [createPrioSheetOpen, setCreatePrioSheetOpen] = useState(false);
+  const [createDueSheetOpen, setCreateDueSheetOpen] = useState(false);
+  const [createTagsSheetOpen, setCreateTagsSheetOpen] = useState(false);
 
   // Item ActionSheet
   const [actionItem, setActionItem] = useState<TodoItem | null>(null);
@@ -168,15 +205,23 @@ export function TodoPage({
   // data 未就绪时保持稳定空数组引用，避免下游 memo（TodoItemTree 的树扁平化）反复重算
   const emptyItems = useMemo<TodoItem[]>(() => [], []);
   const activeItems = itemsQuery.data ?? emptyItems;
+  const todayCompletionsQuery = useTodayRecurringCompletions(activeItems);
+  const todayCompletions = todayCompletionsQuery.data;
+  const allAvailableTags = useMemo(
+    () => normalizeTagList(activeItems.flatMap(item => item.tags ?? [])),
+    [activeItems]
+  );
   const filteredItems = useMemo(
-    () => applyFilters(activeItems, store.filters),
-    [activeItems, store.filters]
+    () => applyFilters(activeItems, store.filters, todayCompletions),
+    [activeItems, store.filters, todayCompletions]
   );
   const dragSortEnabled =
     !store.filters.keyword &&
     store.filters.completed === undefined &&
     store.filters.overdue === undefined &&
-    (store.filters.type ?? "all") === "all";
+    (store.filters.type ?? "all") === "all" &&
+    !(store.filters.priorities && store.filters.priorities.length > 0) &&
+    !(store.filters.tags && store.filters.tags.length > 0);
 
   useEffect(() => {
     // 依赖必须是稳定的 action 引用（store.initialize）而非整个 store 对象——
@@ -218,23 +263,40 @@ export function TodoPage({
     }
   };
 
+  const openCreateItemSheet = () => {
+    const active = allGroups.find(group => group.id === store.activeGroupId);
+    const defaultGroupId = active && !active.isSystem ? active.id : (groups[0]?.id ?? null);
+    setNewTitle("");
+    setNewType("normal");
+    setNewPriority("none");
+    setNewTags([]);
+    setNewDueAt(null);
+    setNewGroupId(defaultGroupId);
+    setCreateItemSheetOpen(true);
+  };
+
   const handleCreateItem = async () => {
     const title = newTitle.trim();
     if (!title) return;
     const activeGroup = allGroups.find(group => group.id === store.activeGroupId);
-    const targetGroupId = activeGroup?.isSystem ? (groups[0]?.id ?? null) : store.activeGroupId;
-    if (targetGroupId == null) {
-      onError(
-        new Error("TODO_GROUP_NOT_FOUND: no writable group"),
-        todoTranslator.t("error.groupRequired")
-      );
-      return;
-    }
+    let targetGroupId =
+      newGroupId ?? (activeGroup?.isSystem ? (groups[0]?.id ?? null) : store.activeGroupId);
     try {
+      if (targetGroupId == null) {
+        const createdGroup = await store.createGroup({
+          title: translate("group.defaultName"),
+        });
+        targetGroupId = createdGroup.id;
+      }
+      const resolvedType: TodoItemType =
+        newType === "normal" && newDueAt != null ? "deadline" : newType;
       const item = await store.createItem({
         groupId: targetGroupId,
         title,
-        type: newType,
+        type: resolvedType,
+        priority: newPriority,
+        tags: newTags,
+        dueAt: resolvedType === "recurring" ? null : newDueAt,
       });
       setNewTitle("");
       setCreateItemSheetOpen(false);
@@ -348,13 +410,16 @@ export function TodoPage({
   // Plus ActionSheet
   const [plusSheetOpen, setPlusSheetOpen] = useState(false);
 
-  // FAB「新任务」入口：进入即弹出创建面板（仅首挂载消费一次）
+  // 全局 ＋ 入口：兼容首次挂载与 keepAlive 复用，直接拉起新建任务 Sheet
   useEffect(() => {
-    if (autoOpenCreate) {
-      setPlusSheetOpen(true);
+    if (store.pendingCreateRequest > 0) {
+      store.clearCreateRequest();
+      openCreateItemSheet();
+    } else if (autoOpenCreate) {
+      openCreateItemSheet();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [store.pendingCreateRequest]);
 
   const plusSheetItems: ActionSheetItem[] = [
     {
@@ -362,9 +427,7 @@ export function TodoPage({
       icon: <ListTodo size={18} />,
       tone: "sage",
       onClick: () => {
-        setNewTitle("");
-        setNewType("normal");
-        setCreateItemSheetOpen(true);
+        openCreateItemSheet();
       },
     },
     {
@@ -388,16 +451,23 @@ export function TodoPage({
   }, [systemGroups]);
   const activeGroup = allGroups.find(group => group.id === store.activeGroupId) ?? null;
   const activeGroupStats = activeGroup ? statsMap[activeGroup.id] : undefined;
-  const stateFilterActive = store.filters.completed !== undefined || store.filters.overdue === true;
-  const scopeCountLabel = store.filters.keyword
-    ? translate("count.results", {
-        count: filteredItems.length,
-        amount: filteredItems.length.toLocaleString(locale),
-      })
-    : translate("count.open", {
-        count: activeGroupStats?.uncompleted ?? 0,
-        amount: (activeGroupStats?.uncompleted ?? 0).toLocaleString(locale),
-      });
+  const selectedPriorities = store.filters.priorities ?? [];
+  const selectedTags = store.filters.tags ?? [];
+  const stateFilterCount =
+    (store.filters.completed !== undefined || store.filters.overdue === true ? 1 : 0) +
+    selectedPriorities.length +
+    selectedTags.length;
+  const stateFilterActive = stateFilterCount > 0;
+  const scopeCountLabel =
+    store.filters.keyword || stateFilterActive
+      ? translate("count.results", {
+          count: filteredItems.length,
+          amount: filteredItems.length.toLocaleString(locale),
+        })
+      : translate("count.open", {
+          count: activeGroupStats?.uncompleted ?? 0,
+          amount: (activeGroupStats?.uncompleted ?? 0).toLocaleString(locale),
+        });
 
   const renderGroupRow = (group: TodoGroup) => {
     const isActive = store.activeGroupId === group.id;
@@ -470,7 +540,27 @@ export function TodoPage({
       active: store.filters.overdue === true,
       onClick: () => store.setFilters({ overdue: true, completed: undefined }),
     },
+    {
+      id: "completed",
+      label: translate("filter.completed"),
+      active: store.filters.completed === true && !store.filters.overdue,
+      onClick: () => store.setFilters({ completed: true, overdue: undefined }),
+    },
   ];
+
+  const togglePriorityFilter = (priority: TodoPriority) => {
+    const next = selectedPriorities.includes(priority)
+      ? selectedPriorities.filter(p => p !== priority)
+      : [...selectedPriorities, priority];
+    store.setFilters({ priorities: next.length ? next : undefined });
+  };
+
+  const toggleTagFilter = (tag: string) => {
+    const next = selectedTags.includes(tag)
+      ? selectedTags.filter(t => t !== tag)
+      : [...selectedTags, tag];
+    store.setFilters({ tags: next.length ? next : undefined });
+  };
 
   return (
     <div className="mobile-kb-screen bg-page fixed inset-0 z-50 flex flex-col">
@@ -553,6 +643,65 @@ export function TodoPage({
         </span>
       </div>
 
+      {/* 已选筛选条 */}
+      {stateFilterActive ? (
+        <div className="flex flex-wrap items-center gap-1.5 px-4 pb-2">
+          {store.filters.overdue === true ? (
+            <button
+              type="button"
+              onClick={() => store.setFilters({ overdue: undefined })}
+              className="bg-accent-soft text-accent-text rounded-full px-2.5 py-1 text-[11px] font-bold"
+            >
+              {translate("filter.overdue")} ×
+            </button>
+          ) : store.filters.completed === false ? (
+            <button
+              type="button"
+              onClick={() => store.setFilters({ completed: undefined })}
+              className="bg-accent-soft text-accent-text rounded-full px-2.5 py-1 text-[11px] font-bold"
+            >
+              {translate("filter.open")} ×
+            </button>
+          ) : store.filters.completed === true ? (
+            <button
+              type="button"
+              onClick={() => store.setFilters({ completed: undefined })}
+              className="bg-accent-soft text-accent-text rounded-full px-2.5 py-1 text-[11px] font-bold"
+            >
+              {translate("filter.completed")} ×
+            </button>
+          ) : null}
+          {selectedPriorities.map(priority => (
+            <button
+              key={priority}
+              type="button"
+              onClick={() => togglePriorityFilter(priority)}
+              className="bg-accent-soft text-accent-text inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold"
+            >
+              <PriorityIcon priority={priority} className="h-[10px] w-[10px]" />
+              {translate(`priority.${priority}`)} ×
+            </button>
+          ))}
+          {selectedTags.map(tag => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => toggleTagFilter(tag)}
+              className="bg-accent-soft text-accent-text rounded-full px-2.5 py-1 text-[11px] font-bold"
+            >
+              #{tag} ×
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => store.clearFilters()}
+            className="text-ink-3 px-1.5 py-1 text-[11px] font-bold"
+          >
+            {translate("filter.clear")}
+          </button>
+        </div>
+      ) : null}
+
       <div className="flex min-h-0 flex-1 flex-col overscroll-contain">
         <div
           ref={listScrollRef}
@@ -564,6 +713,8 @@ export function TodoPage({
             <TodoItemTree
               items={filteredItems}
               allItems={activeItems}
+              todayCompletions={todayCompletions}
+              activeTags={selectedTags}
               scrollContainerRef={listScrollRef}
               isVisible={isVisible}
               onOpenDetail={item => {
@@ -629,32 +780,103 @@ export function TodoPage({
         )}
       </BottomSheet>
 
-      {/* 筛选 Sheet（A2）：状态筛选（类型维度并入系统分组，不再单独暴露） */}
+      {/* 筛选 Sheet：状态 + 优先级多选 + 标签多选 */}
       <BottomSheet
         open={filterSheetOpen}
         title={translate("filter.title")}
         onClose={() => setFilterSheetOpen(false)}
       >
-        <div className="text-ink-3 mb-2.5 text-[11.5px] font-extrabold">
-          {translate("filter.status")}
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-ink-3 text-[11.5px] font-extrabold">
+            {translate("filter.status")}
+          </span>
+          {stateFilterActive ? (
+            <button
+              type="button"
+              onClick={() => store.clearFilters()}
+              className="text-ink-3 text-xs font-bold"
+            >
+              {translate("filter.reset")}
+            </button>
+          ) : null}
         </div>
-        <div className="flex gap-2">
+        <div className="grid grid-cols-4 gap-2">
           {filterOptions.map(opt => (
             <button
               key={opt.id}
               type="button"
-              onClick={() => {
-                opt.onClick();
-                setFilterSheetOpen(false);
-              }}
-              className={`flex-1 rounded-full px-3 py-2.5 text-xs font-bold transition-all active:scale-95 ${
-                opt.active ? "bg-accent shadow-lift text-ink-inverse" : "bg-page text-ink-3"
+              onClick={opt.onClick}
+              className={`rounded-full px-2 py-2 text-xs font-bold transition-all active:scale-95 ${
+                opt.active ? "bg-accent shadow-lift text-ink-inverse" : "bg-page text-ink-2"
               }`}
             >
               {opt.label}
             </button>
           ))}
         </div>
+
+        <div className="text-ink-3 mt-4 mb-2 text-[11.5px] font-extrabold">
+          {translate("filter.priority")}
+        </div>
+        <div className="grid grid-cols-4 gap-2">
+          {(["high", "medium", "low", "none"] as const).map(priority => {
+            const active = selectedPriorities.includes(priority);
+            return (
+              <button
+                key={priority}
+                type="button"
+                aria-pressed={active}
+                onClick={() => togglePriorityFilter(priority)}
+                className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2 py-2 text-xs font-bold transition-colors ${
+                  active
+                    ? "border-accent bg-accent-soft text-accent-text"
+                    : "border-line-1 bg-page text-ink-2"
+                }`}
+              >
+                {priority !== "none" ? (
+                  <PriorityIcon priority={priority} className={PRIORITY_TONE[priority].text} />
+                ) : null}
+                {translate(`priority.${priority}`)}
+              </button>
+            );
+          })}
+        </div>
+
+        {allAvailableTags.length > 0 ? (
+          <>
+            <div className="text-ink-3 mt-4 mb-2 text-[11.5px] font-extrabold">
+              {translate("filter.tags")}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {allAvailableTags.map(tag => {
+                const active = selectedTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleTagFilter(tag)}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-bold transition-colors ${
+                      active
+                        ? "border-accent bg-accent-soft text-accent-text"
+                        : "border-line-1 bg-page text-ink-2"
+                    }`}
+                  >
+                    #{tag}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : null}
+
+        <button
+          type="button"
+          onClick={() => setFilterSheetOpen(false)}
+          className="bg-accent text-ink-inverse shadow-lift mt-5 h-11 w-full rounded-full text-sm font-bold"
+        >
+          {translate("filter.apply")}
+        </button>
       </BottomSheet>
 
       {/* 新增子任务 / 插入 Sheet */}
@@ -690,7 +912,7 @@ export function TodoPage({
         </button>
       </BottomSheet>
 
-      {/* 新建任务 Sheet */}
+      {/* 新建任务 Sheet：标题 + 可选快捷属性胶囊（分组、优先级、截止日期、标签、类型） */}
       <BottomSheet
         open={createItemSheetOpen}
         title={translate("action.create")}
@@ -707,23 +929,126 @@ export function TodoPage({
           placeholder={translate("task.placeholder")}
           className="input-base w-full px-4"
         />
-        <button
-          type="button"
-          onClick={() => setTypeSheetOpen(true)}
-          className="input-base mt-3 flex w-full items-center justify-between px-4 py-3.5"
-        >
-          <span className="text-ink-2 text-sm">{translate("type")}</span>
-          <span className="text-ink-1 text-sm font-bold">{TYPE_LABELS[newType]}</span>
-        </button>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {customGroups.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setCreateGroupSheetOpen(true)}
+              className="border-line-1 bg-page text-ink-1 inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold"
+            >
+              <Folder size={13} className="text-ink-3" />
+              {customGroups.find(g => g.id === newGroupId)?.title ?? customGroups[0].title}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setCreatePrioSheetOpen(true)}
+            className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${PRIORITY_TONE[newPriority].chip}`}
+          >
+            {newPriority !== "none" ? <PriorityIcon priority={newPriority} /> : null}
+            {newPriority === "none"
+              ? translate("priority.set")
+              : translate(`priority.full.${newPriority}`)}
+          </button>
+          {newType !== "recurring" ? (
+            <button
+              type="button"
+              onClick={() => setCreateDueSheetOpen(true)}
+              className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${
+                newDueAt != null ? "bg-tag-1-soft text-tag-1" : "bg-page text-ink-3"
+              }`}
+            >
+              <Clock size={12} />
+              {newDueAt != null
+                ? new Intl.DateTimeFormat(locale, {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hourCycle: "h23",
+                  }).format(new Date(newDueAt))
+                : translate("due.set")}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setCreateTagsSheetOpen(true)}
+            className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${
+              newTags.length > 0 ? "bg-accent-soft text-accent-text" : "bg-page text-ink-3"
+            }`}
+          >
+            <Hash size={12} />
+            {newTags.length > 0 ? newTags.map(t => `#${t}`).join(" ") : translate("tags.add")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTypeSheetOpen(true)}
+            className="bg-tag-4-soft text-tag-4 inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold"
+          >
+            {TYPE_LABELS[newType]}
+          </button>
+        </div>
         <button
           type="button"
           onClick={() => void handleCreateItem()}
           disabled={!newTitle.trim()}
-          className="shadow-lift text-ink-inverse mt-3 h-11 w-full rounded-full text-sm font-bold active:scale-[0.98] disabled:opacity-50"
+          className="bg-accent shadow-lift text-ink-inverse mt-4 h-11 w-full rounded-full text-sm font-bold active:scale-[0.98] disabled:opacity-50"
         >
           {translate("create")}
         </button>
       </BottomSheet>
+
+      {/* 新建任务：分组选择 */}
+      <ActionSheet
+        open={createGroupSheetOpen}
+        title={translate("group.choose")}
+        items={customGroups.map(g => ({
+          label: g.title,
+          selected: (newGroupId ?? customGroups[0]?.id) === g.id,
+          onClick: () => setNewGroupId(g.id),
+        }))}
+        onClose={() => setCreateGroupSheetOpen(false)}
+      />
+
+      {/* 新建任务：优先级选择 */}
+      <ActionSheet
+        open={createPrioSheetOpen}
+        title={translate("priority.choose")}
+        items={TODO_PRIORITIES.map(p => ({
+          label: translate(`priority.full.${p}`),
+          selected: newPriority === p,
+          onClick: () => setNewPriority(p),
+        }))}
+        onClose={() => setCreatePrioSheetOpen(false)}
+      />
+
+      {/* 新建任务：截止日期选择 */}
+      <DateTimePickerSheet
+        open={createDueSheetOpen}
+        title={translate("date.due")}
+        value={newDueAt}
+        defaultHour={18}
+        onConfirm={ts => {
+          setNewDueAt(ts);
+          if (newType === "normal") setNewType("deadline");
+          setCreateDueSheetOpen(false);
+        }}
+        onClear={() => {
+          setNewDueAt(null);
+          if (newType === "deadline") setNewType("normal");
+          setCreateDueSheetOpen(false);
+        }}
+        onClose={() => setCreateDueSheetOpen(false)}
+      />
+
+      {/* 新建任务：标签选择 */}
+      <TagPickerSheet
+        open={createTagsSheetOpen}
+        value={newTags}
+        suggestions={allAvailableTags}
+        onChange={setNewTags}
+        onClose={() => setCreateTagsSheetOpen(false)}
+      />
 
       {/* 类型选择 ActionSheet */}
       <ActionSheet

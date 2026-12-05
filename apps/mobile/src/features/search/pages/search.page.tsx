@@ -69,6 +69,15 @@ function SearchScreen() {
       case "flashcard":
         navigator.push("flashcardCardEdit", { deckId: -1, cardId: result.id });
         break;
+      case "todo":
+        navigator.push("todoDetail", {
+          todoId: result.id,
+          groupId: result.containerId ?? undefined,
+        });
+        break;
+      case "calendar-event":
+        navigator.push("calendarEventDetail", { eventId: result.id });
+        break;
       case "diary-daily":
         if (result.contentId) {
           navigator.push("contentDetail", {

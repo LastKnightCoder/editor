@@ -10,13 +10,13 @@ import { useThemeStore } from "@tau/themes/react";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import { eventColorValue } from "./constants";
 import { useCalendars, useCalendarEventsByRange } from "./queries";
+import { useCalendarVisibility } from "./useCalendarVisibility";
 import { addDays, eventOccursOnDay, getMonthGrid, todayStart } from "./utils";
 import { MonthGrid } from "./components/MonthGrid";
 import { EventListSection } from "./components/EventListSection";
 import { CalendarFilterChips } from "./components/CalendarFilterChips";
+import { toast } from "../../components/toast";
 import type { CalendarEvent } from "./types";
-
-const VISIBLE_IDS_STORAGE_KEY = "calendar-visible-ids";
 
 type CalendarHomePageProps = {
   onBack: () => void;
@@ -24,72 +24,6 @@ type CalendarHomePageProps = {
   onOpenEvent: (eventId: number) => void;
   onOpenManage: () => void;
 };
-
-/** 初始化可见日历：localStorage 优先（过滤失效 id），否则取服务端 visible（对齐桌面启动全选可见语义）。
- *  新出现的日历 id 默认并入勾选（对齐桌面「新日历默认勾选」）：主页是保活页，
- *  跨页写 localStorage 会被本页 state 回写覆盖，新日历必须由本页自己吸收 */
-function useVisibleCalendarIds(calendars: { id: number; visible: boolean }[]) {
-  const [visibleIds, setVisibleIds] = useState<number[] | null>(null);
-  const ready = calendars.length > 0;
-  const knownIdsRef = useRef<Set<number> | null>(null);
-
-  useEffect(() => {
-    if (visibleIds !== null || !ready) {
-      return;
-    }
-    const stored = localStorage.getItem(VISIBLE_IDS_STORAGE_KEY);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored) as number[];
-        if (Array.isArray(parsed)) {
-          setVisibleIds(parsed.filter(id => calendars.some(calendar => calendar.id === id)));
-          return;
-        }
-      } catch {
-        // 坏数据走默认全选可见
-      }
-    }
-    setVisibleIds(calendars.filter(calendar => calendar.visible).map(calendar => calendar.id));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, visibleIds]);
-
-  useEffect(() => {
-    if (visibleIds !== null) {
-      localStorage.setItem(VISIBLE_IDS_STORAGE_KEY, JSON.stringify(visibleIds));
-    }
-  }, [visibleIds]);
-
-  // 新日历默认并入勾选（对齐桌面）：管理页新建日历 → invalidate → calendars 刷新出现新 id
-  useEffect(() => {
-    if (!ready) {
-      return;
-    }
-    const known = knownIdsRef.current;
-    if (known === null) {
-      // 首次见到日历列表：全部记为已知，不算「新日历」（否则会覆盖 localStorage 白名单）
-      knownIdsRef.current = new Set(calendars.map(calendar => calendar.id));
-      return;
-    }
-    const newIds = calendars
-      .filter(calendar => !known.has(calendar.id) && calendar.visible)
-      .map(calendar => calendar.id);
-    calendars.forEach(calendar => known.add(calendar.id));
-    if (newIds.length > 0) {
-      setVisibleIds(previous => {
-        const current =
-          previous ?? calendars.filter(calendar => calendar.visible).map(calendar => calendar.id);
-        return current.concat(newIds.filter(id => !current.includes(id)));
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [calendars, ready]);
-
-  const fallback = useMemo(
-    () => calendars.filter(calendar => calendar.visible).map(calendar => calendar.id),
-    [calendars]
-  );
-  return [visibleIds ?? fallback, setVisibleIds] as const;
-}
 
 export function CalendarHomePage({
   onBack,
@@ -111,7 +45,15 @@ export function CalendarHomePage({
     const now = new Date();
     return now.getHours() * 60 + now.getMinutes();
   });
-  const [visibleIds, setVisibleIds] = useVisibleCalendarIds(calendars);
+  // 可见性单一事实源：直接派生自数据库 calendar.visible（与日历管理页、首页今日日程同步）
+  const visibleIds = useMemo(
+    () => calendars.filter(calendar => !calendar.archived && calendar.visible).map(c => c.id),
+    [calendars]
+  );
+
+  const visibility = useCalendarVisibility(() =>
+    toast({ type: "error", text: translate("error.visibility") })
+  );
 
   // 分钟级「现在」刷新（对齐桌面 WeekView 时间线的列表化简化）
   useEffect(() => {
@@ -404,16 +346,8 @@ export function CalendarHomePage({
         <CalendarFilterChips
           calendars={calendars.filter(calendar => !calendar.archived)}
           visibleIds={visibleIds}
-          onToggle={calendar =>
-            setVisibleIds(previous => {
-              const current = previous ?? [];
-              const toggled = current.includes(calendar.id)
-                ? current.filter(id => id !== calendar.id)
-                : [...current, calendar.id];
-              // 按日历列表原序重排：visibleIds 是 queryKey 一部分，顺序不同会产生重复缓存
-              return calendars.filter(item => toggled.includes(item.id)).map(item => item.id);
-            })
-          }
+          isUpdating={visibility.isUpdating}
+          onToggle={visibility.toggle}
         />
 
         <div className="text-ink-1 flex flex-none items-baseline gap-2 px-5 pt-3.5 pb-1.5">

@@ -11,6 +11,7 @@ import { MobileConfirmDialog } from "../../components/MobileConfirmDialog";
 import { ActionSheet } from "../../components/ActionSheet";
 import { PageHeader, PageHeaderButton } from "../../components/PageHeader";
 import {
+  Bell,
   CalendarDays,
   CalendarX2,
   ChevronRight,
@@ -24,9 +25,11 @@ import {
   Video,
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { summarizeReminders } from "@tau/shared/reminders";
 import { toast } from "../../components/toast";
 import { isLocationLink, locationUrl } from "./location";
 import { isEditorContentEmpty } from "../cards/editorContentUtils";
+import { useReminders } from "../reminders/queries";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import { eventColorValue } from "./constants";
 import { useCalendarEventById, useCalendars } from "./queries";
@@ -40,7 +43,7 @@ type CalendarEventDetailPageProps = {
   onEdit: (event: CalendarEvent) => void;
   onDelete: (eventId: number) => void;
   onOpenPomodoroHistory: (day: number) => void;
-  onOpenTodo: () => void;
+  onOpenTodo: (todoId?: number | null) => void;
 };
 
 export function CalendarEventDetailPage({
@@ -56,6 +59,7 @@ export function CalendarEventDetailPage({
   const isDark = useThemeStore(s => s.mode === "dark");
   const { data: event, isError } = useCalendarEventById(eventId);
   const { data: calendars = [] } = useCalendars();
+  const remindersQuery = useReminders("event", eventId, event?.updateTime);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const document = useMemo(
@@ -101,13 +105,18 @@ export function CalendarEventDetailPage({
     );
   }
 
+  const linkedTodoId = event.todoItemId ?? null;
   const isPomodoroEvent = event.isInSystemEvent && calendarTitle === "番茄钟";
-  const isTodoEvent = event.isInSystemEvent && ["截止任务", "周期任务"].includes(calendarTitle);
+  const isSystemTodoEvent = event.isInSystemEvent && ["截止任务", "周期任务"].includes(calendarTitle);
+  const isTodoEvent = linkedTodoId != null || isSystemTodoEvent;
   const calendarDisplayTitle = isPomodoroEvent
     ? translate("source.pomodoro")
-    : isTodoEvent
+    : isSystemTodoEvent
       ? translate(calendarTitle === "截止任务" ? "source.todoDeadline" : "source.todoRecurring")
       : calendarTitle;
+  const eventReminders = !event.isInSystemEvent && linkedTodoId == null ? (remindersQuery.data ?? []) : [];
+  const reminderSummary =
+    eventReminders.length > 0 ? summarizeReminders(eventReminders, event.allDay, { locale }) : null;
   const hasDetail = !isEditorContentEmpty(event.detailContent);
   const location = event.location?.trim();
   const crossDay = event.endDate !== null && event.endDate !== event.startDate;
@@ -198,6 +207,18 @@ export function CalendarEventDetailPage({
                 </span>
               </span>
             </div>
+            {reminderSummary ? (
+              <div className="flex items-center gap-[13px] border-b border-[var(--tau-line-2)] py-3.5 last:border-b-0">
+                <span className="bg-page text-ink-2 grid h-[34px] w-[34px] flex-none place-items-center rounded-[11px]">
+                  <Bell size={17} strokeWidth={2} />
+                </span>
+                <span className="min-w-0">
+                  <span className="text-ink-1 block text-[13.5px] font-bold">
+                    {reminderSummary}
+                  </span>
+                </span>
+              </div>
+            ) : null}
             {location && (
               <div className="flex items-center gap-[13px] border-b border-[var(--tau-line-2)] py-3.5 last:border-b-0">
                 <span className="bg-page text-ink-2 grid h-[34px] w-[34px] flex-none place-items-center rounded-[11px]">
@@ -231,7 +252,9 @@ export function CalendarEventDetailPage({
               <button
                 type="button"
                 onClick={
-                  isPomodoroEvent ? () => onOpenPomodoroHistory(event.startDate) : onOpenTodo
+                  isPomodoroEvent
+                    ? () => onOpenPomodoroHistory(event.startDate)
+                    : () => onOpenTodo(linkedTodoId)
                 }
                 className="text-accent bg-accent-soft flex w-full items-center gap-2.5 rounded-2xl px-4 py-3.5 text-[13.5px] font-extrabold"
               >
@@ -240,12 +263,18 @@ export function CalendarEventDetailPage({
                 ) : (
                   <ListTodo size={17} strokeWidth={2.3} />
                 )}
-                {isPomodoroEvent ? translate("event.openPomodoro") : translate("event.openTodo")}
+                {isPomodoroEvent
+                  ? translate("event.openPomodoro")
+                  : linkedTodoId != null
+                    ? translate("event.openLinkedTodo")
+                    : translate("event.openTodo")}
                 <ChevronRight size={16} strokeWidth={2.6} className="ml-auto opacity-70" />
               </button>
-              <p className="text-ink-3 pt-3 text-[11.5px] leading-[1.7]">
-                {translate(isPomodoroEvent ? "source.pomodoroHint" : "source.todoHint")}
-              </p>
+              {event.isInSystemEvent ? (
+                <p className="text-ink-3 pt-3 text-[11.5px] leading-[1.7]">
+                  {translate(isPomodoroEvent ? "source.pomodoroHint" : "source.todoHint")}
+                </p>
+              ) : null}
             </div>
           ) : null}
 

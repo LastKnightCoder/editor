@@ -43,6 +43,12 @@ export interface CalendarEvent {
   isInSystemEvent: boolean;
   /** 地点文字（也可能是会议链接） */
   location?: string | null;
+  /** 关联的待办 ID（用户日历排期块或系统待办日历映射） */
+  todoItemId?: number | null;
+  createTime?: number;
+  updateTime?: number;
+  startTimeZone?: string | null;
+  endTimeZone?: string | null;
 }
 
 export interface CreateCalendarEventInput {
@@ -64,4 +70,5 @@ export interface CreateCalendarEventInput {
 
 export interface UpdateCalendarEventInput extends CreateCalendarEventInput {
   id: number;
+  expectedUpdateTime?: number;
 }

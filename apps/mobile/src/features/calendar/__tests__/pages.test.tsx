@@ -1,6 +1,7 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Calendar, CalendarEvent } from "../types";
 import { CalendarHomePage } from "../CalendarHomePage";
 import { CalendarEventDetailPage } from "../CalendarEventDetailPage";
@@ -22,6 +23,10 @@ vi.mock("../queries", () => ({
   useCalendars: () => ({ data: [calendar], refetch: state.refetch }),
   useCalendarEventsByRange: () => ({ data: [], isError: state.failed, refetch: state.refetch }),
   useCalendarEventById: () => ({ data: state.event }),
+  invalidateCalendarQueries: vi.fn(),
+}));
+vi.mock("../../reminders/queries", () => ({
+  useReminders: () => ({ data: [] }),
 }));
 vi.mock("../../../services/tauri", () => ({
   calendarEventGetById: () => Promise.resolve(state.event),
@@ -53,7 +58,9 @@ vi.mock("@tau/editor", () => ({
 
 let host: HTMLDivElement;
 let root: Root;
-const render = (element: ReactElement) => act(() => root.render(element));
+let client: QueryClient;
+const render = (element: ReactElement) =>
+  act(() => root.render(<QueryClientProvider client={client}>{element}</QueryClientProvider>));
 const click = (label: string) =>
   act(() => {
     const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
@@ -98,6 +105,7 @@ beforeEach(() => {
   localStorage.clear();
   state.failed = false;
   state.refetch.mockClear();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -105,6 +113,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  client.clear();
   vi.useRealTimers();
 });
 

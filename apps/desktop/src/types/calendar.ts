@@ -50,8 +50,9 @@ export interface CalendarEvent {
   detailContentId: number;
   startInstant?: number;
   endInstant?: number;
-  /** 按时区记录的定时日程：开始时刻所在的 IANA 时区 */
+  /** 按时区记录的定时日程：开始/结束时刻所在的 IANA 时区 */
   startTimeZone?: string;
+  endTimeZone?: string;
   startDate: number; // 时间戳（日期部分）
   endDate: number | null; // 时间戳（日期部分）
   startTime: number | null; // 分钟数 0-1439

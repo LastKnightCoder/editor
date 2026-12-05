@@ -21,6 +21,7 @@ const harness = vi.hoisted(() => ({
   kit: undefined as EditorKit | undefined,
   editor: null as SlateEditor | null,
   calendars: vi.fn(),
+  calendarUpdate: vi.fn(),
   event: vi.fn(),
   events: vi.fn<(params: { calendarIds: number[] }) => Promise<CalendarEvent[]>>(async () => []),
   update: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock("../../../services/editorKit", () => ({
 vi.mock("../../../services/tauri", async importOriginal => ({
   ...(await importOriginal<typeof import("../../../services/tauri")>()),
   calendarGetAll: harness.calendars,
+  calendarUpdate: harness.calendarUpdate,
   calendarEventGetById: harness.event,
   calendarEventGetByDateRange: harness.events,
   calendarEventUpdate: harness.update,
@@ -264,14 +266,18 @@ it("语言切换保留真实日程草稿与挂起日期，且不重载、自动�
 });
 
 it("主页切换语言保留月份、选中日期和可见日历的查询与存储身份", async () => {
-  const originalLocale = mobileLocaleSource.getSnapshot(),
-    stored = localStorage.getItem("calendar-visible-ids");
+  const originalLocale = mobileLocaleSource.getSnapshot();
   const client = getQueryClient();
   client.clear();
   mobileLocaleSource.setLocale("zh-CN");
-  localStorage.setItem("calendar-visible-ids", "[1,2]");
-  const other = { ...calendar, id: 2, title: "截止任务", isInSystemGroup: false };
-  harness.calendars.mockResolvedValue([calendar, other]);
+  let other: Calendar = { ...calendar, id: 2, title: "截止任务", isInSystemGroup: false, visible: true };
+  harness.calendars.mockImplementation(async () => [calendar, other]);
+  harness.calendarUpdate.mockImplementation(async (patch: { id: number; visible?: boolean }) => {
+    if (patch.id === other.id && typeof patch.visible === "boolean") {
+      other = { ...other, visible: patch.visible };
+    }
+    return other;
+  });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -297,6 +303,11 @@ it("主页切换语言保留月份、选中日期和可见日历的查询与存�
       await vi.waitFor(() => expect(harness.events).toHaveBeenCalled());
     });
     await act(async () => byText(other.title).click());
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(harness.calendarUpdate).toHaveBeenCalledWith({ id: 2, visible: false })
+      );
+    });
     const next = host.querySelector<HTMLButtonElement>(
       `button[aria-label="${calendarTranslator.t("home.next")}"]`
     );
@@ -327,12 +338,10 @@ it("主页切换语言保留月份、选中日期和可见日历的查询与存�
       calendars: harness.calendars.mock.calls.length,
       events: harness.events.mock.calls.length,
     };
-    const value = localStorage.getItem("calendar-visible-ids");
     for (const locale of ["zh-TW", "en-US"]) {
       await act(async () => mobileLocaleSource.setLocale(locale));
       expect(host.querySelector("#calendar-month-grid")).toBe(grid);
       expect(grid?.querySelector('button[aria-pressed="true"]')).toBe(candidate);
-      expect(localStorage.getItem("calendar-visible-ids")).toBe(value);
       expect(
         client
           .getQueryCache()
@@ -360,8 +369,6 @@ it("主页切换语言保留月份、选中日期和可见日历的查询与存�
     host.remove();
     client.clear();
     mobileLocaleSource.setLocale(originalLocale);
-    if (stored === null) localStorage.removeItem("calendar-visible-ids");
-    else localStorage.setItem("calendar-visible-ids", stored);
     vi.clearAllMocks();
   }
 });

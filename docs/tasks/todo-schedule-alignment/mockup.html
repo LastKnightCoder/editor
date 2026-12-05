@@ -1,0 +1,1759 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>待办与日程双端对齐（P0）· 交互设计稿</title>
+<style>
+  /* ── 主题变量：与 packages/themes/src/tokens.css 暖纸主题 1:1 对齐 ── */
+  :root,
+  [data-theme="paper"][data-mode="light"] {
+    color-scheme: light;
+    --tau-bg-page: #f3eee2;
+    --tau-bg-surface: #fffdf9;
+    --tau-bg-surface-hover: #f6f3ef;
+    --tau-bg-track: #e0d6c3;
+    --tau-bg-hover: rgba(67, 57, 44, 0.05);
+    --tau-bg-press: rgba(67, 57, 44, 0.09);
+    --tau-bg-selected: rgba(217, 119, 87, 0.12);
+
+    --tau-ink-1: #43392c;
+    --tau-ink-2: #6a5c49;
+    --tau-ink-3: #a89a85;
+    --tau-ink-inverse: #fff8ef;
+
+    --tau-line-1: #e9e1d2;
+    --tau-line-2: rgba(233, 225, 210, 0.55);
+
+    --tau-accent: hsl(22 58% 42%);
+    --tau-accent-soft: hsla(22, 58%, 42%, 0.12);
+    --tau-accent-text: #a05236;
+
+    --tau-ok: #61795f;
+    --tau-ok-soft: #e5ede2;
+    --tau-warn: #a38c4d;
+    --tau-warn-soft: #f6efd6;
+    --tau-danger: #b0564d;
+    --tau-danger-soft: #f6e3e0;
+    --tau-info: #5c7d99;
+    --tau-info-soft: #e2ebf3;
+
+    --tau-tag-1: #61795f;
+    --tau-tag-1-soft: #e5ede2;
+    --tau-tag-2: #5c7d99;
+    --tau-tag-2-soft: #e2ebf3;
+    --tau-tag-3: #8a7aa6;
+    --tau-tag-3-soft: #ebe6f3;
+    --tau-tag-4: #a38c4d;
+    --tau-tag-4-soft: #f6efd6;
+    --tau-tag-5: #b06a5e;
+    --tau-tag-5-soft: #f6e3e0;
+
+    --tau-overlay: rgba(67, 57, 44, 0.36);
+    --tau-shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+    --tau-shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.38);
+    --tau-shadow-phone: 0 0 0 1px rgba(120, 100, 70, 0.12), 0 24px 50px -20px rgba(80, 62, 40, 0.34);
+    --canvas-bg: #ebe4d4;
+  }
+
+  [data-theme="paper"][data-mode="dark"] {
+    color-scheme: dark;
+    --tau-bg-page: #221d16;
+    --tau-bg-surface: #2e2820;
+    --tau-bg-surface-hover: #362f26;
+    --tau-bg-track: #42392e;
+    --tau-bg-hover: rgba(255, 245, 232, 0.06);
+    --tau-bg-press: rgba(255, 245, 232, 0.11);
+    --tau-bg-selected: rgba(224, 134, 102, 0.16);
+
+    --tau-ink-1: #efe7da;
+    --tau-ink-2: #c2b5a0;
+    --tau-ink-3: #877b69;
+    --tau-ink-inverse: #221d16;
+
+    --tau-line-1: #3e362c;
+    --tau-line-2: rgba(62, 54, 44, 0.6);
+
+    --tau-accent: #d9825b;
+    --tau-accent-soft: rgba(217, 130, 91, 0.16);
+    --tau-accent-text: #e69b78;
+
+    --tau-ok: #88a885;
+    --tau-ok-soft: rgba(136, 168, 133, 0.18);
+    --tau-warn: #cbb26a;
+    --tau-warn-soft: rgba(203, 178, 106, 0.18);
+    --tau-danger: #d47b71;
+    --tau-danger-soft: rgba(212, 123, 113, 0.18);
+    --tau-info: #82a7c4;
+    --tau-info-soft: rgba(130, 167, 196, 0.18);
+
+    --tau-tag-1: #88a885;
+    --tau-tag-1-soft: rgba(136, 168, 133, 0.18);
+    --tau-tag-2: #82a7c4;
+    --tau-tag-2-soft: rgba(130, 167, 196, 0.18);
+    --tau-tag-3: #ad9dc9;
+    --tau-tag-3-soft: rgba(173, 157, 201, 0.18);
+    --tau-tag-4: #cbb26a;
+    --tau-tag-4-soft: rgba(203, 178, 106, 0.18);
+    --tau-tag-5: #d47b71;
+    --tau-tag-5-soft: rgba(212, 123, 113, 0.18);
+
+    --tau-overlay: rgba(12, 10, 8, 0.56);
+    --tau-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 10px 24px -14px rgba(0, 0, 0, 0.45);
+    --tau-shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.6);
+    --tau-shadow-phone: 0 0 0 1px rgba(255, 240, 220, 0.1), 0 24px 50px -20px rgba(0, 0, 0, 0.65);
+    --canvas-bg: #18140f;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--canvas-bg);
+    color: var(--tau-ink-1);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── 顶栏与文档壳 ── */
+  .doc-header {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: var(--tau-bg-surface);
+    border-bottom: 1px solid var(--tau-line-1);
+    padding: 14px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .doc-title h1 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -0.01em; }
+  .doc-title p { margin: 2px 0 0; font-size: 12.5px; color: var(--tau-ink-2); }
+  .doc-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .nav-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .nav-pills a {
+    text-decoration: none;
+    color: var(--tau-ink-2);
+    background: var(--tau-bg-page);
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    border: 1px solid var(--tau-line-1);
+    transition: background-color 150ms, color 150ms;
+  }
+  .nav-pills a:hover { color: var(--tau-ink-1); background: var(--tau-bg-surface-hover); }
+  .mode-btn {
+    border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-page);
+    color: var(--tau-ink-1);
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 24px 96px; }
+  section.block { margin-bottom: 56px; scroll-margin-top: 76px; }
+  .block-head { margin-bottom: 18px; }
+  .block-head h2 { margin: 0 0 4px; font-size: 18px; font-weight: 800; }
+  .block-head p { margin: 0; font-size: 13.5px; color: var(--tau-ink-2); max-width: 840px; }
+
+  .stage {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 28px;
+    align-items: start;
+  }
+  .phone-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .phone-caption {
+    width: 390px;
+    max-width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--tau-ink-2);
+    font-weight: 600;
+  }
+  .phone-caption .hint { font-weight: 500; color: var(--tau-ink-3); font-size: 12px; }
+
+  /* ── 手机视口壳（390×760） ── */
+  .phone {
+    position: relative;
+    width: 390px;
+    max-width: 100%;
+    height: 750px;
+    background: var(--tau-bg-page);
+    border-radius: 34px;
+    box-shadow: var(--tau-shadow-phone);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+  .status-bar {
+    height: 36px;
+    padding: 10px 24px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--tau-ink-1);
+    flex: none;
+  }
+  .page-header {
+    height: 48px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex: none;
+  }
+  .page-title { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
+  .page-title-sm { font-size: 16px; font-weight: 800; }
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: var(--tau-ink-1);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background-color 150ms;
+  }
+  .icon-btn:hover { background: var(--tau-bg-hover); }
+  .icon-btn.primary { background: var(--tau-accent); color: var(--tau-ink-inverse); }
+  .icon-btn.surface { background: var(--tau-bg-surface); border: 1px solid var(--tau-line-1); }
+
+  .scroll-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 16px 24px;
+  }
+  .scroll-body::-webkit-scrollbar { width: 4px; }
+  .scroll-body::-webkit-scrollbar-thumb { background: var(--tau-line-1); border-radius: 4px; }
+
+  /* ── 公共胶囊与微件 ── */
+  .toolbar-row {
+    padding: 2px 16px 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .pill-btn {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-surface);
+    color: var(--tau-ink-1);
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+  .pill-btn.active {
+    background: var(--tau-accent-soft);
+    border-color: transparent;
+    color: var(--tau-accent-text);
+  }
+  .pill-count { margin-left: auto; font-size: 12px; color: var(--tau-ink-3); font-weight: 600; }
+
+  .active-filters {
+    padding: 0 16px 8px;
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+    flex: none;
+  }
+  .filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    background: var(--tau-accent-soft);
+    color: var(--tau-accent-text);
+    font-size: 11.5px;
+    font-weight: 600;
+    border: none;
+    cursor: pointer;
+  }
+  .filter-clear {
+    background: none;
+    border: none;
+    color: var(--tau-ink-3);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 2px 4px;
+  }
+
+  /* ── 待办卡片与行 ── */
+  .paper-card {
+    background: var(--tau-bg-surface);
+    border-radius: 20px;
+    box-shadow: var(--tau-shadow-card);
+    padding: 6px 14px;
+  }
+  .todo-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 11px;
+    padding: 12px 2px;
+    border-bottom: 1px solid var(--tau-line-2);
+  }
+  .todo-row:last-child { border-bottom: none; }
+  .todo-check {
+    width: 20px;
+    height: 20px;
+    margin-top: 2px;
+    border-radius: 999px;
+    border: 1.8px solid var(--tau-ink-3);
+    background: transparent;
+    display: grid;
+    place-items: center;
+    flex: none;
+    cursor: pointer;
+    color: transparent;
+    transition: background-color 150ms, border-color 150ms, color 150ms;
+  }
+  .todo-check.recurring { border-style: dashed; }
+  .todo-check.overdue { border-color: var(--tau-danger); }
+  .todo-check.checked {
+    border-style: solid;
+    border-color: var(--tau-accent);
+    background: var(--tau-accent);
+    color: var(--tau-ink-inverse);
+  }
+  .todo-check.recurring.checked {
+    border-color: var(--tau-ok);
+    background: var(--tau-ok);
+  }
+  .todo-main { flex: 1; min-width: 0; }
+  .todo-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--tau-ink-1);
+    line-height: 1.4;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .todo-title.done { text-decoration: line-through; color: var(--tau-ink-3); }
+  .todo-meta {
+    margin-top: 5px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--tau-ink-3);
+  }
+
+  /* 3 阶优先级信号标（与桌面 TodoBits.tsx 对齐） */
+  .prio-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 19px;
+    padding: 0 6px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .prio-high { background: var(--tau-danger-soft); color: var(--tau-danger); }
+  .prio-medium { background: var(--tau-warn-soft); color: var(--tau-warn); }
+  .prio-low { background: var(--tau-info-soft); color: var(--tau-info); }
+  .prio-none { background: var(--tau-bg-hover); color: var(--tau-ink-3); }
+
+  /* 中性标签药丸 */
+  .tag-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-surface);
+    color: var(--tau-ink-2);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .tag-pill.active {
+    background: var(--tau-accent-soft);
+    border-color: transparent;
+    color: var(--tau-accent-text);
+    font-weight: 600;
+  }
+  .meta-overdue { color: var(--tau-danger); font-weight: 700; }
+  .meta-ok { color: var(--tau-ok); font-weight: 700; }
+  .meta-dot { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
+
+  /* ── 详情页胶囊 ── */
+  .detail-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    padding: 10px 0 4px 31px;
+  }
+  .chip {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: none;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+  .chip-neutral { background: var(--tau-bg-page); color: var(--tau-ink-2); }
+  .chip-empty { background: var(--tau-bg-page); color: var(--tau-ink-3); font-weight: 600; }
+  .chip-warn { background: var(--tau-warn-soft); color: var(--tau-warn); }
+  .chip-ok { background: var(--tau-ok-soft); color: var(--tau-ok); }
+  .chip-danger { background: var(--tau-danger-soft); color: var(--tau-danger); }
+  .chip-info { background: var(--tau-info-soft); color: var(--tau-info); }
+  .chip-accent { background: var(--tau-accent-soft); color: var(--tau-accent-text); }
+
+  .tag-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 0 2px 31px;
+  }
+  .tag-add-btn {
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px dashed var(--tau-line-1);
+    background: transparent;
+    color: var(--tau-ink-3);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tag-add-btn:hover { color: var(--tau-ink-1); border-color: var(--tau-ink-3); }
+
+  /* ── 周期打卡卡片与 30 天热力图 ── */
+  .habit-card {
+    margin-top: 14px;
+    background: var(--tau-bg-surface);
+    border-radius: 20px;
+    padding: 15px 16px;
+    box-shadow: var(--tau-shadow-card);
+  }
+  .habit-actions { display: flex; gap: 8px; margin-top: 10px; }
+  .btn-main {
+    flex: 1;
+    height: 38px;
+    border-radius: 12px;
+    border: none;
+    background: var(--tau-accent);
+    color: var(--tau-ink-inverse);
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .btn-main.done { background: var(--tau-ok-soft); color: var(--tau-ok); }
+  .btn-sec {
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-page);
+    color: var(--tau-ink-2);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .btn-sec.skipped { background: var(--tau-warn-soft); color: var(--tau-warn); border-color: transparent; }
+
+  .heatmap {
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    gap: 5px;
+  }
+  .hm-cell {
+    aspect-ratio: 1;
+    border-radius: 6px;
+    background: var(--tau-bg-page);
+    position: relative;
+  }
+  .hm-cell.done { background: var(--tau-ok); }
+  .hm-cell.skipped {
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--tau-bg-track),
+      var(--tau-bg-track) 3px,
+      var(--tau-bg-page) 3px,
+      var(--tau-bg-page) 6px
+    );
+  }
+  .hm-cell.today { outline: 2px solid var(--tau-accent); outline-offset: 1px; }
+  .hm-legend {
+    margin-top: 8px;
+    display: flex;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--tau-ink-3);
+  }
+  .hm-legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .hm-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+  /* ── 手机内实底 BottomSheet ── */
+  .sheet-backdrop {
+    position: absolute;
+    inset: 0;
+    background: var(--tau-overlay);
+    z-index: 20;
+    display: none;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .sheet-backdrop.open { display: flex; }
+  .sheet {
+    background: var(--tau-bg-surface);
+    border-radius: 24px 24px 0 0;
+    padding: 10px 18px 22px;
+    box-shadow: var(--tau-shadow-float);
+    max-height: 82%;
+    overflow-y: auto;
+  }
+  .sheet-handle {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--tau-line-1);
+    margin: 0 auto 12px;
+  }
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .sheet-head h3 { margin: 0; font-size: 16px; font-weight: 800; }
+  .sheet-section { margin-bottom: 14px; }
+  .sheet-label { font-size: 12px; font-weight: 700; color: var(--tau-ink-3); margin-bottom: 8px; }
+  .opt-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  .opt-btn {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 10px;
+    border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-page);
+    color: var(--tau-ink-2);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .opt-btn.on {
+    background: var(--tau-accent-soft);
+    border-color: var(--tau-accent);
+    color: var(--tau-accent-text);
+  }
+  .sheet-input {
+    width: 100%;
+    height: 42px;
+    border-radius: 12px;
+    border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-surface);
+    color: var(--tau-ink-1);
+    padding: 0 12px;
+    font-size: 15px;
+    outline: none;
+  }
+  .sheet-input:focus { border-color: var(--tau-accent); }
+
+  /* ── 全局 Dock & QuickCreateMenu ── */
+  .dock-area {
+    margin-top: auto;
+    padding: 10px 14px 16px;
+    position: relative;
+  }
+  .dock {
+    height: 60px;
+    background: var(--tau-bg-surface);
+    border-radius: 22px;
+    border: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-card);
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: center;
+    padding: 0 6px;
+  }
+  .dock-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--tau-ink-3);
+  }
+  .dock-item.active { color: var(--tau-accent-text); }
+  .dock-plus {
+    width: 42px;
+    height: 42px;
+    margin: 0 auto;
+    border-radius: 15px;
+    background: var(--tau-accent);
+    color: var(--tau-ink-inverse);
+    display: grid;
+    place-items: center;
+    font-size: 22px;
+    font-weight: 500;
+  }
+  .quick-menu {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 84px;
+    width: 228px;
+    background: var(--tau-bg-surface);
+    border-radius: 20px;
+    border: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-float);
+    padding: 8px;
+  }
+  .qm-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--tau-ink-1);
+  }
+  .qm-item.highlight {
+    background: var(--tau-accent-soft);
+    color: var(--tau-accent-text);
+  }
+  .qm-badge {
+    margin-left: auto;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--tau-accent);
+    color: var(--tau-ink-inverse);
+  }
+  .qm-sep { height: 1px; background: var(--tau-line-2); margin: 5px 8px; }
+
+  /* ── 日程卡片与开关 ── */
+  .info-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 0;
+    border-bottom: 1px solid var(--tau-line-2);
+  }
+  .info-row:last-child { border-bottom: none; }
+  .info-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+    background: var(--tau-bg-page);
+    color: var(--tau-ink-2);
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .info-title { font-size: 13.5px; font-weight: 700; color: var(--tau-ink-1); }
+  .info-sub { font-size: 11.5px; color: var(--tau-ink-3); margin-top: 2px; }
+  .new-tag {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--tau-ok-soft);
+    color: var(--tau-ok);
+    margin-left: 6px;
+  }
+
+  .switch {
+    width: 44px;
+    height: 26px;
+    border-radius: 999px;
+    background: var(--tau-bg-track);
+    border: none;
+    padding: 3px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    transition: background-color 150ms;
+  }
+  .switch.on { background: var(--tau-accent); justify-content: flex-end; }
+  .switch i {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--tau-bg-surface);
+    display: block;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  }
+
+  .seg-tabs {
+    display: inline-flex;
+    background: var(--tau-bg-surface);
+    border: 1px solid var(--tau-line-1);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg-tabs button {
+    border: none;
+    background: transparent;
+    color: var(--tau-ink-2);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 4px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .seg-tabs button.on { background: var(--tau-accent-soft); color: var(--tau-accent-text); }
+
+  /* ── 步进器与星期按钮 ── */
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--tau-bg-page);
+    border: 1px solid var(--tau-line-1);
+    border-radius: 10px;
+    padding: 3px 6px;
+  }
+  .stepper button {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    border: none;
+    background: var(--tau-bg-surface);
+    color: var(--tau-ink-1);
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  .wd-btn {
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-page);
+    color: var(--tau-ink-2);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .wd-btn.on {
+    background: var(--tau-accent);
+    border-color: var(--tau-accent);
+    color: var(--tau-ink-inverse);
+  }
+
+  /* ── 搜索结果项 ── */
+  .search-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 14px;
+    background: var(--tau-bg-surface);
+    border: 1px solid var(--tau-line-1);
+    margin: 0 16px 12px;
+  }
+  .search-box input {
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: var(--tau-ink-1);
+    font-size: 14.5px;
+    outline: none;
+  }
+  .sr-card {
+    background: var(--tau-bg-surface);
+    border-radius: 16px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    box-shadow: var(--tau-shadow-card);
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: border-color 150ms;
+  }
+  .sr-card:hover { border-color: var(--tau-line-1); }
+  .sr-top { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--tau-ink-3); }
+  .sr-type {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 11px;
+  }
+  .sr-type.todo { background: var(--tau-ok-soft); color: var(--tau-ok); }
+  .sr-type.event { background: var(--tau-info-soft); color: var(--tau-info); }
+  .sr-type.note { background: var(--tau-accent-soft); color: var(--tau-accent-text); }
+  .sr-title { font-size: 14.5px; font-weight: 700; margin-top: 6px; color: var(--tau-ink-1); }
+  .sr-excerpt { font-size: 12.5px; color: var(--tau-ink-2); margin-top: 3px; }
+
+  .toast-bar {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+    background: var(--tau-ink-1);
+    color: var(--tau-ink-inverse);
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    z-index: 30;
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .toast-bar.show { display: flex; }
+
+  .callout {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--tau-bg-surface);
+    border: 1px solid var(--tau-line-1);
+    font-size: 12px;
+    color: var(--tau-ink-2);
+    line-height: 1.55;
+  }
+</style>
+</head>
+<body>
+
+<header class="doc-header">
+  <div class="doc-title">
+    <h1>待办与日程双端对齐（P0）· 移动端交互设计稿</h1>
+    <p>暖纸主题（paper）· 覆盖待办列表/筛选/新建/详情/周期编辑、日程详情/全天切换、首页与全局搜索</p>
+  </div>
+  <div class="doc-controls">
+    <nav class="nav-pills">
+      <a href="#sec-todo-list">1. 待办列表与新建</a>
+      <a href="#sec-todo-detail">2. 详情与周期编辑</a>
+      <a href="#sec-calendar">3. 日程详情与编辑</a>
+      <a href="#sec-home-search">4. 首页与全局搜索</a>
+    </nav>
+    <button class="mode-btn" id="modeToggle" type="button">切换深色（夜）</button>
+  </div>
+</header>
+
+<main>
+
+  <!-- ══════════════════ 区块 1：待办列表、筛选、新建与全局入口 ══════════════════ -->
+  <section class="block" id="sec-todo-list">
+    <div class="block-head">
+      <h2>1 · 待办列表页（TodoPage）、筛选面板、快建与全局「＋」菜单</h2>
+      <p>列表行补齐 3 阶信号条优先级与中性 <code>#标签</code> 胶囊；周期任务改用虚线圆圈并真实反映今日打卡态；筛选面板支持状态（含已完成）+ 优先级 + 标签多选；新建弹窗可在单屏顺手选分组/优先级/标签/截止时间；全局「＋」恢复「待办」入口。</p>
+    </div>
+
+    <div class="stage">
+      <!-- 屏 1A：待办列表 + 可交互筛选/新建 Sheet -->
+      <div class="phone-wrap">
+        <div class="phone-caption">
+          <span>屏 1A · 待办列表（可点勾选 / 筛选 / ＋）</span>
+          <span class="hint">点周期任务虚线圈体验打卡</span>
+        </div>
+        <div class="phone" id="phone-todo-list">
+          <div class="status-bar"><span>19:08</span><span>5G · 92%</span></div>
+          <div class="page-header">
+            <span class="page-title">待办</span>
+            <div style="display:flex;gap:6px">
+              <button class="icon-btn surface" type="button" title="搜索" onclick="showToast('toast-1', '搜索框同时匹配任务标题与 #标签')">⌕</button>
+              <button class="icon-btn primary" type="button" title="新建待办" onclick="openSheet('sheet-create')">＋</button>
+            </div>
+          </div>
+
+          <div class="toolbar-row">
+            <button class="pill-btn" type="button" onclick="showToast('toast-1', '分组面板：全部任务 / 工作 / 个人生活')">全部任务 ▾</button>
+            <button class="pill-btn" id="btn-filter-pill" type="button" onclick="openSheet('sheet-filter')">筛选</button>
+            <span class="pill-count" id="todo-list-count">4 项</span>
+          </div>
+
+          <div class="active-filters" id="active-filter-bar" style="display:none"></div>
+
+          <div class="scroll-body">
+            <div class="paper-card" id="todo-list-container"></div>
+            <div class="callout">
+              <b>对齐要点：</b><br>
+              • 周期任务未打卡用<b>虚线圈</b>，点击打卡变鼠尾草绿（<code>--tau-ok</code>），再点可取消今日打卡。<br>
+              • 空库无自定义分组时，点「＋」自动创建默认清单兜底，不再报 <code>error.groupRequired</code>。
+            </div>
+          </div>
+
+          <!-- 筛选 BottomSheet -->
+          <div class="sheet-backdrop" id="sheet-filter" onclick="if(event.target===this)closeSheet('sheet-filter')">
+            <div class="sheet">
+              <div class="sheet-handle"></div>
+              <div class="sheet-head">
+                <h3>筛选待办</h3>
+                <button class="filter-clear" type="button" onclick="resetFilters()">重置</button>
+              </div>
+              <div class="sheet-section">
+                <div class="sheet-label">状态</div>
+                <div class="opt-grid" id="filter-status-opts"></div>
+              </div>
+              <div class="sheet-section">
+                <div class="sheet-label">优先级（多选）</div>
+                <div class="opt-grid" id="filter-prio-opts"></div>
+              </div>
+              <div class="sheet-section">
+                <div class="sheet-label">标签（多选）</div>
+                <div class="opt-grid" id="filter-tag-opts"></div>
+              </div>
+              <button class="btn-main" style="width:100%" type="button" onclick="closeSheet('sheet-filter')">应用筛选</button>
+            </div>
+          </div>
+
+          <!-- 新建待办 BottomSheet -->
+          <div class="sheet-backdrop" id="sheet-create" onclick="if(event.target===this)closeSheet('sheet-create')">
+            <div class="sheet">
+              <div class="sheet-handle"></div>
+              <div class="sheet-head">
+                <h3>新建待办</h3>
+                <button class="filter-clear" type="button" onclick="closeSheet('sheet-create')">关闭</button>
+              </div>
+              <div class="sheet-section">
+                <input class="sheet-input" id="create-title-input" type="text" placeholder="准备做什么？" value="整理移动端 P0 验收清单" />
+              </div>
+              <div class="sheet-section">
+                <div class="sheet-label">快捷属性（可选，设截止时间自动切为截止任务）</div>
+                <div class="opt-grid">
+                  <button class="opt-btn on" id="c-group" type="button" onclick="cycleCreate('group')">● 工作</button>
+                  <button class="opt-btn on" id="c-prio" type="button" onclick="cycleCreate('prio')">▮▮▮ 高优先级</button>
+                  <button class="opt-btn on" id="c-due" type="button" onclick="cycleCreate('due')">明天 18:00</button>
+                  <button class="opt-btn" id="c-tag" type="button" onclick="cycleCreate('tag')">#移动端</button>
+                </div>
+              </div>
+              <button class="btn-main" style="width:100%" type="button" onclick="submitCreateTodo()">创建并查看详情</button>
+            </div>
+          </div>
+
+          <div class="toast-bar" id="toast-1"></div>
+        </div>
+      </div>
+
+      <!-- 屏 1B：全局 + 菜单恢复待办 -->
+      <div class="phone-wrap">
+        <div class="phone-caption">
+          <span>屏 1B · 全局「＋」菜单（QuickCreateMenu）</span>
+          <span class="hint">保活页再次点击也能直接弹出新建</span>
+        </div>
+        <div class="phone">
+          <div class="status-bar"><span>19:08</span><span>5G · 92%</span></div>
+          <div class="page-header">
+            <span class="page-title">今天</span>
+            <span style="font-size:12px;color:var(--tau-ink-3);font-weight:600">12月5日 周六</span>
+          </div>
+          <div class="scroll-body" style="opacity:0.42;pointer-events:none">
+            <div class="paper-card" style="padding:14px">
+              <div style="font-size:12px;color:var(--tau-ink-3);font-weight:700">今日日程 · 2 项</div>
+              <div style="margin-top:8px;font-weight:700">10:00  设计评审会</div>
+              <div style="margin-top:6px;font-weight:700">15:00  移动客户端联调</div>
+            </div>
+          </div>
+
+          <div class="quick-menu">
+            <div class="qm-item highlight">
+              <span>☑</span><span>待办</span><span class="qm-badge">恢复</span>
+            </div>
+            <div class="qm-item"><span>📅</span><span>日程</span></div>
+            <div class="qm-item"><span>📓</span><span>日记</span></div>
+            <div class="qm-item"><span>📄</span><span>文章</span></div>
+            <div class="qm-item"><span>🗂</span><span>卡片</span></div>
+            <div class="qm-sep"></div>
+            <div class="qm-item"><span>🎙</span><span>语音速记</span></div>
+          </div>
+
+          <div class="dock-area">
+            <div class="dock">
+              <div class="dock-item active"><span>☀</span><span>今天</span></div>
+              <div class="dock-item"><span>📚</span><span>资料</span></div>
+              <div class="dock-plus">×</div>
+              <div class="dock-item"><span>📅</span><span>日程</span></div>
+              <div class="dock-item"><span>☑</span><span>待办</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════════ 区块 2：待办详情页与周期规则编辑器 ══════════════════ -->
+  <section class="block" id="sec-todo-detail">
+    <div class="block-head">
+      <h2>2 · 待办详情页（TodoDetailPage）· 清理 startAt / 优先级与标签 / 周期规则编辑器</h2>
+      <p>详情页改走 <code>todo_get_item_by_id</code>，任意入口直达不丢失；移除已退役的 <code>startAt</code> 胶囊；新增分组、优先级、标签编辑（实时保存）；周期任务胶囊点击唤起完整 <code>RecurrenceSheet</code>，打卡卡片并排提供「今日打卡」与「跳过今天」。</p>
+    </div>
+
+    <div class="stage">
+      <!-- 屏 2A：截止任务详情 + 标签 Sheet -->
+      <div class="phone-wrap">
+        <div class="phone-caption">
+          <span>屏 2A · 截止任务详情（实时保存）</span>
+          <span class="hint">点优先级 / 截止 / ＋添加标签</span>
+        </div>
+        <div class="phone" id="phone-detail-normal">
+          <div class="status-bar"><span>19:08</span><span>5G · 92%</span></div>
+          <div class="page-header">
+            <button class="icon-btn" type="button">‹</button>
+            <span class="page-title-sm">待办详情</span>
+            <button class="icon-btn" type="button">⋯</button>
+          </div>
+          <div class="scroll-body">
+            <div style="display:flex;align-items:flex-start;gap:11px;padding-top:4px">
+              <button class="todo-check" id="d-check" type="button" onclick="this.classList.toggle('checked')">✓</button>
+              <div style="font-size:18px;font-weight:800;line-height:1.45;flex:1">补齐移动端待办 priority 与 tags 原生读写</div>
+            </div>
+
+            <!-- 清理 startAt 后的胶囊区 -->
+            <div class="detail-chips">
+              <button class="chip chip-neutral" type="button" onclick="showToast('toast-2a', '弹出清单分组 ActionSheet（可移动分组）')">
+                <span class="meta-dot" style="background:var(--tau-tag-2)"></span>工作
+              </button>
+              <button class="chip chip-warn" id="d-type-chip" type="button" onclick="showToast('toast-2a', '可切回普通或转为周期任务')">⚑ 截止任务</button>
+              <button class="chip chip-danger" id="d-prio-chip" type="button" onclick="cycleDetailPrio()">▮▮▮ 高优先级</button>
+              <button class="chip chip-ok" id="d-due-chip" type="button" onclick="toggleDetailDue()">⏱ 12月7日 18:00</button>
+              <button class="chip chip-accent" type="button" onclick="showToast('toast-2a', '打开多提醒设置 Sheet')">🔔 提前 30 分钟</button>
+            </div>
+
+            <!-- 独立标签行 -->
+            <div class="tag-row" id="detail-tag-row"></div>
+
+            <div style="padding:8px 0 0 31px;font-size:11px;color:var(--tau-ink-3)">创建于 12月5日 14:20</div>
+
+            <div class="paper-card" style="margin-top:14px;padding:14px 16px">
+              <div style="font-size:12px;color:var(--tau-ink-3);font-weight:700;margin-bottom:6px">备注</div>
+              <div style="font-size:14px;color:var(--tau-ink-2);line-height:1.65">
+                复用 <code>plugin_tasks.rs</code> 中的标签归一化与优先级校验，确保原生写入与插件写入完全一致。
+              </div>
+            </div>
+
+            <div class="callout">
+              <b>交互验证点：</b><br>
+              • 已移除过时的「开始时间 <code>startAt</code>」胶囊。<br>
+              • 点击「截止时间」清除后，类型自动回退为「普通任务」（再设回来自动恢复「截止任务」）。
+            </div>
+          </div>
+
+          <!-- 标签编辑 BottomSheet -->
+          <div class="sheet-backdrop" id="sheet-tags" onclick="if(event.target===this)closeSheet('sheet-tags')">
+            <div class="sheet">
+              <div class="sheet-handle"></div>
+              <div class="sheet-head">
+                <h3>管理标签</h3>
+                <button class="filter-clear" type="button" onclick="closeSheet('sheet-tags')">完成</button>
+              </div>
+              <div class="sheet-section" style="display:flex;gap:8px">
+                <input class="sheet-input" id="new-tag-input" type="text" placeholder="输入新标签，回车添加" onkeydown="if(event.key==='Enter')addNewDetailTag()" />
+                <button class="btn-sec" type="button" onclick="addNewDetailTag()">添加</button>
+              </div>
+              <div class="sheet-section">
+                <div class="sheet-label">已有标签（点击切换）</div>
+                <div class="opt-grid" id="tag-picker-opts"></div>
+              </div>
+            </div>
+          </div>
+          <div class="toast-bar" id="toast-2a"></div>
+        </div>
+      </div>
+
+      <!-- 屏 2B：周期任务详情 + 周期规则编辑 Sheet -->
+      <div class="phone-wrap">
+        <div class="phone-caption">
+          <span>屏 2B · 周期任务详情 + 规则编辑器</span>
+          <span class="hint">点周期胶囊编辑规则 / 点跳过今天</span>
+        </div>
+        <div class="phone" id="phone-detail-rec">
+          <div class="status-bar"><span>19:08</span><span>5G · 92%</span></div>
+          <div class="page-header">
+            <button class="icon-btn" type="button">‹</button>
+            <span class="page-title-sm">待办详情</span>
+            <button class="icon-btn" type="button">⋯</button>
+          </div>
+          <div class="scroll-body">
+            <div style="display:flex;align-items:flex-start;gap:11px;padding-top:4px">
+              <button class="todo-check recurring" id="rec-head-check" type="button" onclick="toggleTodayCheck()">✓</button>
+              <div style="font-size:18px;font-weight:800;line-height:1.45;flex:1">晨间阅读与摘录 30 分钟</div>
+            </div>
+
+            <div class="detail-chips">
+              <button class="chip chip-neutral" type="button"><span class="meta-dot" style="background:var(--tau-tag-1)"></span>个人成长</button>
+              <button class="chip chip-ok" id="rec-summary-chip" type="button" onclick="openSheet('sheet-rec')">↻ 每周 · 一、三、五 ▾</button>
+              <button class="chip chip-info" type="button">▮ 低优先级</button>
+              <button class="chip chip-accent" type="button">🔔 08:30</button>
+            </div>
+            <div class="tag-row">
+              <span class="tag-pill">#阅读</span>
+              <span class="tag-pill">#习惯</span>
+            </div>
+
+            <!-- 打卡卡片 -->
+            <div class="habit-card">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <span style="font-size:14px;font-weight:800">今日打卡</span>
+                <span style="font-size:12px;color:var(--tau-ink-3);font-weight:600" id="habit-stat">近 30 天已完成 18 次</span>
+              </div>
+              <div class="habit-actions">
+                <button class="btn-main" id="btn-checkin" type="button" onclick="toggleTodayCheck()">完成今日打卡</button>
+                <button class="btn-sec" id="btn-skip" type="button" onclick="toggleTodaySkip()">跳过今天</button>
+              </div>
+              <div class="heatmap" id="habit-heatmap"></div>
+              <div class="hm-legend">
+                <span><i style="background:var(--tau-ok)"></i>已打卡</span>
+                <span><i style="background:var(--tau-bg-track)"></i>已跳过</span>
+                <span><i style="background:var(--tau-bg-page);border:1px solid var(--tau-line-1)"></i>未打卡</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- RecurrenceSheet -->
+          <div class="sheet-backdrop open" id="sheet-rec" onclick="if(event.target===this)closeSheet('sheet-rec')">
+            <div class="sheet">
+              <div class="sheet-handle"></div>
+              <div class="sheet-head">
+                <h3>重复规则</h3>
+                <button class="filter-clear" style="color:var(--tau-danger)" type="button" onclick="closeSheet('sheet-rec');showToast('toast-2b','已移除重复规则')">移除重复</button>
+              </div>
+              <div class="sheet-section">
+                <div class="sheet-label">频率</div>
+                <div class="opt-grid" id="rec-freq-opts"></div>
+              </div>
+              <div class="sheet-section" style="display:flex;align-items:center;justify-content:space-between">
+                <span class="sheet-label" style="margin:0">间隔</span>
+                <div class="stepper">
+                  <button type="button" onclick="stepRecInterval(-1)">−</button>
+                  <span style="font-size:13.5px;font-weight:700;min-width:52px;text-align:center" id="rec-interval-label">每 1 周</span>
+                  <button type="button" onclick="stepRecInterval(1)">＋</button>
+                </div>
+              </div>
+              <div class="sheet-section" id="rec-weekdays-sec">
+                <div class="sheet-label">重复星期</div>
+                <div class="weekdays" id="rec-weekdays"></div>
+              </div>
+              <div class="sheet-section" id="rec-monthday-sec" style="display:none;align-items:center;justify-content:space-between">
+                <span class="sheet-label" style="margin:0">每月日期</span>
+                <div class="stepper">
+                  <button type="button" onclick="stepMonthDay(-1)">−</button>
+                  <span style="font-size:13.5px;font-weight:700;min-width:52px;text-align:center" id="rec-monthday-label">15 日</span>
+                  <button type="button" onclick="stepMonthDay(1)">＋</button>
+                </div>
+              </div>
+              <div class="sheet-section" style="display:flex;align-items:center;justify-content:space-between">
+                <div>
+                  <div style="font-size:13.5px;font-weight:700">跳过法定节假日</div>
+                  <div style="font-size:11.5px;color:var(--tau-ink-3)">周末与节假日自动顺延至下个工作日</div>
+                </div>
+                <button class="switch" id="rec-holiday-sw" type="button" onclick="this.classList.toggle('on')"><i></i></button>
+              </div>
+              <div class="sheet-section">
+                <div class="sheet-label">结束条件</div>
+                <div class="opt-grid" id="rec-end-opts"></div>
+              </div>
+              <button class="btn-main" style="width:100%" type="button" onclick="saveRecRule()">保存规则</button>
+            </div>
+          </div>
+          <div class="toast-bar" id="toast-2b"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════════ 区块 3：日程详情与编辑页 ══════════════════ -->
+  <section class="block" id="sec-calendar">
+    <div class="block-head">
+      <h2>3 · 日程详情页（CalendarEventDetailPage）与编辑页（CalendarEventEditPage）</h2>
+      <p>详情页补齐「提醒」信息行，并按 <code>event.todoItemId</code> 直达对应待办详情；编辑页修复全天切定时未初始化时间段的问题，且 <code>DateTimePickerSheet</code> 支持 <code>dateOnly</code> 纯日期模式；日历首页与管理页共享数据库 <code>calendar.visible</code> 单一事实源。</p>
+    </div>
+
+    <div class="stage">
+      <!-- 屏 3A：日程详情 -->
+      <div class="phone-wrap">
+        <div class="phone-caption">
+          <span>屏 3A · 日程详情页</span>
+          <div class="seg-tabs">
+            <button class="on" id="ev-mode-linked" type="button" onclick="setEventMode('linked')">关联待办日程</button>
+            <button id="ev-mode-plain" type="button" onclick="setEventMode('plain')">普通独立日程</button>
+          </div>
+        </div>
+        <div class="phone">
+          <div class="status-bar"><span>19:08</span><span>5G · 92%</span></div>
+          <div class="page-header">
+            <button class="icon-btn" type="button">‹</button>
+            <span class="page-title-sm">日程详情</span>
+            <button class="icon-btn" type="button">⋯</button>
+          </div>
+          <div class="scroll-body">
+            <div style="padding:2px 4px 10px">
+              <div style="display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:700;color:var(--tau-ink-2)">
+                <span style="width:9px;height:9px;border-radius:50%;background:var(--tau-tag-2);display:inline-block"></span>
+                <span id="ev-cal-name">工作日程</span>
+              </div>
+              <div style="font-size:21px;font-weight:800;margin-top:6px;line-height:1.35" id="ev-title">补齐移动端待办 priority 与 tags 原生读写</div>
+            </div>
+
+            <div class="paper-card" style="padding:4px 16px">
+              <div class="info-row">
+                <div class="info-ico">⏱</div>
+                <div>
+                  <div class="info-title">12月7日（周一）14:00 – 16:00</div>
+                  <div class="info-sub">2 小时</div>
+                </div>
+              </div>
+              <div class="info-row">
+                <div class="info-ico">📅</div>
+                <div class="info-title" id="ev-cal-row">工作日程</div>
+              </div>
+              <div class="info-row" id="ev-reminder-row">
+                <div class="info-ico">🔔</div>
+                <div>
+                  <div class="info-title">提前 15 分钟、提前 1 小时 <span class="new-tag">新增</span></div>
+                  <div class="info-sub">独立日程提醒列表（与编辑页一致）</div>
+                </div>
+              </div>
+              <div class="info-row" id="ev-location-row">
+                <div class="info-ico">📍</div>
+                <div style="flex:1;min-width:0">
+                  <div class="info-title">3F 会议室 B</div>
+                </div>
+                <span style="font-size:12.5px;font-weight:800;color:var(--tau-accent-text)">导航 ›</span>
+              </div>
+            </div>
+
+            <!-- 关联待办直达卡片 -->
+            <div id="ev-linked-card" style="margin-top:12px">
+              <button type="button" onclick="showToast('toast-3a','直接 push(\'todoDetail\', { todoId: 42 })')" style="width:100%;border:none;border-radius:16px;padding:13px 15px;background:var(--tau-accent-soft);color:var(--tau-accent-text);display:flex;align-items:center;gap:10px;cursor:pointer;text-align:left">
+                <span style="font-size:17px">☑</span>
+                <div style="flex:1;min-width:0">
+                  <div style="font-size:13.5px;font-weight:800">查看关联待办 <span class="new-tag">直达详情</span></div>
+                  <div style="font-size:11.5px;opacity:0.85;margin-top:1px">基于 event.todoItemId 跳转，不再依赖中文日历名</div>
+                </div>
+                <span style="font-size:17px;font-weight:700">›</span>
+              </button>
+            </div>
+
+            <div class="callout">
+              <b>日历可见性单源化：</b><br>
+              日历首页顶部的筛选 Chip 直接读写 SQLite <code>calendar.visible</code>，与「日历管理页」和「首页今日日程」三处完全一致。
+            </div>
+          </div>
+          <div class="toast-bar" id="toast-3a"></div>
+        </div>
+      </div>
+
+      <!-- 屏 3B：日程编辑页 全天切换 + dateOnly 选择器 -->
+      <div class="phone-wrap">
+        <div class="phone-caption">
+          <span>屏 3B · 日程编辑页（全天 ↔ 定时切换）</span>
+          <span class="hint">拨动全天开关 + 点开始时间</span>
+        </div>
+        <div class="phone">
+          <div class="status-bar"><span>19:08</span><span>5G · 92%</span></div>
+          <div class="page-header">
+            <button class="icon-btn" type="button">✕</button>
+            <span class="page-title-sm">编辑日程</span>
+            <button class="pill-btn active" type="button" onclick="showToast('toast-3b','已保存：字段完整有效，不会写出 null 时间')">保存</button>
+          </div>
+          <div class="scroll-body">
+            <div class="paper-card" style="padding:12px 16px;margin-bottom:12px">
+              <div style="font-size:17px;font-weight:800">版本发版冻结日</div>
+            </div>
+
+            <div class="paper-card" style="padding:4px 16px">
+              <div class="info-row" style="justify-content:space-between">
+                <div>
+                  <div class="info-title">全天</div>
+                  <div class="info-sub" id="edit-allday-hint">关闭后自动补齐 09:00 – 10:00，避免空时间 Bug</div>
+                </div>
+                <button class="switch on" id="edit-allday-sw" type="button" onclick="toggleEditAllDay()"><i></i></button>
+              </div>
+              <div class="info-row" style="justify-content:space-between;cursor:pointer" onclick="openSheet('sheet-dt')">
+                <div class="info-title">开始</div>
+                <div style="font-size:13.5px;font-weight:700;color:var(--tau-accent-text)" id="edit-start-val">2026年12月8日 ›</div>
+              </div>
+              <div class="info-row" style="justify-content:space-between;cursor:pointer" onclick="openSheet('sheet-dt')">
+                <div class="info-title">结束</div>
+                <div style="font-size:13.5px;font-weight:700;color:var(--tau-ink-2)" id="edit-end-val">2026年12月8日 ›</div>
+              </div>
+              <div class="info-row" style="justify-content:space-between">
+                <div class="info-title">提醒</div>
+                <div style="font-size:13px;font-weight:700;color:var(--tau-ink-2)" id="edit-rem-val">当天 09:00</div>
+              </div>
+            </div>
+
+            <div class="callout">
+              <b>点「开始」可预览 <code>DateTimePickerSheet</code>：</b><br>
+              全天开启时为 <code>dateOnly</code> 纯日期选择（隐藏无效的时分步进器）；全天关闭后显示完整日期 + 时分选择。
+            </div>
+          </div>
+
+          <!-- DateTimePickerSheet (支持 dateOnly) -->
+          <div class="sheet-backdrop" id="sheet-dt" onclick="if(event.target===this)closeSheet('sheet-dt')">
+            <div class="sheet">
+              <div class="sheet-handle"></div>
+              <div class="sheet-head">
+                <h3 id="dt-sheet-title">选择开始日期（仅日期）</h3>
+                <button class="filter-clear" type="button" onclick="closeSheet('sheet-dt')">取消</button>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;font-size:12px;margin-bottom:14px">
+                <span style="color:var(--tau-ink-3)">一</span><span style="color:var(--tau-ink-3)">二</span><span style="color:var(--tau-ink-3)">三</span><span style="color:var(--tau-ink-3)">四</span><span style="color:var(--tau-ink-3)">五</span><span style="color:var(--tau-ink-3)">六</span><span style="color:var(--tau-ink-3)">日</span>
+                <span style="padding:7px 0;color:var(--tau-ink-3)">30</span>
+                <span style="padding:7px 0">1</span><span style="padding:7px 0">2</span><span style="padding:7px 0">3</span><span style="padding:7px 0">4</span><span style="padding:7px 0">5</span><span style="padding:7px 0">6</span>
+                <span style="padding:7px 0">7</span>
+                <span style="padding:7px 0;background:var(--tau-accent);color:var(--tau-ink-inverse);border-radius:10px;font-weight:800">8</span>
+                <span style="padding:7px 0">9</span><span style="padding:7px 0">10</span><span style="padding:7px 0">11</span><span style="padding:7px 0">12</span><span style="padding:7px 0">13</span>
+              </div>
+              <div id="dt-time-block" style="display:none;margin-bottom:14px;padding:10px 12px;border-radius:12px;background:var(--tau-bg-page);align-items:center;justify-content:space-between">
+                <span style="font-size:13px;font-weight:700">时间</span>
+                <span style="font-size:15px;font-weight:800;color:var(--tau-accent-text)">09 : 00</span>
+              </div>
+              <button class="btn-main" style="width:100%" type="button" onclick="closeSheet('sheet-dt')">确定</button>
+            </div>
+          </div>
+          <div class="toast-bar" id="toast-3b"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════════ 区块 4：首页今日待办 & 全局搜索 ══════════════════ -->
+  <section class="block" id="sec-home-search">
+    <div class="block-head">
+      <h2>4 · 首页今日待办（HomeDashboard）与全局搜索（SearchPage）</h2>
+      <p>首页待办按今日真实状态过滤周期任务、展示优先级标、点整行直达 <code>todoDetail</code>；全局搜索 FTS + LIKE 双通道同时收录未归档待办与用户日历日程（自动跳过系统投射重复项）。</p>
+    </div>
+
+    <div class="stage">
+      <!-- 屏 4A：首页今日待办 -->
+      <div class="phone-wrap">
+        <div class="phone-caption">
+          <span>屏 4A · 首页今日待办卡</span>
+          <span class="hint">点击行直达详情，打卡实时消去</span>
+        </div>
+        <div class="phone">
+          <div class="status-bar"><span>19:08</span><span>5G · 92%</span></div>
+          <div class="page-header">
+            <span class="page-title">今天</span>
+            <span style="font-size:12px;color:var(--tau-ink-3);font-weight:600">12月5日 周六</span>
+          </div>
+          <div class="scroll-body">
+            <div class="paper-card" style="padding:14px 16px;margin-bottom:14px">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+                <span style="font-size:13px;font-weight:800;color:var(--tau-ink-2)">今日待办</span>
+                <span style="font-size:12px;font-weight:700;color:var(--tau-accent-text)">全部 ›</span>
+              </div>
+              <div class="todo-row" style="cursor:pointer" onclick="showToast('toast-4a','跳转 todoDetail({ todoId: 42 })')">
+                <button class="todo-check overdue" type="button" onclick="event.stopPropagation();this.classList.toggle('checked')">✓</button>
+                <div class="todo-main">
+                  <div class="todo-title">补齐移动端 priority 与 tags <span class="prio-badge prio-high">▮▮▮ 高</span></div>
+                  <div class="todo-meta"><span class="meta-overdue">昨天 18:00 逾期</span><span>· 工作</span></div>
+                </div>
+              </div>
+              <div class="todo-row" style="cursor:pointer" onclick="showToast('toast-4a','跳转 todoDetail({ todoId: 58 })')">
+                <button class="todo-check recurring" type="button" onclick="event.stopPropagation();this.classList.toggle('checked')">✓</button>
+                <div class="todo-main">
+                  <div class="todo-title">晨间阅读 30 分钟 <span class="prio-badge prio-low">▮ 低</span></div>
+                  <div class="todo-meta"><span>↻ 今日待打卡</span><span>· 个人成长</span></div>
+                </div>
+              </div>
+              <div class="todo-row" style="cursor:pointer" onclick="showToast('toast-4a','跳转 todoDetail({ todoId: 61 })')">
+                <button class="todo-check" type="button" onclick="event.stopPropagation();this.classList.toggle('checked')">✓</button>
+                <div class="todo-main">
+                  <div class="todo-title">核对 Q4 设计走查记录 <span class="prio-badge prio-medium">▮▮ 中</span></div>
+                  <div class="todo-meta"><span>今天 20:00</span><span>· 产品</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="callout">
+              今日已打卡或今日不排期的周期任务会自动从首页今日列表收起，不再常驻占位。
+            </div>
+          </div>
+          <div class="toast-bar" id="toast-4a"></div>
+        </div>
+      </div>
+
+      <!-- 屏 4B：全局搜索 -->
+      <div class="phone-wrap">
+        <div class="phone-caption">
+          <span>屏 4B · 全局搜索（接入待办与日程）</span>
+          <span class="hint">可输入关键词实时过滤</span>
+        </div>
+        <div class="phone">
+          <div class="status-bar"><span>19:08</span><span>5G · 92%</span></div>
+          <div class="page-header">
+            <button class="icon-btn" type="button">‹</button>
+            <span class="page-title-sm">全局搜索</span>
+            <span style="width:34px"></span>
+          </div>
+          <div class="search-box">
+            <span style="color:var(--tau-ink-3)">⌕</span>
+            <input id="global-search-input" type="text" value="评审" placeholder="搜索笔记、待办、日程..." oninput="renderSearchResults()" />
+          </div>
+          <div class="scroll-body" id="search-results-container"></div>
+          <div class="toast-bar" id="toast-4b"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+  // ── 明暗切换 ──
+  const modeBtn = document.getElementById('modeToggle');
+  modeBtn.addEventListener('click', () => {
+    const html = document.documentElement;
+    const next = html.getAttribute('data-mode') === 'dark' ? 'light' : 'dark';
+    html.setAttribute('data-mode', next);
+    modeBtn.textContent = next === 'dark' ? '切换浅色（晨）' : '切换深色（夜）';
+  });
+
+  function openSheet(id) { document.getElementById(id).classList.add('open'); }
+  function closeSheet(id) { document.getElementById(id).classList.remove('open'); }
+  function showToast(id, msg) {
+    const el = document.getElementById(id);
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  // ── 区块 1：待办列表与筛选状态 ──
+  const todos = [
+    { id: 1, title: '补齐移动端 priority 与 tags 原生读写', type: 'deadline', priority: 'high', tags: ['移动端', 'P0'], due: '昨天 18:00', overdue: true, completed: false, group: '工作', groupColor: 'var(--tau-tag-2)' },
+    { id: 2, title: '晨间阅读与摘录 30 分钟', type: 'recurring', priority: 'low', tags: ['阅读', '习惯'], due: '每周一、三、五', overdue: false, completed: false, todayDone: false, group: '个人成长', groupColor: 'var(--tau-tag-1)' },
+    { id: 3, title: '评审待办与日程 P0 交互稿', type: 'deadline', priority: 'medium', tags: ['设计评审', '移动端'], due: '今天 20:00', overdue: false, completed: false, group: '工作', groupColor: 'var(--tau-tag-2)' },
+    { id: 4, title: '清理过时的 startAt 字段引用', type: 'normal', priority: 'none', tags: ['P0'], due: '', overdue: false, completed: true, group: '工作', groupColor: 'var(--tau-tag-2)' },
+  ];
+  const filterState = { status: 'all', priorities: new Set(), tags: new Set() };
+  const allTags = ['移动端', 'P0', '设计评审', '阅读', '习惯'];
+  const prioMeta = {
+    high: { label: '高', bars: '▮▮▮', cls: 'prio-high' },
+    medium: { label: '中', bars: '▮▮', cls: 'prio-medium' },
+    low: { label: '低', bars: '▮', cls: 'prio-low' },
+    none: { label: '无', bars: '', cls: 'prio-none' },
+  };
+
+  function isTodoDone(t) { return t.type === 'recurring' ? !!t.todayDone : !!t.completed; }
+
+  function renderTodoList() {
+    const list = todos.filter(t => {
+      const done = isTodoDone(t);
+      if (filterState.status === 'open' && done) return false;
+      if (filterState.status === 'completed' && !done) return false;
+      if (filterState.status === 'overdue' && (!t.overdue || done)) return false;
+      if (filterState.priorities.size > 0 && !filterState.priorities.has(t.priority)) return false;
+      for (const tag of filterState.tags) if (!t.tags.includes(tag)) return false;
+      return true;
+    });
+    document.getElementById('todo-list-count').textContent = `${list.length} 项`;
+    const activeCount = (filterState.status !== 'all' ? 1 : 0) + filterState.priorities.size + filterState.tags.size;
+    const fp = document.getElementById('btn-filter-pill');
+    fp.className = activeCount ? 'pill-btn active' : 'pill-btn';
+    fp.textContent = activeCount ? `筛选 · ${activeCount}` : '筛选';
+
+    // 已选筛选条
+    const bar = document.getElementById('active-filter-bar');
+    if (activeCount) {
+      bar.style.display = 'flex';
+      const statusMap = { open: '未完成', overdue: '已逾期', completed: '已完成' };
+      let html = '';
+      if (filterState.status !== 'all') html += `<button class="filter-chip" onclick="filterState.status='all';renderAll1()">${statusMap[filterState.status]} ×</button>`;
+      filterState.priorities.forEach(p => { html += `<button class="filter-chip" onclick="filterState.priorities.delete('${p}');renderAll1()">优先级:${prioMeta[p].label} ×</button>`; });
+      filterState.tags.forEach(t => { html += `<button class="filter-chip" onclick="filterState.tags.delete('${t}');renderAll1()">#${t} ×</button>`; });
+      html += `<button class="filter-clear" onclick="resetFilters()">清除</button>`;
+      bar.innerHTML = html;
+    } else {
+      bar.style.display = 'none';
+    }
+
+    const container = document.getElementById('todo-list-container');
+    if (!list.length) {
+      container.innerHTML = `<div style="padding:28px 0;text-align:center;color:var(--tau-ink-3);font-size:13px">当前筛选下暂无待办</div>`;
+      return;
+    }
+    container.innerHTML = list.map(t => {
+      const done = isTodoDone(t);
+      const pm = prioMeta[t.priority];
+      const checkCls = ['todo-check', t.type === 'recurring' ? 'recurring' : '', t.overdue && !done ? 'overdue' : '', done ? 'checked' : ''].join(' ');
+      return `
+        <div class="todo-row">
+          <button class="${checkCls}" type="button" onclick="toggleListTodo(${t.id})">✓</button>
+          <div class="todo-main">
+            <div class="todo-title ${done ? 'done' : ''}">
+              <span>${t.title}</span>
+              ${t.priority !== 'none' ? `<span class="prio-badge ${pm.cls}">${pm.bars} ${pm.label}</span>` : ''}
+            </div>
+            <div class="todo-meta">
+              ${t.due ? `<span class="${t.overdue && !done ? 'meta-overdue' : (t.type === 'recurring' && done ? 'meta-ok' : '')}">${t.type === 'recurring' ? (done ? '↻ 今日已打卡' : '↻ ' + t.due) : (t.overdue && !done ? '逾期 · ' + t.due : t.due)}</span>` : ''}
+              ${t.tags.map(tag => `<span class="tag-pill ${filterState.tags.has(tag) ? 'active' : ''}">#${tag}</span>`).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderFilterSheet() {
+    const statuses = [['all','全部'], ['open','未完成'], ['overdue','已逾期'], ['completed','已完成']];
+    document.getElementById('filter-status-opts').innerHTML = statuses.map(([k,v]) =>
+      `<button class="opt-btn ${filterState.status===k?'on':''}" type="button" onclick="filterState.status='${k}';renderAll1()">${v}</button>`
+    ).join('');
+    document.getElementById('filter-prio-opts').innerHTML = ['high','medium','low','none'].map(p =>
+      `<button class="opt-btn ${filterState.priorities.has(p)?'on':''}" type="button" onclick="toggleSet(filterState.priorities,'${p}');renderAll1()">${prioMeta[p].bars} ${prioMeta[p].label}</button>`
+    ).join('');
+    document.getElementById('filter-tag-opts').innerHTML = allTags.map(tag =>
+      `<button class="opt-btn ${filterState.tags.has(tag)?'on':''}" type="button" onclick="toggleSet(filterState.tags,'${tag}');renderAll1()">#${tag}</button>`
+    ).join('');
+  }
+  function toggleSet(s, v) { s.has(v) ? s.delete(v) : s.add(v); }
+  function renderAll1() { renderTodoList(); renderFilterSheet(); }
+  function resetFilters() { filterState.status='all'; filterState.priorities.clear(); filterState.tags.clear(); renderAll1(); }
+  function toggleListTodo(id) {
+    const t = todos.find(x => x.id === id);
+    if (!t) return;
+    if (t.type === 'recurring') {
+      t.todayDone = !t.todayDone;
+      showToast('toast-1', t.todayDone ? '已完成今日周期打卡' : '已取消今日周期打卡');
+    } else {
+      t.completed = !t.completed;
+    }
+    renderTodoList();
+  }
+
+  // 新建弹窗交互
+  const createDraft = { groupIdx: 0, prioIdx: 0, dueIdx: 0, hasTag: false };
+  const cGroups = ['● 工作', '● 个人成长', '● 默认清单'];
+  const cPrios = ['▮▮▮ 高优先级', '▮▮ 中优先级', '▮ 低优先级', '无优先级'];
+  const cDues = ['明天 18:00', '今天 20:00', '不设截止'];
+  function cycleCreate(k) {
+    if (k === 'group') { createDraft.groupIdx = (createDraft.groupIdx + 1) % cGroups.length; document.getElementById('c-group').textContent = cGroups[createDraft.groupIdx]; }
+    if (k === 'prio') { createDraft.prioIdx = (createDraft.prioIdx + 1) % cPrios.length; const el = document.getElementById('c-prio'); el.textContent = cPrios[createDraft.prioIdx]; el.classList.toggle('on', createDraft.prioIdx < 3); }
+    if (k === 'due') { createDraft.dueIdx = (createDraft.dueIdx + 1) % cDues.length; const el = document.getElementById('c-due'); el.textContent = cDues[createDraft.dueIdx]; el.classList.toggle('on', createDraft.dueIdx < 2); }
+    if (k === 'tag') { createDraft.hasTag = !createDraft.hasTag; document.getElementById('c-tag').classList.toggle('on', createDraft.hasTag); }
+  }
+  function submitCreateTodo() {
+    const title = document.getElementById('create-title-input').value.trim();
+    if (!title) return;
+    const prioKeys = ['high','medium','low','none'];
+    const hasDue = createDraft.dueIdx < 2;
+    todos.unshift({
+      id: Date.now(), title,
+      type: hasDue ? 'deadline' : 'normal',
+      priority: prioKeys[createDraft.prioIdx],
+      tags: createDraft.hasTag ? ['移动端'] : [],
+      due: hasDue ? cDues[createDraft.dueIdx] : '',
+      overdue: false, completed: false, group: '工作', groupColor: 'var(--tau-tag-2)'
+    });
+    closeSheet('sheet-create');
+    renderTodoList();
+    showToast('toast-1', hasDue ? '已创建截止任务并同步至系统日历' : '已创建普通任务');
+  }
+
+  // ── 区块 2A：详情优先级 / 截止联动 / 标签管理 ──
+  const detailPrios = [
+    { key: 'high', cls: 'chip-danger', txt: '▮▮▮ 高优先级' },
+    { key: 'medium', cls: 'chip-warn', txt: '▮▮ 中优先级' },
+    { key: 'low', cls: 'chip-info', txt: '▮ 低优先级' },
+    { key: 'none', cls: 'chip-empty', txt: '设置优先级' },
+  ];
+  let detailPrioIdx = 0;
+  let detailHasDue = true;
+  const detailTags = new Set(['移动端', 'P0']);
+
+  function cycleDetailPrio() {
+    detailPrioIdx = (detailPrioIdx + 1) % detailPrios.length;
+    const p = detailPrios[detailPrioIdx];
+    const el = document.getElementById('d-prio-chip');
+    el.className = `chip ${p.cls}`;
+    el.textContent = p.txt;
+    showToast('toast-2a', `已实时保存优先级：${p.txt}`);
+  }
+  function toggleDetailDue() {
+    detailHasDue = !detailHasDue;
+    const dueEl = document.getElementById('d-due-chip');
+    const typeEl = document.getElementById('d-type-chip');
+    if (detailHasDue) {
+      dueEl.className = 'chip chip-ok'; dueEl.textContent = '⏱ 12月7日 18:00';
+      typeEl.className = 'chip chip-warn'; typeEl.textContent = '⚑ 截止任务';
+      showToast('toast-2a', '已设截止时间，自动切换为截止任务');
+    } else {
+      dueEl.className = 'chip chip-empty'; dueEl.textContent = '⏱ 设置截止时间';
+      typeEl.className = 'chip chip-neutral'; typeEl.textContent = '⚑ 普通任务';
+      showToast('toast-2a', '已通过 Option<Option<i64>> 清空截止时间并切回普通任务');
+    }
+  }
+  function renderDetailTags() {
+    const row = document.getElementById('detail-tag-row');
+    row.innerHTML = Array.from(detailTags).map(t =>
+      `<span class="tag-pill">#${t} <span style="cursor:pointer;opacity:.65" onclick="detailTags.delete('${t}');renderDetailTags()">×</span></span>`
+    ).join('') + `<button class="tag-add-btn" type="button" onclick="openSheet('sheet-tags')">＋ 添加标签</button>`;
+    document.getElementById('tag-picker-opts').innerHTML = allTags.map(t =>
+      `<button class="opt-btn ${detailTags.has(t)?'on':''}" type="button" onclick="toggleSet(detailTags,'${t}');renderDetailTags()">#${t}</button>`
+    ).join('');
+  }
+  function addNewDetailTag() {
+    const inp = document.getElementById('new-tag-input');
+    const val = inp.value.trim();
+    if (!val) return;
+    if (!allTags.includes(val)) allTags.push(val);
+    detailTags.add(val);
+    inp.value = '';
+    renderDetailTags();
+    renderFilterSheet();
+  }
+
+  // ── 区块 2B：周期任务打卡、跳过与规则编辑器 ──
+  let todayHabitState = 'none'; // none | done | skipped
+  const heatmapBase = [1,0,1,1,0,1,2,1,1,0, 1,1,0,1,1,0,1,1,2,1, 0,1,1,1,0,1,1,1,0]; // 29 past days
+
+  function renderHeatmap() {
+    const cells = [...heatmapBase, todayHabitState === 'done' ? 1 : todayHabitState === 'skipped' ? 2 : 0];
+    document.getElementById('habit-heatmap').innerHTML = cells.map((v, i) => {
+      const cls = ['hm-cell', v === 1 ? 'done' : v === 2 ? 'skipped' : '', i === 29 ? 'today' : ''].join(' ');
+      return `<div class="${cls}"></div>`;
+    }).join('');
+    const hc = document.getElementById('rec-head-check');
+    const bc = document.getElementById('btn-checkin');
+    const bs = document.getElementById('btn-skip');
+    hc.classList.toggle('checked', todayHabitState === 'done');
+    bc.className = todayHabitState === 'done' ? 'btn-main done' : 'btn-main';
+    bc.textContent = todayHabitState === 'done' ? '✓ 今日已打卡（点击撤销）' : '完成今日打卡';
+    bs.className = todayHabitState === 'skipped' ? 'btn-sec skipped' : 'btn-sec';
+    bs.textContent = todayHabitState === 'skipped' ? '已跳过今天' : '跳过今天';
+    const cnt = 18 + (todayHabitState === 'done' ? 1 : 0);
+    document.getElementById('habit-stat').textContent = `近 30 天已完成 ${cnt} 次`;
+  }
+  function toggleTodayCheck() {
+    todayHabitState = todayHabitState === 'done' ? 'none' : 'done';
+    renderHeatmap();
+  }
+  function toggleTodaySkip() {
+    todayHabitState = todayHabitState === 'skipped' ? 'none' : 'skipped';
+    renderHeatmap();
+    if (todayHabitState === 'skipped') showToast('toast-2b', '已调用 todoSkipRecurrence 跳过今日排期');
+  }
+
+  const recState = { freq: 'weekly', interval: 1, weekdays: new Set([1, 3, 5]), monthDay: 15, endMode: 'never' };
+  const freqList = [['daily','每天','天'], ['weekdays','工作日','周'], ['weekly','每周','周'], ['monthly','每月','月'], ['yearly','每年','年']];
+  const wdLabels = ['日','一','二','三','四','五','六'];
+
+  function renderRecSheet() {
+    document.getElementById('rec-freq-opts').innerHTML = freqList.map(([k,l]) =>
+      `<button class="opt-btn ${recState.freq===k?'on':''}" type="button" onclick="recState.freq='${k}';renderRecSheet()">${l}</button>`
+    ).join('');
+    const unit = freqList.find(x => x[0] === recState.freq)[2];
+    document.getElementById('rec-interval-label').textContent = `每 ${recState.interval} ${unit}`;
+    document.getElementById('rec-weekdays-sec').style.display = recState.freq === 'weekly' ? 'block' : 'none';
+    document.getElementById('rec-monthday-sec').style.display = recState.freq === 'monthly' ? 'flex' : 'none';
+    document.getElementById('rec-monthday-label').textContent = `${recState.monthDay} 日`;
+    document.getElementById('rec-weekdays').innerHTML = [1,2,3,4,5,6,0].map(d =>
+      `<button class="wd-btn ${recState.weekdays.has(d)?'on':''}" type="button" onclick="toggleSet(recState.weekdays,${d});renderRecSheet()">${wdLabels[d]}</button>`
+    ).join('');
+    const endModes = [['never','永不结束'], ['date','截至 2027-06-30'], ['count','重复 30 次']];
+    document.getElementById('rec-end-opts').innerHTML = endModes.map(([k,l]) =>
+      `<button class="opt-btn ${recState.endMode===k?'on':''}" type="button" onclick="recState.endMode='${k}';renderRecSheet()">${l}</button>`
+    ).join('');
+  }
+  function stepRecInterval(d) { recState.interval = Math.max(1, Math.min(99, recState.interval + d)); renderRecSheet(); }
+  function stepMonthDay(d) { recState.monthDay = Math.max(1, Math.min(31, recState.monthDay + d)); renderRecSheet(); }
+  function saveRecRule() {
+    const f = freqList.find(x => x[0] === recState.freq);
+    let summary = recState.interval === 1 ? f[1] : `每 ${recState.interval} ${f[2]}`;
+    if (recState.freq === 'weekly' && recState.weekdays.size) {
+      summary += ' · ' + [1,2,3,4,5,6,0].filter(d => recState.weekdays.has(d)).map(d => wdLabels[d]).join('、');
+    } else if (recState.freq === 'monthly') {
+      summary += ` · ${recState.monthDay}日`;
+    }
+    document.getElementById('rec-summary-chip').textContent = `↻ ${summary} ▾`;
+    closeSheet('sheet-rec');
+    showToast('toast-2b', '已保存规则并重新物化系统周期日历');
+  }
+
+  // ── 区块 3：日程详情模式 & 全天切换 ──
+  function setEventMode(mode) {
+    document.getElementById('ev-mode-linked').classList.toggle('on', mode === 'linked');
+    document.getElementById('ev-mode-plain').classList.toggle('on', mode === 'plain');
+    document.getElementById('ev-linked-card').style.display = mode === 'linked' ? 'block' : 'none';
+    document.getElementById('ev-reminder-row').style.display = mode === 'plain' ? 'flex' : 'none';
+    document.getElementById('ev-location-row').style.display = mode === 'plain' ? 'flex' : 'none';
+    document.getElementById('ev-title').textContent = mode === 'linked' ? '补齐移动端待办 priority 与 tags 原生读写' : 'Q4 移动端对齐方案评审会';
+  }
+
+  let editAllDay = true;
+  function toggleEditAllDay() {
+    editAllDay = !editAllDay;
+    document.getElementById('edit-allday-sw').classList.toggle('on', editAllDay);
+    document.getElementById('edit-start-val').textContent = editAllDay ? '2026年12月8日 ›' : '12月8日 09:00 ›';
+    document.getElementById('edit-end-val').textContent = editAllDay ? '2026年12月8日 ›' : '12月8日 10:00 ›';
+    document.getElementById('edit-rem-val').textContent = editAllDay ? '当天 09:00' : '提前 15 分钟';
+    document.getElementById('dt-sheet-title').textContent = editAllDay ? '选择开始日期（仅日期）' : '选择开始时间';
+    document.getElementById('dt-time-block').style.display = editAllDay ? 'none' : 'flex';
+    showToast('toast-3b', editAllDay ? '已切回全天事件（DateTimePicker 进入 dateOnly）' : '已自动初始化默认时段 09:00 – 10:00');
+  }
+
+  // ── 区块 4：全局搜索 ──
+  const searchPool = [
+    { type: 'todo', badge: '待办', cls: 'todo', container: '工作', time: '10 分钟前', title: '评审待办与日程 P0 交互稿', excerpt: '中优先级 · 今天 20:00 · #设计评审 #移动端', target: 'todoDetail({ todoId: 3 })' },
+    { type: 'event', badge: '日程', cls: 'event', container: '工作日程', time: '2 小时前', title: 'Q4 移动端对齐方案评审会', excerpt: '12月7日 14:00 – 16:00 · 3F 会议室 B', target: 'calendarEventDetail({ eventId: 18 })' },
+    { type: 'note', badge: '卡片', cls: 'note', container: '产品设计', time: '昨天', title: '暖纸设计系统评审要点', excerpt: '表面阶梯单调有序，实底浮层不做半透明叠层…', target: 'contentDetail({ contentId: 204 })' },
+  ];
+  function renderSearchResults() {
+    const q = document.getElementById('global-search-input').value.trim().toLowerCase();
+    const hits = searchPool.filter(x => !q || (x.title + x.excerpt + x.container).toLowerCase().includes(q));
+    const el = document.getElementById('search-results-container');
+    if (!hits.length) {
+      el.innerHTML = `<div style="padding:36px 0;text-align:center;color:var(--tau-ink-3);font-size:13px">没有匹配「${q}」的结果</div>`;
+      return;
+    }
+    el.innerHTML = hits.map(h => `
+      <div class="sr-card" onclick="showToast('toast-4b','跳转 → ${h.target}')">
+        <div class="sr-top">
+          <span class="sr-type ${h.cls}">${h.badge}</span>
+          <span>${h.container}</span>
+          <span style="margin-left:auto">${h.time}</span>
+        </div>
+        <div class="sr-title">${h.title}</div>
+        <div class="sr-excerpt">${h.excerpt}</div>
+      </div>
+    `).join('');
+  }
+
+  // 初始化
+  renderAll1();
+  renderDetailTags();
+  renderHeatmap();
+  renderRecSheet();
+  setEventMode('linked');
+  renderSearchResults();
+</script>
+</body>
+</html>

@@ -12,6 +12,7 @@ import { useThemeStore } from "@tau/themes/react";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import { CALENDAR_COLORS, calendarColorValue } from "./constants";
 import { useCalendars, invalidateCalendarQueries } from "./queries";
+import { useCalendarVisibility } from "./useCalendarVisibility";
 import * as tauri from "../../services/tauri";
 import type { Calendar } from "./types";
 
@@ -34,14 +35,9 @@ export function CalendarManagePage({ onBack, onError }: CalendarManagePageProps)
   const myCalendars = calendars.filter(calendar => !calendar.isInSystemGroup && !calendar.archived);
   const archivedCalendars = calendars.filter(calendar => calendar.archived);
 
-  const toggleVisible = async (calendar: Calendar) => {
-    try {
-      await tauri.calendarUpdate({ id: calendar.id, visible: !calendar.visible });
-      invalidateCalendarQueries();
-    } catch (error) {
-      onError(error, calendarTranslator.t("error.visibility"));
-    }
-  };
+  const visibility = useCalendarVisibility(error =>
+    onError(error, calendarTranslator.t("error.visibility"))
+  );
 
   const handleDelete = async () => {
     const target = deleteTarget;
@@ -89,8 +85,9 @@ export function CalendarManagePage({ onBack, onError }: CalendarManagePageProps)
         type="button"
         role="switch"
         aria-checked={calendar.visible}
+        disabled={visibility.isUpdating(calendar.id)}
         aria-label={translate("manage.show", { title: calendar.title })}
-        onClick={() => toggleVisible(calendar)}
+        onClick={() => visibility.toggle(calendar)}
         className={`relative h-[30px] w-[50px] flex-none rounded-full transition-colors ${
           calendar.visible ? "bg-[var(--tau-accent)]" : "bg-[var(--ring-track)]"
         }`}

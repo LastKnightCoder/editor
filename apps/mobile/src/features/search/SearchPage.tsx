@@ -37,6 +37,8 @@ const RESULT_TYPE_KEYS: Record<string, MobileSearchKey> = {
   "diary-daily": "type.diary-daily",
   flashcard: "type.flashcard",
   "plugin-entity": "type.plugin-entity",
+  todo: "type.todo",
+  "calendar-event": "type.calendar-event",
 };
 
 function SearchResultItem({ item, onClick }: { item: UnifiedSearchResult; onClick: () => void }) {

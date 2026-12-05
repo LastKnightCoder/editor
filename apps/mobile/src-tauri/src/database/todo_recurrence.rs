@@ -1,5 +1,104 @@
 use super::*;
 
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn recurrence_nullable_fields_distinguish_omission_clearing_and_replacement() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::database::migrator::ensure_main_schema(&db).unwrap();
+        db.execute_batch("INSERT INTO todo_group(id,title,create_time,update_time) VALUES(1,'工作',1,1);
+            INSERT INTO todo_item(id,group_id,title,type,create_time,update_time) VALUES(1,1,'重复','recurring',1,1);
+            INSERT INTO todo_recurrence(id,todo_item_id,type,interval,weekdays,month_day,year_month,year_day,start_date,end_date,max_occurrences,create_time,update_time) VALUES(1,1,'weekly',1,'[1,3]',31,2,29,0,86400000,10,1,1);").unwrap();
+        let zone = crate::database::calendar_time::CalendarTimeZone(chrono_tz::UTC);
+        let tx = db.transaction().unwrap();
+        let keep = update_recurrence_in_tx(
+            &tx,
+            serde_json::from_value(serde_json::json!({"id":1,"interval":2})).unwrap(),
+            zone,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                keep.weekdays,
+                keep.month_day,
+                keep.year_month,
+                keep.year_day,
+                keep.end_date,
+                keep.max_occurrences
+            ),
+            (
+                Some(vec![1, 3]),
+                Some(31),
+                Some(2),
+                Some(29),
+                Some(86400000),
+                Some(10)
+            )
+        );
+        let clear = update_recurrence_in_tx(&tx,serde_json::from_value(serde_json::json!({"id":1,"weekdays":null,"monthDay":null,"yearMonth":null,"yearDay":null,"endDate":null,"maxOccurrences":null})).unwrap(),zone).unwrap();
+        assert_eq!(
+            (
+                clear.weekdays,
+                clear.month_day,
+                clear.year_month,
+                clear.year_day,
+                clear.end_date,
+                clear.max_occurrences
+            ),
+            (None, None, None, None, None, None)
+        );
+        let replace = update_recurrence_in_tx(&tx,serde_json::from_value(serde_json::json!({"id":1,"weekdays":[2],"monthDay":15,"yearMonth":6,"yearDay":15,"endDate":172800000,"maxOccurrences":3})).unwrap(),zone).unwrap();
+        assert_eq!(
+            (
+                replace.weekdays,
+                replace.month_day,
+                replace.year_month,
+                replace.year_day,
+                replace.end_date,
+                replace.max_occurrences
+            ),
+            (
+                Some(vec![2]),
+                Some(15),
+                Some(6),
+                Some(15),
+                Some(172800000),
+                Some(3)
+            )
+        );
+        tx.commit().unwrap();
+    }
+}
+
+async fn completion_holidays(
+    app: &AppHandle,
+    payload: &RecurrenceCompletionPayload,
+    zone: crate::database::calendar_time::CalendarTimeZone,
+) -> Result<crate::database::calendar_holidays::HolidayDays, String> {
+    if chrono::DateTime::from_timestamp_millis(payload.scheduled_date).is_none() {
+        return Err("TODO_RECURRENCE_INVALID: 周期日期无效".into());
+    }
+    let todo_id = {
+        let conn = schema::open_active_database(app)?;
+        conn.query_row(
+            "SELECT todo_item_id FROM todo_recurrence WHERE id=?1",
+            [payload.recurrence_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|e| format_db_error("TODO_RECURRENCE_NOT_FOUND", "query recurrence", e))?
+    };
+    super::todo_status::load_item_holidays(
+        app,
+        &[todo_id],
+        payload.scheduled_date,
+        payload.scheduled_date,
+        zone,
+    )
+    .await
+}
+
 #[tauri::command]
 pub fn todo_get_recurrence(
     app: AppHandle,
@@ -164,16 +263,11 @@ pub fn todo_create_recurrence(
     Ok(recurrence)
 }
 
-#[tauri::command]
-pub fn todo_update_recurrence(
-    app: AppHandle,
+pub(crate) fn update_recurrence_in_tx(
+    tx: &Transaction<'_>,
     payload: UpdateTodoRecurrencePayload,
     time_zone: crate::database::calendar_time::CalendarTimeZone,
 ) -> Result<TodoRecurrence, String> {
-    let mut conn = schema::open_active_database(&app)?;
-    let tx = conn
-        .transaction()
-        .map_err(|e| format_db_error("TODO_RECURRENCE_UPDATE_FAILED", "begin transaction", e))?;
     let current = tx
         .query_row(
             "
@@ -204,16 +298,16 @@ pub fn todo_update_recurrence(
         .map_err(|e| format_db_error("TODO_RECURRENCE_UPDATE_FAILED", "query recurrence", e))?
         .ok_or_else(|| "TODO_RECURRENCE_NOT_FOUND: recurrence does not exist".to_string())?;
     let now = now_millis();
-    let weekdays = payload
-        .weekdays
+    let next_weekdays = payload.weekdays.unwrap_or(current.weekdays);
+    let weekdays = next_weekdays
         .as_ref()
-        .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".to_string()))
-        .or_else(|| {
-            current
-                .weekdays
-                .as_ref()
-                .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".to_string()))
-        });
+        .filter(|v| !v.is_empty())
+        .map(|v| serde_json::to_string(v).unwrap_or_else(|_| "[]".to_string()));
+    let next_month_day = payload.month_day.unwrap_or(current.month_day);
+    let next_year_month = payload.year_month.unwrap_or(current.year_month);
+    let next_year_day = payload.year_day.unwrap_or(current.year_day);
+    let next_end_date = payload.end_date.unwrap_or(current.end_date);
+    let next_max_occurrences = payload.max_occurrences.unwrap_or(current.max_occurrences);
     tx.execute(
         "
         UPDATE todo_recurrence
@@ -225,17 +319,17 @@ pub fn todo_update_recurrence(
             payload.recurrence_type.unwrap_or(current.r#type),
             payload.interval.unwrap_or(current.interval).max(1),
             weekdays,
-            payload.month_day.or(current.month_day),
-            payload.year_month.or(current.year_month),
-            payload.year_day.or(current.year_day),
+            next_month_day,
+            next_year_month,
+            next_year_day,
             if payload.exclude_holidays.unwrap_or(current.exclude_holidays) {
                 1
             } else {
                 0
             },
             payload.start_date.unwrap_or(current.start_date),
-            payload.end_date.or(current.end_date),
-            payload.max_occurrences.or(current.max_occurrences),
+            next_end_date,
+            next_max_occurrences,
             now,
             payload.id
         ],
@@ -268,9 +362,23 @@ pub fn todo_update_recurrence(
             },
         )
         .map_err(|e| format_db_error("TODO_RECURRENCE_UPDATE_FAILED", "query updated recurrence", e))?;
-    super::super::assistant_tasks::record_rule_change(&tx, &recurrence, time_zone)?;
-    todo_calendar_sync::rematerialize_recurring_item(&tx, current.todo_item_id, time_zone)?;
-    super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
+    super::super::assistant_tasks::record_rule_change(tx, &recurrence, time_zone)?;
+    todo_calendar_sync::rematerialize_recurring_item(tx, current.todo_item_id, time_zone)?;
+    super::super::common::write_operation(tx, "todo", "update", 0, now_millis())?;
+    Ok(recurrence)
+}
+
+#[tauri::command]
+pub fn todo_update_recurrence(
+    app: AppHandle,
+    payload: UpdateTodoRecurrencePayload,
+    time_zone: crate::database::calendar_time::CalendarTimeZone,
+) -> Result<TodoRecurrence, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| format_db_error("TODO_RECURRENCE_UPDATE_FAILED", "begin transaction", e))?;
+    let recurrence = update_recurrence_in_tx(&tx, payload, time_zone)?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_RECURRENCE_UPDATE_FAILED", "commit transaction", e))?;
     Ok(recurrence)
@@ -477,11 +585,12 @@ pub fn todo_get_recurrence_completion(
 }
 
 #[tauri::command]
-pub fn todo_complete_recurrence(
+pub async fn todo_complete_recurrence(
     app: AppHandle,
     mut payload: RecurrenceCompletionPayload,
     time_zone: crate::database::calendar_time::CalendarTimeZone,
 ) -> Result<TodoRecurrenceCompletion, String> {
+    let holidays = completion_holidays(&app, &payload, time_zone).await?;
     let mut conn = schema::open_active_database(&app)?;
     let tx = conn
         .transaction()
@@ -491,6 +600,7 @@ pub fn todo_complete_recurrence(
         payload.recurrence_id,
         payload.scheduled_date,
         time_zone,
+        &holidays,
     )?;
     let now = now_millis();
     super::super::assistant_tasks::sync_completion(
@@ -563,11 +673,12 @@ pub fn todo_complete_recurrence(
 }
 
 #[tauri::command]
-pub fn todo_uncomplete_recurrence(
+pub async fn todo_uncomplete_recurrence(
     app: AppHandle,
     mut payload: RecurrenceCompletionPayload,
     time_zone: crate::database::calendar_time::CalendarTimeZone,
 ) -> Result<i64, String> {
+    let holidays = completion_holidays(&app, &payload, time_zone).await?;
     let mut conn = schema::open_active_database(&app)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     payload.scheduled_date = super::super::assistant_tasks::original_date(
@@ -575,6 +686,7 @@ pub fn todo_uncomplete_recurrence(
         payload.recurrence_id,
         payload.scheduled_date,
         time_zone,
+        &holidays,
     )?;
     super::super::assistant_tasks::sync_completion(
         &tx,
@@ -596,11 +708,12 @@ pub fn todo_uncomplete_recurrence(
 }
 
 #[tauri::command]
-pub fn todo_skip_recurrence(
+pub async fn todo_skip_recurrence(
     app: AppHandle,
     mut payload: RecurrenceCompletionPayload,
     time_zone: crate::database::calendar_time::CalendarTimeZone,
 ) -> Result<TodoRecurrenceCompletion, String> {
+    let holidays = completion_holidays(&app, &payload, time_zone).await?;
     let mut conn = schema::open_active_database(&app)?;
     let tx = conn
         .transaction()
@@ -610,6 +723,7 @@ pub fn todo_skip_recurrence(
         payload.recurrence_id,
         payload.scheduled_date,
         time_zone,
+        &holidays,
     )?;
     super::super::assistant_tasks::sync_completion(
         &tx,

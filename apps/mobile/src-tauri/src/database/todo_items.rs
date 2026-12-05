@@ -1,5 +1,6 @@
 use super::*;
-use crate::database::common::release_content_reference;
+use crate::database::common::{release_content_reference, trigger_reconcile};
+use rusqlite::Connection;
 
 #[cfg(test)]
 mod creation_tests {
@@ -75,24 +76,77 @@ mod creation_tests {
             1
         );
     }
+
+    #[test]
+    fn priority_tags_and_clearing_nullable_timestamps_persist_correctly() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::database::migrator::ensure_main_schema(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO todo_group(id,title,create_time,update_time) VALUES(1,'工作',1,1)",
+            [],
+        )
+        .unwrap();
+        let zone = crate::database::calendar_time::CalendarTimeZone(chrono_tz::UTC);
+        let create_payload: CreateTodoItemPayload = serde_json::from_value(json!({
+            "groupId": 1,
+            "title": "验证字段对齐",
+            "type": "deadline",
+            "descriptionCount": 0,
+            "startAt": 1_700_000_000_000_i64,
+            "dueAt": 1_700_086_400_000_i64,
+            "priority": "high",
+            "tags": [" 移动端 ", "", "P0", "移动端"]
+        }))
+        .unwrap();
+        let tx = conn.transaction().unwrap();
+        let created = create_item_with_payload(&tx, &create_payload, zone).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(created.priority, "high");
+        assert_eq!(created.tags, vec!["移动端", "P0"]);
+        assert_eq!(created.due_at, Some(1_700_086_400_000));
+        assert_eq!(created.start_at, Some(1_700_000_000_000));
+
+        // 缺省不改 dueAt/priority/tags，显式 null 清空 dueAt 与 startAt
+        let keep_payload: UpdateTodoItemPayload = serde_json::from_value(json!({
+            "id": created.id,
+            "title": "验证字段对齐（已改标题）"
+        }))
+        .unwrap();
+        let tx = conn.transaction().unwrap();
+        let kept = update_item_in_tx(&tx, &keep_payload, zone).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(kept.due_at, Some(1_700_086_400_000));
+        assert_eq!(kept.priority, "high");
+        assert_eq!(kept.tags, vec!["移动端", "P0"]);
+
+        let clear_payload: UpdateTodoItemPayload = serde_json::from_value(json!({
+            "id": created.id,
+            "type": "normal",
+            "dueAt": null,
+            "startAt": null,
+            "priority": "low",
+            "tags": ["已清理"]
+        }))
+        .unwrap();
+        let tx = conn.transaction().unwrap();
+        let cleared = update_item_in_tx(&tx, &clear_payload, zone).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(cleared.r#type, "normal");
+        assert_eq!(cleared.due_at, None);
+        assert_eq!(cleared.start_at, None);
+        assert_eq!(cleared.priority, "low");
+        assert_eq!(cleared.tags, vec!["已清理"]);
+
+        let fetched = get_item_by_id(&conn, created.id).unwrap().unwrap();
+        assert_eq!(fetched.priority, "low");
+        assert_eq!(fetched.tags, vec!["已清理"]);
+        assert_eq!(fetched.due_at, None);
+    }
 }
 
-fn get_item_by_id(tx: &Transaction<'_>, id: i64) -> Result<Option<TodoItem>, String> {
-    tx.query_row(
-        "
-        SELECT
-          ti.id, ti.group_id, ti.parent_id, ti.title, ti.type, ti.description_content_id,
-          c.content AS description_content,
-          ti.is_completed, ti.start_at, ti.due_at, ti.remind_before, ti.completed_at,
-          ti.sort_index, ti.is_archived, ti.create_time, ti.update_time,
-          tr.id, tr.todo_item_id, tr.type, tr.interval, tr.weekdays, tr.month_day, tr.year_month, tr.year_day,
-          tr.exclude_holidays, tr.start_date, tr.end_date, tr.max_occurrences, tr.create_time, tr.update_time
-        FROM todo_item ti
-        LEFT JOIN content_snapshots c ON c.id = ti.description_content_id
-        LEFT JOIN todo_recurrence tr ON tr.todo_item_id = ti.id
-        WHERE ti.id = ?1
-        LIMIT 1
-        ",
+fn get_item_by_id(conn: &Connection, id: i64) -> Result<Option<TodoItem>, String> {
+    conn.query_row(
+        &format!("{TODO_ITEM_SELECT} WHERE ti.id = ?1 LIMIT 1"),
         params![id],
         parse_item_row,
     )
@@ -150,6 +204,15 @@ fn create_item_with_payload(
         return Err("TODO_INVALID_WORD_COUNT: invalid word count".to_string());
     }
     let item_type = normalize_item_type(payload.item_type.clone());
+    let priority = match payload.priority.as_deref() {
+        Some(value) => normalize_todo_priority(value)?,
+        None => "none",
+    };
+    let tags_json = payload
+        .tags
+        .as_deref()
+        .map(serialize_todo_tags)
+        .unwrap_or_else(|| "[]".to_string());
     let sort_index = query_max_sort_index(tx, payload.group_id, payload.parent_id)? + 1024;
     let now = now_millis();
     let description_content_id = if let Some(content) = &payload.description_content {
@@ -167,8 +230,8 @@ fn create_item_with_payload(
     tx.execute(
         "
         INSERT INTO todo_item
-        (id, group_id, parent_id, title, type, description_content_id, is_completed, start_at, due_at, remind_before, completed_at, sort_index, is_archived, create_time, update_time)
-        VALUES (?11, ?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8, NULL, ?9, 0, ?10, ?10)
+        (id, group_id, parent_id, title, type, description_content_id, is_completed, start_at, due_at, remind_before, completed_at, sort_index, is_archived, create_time, update_time, priority, tags)
+        VALUES (?11, ?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8, NULL, ?9, 0, ?10, ?10, ?12, ?13)
         ",
         params![
             payload.group_id,
@@ -181,7 +244,9 @@ fn create_item_with_payload(
             payload.remind_before,
             sort_index,
             now,
-            super::super::assistant_tasks::next_id(tx,"todo_item")?
+            super::super::assistant_tasks::next_id(tx, "todo_item")?,
+            priority,
+            tags_json,
         ],
     )
     .map_err(|e| format_db_error("TODO_CREATE_FAILED", "insert todo item", e))?;
@@ -365,6 +430,15 @@ pub(super) fn delete_recurrence_by_item_in_tx(
 }
 
 #[tauri::command]
+pub fn todo_get_item_by_id(
+    app: AppHandle,
+    payload: TodoIdPayload,
+) -> Result<Option<TodoItem>, String> {
+    let conn = schema::open_active_database(&app)?;
+    get_item_by_id(&conn, payload.id)
+}
+
+#[tauri::command]
 pub fn todo_list_items(app: AppHandle, payload: ListItemsPayload) -> Result<Vec<TodoItem>, String> {
     let mut conn = schema::open_active_database(&app)?;
     let tx = conn
@@ -372,20 +446,11 @@ pub fn todo_list_items(app: AppHandle, payload: ListItemsPayload) -> Result<Vec<
         .map_err(|e| format_db_error("TODO_QUERY_FAILED", "begin transaction", e))?;
     let items = query_items_with_sql(
         &tx,
-        "
-        SELECT
-          ti.id, ti.group_id, ti.parent_id, ti.title, ti.type, ti.description_content_id,
-          c.content AS description_content,
-          ti.is_completed, ti.start_at, ti.due_at, ti.remind_before, ti.completed_at,
-          ti.sort_index, ti.is_archived, ti.create_time, ti.update_time,
-          tr.id, tr.todo_item_id, tr.type, tr.interval, tr.weekdays, tr.month_day, tr.year_month, tr.year_day,
-          tr.exclude_holidays, tr.start_date, tr.end_date, tr.max_occurrences, tr.create_time, tr.update_time
-        FROM todo_item ti
-        LEFT JOIN content_snapshots c ON c.id = ti.description_content_id
-        LEFT JOIN todo_recurrence tr ON tr.todo_item_id = ti.id
-        WHERE ti.group_id = ?1 AND ti.is_archived = 0
-        ORDER BY ti.parent_id IS NOT NULL, ti.parent_id, ti.sort_index ASC
-        ",
+        &format!(
+            "{TODO_ITEM_SELECT}
+             WHERE ti.group_id = ?1 AND ti.is_archived = 0
+             ORDER BY ti.parent_id IS NOT NULL, ti.parent_id, ti.sort_index ASC"
+        ),
         &[&payload.group_id],
     )?;
     tx.commit()
@@ -402,42 +467,29 @@ pub fn todo_list_items_by_type(
     let tx = conn
         .transaction()
         .map_err(|e| format_db_error("TODO_QUERY_FAILED", "begin transaction", e))?;
+    let archive_clause = if payload.include_archived {
+        "1 = 1"
+    } else {
+        "ti.is_archived = 0"
+    };
     let items = if payload.item_type.trim().eq_ignore_ascii_case("all") {
         query_items_with_sql(
             &tx,
-            "
-            SELECT
-              ti.id, ti.group_id, ti.parent_id, ti.title, ti.type, ti.description_content_id,
-              c.content AS description_content,
-              ti.is_completed, ti.start_at, ti.due_at, ti.remind_before, ti.completed_at,
-              ti.sort_index, ti.is_archived, ti.create_time, ti.update_time,
-              tr.id, tr.todo_item_id, tr.type, tr.interval, tr.weekdays, tr.month_day, tr.year_month, tr.year_day,
-              tr.exclude_holidays, tr.start_date, tr.end_date, tr.max_occurrences, tr.create_time, tr.update_time
-            FROM todo_item ti
-            LEFT JOIN content_snapshots c ON c.id = ti.description_content_id
-            LEFT JOIN todo_recurrence tr ON tr.todo_item_id = ti.id
-            WHERE ti.is_archived = 0
-            ORDER BY ti.group_id, ti.parent_id IS NOT NULL, ti.parent_id, ti.sort_index ASC
-            ",
+            &format!(
+                "{TODO_ITEM_SELECT}
+                 WHERE {archive_clause}
+                 ORDER BY ti.group_id, ti.parent_id IS NOT NULL, ti.parent_id, ti.sort_index ASC"
+            ),
             &[],
         )?
     } else {
         query_items_with_sql(
             &tx,
-            "
-            SELECT
-              ti.id, ti.group_id, ti.parent_id, ti.title, ti.type, ti.description_content_id,
-              c.content AS description_content,
-              ti.is_completed, ti.start_at, ti.due_at, ti.remind_before, ti.completed_at,
-              ti.sort_index, ti.is_archived, ti.create_time, ti.update_time,
-              tr.id, tr.todo_item_id, tr.type, tr.interval, tr.weekdays, tr.month_day, tr.year_month, tr.year_day,
-              tr.exclude_holidays, tr.start_date, tr.end_date, tr.max_occurrences, tr.create_time, tr.update_time
-            FROM todo_item ti
-            LEFT JOIN content_snapshots c ON c.id = ti.description_content_id
-            LEFT JOIN todo_recurrence tr ON tr.todo_item_id = ti.id
-            WHERE ti.is_archived = 0 AND ti.type = ?1
-            ORDER BY ti.group_id, ti.parent_id IS NOT NULL, ti.parent_id, ti.sort_index ASC
-            ",
+            &format!(
+                "{TODO_ITEM_SELECT}
+                 WHERE {archive_clause} AND ti.type = ?1
+                 ORDER BY ti.group_id, ti.parent_id IS NOT NULL, ti.parent_id, ti.sort_index ASC"
+            ),
             &[&payload.item_type],
         )?
     };
@@ -464,6 +516,7 @@ pub fn todo_create_item(
     super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_CREATE_FAILED", "commit transaction", e))?;
+    trigger_reconcile(&app);
     Ok(item)
 }
 
@@ -499,27 +552,20 @@ pub fn todo_create_item_relative(
         start_at: payload.start_at,
         due_at: payload.due_at,
         remind_before: payload.remind_before,
+        priority: payload.priority,
+        tags: payload.tags,
     };
     let created = create_item_with_payload(&tx, &create_payload, time_zone)?;
 
     if payload.position == "above" || payload.position == "below" {
         let siblings = query_items_with_sql(
             &tx,
-            "
-            SELECT
-              ti.id, ti.group_id, ti.parent_id, ti.title, ti.type, ti.description_content_id,
-              c.content AS description_content,
-              ti.is_completed, ti.start_at, ti.due_at, ti.remind_before, ti.completed_at,
-              ti.sort_index, ti.is_archived, ti.create_time, ti.update_time,
-              tr.id, tr.todo_item_id, tr.type, tr.interval, tr.weekdays, tr.month_day, tr.year_month, tr.year_day,
-              tr.exclude_holidays, tr.start_date, tr.end_date, tr.max_occurrences, tr.create_time, tr.update_time
-            FROM todo_item ti
-            LEFT JOIN content_snapshots c ON c.id = ti.description_content_id
-            LEFT JOIN todo_recurrence tr ON tr.todo_item_id = ti.id
-            WHERE ti.group_id = ?1
-              AND ((ti.parent_id IS NULL AND ?2 IS NULL) OR ti.parent_id = ?2)
-            ORDER BY ti.sort_index ASC
-            ",
+            &format!(
+                "{TODO_ITEM_SELECT}
+                 WHERE ti.group_id = ?1
+                   AND ((ti.parent_id IS NULL AND ?2 IS NULL) OR ti.parent_id = ?2)
+                 ORDER BY ti.sort_index ASC"
+            ),
             &[&ref_item.group_id, &ref_item.parent_id],
         )?;
         let index = siblings
@@ -549,12 +595,14 @@ pub fn todo_create_item_relative(
         super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
         tx.commit()
             .map_err(|e| format_db_error("TODO_CREATE_FAILED", "commit transaction", e))?;
+        trigger_reconcile(&app);
         return Ok(moved);
     }
 
     super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_CREATE_FAILED", "commit transaction", e))?;
+    trigger_reconcile(&app);
     Ok(created)
 }
 
@@ -573,26 +621,42 @@ pub(crate) fn update_item_in_tx(
             .clone()
             .or_else(|| Some(current.r#type.clone())),
     );
+    let next_priority = match payload.priority.as_deref() {
+        Some(value) => normalize_todo_priority(value)?,
+        None => current.priority.as_str(),
+    };
+    let next_tags_json = match payload.tags.as_deref() {
+        Some(tags) => serialize_todo_tags(tags),
+        None => serialize_todo_tags(&current.tags),
+    };
     let type_changed = next_type != current.r#type;
     // 切换待办类型时（deadline ↔ recurring ↔ normal），提醒口径不再兼容，一并清空
     let next_remind_before = if type_changed {
         None
     } else {
-        payload.remind_before.or(current.remind_before)
+        payload.remind_before.unwrap_or(current.remind_before)
     };
+    let next_description_content_id = payload
+        .description_content_id
+        .unwrap_or(current.description_content_id);
+    let next_start_at = payload.start_at.unwrap_or(current.start_at);
+    let next_due_at = payload.due_at.unwrap_or(current.due_at);
     tx.execute(
         "
         UPDATE todo_item
-        SET title = ?1, type = ?2, description_content_id = ?3, start_at = ?4, due_at = ?5, remind_before = ?6, update_time = ?7
-        WHERE id = ?8
+        SET title = ?1, type = ?2, description_content_id = ?3, start_at = ?4, due_at = ?5,
+            remind_before = ?6, priority = ?7, tags = ?8, update_time = ?9
+        WHERE id = ?10
         ",
         params![
             payload.title.clone().unwrap_or(current.title),
             next_type,
-            payload.description_content_id.or(current.description_content_id),
-            payload.start_at.or(current.start_at),
-            payload.due_at.or(current.due_at),
+            next_description_content_id,
+            next_start_at,
+            next_due_at,
             next_remind_before,
+            next_priority,
+            next_tags_json,
             now,
             payload.id
         ],
@@ -623,6 +687,7 @@ pub fn todo_update_item(
     let item = update_item_in_tx(&tx, &payload, time_zone)?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_UPDATE_FAILED", "commit transaction", e))?;
+    trigger_reconcile(&app);
     Ok(item)
 }
 
@@ -664,6 +729,7 @@ pub fn todo_toggle_complete_cascade(
     super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_COMPLETE_FAILED", "commit transaction", e))?;
+    trigger_reconcile(&app);
     Ok(changed)
 }
 
@@ -680,6 +746,7 @@ pub fn todo_move_and_reorder(
     super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_REORDER_FAILED", "commit transaction", e))?;
+    trigger_reconcile(&app);
     Ok(item)
 }
 
@@ -711,6 +778,7 @@ pub fn todo_archive_item(
     super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_ARCHIVE_FAILED", "commit transaction", e))?;
+    trigger_reconcile(&app);
     Ok(changed as i64)
 }
 
@@ -739,6 +807,7 @@ pub fn todo_delete_item(app: AppHandle, payload: TodoIdPayload) -> Result<i64, S
     super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_DELETE_FAILED", "commit transaction", e))?;
+    trigger_reconcile(&app);
     Ok(changed as i64)
 }
 
@@ -809,5 +878,6 @@ pub fn todo_delete_item_cascade(app: AppHandle, payload: TodoIdPayload) -> Resul
     super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_DELETE_FAILED", "commit transaction", e))?;
+    trigger_reconcile(&app);
     Ok(changed)
 }

@@ -3,7 +3,8 @@ import type { AiToolExecutionContext } from "@tau/ai/contracts";
 import { AiToolRegistry } from "@tau/ai/tools";
 import { AiSkillRegistry } from "@tau/ai/skills";
 
-vi.mock("../../tauri", () => ({}));
+const reads = vi.hoisted(() => ({ search: vi.fn() }));
+vi.mock("../../tauri", () => ({ searchAllContent: reads.search }));
 vi.mock("../../image-generation", () => ({
   generateMobileImageResources: vi.fn(async () => [
     { url: "/resources/result.png", mimeType: "image/png", fileName: "result.png" },
@@ -17,6 +18,7 @@ import { buildChatSystemPrompt, registerHostCapabilities } from "../hostTools";
 import { internalSkillSource } from "../skills";
 import type { MobileAiService } from "../../ai";
 import { generateMobileImageResources } from "../../image-generation";
+import { searchKnowledgeTool } from "../readTools";
 
 /** 用真实注册表与技能表装配，只替身 MobileAiService 的注册入口 */
 function fakeService() {
@@ -43,6 +45,23 @@ const context = (): AiToolExecutionContext => ({
   toolCallId: "t",
   signal: new AbortController().signal,
   operationId: "o",
+});
+
+it("知识搜索显式限制可消费的结果类型，避免被待办日程挤占", async () => {
+  reads.search.mockResolvedValue({
+    total: 1,
+    items: [{ id: 7, type: "article", title: "笔记", excerpt: "正文", contentId: 9 }],
+  });
+  const result = JSON.parse(
+    (await searchKnowledgeTool.execute({ query: "项目" }, context())).content
+  );
+  const request = reads.search.mock.calls[0][0];
+  expect(request.types.length).toBeGreaterThan(0);
+  expect(request.types).not.toContain("todo");
+  expect(request.types).not.toContain("calendar-event");
+  expect(result.results).toEqual([
+    expect.objectContaining({ id: 7, type: "article", contentId: 9 }),
+  ]);
 });
 
 it("注册与桌面同名的宿主工具，读写风险分级，释放后全部移除", () => {

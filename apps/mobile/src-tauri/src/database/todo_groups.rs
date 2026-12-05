@@ -330,6 +330,7 @@ pub fn todo_update_group(
     super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_GROUP_UPDATE_FAILED", "commit transaction", e))?;
+    super::super::common::trigger_reconcile(&app);
     Ok(group)
 }
 
@@ -364,6 +365,7 @@ pub fn todo_archive_group(app: AppHandle, payload: ArchiveTodoGroupPayload) -> R
     super::super::common::write_operation(&tx, "todo", "update", 0, now_millis())?;
     tx.commit()
         .map_err(|e| format_db_error("TODO_GROUP_ARCHIVE_FAILED", "commit transaction", e))?;
+    super::super::common::trigger_reconcile(&app);
     Ok(changed as i64)
 }
 

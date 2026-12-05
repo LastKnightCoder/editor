@@ -391,6 +391,95 @@ fn load_indexable_rows(main_conn: &Connection) -> Result<Vec<IndexableRow>, Stri
         ));
     }
 
+    // 未归档待办：索引标题、富文本备注、标签与清单名
+    let mut stmt = main_conn
+        .prepare(
+            "SELECT ti.id, ti.title, ti.tags, MAX(ti.update_time,COALESCE(g.update_time,0)), c.update_time, c.content, g.title
+             FROM todo_item ti
+             LEFT JOIN content_snapshots c ON c.id = ti.description_content_id
+             LEFT JOIN todo_group g ON g.id = ti.group_id
+             WHERE ti.is_archived = 0",
+        )
+        .map_err(|e| format!("DB_OPEN_FAILED: Failed to prepare todo index query: {e}"))?;
+    let todo_rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Option<i64>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })
+        .map_err(|e| format!("DB_OPEN_FAILED: Failed to query todo index rows: {e}"))?;
+    for row in todo_rows {
+        let (id, title, tags, update_time, content_time, content, group_title) =
+            row.map_err(|e| format!("DB_OPEN_FAILED: Failed to read todo index row: {e}"))?;
+        let extra = [parse_tags_text(tags), group_title.unwrap_or_default()]
+            .into_iter()
+            .filter(|part| !part.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        rows.push(make_indexable_row(
+            format!("todo:{id}"),
+            max_update_time(update_time, content_time),
+            "todo",
+            title,
+            content,
+            extra,
+        ));
+    }
+
+    // 用户日历日程：跳过系统日历投射（截止/周期/番茄钟），避免与待办结果重复
+    let mut stmt = main_conn
+        .prepare(
+            "SELECT e.id, e.title, e.location, MAX(e.update_time,c.update_time), ct.update_time, ct.content, c.title
+             FROM calendar_event e
+             JOIN calendar c ON c.id = e.calendar_id
+             LEFT JOIN calendar_group g ON g.id = c.group_id
+             LEFT JOIN calendar_group pg ON pg.id = g.parent_group_id
+             LEFT JOIN content_snapshots ct ON ct.id = e.detail_content_id AND e.detail_content_id > 0
+             WHERE c.archived = 0
+               AND COALESCE(g.is_system, 0) = 0
+               AND COALESCE(pg.is_system, 0) = 0",
+        )
+        .map_err(|e| format!("DB_OPEN_FAILED: Failed to prepare calendar event index query: {e}"))?;
+    let event_rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Option<i64>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })
+        .map_err(|e| format!("DB_OPEN_FAILED: Failed to query calendar event index rows: {e}"))?;
+    for row in event_rows {
+        let (id, title, location, update_time, content_time, content, calendar_title) = row
+            .map_err(|e| format!("DB_OPEN_FAILED: Failed to read calendar event index row: {e}"))?;
+        let extra = [
+            location.unwrap_or_default(),
+            calendar_title.unwrap_or_default(),
+        ]
+        .into_iter()
+        .filter(|part| !part.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+        rows.push(make_indexable_row(
+            format!("calendar-event:{id}"),
+            max_update_time(update_time, content_time),
+            "calendar-event",
+            title,
+            content,
+            extra,
+        ));
+    }
+
     Ok(rows)
 }
 
@@ -451,7 +540,12 @@ fn reconcile_content_indexes(
             .flatten()
             .unwrap_or(0.0) as i64;
 
-        if indexed_update_time >= update_time {
+        let container_content_matches = !matches!(type_name, "todo" | "calendar-event")
+            || index_conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM content_fts WHERE prefixed_id=?1 AND type=?2 AND title=?3 AND content=?4)",
+                params![prefixed_id, type_name, title, content], |row| row.get::<_,bool>(0),
+            ).map_err(|e| format!("DB_OPEN_FAILED: Failed to compare container index: {e}"))?;
+        if indexed_update_time >= update_time && container_content_matches {
             stats.skipped_up_to_date += 1;
             continue;
         }
@@ -643,5 +737,47 @@ mod plugin_entity_tests {
                 .unwrap(),
             0
         );
+    }
+}
+
+#[cfg(test)]
+mod task_index_tests {
+    use super::*;
+
+    #[test]
+    fn container_renames_reindex_even_when_entity_timestamps_are_newer() {
+        let main = Connection::open_in_memory().unwrap();
+        super::super::migrator::ensure_main_schema(&main).unwrap();
+        main.execute_batch("INSERT INTO todo_group(id,title,create_time,update_time) VALUES(1,'oldgroup',1,1);
+            INSERT INTO todo_item(id,group_id,title,create_time,update_time) VALUES(1,1,'task',1,1000);
+            INSERT INTO calendar(id,title,color,create_time,update_time) VALUES(1,'oldcalendar','blue',1,1);
+            INSERT INTO calendar_event(id,calendar_id,title,start_date,create_time,update_time) VALUES(1,1,'event',0,1,1000);").unwrap();
+        let index = Connection::open_in_memory().unwrap();
+        index.execute_batch("CREATE VIRTUAL TABLE content_fts USING fts5(prefixed_id,update_time,content,type,title,chunk_index,tokenize='porter unicode61');").unwrap();
+        reconcile_content_indexes(&main, &index).unwrap();
+        main.execute_batch("UPDATE todo_group SET title='newgroup',update_time=2 WHERE id=1; UPDATE calendar SET title='newcalendar',update_time=2 WHERE id=1;").unwrap();
+        reconcile_content_indexes(&main, &index).unwrap();
+        for (word, expected_id) in [("newgroup", "todo:1"), ("newcalendar", "calendar-event:1")] {
+            let found: String = index
+                .query_row(
+                    "SELECT prefixed_id FROM content_fts WHERE content_fts MATCH ?1",
+                    [word],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(found, expected_id);
+        }
+        let stale: i64 = index.query_row("SELECT COUNT(*) FROM content_fts WHERE content_fts MATCH 'oldgroup OR oldcalendar'", [], |row| row.get(0)).unwrap();
+        assert_eq!(stale, 0);
+        main.execute_batch("UPDATE todo_item SET is_archived=1 WHERE id=1; UPDATE calendar SET archived=1 WHERE id=1;").unwrap();
+        reconcile_content_indexes(&main, &index).unwrap();
+        let remaining: i64 = index
+            .query_row(
+                "SELECT COUNT(*) FROM content_fts WHERE type IN ('todo','calendar-event')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, 0);
     }
 }

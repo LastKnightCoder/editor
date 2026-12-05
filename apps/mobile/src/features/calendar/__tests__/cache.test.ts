@@ -15,6 +15,9 @@ describe("来源域写入失效日历缓存", () => {
   it.each([
     ["修改待办", () => tauri.todoUpdateItem({ id: 1, title: "新标题" })],
     ["删除周期规则", () => tauri.todoDeleteRecurrence(1)],
+    ["周期打卡", () => tauri.todoCompleteRecurrence(1, 0)],
+    ["撤销周期打卡", () => tauri.todoUncompleteRecurrence(1, 0)],
+    ["跳过周期实例", () => tauri.todoSkipRecurrence(1, 0)],
     ["删除待办", () => tauri.todoDeleteItemCascade(1)],
     ["完成番茄钟", () => tauri.pomodoroStopSession()],
     ["删除番茄记录", () => tauri.pomodoroDeleteSession(1)],

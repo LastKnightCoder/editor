@@ -3,7 +3,7 @@ import { countTextWords } from "@tau/db-schema/content-metrics";
 import { mobileContentMetrics, mobileContentPlugins } from "../app/plugins/content";
 import type { SettingCompat } from "../types";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { occurrenceDateMap, projectCompletions, originalOccurrenceDate } from "./task-occurrences";
+import type { TodoRecurrenceDay } from "../types";
 import type {
   ActiveDatabaseResponse,
   ArchiveTodoGroupPayload,
@@ -58,6 +58,7 @@ import type {
   ToggleTodoCompletePayload,
   UpdateTodoGroupPayload,
   UpdateTodoItemPayload,
+  UpdateTodoRecurrencePayload,
 } from "../types";
 import type {
   Flashcard,
@@ -482,6 +483,15 @@ export function todoListItemsByType(payload: ListTodoItemsByTypePayload) {
   return trackedInvoke<TodoItem[]>("todo_list_items_by_type", { payload }).then(withAssistantItems);
 }
 
+export async function todoGetItemById(id: number): Promise<TodoItem | null> {
+  const item = await trackedInvoke<TodoItem | null>("todo_get_item_by_id", {
+    payload: { id },
+  });
+  if (!item) return null;
+  const [enriched] = await withAssistantItems([item]);
+  return enriched ?? item;
+}
+
 async function withAssistantItems(items: TodoItem[]): Promise<TodoItem[]> {
   const ids = items.filter(item => item.recurrence).map(item => item.id);
   const states: Record<string, Pick<TodoRecurrence, "segments" | "occurrenceState">> = {};
@@ -569,12 +579,6 @@ export function todoDeleteItemCascade(id: number) {
   return trackedInvoke<number>("todo_delete_item_cascade", { payload: { id } });
 }
 
-function todoGetRecurrence(id: number) {
-  return trackedInvoke<TodoRecurrence | null>("todo_get_recurrence", {
-    payload: { id },
-  }).then(withAssistantRecurrence);
-}
-
 export function todoGetRecurrenceByItem(todoItemId: number) {
   return trackedInvoke<TodoRecurrence | null>("todo_get_recurrence_by_item", {
     payload: { todoItemId },
@@ -598,6 +602,13 @@ export function todoCreateRecurrence(payload: CreateTodoRecurrencePayload) {
   });
 }
 
+export function todoUpdateRecurrence(payload: UpdateTodoRecurrencePayload) {
+  return trackedInvoke<TodoRecurrence>("todo_update_recurrence", {
+    payload,
+    timeZone: localTimeZone(),
+  });
+}
+
 export function todoDeleteRecurrence(id: number) {
   return trackedInvoke<number>("todo_delete_recurrence", {
     payload: { id },
@@ -605,33 +616,11 @@ export function todoDeleteRecurrence(id: number) {
   });
 }
 
-export async function todoGetRecurrenceCompletions(
-  recurrenceId: number,
-  startDate?: number,
-  endDate?: number
-) {
-  const dates = occurrenceDateMap(await todoGetRecurrence(recurrenceId));
-  const records = await trackedInvoke<TodoRecurrenceCompletion[]>(
-    "todo_get_recurrence_completions",
-    {
-      payload: {
-        recurrenceId,
-        startDate: dates.size ? undefined : startDate,
-        endDate: dates.size ? undefined : endDate,
-      },
-    }
-  );
-  return projectCompletions(records, dates, startDate, endDate);
-}
-
-export async function todoGetRecurrenceCompletion(recurrenceId: number, scheduledDate: number) {
-  const dates = occurrenceDateMap(await todoGetRecurrence(recurrenceId));
-  const original = originalOccurrenceDate(scheduledDate, dates);
-  const record = await trackedInvoke<TodoRecurrenceCompletion | null>(
-    "todo_get_recurrence_completion",
-    { payload: { recurrenceId, scheduledDate: original } }
-  );
-  return record ? projectCompletions([record], dates)[0] : null;
+export function todoDeleteRecurrenceByItem(todoItemId: number) {
+  return trackedInvoke<number>("todo_delete_recurrence_by_item", {
+    payload: { todoItemId },
+    timeZone: localTimeZone(),
+  });
 }
 
 export function todoCompleteRecurrence(recurrenceId: number, scheduledDate: number) {
@@ -646,6 +635,32 @@ export function todoUncompleteRecurrence(recurrenceId: number, scheduledDate: nu
     payload: { recurrenceId, scheduledDate },
     timeZone: localTimeZone(),
   });
+}
+
+export function todoSkipRecurrence(recurrenceId: number, scheduledDate: number) {
+  return trackedInvoke<TodoRecurrenceCompletion>("todo_skip_recurrence", {
+    payload: { recurrenceId, scheduledDate },
+    timeZone: localTimeZone(),
+  });
+}
+
+export async function todoGetRecurrenceDays(
+  ids: number[],
+  startDate: number,
+  endDate: number,
+  timeZone = localTimeZone()
+) {
+  const result: Record<number, TodoRecurrenceDay[]> = {};
+  for (let offset = 0; offset < ids.length; offset += 1000) {
+    Object.assign(
+      result,
+      await trackedInvoke<typeof result>("todo_get_recurrence_days", {
+        payload: { ids: ids.slice(offset, offset + 1000), startDate, endDate },
+        timeZone,
+      })
+    );
+  }
+  return result;
 }
 
 /* ── 番茄专注 ── */
@@ -1510,8 +1525,8 @@ export async function calendarEventUpdate(payload: UpdateCalendarEventInput) {
   });
 }
 
-export function calendarEventDelete(id: number) {
-  return trackedInvoke<number>("calendar_event_delete", { payload: { id } });
+export function calendarEventDelete(id: number, expectedUpdateTime?: number) {
+  return trackedInvoke<number>("calendar_event_delete", { payload: { id, expectedUpdateTime } });
 }
 
 export function collabInputDraft(payload: {

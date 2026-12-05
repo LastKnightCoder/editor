@@ -25,9 +25,10 @@ import { useProjectItemsQuery } from "../projects/queries";
 import { useHomeStatsQuery } from "./queries";
 import { useTodayAgenda } from "./useTodayAgenda";
 import type { AgendaItem, AgendaKind } from "./useTodayAgenda";
-import { useTodoItems } from "../todo/queries";
-import { toggleTodoComplete } from "../todo/toggleComplete";
+import { useTodayRecurringCompletions, useTodoItems } from "../todo/queries";
+import { isItemCompletedToday, toggleTodoComplete } from "../todo/toggleComplete";
 import { TodoCheck } from "../todo/TodoCheck";
+import { PriorityBadge } from "../todo/components/TodoPriorityBadge";
 import { dfs } from "../cards/editorContentUtils";
 
 /** 日记动态标题：取正文开头的纯文本（首页最近动态单行展示，仅前几条调用） */
@@ -139,6 +140,7 @@ type HomeDashboardProps = {
   isLoadingCards: boolean;
   onOpenCards: () => void;
   onOpenTodo: () => void;
+  onOpenTodoDetail: (todoId: number, groupId?: number) => void;
   onOpenPomodoro: () => void;
   onOpenCalendar: () => void;
   onOpenFlashcards: () => void;
@@ -160,6 +162,8 @@ export function HomeDashboard(props: HomeDashboardProps) {
   const number = new Intl.NumberFormat(locale);
   const agenda = useTodayAgenda();
   const allItemsQuery = useTodoItems({ systemType: "all" });
+  const todayCompletionsQuery = useTodayRecurringCompletions(allItemsQuery.data ?? []);
+  const todayCompletions = todayCompletionsQuery.data;
   const diaryEntriesQuery = useDiaryEntries();
   const articlesQuery = useArticlesQuery();
   const projectItemsQuery = useProjectItemsQuery();
@@ -167,11 +171,20 @@ export function HomeDashboard(props: HomeDashboardProps) {
   const [feedFilter, setFeedFilter] = useState<FeedFilter>("all");
   const [feedExpanded, setFeedExpanded] = useState(false);
 
-  // 今日任务摘要：未完成的排前面（截止早的靠前），最多 3 条
+  // 今日任务摘要：过滤已完成、已跳过与今日不排期的周期任务，截止早的靠前，最多 3 条
   const todayTodos = useMemo(() => {
     const items = allItemsQuery.data ?? [];
     return items
-      .filter(item => !item.isCompleted && !item.isArchived && !item.parentId)
+      .filter(item => {
+        if (item.isArchived || item.parentId) return false;
+        if (item.type === "recurring") {
+          const record = todayCompletions?.[item.id];
+          if (item.recurrence && record == null) return false;
+          if (record?.completedAt != null || record?.skipped) return false;
+          return true;
+        }
+        return !item.isCompleted;
+      })
       .sort((a, b) => {
         const dueA = a.dueAt ?? Number.MAX_SAFE_INTEGER;
         const dueB = b.dueAt ?? Number.MAX_SAFE_INTEGER;
@@ -179,7 +192,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
         return b.updateTime - a.updateTime;
       })
       .slice(0, 3);
-  }, [allItemsQuery.data]);
+  }, [allItemsQuery.data, todayCompletions]);
 
   // 最近动态：卡片 / 日记 / 文章 / 项目文档 / 完成的任务按时间混排，每类取前 FEED_PER_KIND 条
   const recentFeed = useMemo(() => {
@@ -241,7 +254,7 @@ export function HomeDashboard(props: HomeDashboardProps) {
           kind: "todo",
           title: t("feed.completed", { title: item.title }),
           time: item.completedAt ?? item.updateTime,
-          action: props.onOpenTodo,
+          action: () => props.onOpenTodoDetail(item.id, item.groupId),
         });
       });
 
@@ -372,7 +385,9 @@ export function HomeDashboard(props: HomeDashboardProps) {
             todayTodos.map(item => (
               <TodoSummaryRow
                 key={item.id}
-                title={item.title}
+                item={item}
+                checked={isItemCompletedToday(item, todayCompletions)}
+                onOpen={() => props.onOpenTodoDetail(item.id, item.groupId)}
                 onToggle={isCompleted => {
                   void toggleTodoComplete(item, isCompleted, error =>
                     props.onError(error, t("error.todoUpdate"))
@@ -558,12 +573,39 @@ function AgendaRow({
   );
 }
 
-function TodoSummaryRow({ title, onToggle }: { title: string; onToggle: (v: boolean) => void }) {
+function TodoSummaryRow({
+  item,
+  checked,
+  onOpen,
+  onToggle,
+}: {
+  item: import("../../types").TodoItem;
+  checked: boolean;
+  onOpen: () => void;
+  onToggle: (v: boolean) => void;
+}) {
   const { t } = useMobileHomeI18n();
+  const isRecurring = item.type === "recurring";
+  const isOverdue = !checked && !isRecurring && item.dueAt != null && item.dueAt < Date.now();
   return (
     <div className="flex items-center gap-3 px-4 py-3">
-      <TodoCheck checked={false} onToggle={onToggle} aria-label={t("task.markDone", { title })} />
-      <span className="text-ink-1 min-w-0 flex-1 truncate text-[14px] font-semibold">{title}</span>
+      <TodoCheck
+        checked={checked}
+        recurring={isRecurring}
+        overdue={isOverdue}
+        onToggle={onToggle}
+        aria-label={t("task.markDone", { title: item.title })}
+      />
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+      >
+        <span className="text-ink-1 min-w-0 flex-1 truncate text-[14px] font-semibold">
+          {item.title}
+        </span>
+        <PriorityBadge priority={item.priority} dimmed={checked} />
+      </button>
     </div>
   );
 }

@@ -4,7 +4,8 @@
 import * as tauri from "../tauri";
 import { invalidateCalendarQueries } from "../../features/calendar/cache";
 import { getQueryClient } from "../../router/query/PageQueryProvider";
-import type { TodoItem } from "../../types";
+import type { TodoItem, TodoPriority } from "../../types";
+import { TODO_PRIORITIES } from "../../types";
 import type { CalendarEvent } from "../../features/calendar/types";
 import { failure, integer, objectSchema, ok, text, type HostTool } from "./tool";
 
@@ -14,6 +15,34 @@ const time = {
   type: "string",
   description: "本地时间：YYYY-MM-DD（全天）或 YYYY-MM-DDTHH:mm（定时）",
 };
+const prioritySchema = {
+  type: "string",
+  enum: [...TODO_PRIORITIES],
+  description: "优先级：none / low / medium / high",
+};
+const tagsSchema = {
+  type: "array",
+  items: { type: "string", maxLength: 64 },
+  maxItems: 50,
+  description: "标签文本数组",
+};
+
+function parsePriority(value: unknown): TodoPriority | undefined {
+  if (typeof value !== "string") return undefined;
+  return TODO_PRIORITIES.includes(value as TodoPriority) ? (value as TodoPriority) : undefined;
+}
+
+function parseTags(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((v): v is string => typeof v === "string");
+}
+
+function prevLocalDay(dayMs: number): number {
+  const d = new Date(dayMs);
+  d.setDate(d.getDate() - 1);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
 
 function refreshTodos() {
   void getQueryClient().invalidateQueries({ queryKey: ["todo"] });
@@ -59,6 +88,8 @@ export function todoView(item: TodoItem, groups: Map<number, string>) {
     title: item.title,
     completed: item.isCompleted,
     archived: item.isArchived,
+    priority: item.priority ?? "none",
+    tags: item.tags ?? [],
     dueAt: formatLocal(item.dueAt),
     startAt: formatLocal(item.startAt),
     groupId: String(item.groupId),
@@ -74,7 +105,7 @@ export function eventView(event: CalendarEvent) {
   const end = formatLocal(event.endDate ?? event.startDate, false)!;
   return {
     eventId: String(event.id),
-    revision: String(event.id),
+    revision: String(event.updateTime),
     title: event.title,
     allDay: event.allDay,
     start: event.allDay ? start : `${start}T${minutesText(event.startTime)}`,
@@ -82,14 +113,15 @@ export function eventView(event: CalendarEvent) {
     calendarId: String(event.calendarId),
     calendar: event.calendarTitle,
     ...(event.location ? { location: event.location } : {}),
+    ...(event.todoItemId != null ? { todoItemId: String(event.todoItemId) } : {}),
     system: event.isInSystemEvent,
   };
 }
 
-async function loadTodos() {
+async function loadTodos(includeArchived = false) {
   const [groups, items] = await Promise.all([
     tauri.todoListGroups(),
-    tauri.todoListItemsByType({ type: "all" }),
+    tauri.todoListItemsByType({ type: "all", includeArchived }),
   ]);
   return { groups: new Map(groups.map(group => [group.id, group.title])), items };
 }
@@ -97,8 +129,8 @@ async function loadTodos() {
 async function findTodo(input: Record<string, unknown>) {
   const id = Number(text(input, "taskRef"));
   if (!Number.isSafeInteger(id)) return { error: failure("TASK_NOT_FOUND", "taskRef 无效") };
-  const { groups, items } = await loadTodos();
-  const item = items.find(value => value.id === id);
+  const [groupsList, item] = await Promise.all([tauri.todoListGroups(), tauri.todoGetItemById(id)]);
+  const groups = new Map(groupsList.map(group => [group.id, group.title]));
   if (!item)
     return { error: failure("TASK_NOT_FOUND", "待办不存在或已删除", { taskRef: String(id) }) };
   const revision = text(input, "revision");
@@ -108,7 +140,7 @@ async function findTodo(input: Record<string, unknown>) {
         current: todoView(item, groups),
       }),
     };
-  return { item, groups, items };
+  return { item, groups };
 }
 
 export const queryTodosTool: HostTool = {
@@ -117,10 +149,12 @@ export const queryTodosTool: HostTool = {
   description:
     "查询独立待办，返回可操作身份（taskRef）和版本（revision）。手机端不含卡片正文里的勾选项与周期实例；复杂聚合用 sql_query。",
   inputSchema: objectSchema({
-    keyword: { type: "string", description: "标题关键词" },
+    keyword: { type: "string", description: "标题或标签关键词" },
     completed: { type: "boolean", description: "按完成状态筛选" },
     archived: { type: "boolean", description: "是否包含归档，默认 false" },
     groupId: { type: "string", description: "清单 id" },
+    priority: prioritySchema,
+    tags: tagsSchema,
     overdue: { type: "boolean", description: "只看已过期未完成" },
     start: { ...date, description: "截止日期下限（含），YYYY-MM-DD" },
     end: { ...date, description: "截止日期上限（含），YYYY-MM-DD" },
@@ -128,8 +162,10 @@ export const queryTodosTool: HostTool = {
     pageSize: { type: "integer", minimum: 1, maximum: 100 },
   }),
   execute: async input => {
-    const { groups, items } = await loadTodos();
+    const { groups, items } = await loadTodos(input.archived === true);
     const keyword = text(input, "keyword")?.trim().toLowerCase();
+    const wantedPriority = parsePriority(input.priority);
+    const wantedTags = parseTags(input.tags) ?? [];
     const start = text(input, "start");
     const end = text(input, "end");
     const startAt = start && DATE.test(start) ? toEpoch(start) : null;
@@ -140,8 +176,16 @@ export const queryTodosTool: HostTool = {
       if (input.archived !== true && item.isArchived) return false;
       if (typeof input.completed === "boolean" && item.isCompleted !== input.completed)
         return false;
-      if (keyword && !item.title.toLowerCase().includes(keyword)) return false;
+      if (
+        keyword &&
+        !item.title.toLowerCase().includes(keyword) &&
+        !(item.tags ?? []).some(tag => tag.toLowerCase().includes(keyword))
+      )
+        return false;
       if (Number.isSafeInteger(groupId) && text(input, "groupId") && item.groupId !== groupId)
+        return false;
+      if (wantedPriority && (item.priority ?? "none") !== wantedPriority) return false;
+      if (wantedTags.length > 0 && !wantedTags.every(tag => (item.tags ?? []).includes(tag)))
         return false;
       if (input.overdue === true && (item.isCompleted || !item.dueAt || item.dueAt >= now))
         return false;
@@ -212,8 +256,7 @@ const queryCalendarEventsTool: HostTool = {
 export const createTodoTool: HostTool = {
   name: "create_todo",
   risk: "write",
-  description:
-    "创建独立待办，可设截止时间。手机端暂不支持周期规则与写入卡片正文；需要周期任务时告诉用户到电脑端设置。",
+  description: "创建独立待办，可设截止时间、优先级与标签。手机端暂不支持周期规则与写入卡片正文。",
   inputSchema: objectSchema(
     {
       title: { type: "string", maxLength: 500 },
@@ -223,6 +266,8 @@ export const createTodoTool: HostTool = {
       },
       parentRef: { type: "string", description: "父待办 taskRef，创建子待办时填" },
       dueAt: { ...time, description: "截止时间，" + time.description },
+      priority: prioritySchema,
+      tags: tagsSchema,
     },
     ["title"]
   ),
@@ -241,12 +286,19 @@ export const createTodoTool: HostTool = {
     const dueText = text(input, "dueAt");
     const dueAt = dueText ? toEpoch(dueText) : null;
     if (dueText && dueAt === null) return failure("INVALID_TIME", "dueAt 格式无效");
+    const priority = parsePriority(input.priority);
+    if (input.priority !== undefined && !priority)
+      return failure("INVALID_PRIORITY", "priority 必须是 none / low / medium / high");
+    const tags = parseTags(input.tags);
     const parent = text(input, "parentRef") ? Number(text(input, "parentRef")) : null;
     const created = await tauri.todoCreateItem({
       groupId: groupId!,
       parentId: parent,
       title,
+      type: dueAt != null ? "deadline" : "normal",
       dueAt,
+      ...(priority ? { priority } : {}),
+      ...(tags ? { tags } : {}),
     });
     refreshTodos();
     const map = new Map(groups.map(group => [group.id, group.title]));
@@ -258,7 +310,7 @@ export const updateTodoTool: HostTool = {
   name: "update_todo",
   risk: "write",
   description:
-    "修改待办标题或截止时间。省略不改，dueAt=null 清空。须带 query_todos 返回的 revision。",
+    "修改待办标题、截止时间、优先级或标签。省略不改，dueAt=null 清空。须带 query_todos 返回的 revision。",
   inputSchema: objectSchema(
     {
       taskRef: { type: "string" },
@@ -266,6 +318,8 @@ export const updateTodoTool: HostTool = {
       patch: objectSchema({
         title: { type: "string", maxLength: 500 },
         dueAt: { anyOf: [time, { type: "null" }] },
+        priority: prioritySchema,
+        tags: tagsSchema,
       }),
     },
     ["taskRef", "revision", "patch"]
@@ -279,11 +333,25 @@ export const updateTodoTool: HostTool = {
       if (!patch.title.trim()) return failure("INVALID_TITLE", "标题不能为空");
       next.title = patch.title.trim();
     }
-    if (patch.dueAt === null) next.dueAt = null;
-    else if (typeof patch.dueAt === "string") {
+    if (patch.dueAt === null) {
+      next.dueAt = null;
+      if (found.item.type === "deadline") next.type = "normal";
+    } else if (typeof patch.dueAt === "string") {
       const dueAt = toEpoch(patch.dueAt);
       if (dueAt === null) return failure("INVALID_TIME", "dueAt 格式无效");
       next.dueAt = dueAt;
+      if (found.item.type === "normal") next.type = "deadline";
+    }
+    if (patch.priority !== undefined) {
+      const priority = parsePriority(patch.priority);
+      if (!priority)
+        return failure("INVALID_PRIORITY", "priority 必须是 none / low / medium / high");
+      next.priority = priority;
+    }
+    if (patch.tags !== undefined) {
+      const tags = parseTags(patch.tags);
+      if (!tags) return failure("INVALID_TAGS", "tags 必须是字符串数组");
+      next.tags = tags;
     }
     const updated = await tauri.todoUpdateItem(next);
     refreshTodos();
@@ -334,7 +402,8 @@ export const deleteTodoTool: HostTool = {
   execute: async input => {
     const found = await findTodo(input);
     if (found.error) return found.error;
-    const hasChildren = found.items.some(item => item.parentId === found.item.id);
+    const siblings = await tauri.todoListItems({ groupId: found.item.groupId });
+    const hasChildren = siblings.some(item => item.parentId === found.item.id);
     if (hasChildren && text(input, "children") !== "cascade")
       return failure("TASK_HAS_CHILDREN", "该待办有子待办，需明确 children=cascade");
     await (hasChildren
@@ -352,23 +421,44 @@ export const deleteTodoTool: HostTool = {
 async function findEvent(input: Record<string, unknown>) {
   const id = Number(text(input, "eventId"));
   if (!Number.isSafeInteger(id)) return { error: failure("EVENT_NOT_FOUND", "eventId 无效") };
+  const revision = text(input, "revision");
+  if (!revision)
+    return { error: failure("EVENT_REVISION_REQUIRED", "请先查询日程并提供 revision") };
   try {
     const event = await tauri.calendarEventGetById(id);
     if (event.isInSystemEvent)
       return { error: failure("EVENT_READ_ONLY", "系统日程由待办同步，请改用待办工具") };
-    return { event };
+    if (event.updateTime === undefined)
+      return { error: failure("EVENT_REVISION_REQUIRED", "日程缺少版本，请重新查询") };
+    const currentRevision = String(event.updateTime);
+    if (revision !== currentRevision) {
+      return {
+        error: failure(
+          "EVENT_REVISION_CONFLICT",
+          "日程已被修改，请先用 query_calendar_events 取得最新版本",
+          { current: eventView(event) }
+        ),
+      };
+    }
+    return { event, revision: event.updateTime };
   } catch {
     return { error: failure("EVENT_NOT_FOUND", "日程不存在或已删除") };
   }
 }
 
-/** 起止解析成原生事件字段；全天日程 end 为不含当天的次日（与桌面一致） */
+function eventRevisionFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!message.includes("CALENDAR_EVENT_REVISION_CONFLICT")) throw error;
+  return failure("EVENT_REVISION_CONFLICT", "日程已被修改，请先查询最新版本后重试");
+}
+
+/** 起止解析成原生事件字段；全天日程 end 为不含当天的次日（与桌面一致，日历日减 1 规避 DST 偏移） */
 function eventSchedule(startText: string, endText: string, allDay: boolean) {
   const start = parseLocal(startText);
   const end = parseLocal(endText);
   if (!start || !end) return null;
   if (allDay) {
-    const lastDay = end.day > start.day ? end.day - 86_400_000 : start.day;
+    const lastDay = end.day > start.day ? prevLocalDay(end.day) : start.day;
     return {
       startDate: start.day,
       endDate: lastDay > start.day ? lastDay : null,
@@ -441,7 +531,7 @@ const updateCalendarEventTool: HostTool = {
   name: "update_calendar_event",
   risk: "write",
   description:
-    "修改用户日程的标题、起止或地点；不能修改系统日程。改起止时 start、end、allDay 一起给；location 传空字符串清除地点。",
+    "修改用户日程的标题、起止或地点；不能修改系统日程。须带查询返回的 revision。改起止时 start、end、allDay 一起给；location 传空字符串清除地点。",
   inputSchema: objectSchema(
     {
       eventId: { type: "string" },
@@ -454,7 +544,7 @@ const updateCalendarEventTool: HostTool = {
         location: { type: "string", maxLength: 500 },
       }),
     },
-    ["eventId", "patch"]
+    ["eventId", "revision", "patch"]
   ),
   execute: async input => {
     const found = await findEvent(input);
@@ -479,15 +569,19 @@ const updateCalendarEventTool: HostTool = {
     }
     const title =
       typeof patch.title === "string" && patch.title.trim() ? patch.title.trim() : event.title;
-    const updated = await tauri.calendarEventUpdate({
-      id: event.id,
-      calendarId: event.calendarId,
-      title,
-      detailContentId: event.detailContentId,
-      color: event.color,
-      ...schedule,
-      ...(typeof patch.location === "string" ? { location: patch.location.trim() || null } : {}),
-    });
+    const updated = await tauri
+      .calendarEventUpdate({
+        id: event.id,
+        expectedUpdateTime: found.revision,
+        calendarId: event.calendarId,
+        title,
+        detailContentId: event.detailContentId,
+        color: event.color,
+        ...schedule,
+        ...(typeof patch.location === "string" ? { location: patch.location.trim() || null } : {}),
+      })
+      .catch(eventRevisionFailure);
+    if ("content" in updated) return updated;
     void invalidateCalendarQueries();
     return ok(
       { success: true, operation: "update_calendar_event", event: eventView(updated) },
@@ -499,14 +593,19 @@ const updateCalendarEventTool: HostTool = {
 const deleteCalendarEventTool: HostTool = {
   name: "delete_calendar_event",
   risk: "write",
-  description: "删除用户日程；系统日程改用待办工具。",
+  description: "删除用户日程，须带查询返回的 revision；系统日程改用待办工具。",
   inputSchema: objectSchema({ eventId: { type: "string" }, revision: { type: "string" } }, [
     "eventId",
+    "revision",
   ]),
   execute: async input => {
     const found = await findEvent(input);
     if (found.error) return found.error;
-    await tauri.calendarEventDelete(found.event.id);
+    try {
+      await tauri.calendarEventDelete(found.event.id, found.revision);
+    } catch (error) {
+      return eventRevisionFailure(error);
+    }
     void invalidateCalendarQueries();
     return ok({ success: true, operation: "delete_calendar_event", event: eventView(found.event) });
   },

@@ -357,7 +357,7 @@ pub fn calendar_update(
             payload.pinned.unwrap_or(current.pinned),
             payload.visible.unwrap_or(current.visible),
             payload.order_index.unwrap_or(current.order_index),
-            payload.group_id.or(current.group_id),
+            payload.group_id.unwrap_or(current.group_id),
             now,
             payload.id,
         ],
@@ -366,20 +366,27 @@ pub fn calendar_update(
     write_operation(&tx, "calendar", "update", payload.id, now)?;
     tx.commit()
         .map_err(|e| db_err("CALENDAR_UPDATE_FAILED", "commit calendar", e))?;
+    trigger_reconcile(&app);
     query_calendar_by_id(&conn, payload.id)?
         .ok_or_else(|| "CALENDAR_NOT_FOUND: 日历不存在".to_string())
 }
 
-// 级联删除对齐桌面 calendar.ts deleteCalendar：事件详情内容随事件清理（引用计数）、
-// 删事件、删日历描述内容、删日历。注意：移动端没有桌面 cleanupOrphanedEvents 的
-// 等价例行清理，孤儿 mapping（事件已被直接删除）会留存但无功能影响（JOIN 丢弃）。
+// 事件、关联映射、内容引用与操作日志随日历一起提交或回滚。
 #[tauri::command]
 pub fn calendar_delete(app: AppHandle, payload: CalendarByIdPayload) -> Result<i64, String> {
     let mut conn = schema::open_active_database(&app)?;
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "begin transaction", e))?;
-    let current = query_calendar_by_id(&tx, payload.id)?
+    delete_calendar_in_tx(&tx, payload.id)?;
+    tx.commit()
+        .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "commit delete calendar", e))?;
+    trigger_reconcile(&app);
+    Ok(payload.id)
+}
+
+fn delete_calendar_in_tx(tx: &rusqlite::Transaction<'_>, id: i64) -> Result<(), String> {
+    let current = query_calendar_by_id(tx, id)?
         .ok_or_else(|| "CALENDAR_NOT_FOUND: 日历不存在".to_string())?;
     if current.is_in_system_group {
         return Err("CALENDAR_SYSTEM_READONLY: 系统日历不可删除".to_string());
@@ -389,7 +396,7 @@ pub fn calendar_delete(app: AppHandle, payload: CalendarByIdPayload) -> Result<i
         .prepare("SELECT id, detail_content_id FROM calendar_event WHERE calendar_id = ?1")
         .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "prepare events query", e))?;
     let rows = stmt
-        .query_map(params![payload.id], |row| {
+        .query_map(params![id], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
         })
         .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "query events", e))?;
@@ -398,12 +405,46 @@ pub fn calendar_delete(app: AppHandle, payload: CalendarByIdPayload) -> Result<i
         let (event_id, content_id) =
             row.map_err(|e| db_err("CALENDAR_DELETE_FAILED", "parse event row", e))?;
         if content_id > 0 {
-            release_content_reference(&tx, content_id)?;
+            release_content_reference(tx, content_id)?;
         }
         event_ids.push(event_id);
     }
     drop(stmt);
+    let now = now_millis();
     for event_id in event_ids {
+        write_operation(tx, "calendar_event", "delete", event_id, now)?;
+        tx.execute(
+            "DELETE FROM todo_schedule_occurrence WHERE calendar_event_id = ?1",
+            params![event_id],
+        )
+        .map_err(|e| {
+            db_err(
+                "CALENDAR_DELETE_FAILED",
+                "delete todo schedule occurrence",
+                e,
+            )
+        })?;
+        tx.execute(
+            "DELETE FROM doc_task_calendar_link WHERE calendar_event_id = ?1",
+            params![event_id],
+        )
+        .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "delete doc task calendar link", e))?;
+        tx.execute(
+            "DELETE FROM todo_calendar_mapping WHERE calendar_event_id = ?1",
+            params![event_id],
+        )
+        .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "delete todo calendar mapping", e))?;
+        tx.execute(
+            "DELETE FROM pomodoro_calendar_mapping WHERE calendar_event_id = ?1",
+            params![event_id],
+        )
+        .map_err(|e| {
+            db_err(
+                "CALENDAR_DELETE_FAILED",
+                "delete pomodoro calendar mapping",
+                e,
+            )
+        })?;
         tx.execute(
             "DELETE FROM calendar_event WHERE id = ?1",
             params![event_id],
@@ -411,16 +452,12 @@ pub fn calendar_delete(app: AppHandle, payload: CalendarByIdPayload) -> Result<i
         .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "delete event", e))?;
     }
     if current.description_content_id > 0 {
-        release_content_reference(&tx, current.description_content_id)?;
+        release_content_reference(tx, current.description_content_id)?;
     }
-    let now = now_millis();
-    write_operation(&tx, "calendar", "delete", payload.id, now)?;
-    tx.execute("DELETE FROM calendar WHERE id = ?1", params![payload.id])
+    write_operation(tx, "calendar", "delete", id, now)?;
+    tx.execute("DELETE FROM calendar WHERE id = ?1", params![id])
         .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "delete calendar", e))?;
-    tx.commit()
-        .map_err(|e| db_err("CALENDAR_DELETE_FAILED", "commit delete calendar", e))?;
-    trigger_reconcile(&app);
-    Ok(payload.id)
+    Ok(())
 }
 
 // 供其他域（番茄钟桥、范围查询）在事务内复用的内容透传助手
@@ -440,4 +477,91 @@ pub(crate) fn content_by_id(conn: &Connection, content_id: i64) -> Result<Option
             .map_err(|e| db_err("CONTENT_INVALID", "parse content", e))
     })
     .transpose()
+}
+
+#[cfg(test)]
+mod deletion_tests {
+    use super::*;
+
+    fn database() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        crate::database::migrator::ensure_main_schema(&db).unwrap();
+        db.execute_batch("INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,1,'[]',0,2),(3,1,1,'[]',0,1);
+            INSERT INTO calendar(id,title,color,description_content_id,create_time,update_time) VALUES(1,'删除','blue',3,1,1),(2,'保留','blue',0,1,1);
+            INSERT INTO calendar_event(id,calendar_id,title,detail_content_id,start_date,create_time,update_time) VALUES(1,1,'删除',1,0,1,1),(2,2,'保留',1,0,1,1);
+            INSERT INTO todo_schedule_occurrence VALUES(1,'s','2026-12-05'),(2,'s','2026-12-06');
+            INSERT INTO doc_task_calendar_link(calendar_event_id,content_id,content_created_at,task_id,create_time) VALUES(1,9,1,'a',1),(2,9,1,'b',1);
+            INSERT INTO todo_calendar_mapping(todo_item_id,calendar_event_id,sync_type,create_time) VALUES(9,1,'deadline',1),(9,2,'deadline',1);
+            INSERT INTO pomodoro_calendar_mapping(pomodoro_session_id,calendar_event_id,create_time) VALUES(9,1,1),(9,2,1);
+            INSERT INTO item_reminder VALUES('event',1,0),('event',2,0);").unwrap();
+        db
+    }
+
+    #[test]
+    fn deleting_a_calendar_removes_only_its_links_and_records_each_deleted_event() {
+        let mut db = database();
+        let tx = db.transaction().unwrap();
+        delete_calendar_in_tx(&tx, 1).unwrap();
+        tx.commit().unwrap();
+        for table in [
+            "todo_schedule_occurrence",
+            "doc_task_calendar_link",
+            "todo_calendar_mapping",
+            "pomodoro_calendar_mapping",
+        ] {
+            let ids = db
+                .prepare(&format!("SELECT calendar_event_id FROM {table}"))
+                .unwrap()
+                .query_map([], |row| row.get::<_, i64>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            assert_eq!(ids, [2], "{table} 不得留下孤儿或误删其他日历的关联");
+        }
+        let remaining: Vec<i64> = db
+            .prepare("SELECT owner_id FROM item_reminder WHERE owner_type='event'")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(remaining, [2]);
+        let references: (i64,i64) = db.query_row("SELECT (SELECT ref_count FROM contents WHERE id=1),(SELECT ref_count FROM contents WHERE id=3)", [], |row| Ok((row.get(0)?,row.get(1)?))).unwrap();
+        assert_eq!(references, (1, 0));
+        let operations: Vec<(String,i64)> = db.prepare("SELECT operation_content_type,operation_id FROM operation WHERE operation_action='delete' ORDER BY operation_content_type").unwrap().query_map([],|row|Ok((row.get(0)?,row.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert_eq!(
+            operations,
+            vec![("calendar".into(), 1), ("calendar_event".into(), 1)]
+        );
+    }
+
+    #[test]
+    fn failed_calendar_deletion_rolls_back_links_references_and_operations() {
+        let mut db = database();
+        db.execute_batch("CREATE TRIGGER reject_calendar_delete BEFORE DELETE ON calendar BEGIN SELECT RAISE(ABORT,'test deletion failure'); END;").unwrap();
+        let result = (|| -> Result<(), String> {
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            delete_calendar_in_tx(&tx, 1)?;
+            tx.commit().map_err(|e| e.to_string())
+        })();
+        assert!(result.is_err());
+        for table in [
+            "calendar",
+            "calendar_event",
+            "todo_schedule_occurrence",
+            "doc_task_calendar_link",
+            "todo_calendar_mapping",
+            "pomodoro_calendar_mapping",
+            "item_reminder",
+        ] {
+            let count: i64 = db
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 2, "{table} 必须随失败的删除一起回滚");
+        }
+        let references: (i64,i64,i64) = db.query_row("SELECT (SELECT ref_count FROM contents WHERE id=1),(SELECT ref_count FROM contents WHERE id=3),(SELECT COUNT(*) FROM operation)", [], |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
+        assert_eq!(references, (2, 1, 0));
+    }
 }

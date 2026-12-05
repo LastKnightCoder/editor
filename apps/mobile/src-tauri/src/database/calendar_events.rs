@@ -6,7 +6,7 @@ use super::calendar_calendars::{
 };
 use super::calendar_types::{
     CalendarByIdPayload, CalendarEventDateRangePayload, CalendarEventDto,
-    CreateCalendarEventPayload, UpdateCalendarEventPayload,
+    CreateCalendarEventPayload, DeleteCalendarEventPayload, UpdateCalendarEventPayload,
 };
 use crate::database::calendar_time::CalendarTimeZone;
 use crate::database::common::{
@@ -21,7 +21,10 @@ use crate::database::todo_calendar_sync::{
 const EVENT_JOIN_COLUMNS: &str =
     "e.id, e.calendar_id, e.title, e.detail_content_id, e.start_date, \
      e.end_date, e.start_time, e.end_time, e.color, e.all_day, \
-     c.title AS calendar_title, c.color AS calendar_color, c.group_id AS calendar_group_id,e.start_utc_ms,e.end_utc_ms,e.location";
+     c.title AS calendar_title, c.color AS calendar_color, c.group_id AS calendar_group_id, \
+     e.start_utc_ms, e.end_utc_ms, e.location, \
+     COALESCE(e.todo_item_id, (SELECT tcm.todo_item_id FROM todo_calendar_mapping tcm WHERE tcm.calendar_event_id = e.id LIMIT 1)) AS todo_item_id, \
+     e.create_time, e.update_time, e.start_time_zone, e.end_time_zone";
 
 type EventRow = (
     i64,
@@ -115,6 +118,11 @@ fn parse_event_row(
         calendar_title,
         calendar_color,
         location: row.get(15)?,
+        todo_item_id: row.get(16)?,
+        create_time: row.get(17)?,
+        update_time: row.get(18)?,
+        start_time_zone: row.get(19)?,
+        end_time_zone: row.get(20)?,
     })
 }
 
@@ -141,11 +149,18 @@ fn parse_plain_event_row(
         calendar_color: Some(calendar_color.to_string()),
         is_in_system_event: true,
         location: None,
+        todo_item_id: row.get(10)?,
+        create_time: row.get(11)?,
+        update_time: row.get(12)?,
+        start_time_zone: None,
+        end_time_zone: None,
     })
 }
 
 const PLAIN_EVENT_COLUMNS: &str =
-    "e.id, e.calendar_id, e.title, e.detail_content_id, e.start_date, e.end_date, e.start_time, e.end_time, e.color, e.all_day";
+    "e.id, e.calendar_id, e.title, e.detail_content_id, e.start_date, e.end_date, e.start_time, e.end_time, e.color, e.all_day, \
+     COALESCE(e.todo_item_id, (SELECT tcm.todo_item_id FROM todo_calendar_mapping tcm WHERE tcm.calendar_event_id = e.id LIMIT 1)) AS todo_item_id, \
+     e.create_time, e.update_time";
 
 #[tauri::command]
 pub fn calendar_event_get_by_id(
@@ -538,35 +553,51 @@ struct StoredTimes {
     end_zone: Option<String>,
 }
 
-#[tauri::command]
-pub fn calendar_event_update(
-    app: AppHandle,
-    payload: UpdateCalendarEventPayload,
+pub(crate) fn update_event_in_tx(
+    tx: &Transaction<'_>,
+    payload: &UpdateCalendarEventPayload,
     time_zone: CalendarTimeZone,
-) -> Result<CalendarEventDto, String> {
-    let mut conn = schema::open_active_database(&app)?;
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| db_err("CALENDAR_EVENT_UPDATE_FAILED", "begin transaction", e))?;
-    let (calendar_id,old_content_id,independent,existing) = tx.query_row(
-        "SELECT calendar_id,COALESCE(detail_content_id,0),todo_item_id IS NULL
-         AND NOT EXISTS(SELECT 1 FROM doc_task_calendar_link WHERE calendar_event_id=?1)
-         AND NOT EXISTS(SELECT 1 FROM todo_calendar_mapping WHERE calendar_event_id=?1),
-         start_date,end_date,start_time,end_time,all_day,start_utc_ms,end_utc_ms,start_time_zone,end_time_zone
-         FROM calendar_event WHERE id=?1",
-        [payload.id],|r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,bool>(2)?,StoredTimes{
-          start_date:r.get(3)?,end_date:r.get(4)?,start_minute:r.get(5)?,end_minute:r.get(6)?,all_day:r.get(7)?,
-          start:r.get(8)?,end:r.get(9)?,start_zone:r.get(10)?,end_zone:r.get(11)?,
-        }))
-    ).optional().map_err(|e|db_err("CALENDAR_EVENT_UPDATE_FAILED","read event",e))?.ok_or("CALENDAR_EVENT_NOT_FOUND: 日程不存在")?;
-    assert_user_calendar(&tx, calendar_id)?;
-    assert_user_calendar(&tx, payload.calendar_id)?;
-    let now = now_millis();
+) -> Result<(), String> {
+    let (calendar_id, old_content_id, independent, existing, update_time) = tx
+        .query_row(
+            "SELECT calendar_id,COALESCE(detail_content_id,0),todo_item_id IS NULL
+             AND NOT EXISTS(SELECT 1 FROM doc_task_calendar_link WHERE calendar_event_id=?1)
+             AND NOT EXISTS(SELECT 1 FROM todo_calendar_mapping WHERE calendar_event_id=?1),
+             start_date,end_date,start_time,end_time,all_day,start_utc_ms,end_utc_ms,start_time_zone,end_time_zone,update_time
+             FROM calendar_event WHERE id=?1",
+            [payload.id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, bool>(2)?,
+                    StoredTimes {
+                        start_date: r.get(3)?,
+                        end_date: r.get(4)?,
+                        start_minute: r.get(5)?,
+                        end_minute: r.get(6)?,
+                        all_day: r.get(7)?,
+                        start: r.get(8)?,
+                        end: r.get(9)?,
+                        start_zone: r.get(10)?,
+                        end_zone: r.get(11)?,
+                    },
+                    r.get::<_, i64>(12)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| db_err("CALENDAR_EVENT_UPDATE_FAILED", "read event", e))?
+        .ok_or("CALENDAR_EVENT_NOT_FOUND: 日程不存在")?;
+    assert_user_calendar(tx, calendar_id)?;
+    assert_user_calendar(tx, payload.calendar_id)?;
+    check_event_revision(payload.expected_update_time, update_time)?;
+    let now = now_millis().max(update_time.saturating_add(1));
     // 详情内容替换：未传（None）保留旧内容；新内容 id 与旧值不同且旧值 > 0 时
     // 按引用计数回收（对齐桌面 deleteContent）
     let new_content_id = match &payload.detail_content {
         Some(content) => insert_content_record(
-            &tx,
+            tx,
             content,
             payload.contracts.as_ref(),
             payload.detail_content_count.unwrap_or(0),
@@ -574,37 +605,86 @@ pub fn calendar_event_update(
         )?,
         None => payload.detail_content_id.unwrap_or(old_content_id),
     };
-    let changed = existing.start_date != payload.start_date
-        || existing.end_date.unwrap_or(existing.start_date)
-            != payload.end_date.unwrap_or(payload.start_date)
-        || existing.start_minute != payload.start_time
-        || existing.end_minute != payload.end_time
-        || existing.all_day != payload.all_day;
-    let (start, end, start_zone, end_zone) = match (payload.start_time, payload.end_time) {
-        (Some(start), end)
-            if independent && !payload.all_day && (changed || existing.start.is_some()) =>
-        {
-            let first = time_zone.event_instant(payload.start_date, start, existing.start)?;
-            let last = end
-                .map(|minute| {
-                    time_zone.event_instant(
-                        payload.end_date.unwrap_or(payload.start_date),
-                        minute,
-                        existing.end,
+    // DTO 按设备时区显示；用时刻比较，避免跨时区回存把非时间编辑误判为改期。
+    let changed = if existing.start.is_some() && !existing.all_day && !payload.all_day {
+        let start = payload
+            .start_time
+            .map(|minute| time_zone.event_instant(payload.start_date, minute, existing.start))
+            .transpose()?;
+        let end = payload
+            .end_time
+            .map(|minute| {
+                time_zone.event_instant(
+                    payload.end_date.unwrap_or(payload.start_date),
+                    minute,
+                    existing.end,
+                )
+            })
+            .transpose()?;
+        start != existing.start || end != existing.end
+    } else {
+        existing.start_date != payload.start_date
+            || existing.end_date.unwrap_or(existing.start_date)
+                != payload.end_date.unwrap_or(payload.start_date)
+            || existing.start_minute != payload.start_time
+            || existing.end_minute != payload.end_time
+            || existing.all_day != payload.all_day
+    };
+    let (start, end, start_zone, end_zone): (
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+    ) = if !changed {
+        // 仅修改标题/地点/颜色等非时间字段时，保留已有 UTC 与时区，不误清关联事件
+        (
+            existing.start,
+            existing.end,
+            existing.start_zone.clone(),
+            existing.end_zone.clone(),
+        )
+    } else if !payload.all_day {
+        match (payload.start_time, payload.end_time) {
+            (Some(start_min), end_min) => {
+                let first =
+                    time_zone.event_instant(payload.start_date, start_min, existing.start)?;
+                let last = end_min
+                    .map(|minute| {
+                        time_zone.event_instant(
+                            payload.end_date.unwrap_or(payload.start_date),
+                            minute,
+                            existing.end,
+                        )
+                    })
+                    .transpose()?;
+                if last.is_some_and(|end| end < first) {
+                    return Err("结束时间不能早于开始时间".into());
+                }
+                if independent {
+                    (
+                        Some(first),
+                        last,
+                        Some(
+                            existing
+                                .start_zone
+                                .clone()
+                                .unwrap_or_else(|| time_zone.0.name().to_string()),
+                        ),
+                        last.map(|_| {
+                            existing
+                                .end_zone
+                                .clone()
+                                .unwrap_or_else(|| time_zone.0.name().to_string())
+                        }),
                     )
-                })
-                .transpose()?;
-            if last.is_some_and(|end| end < first) {
-                return Err("结束时间不能早于开始时间".into());
+                } else {
+                    (None, None, None, None)
+                }
             }
-            (
-                Some(first),
-                last,
-                Some(existing.start_zone.as_deref().unwrap_or(time_zone.0.name())),
-                last.map(|_| existing.end_zone.as_deref().unwrap_or(time_zone.0.name())),
-            )
+            _ => (None, None, None, None),
         }
-        _ => (None, None, None, None),
+    } else {
+        (None, None, None, None)
     };
     let keep_wall = !changed || (start.is_some() && existing.start == start && existing.end == end);
     tx.execute(
@@ -626,16 +706,34 @@ pub fn calendar_event_update(
             payload.color,
             if payload.all_day { 1 } else { 0 },
             now,
-            payload.id,start,end,start_zone,end_zone,
+            payload.id,
+            start,
+            end,
+            start_zone,
+            end_zone,
             payload.location.is_some(),
             normalize_location(payload.location.clone().flatten().as_deref()),
         ],
     )
     .map_err(|e| db_err("CALENDAR_EVENT_UPDATE_FAILED", "update event", e))?;
     if old_content_id > 0 && old_content_id != new_content_id {
-        release_content_reference(&tx, old_content_id)?;
+        release_content_reference(tx, old_content_id)?;
     }
-    write_operation(&tx, "calendar_event", "update", payload.id, now)?;
+    write_operation(tx, "calendar_event", "update", payload.id, now)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn calendar_event_update(
+    app: AppHandle,
+    payload: UpdateCalendarEventPayload,
+    time_zone: CalendarTimeZone,
+) -> Result<CalendarEventDto, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| db_err("CALENDAR_EVENT_UPDATE_FAILED", "begin transaction", e))?;
+    update_event_in_tx(&tx, &payload, time_zone)?;
     tx.commit()
         .map_err(|e| db_err("CALENDAR_EVENT_UPDATE_FAILED", "commit event", e))?;
     trigger_reconcile(&app);
@@ -643,29 +741,44 @@ pub fn calendar_event_update(
 }
 
 #[tauri::command]
-pub fn calendar_event_delete(app: AppHandle, payload: CalendarByIdPayload) -> Result<i64, String> {
+pub fn calendar_event_delete(
+    app: AppHandle,
+    payload: DeleteCalendarEventPayload,
+) -> Result<i64, String> {
     let mut conn = schema::open_active_database(&app)?;
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| db_err("CALENDAR_EVENT_DELETE_FAILED", "begin transaction", e))?;
-    delete_event_in_tx(&tx, payload.id)?;
+    delete_event_in_tx(&tx, payload.id, payload.expected_update_time)?;
     tx.commit()
         .map_err(|e| db_err("CALENDAR_EVENT_DELETE_FAILED", "commit delete event", e))?;
     trigger_reconcile(&app);
     Ok(payload.id)
 }
 
-pub(crate) fn delete_event_in_tx(tx: &Transaction<'_>, event_id: i64) -> Result<(), String> {
-    let (calendar_id, content_id): (i64, i64) = tx
+fn check_event_revision(expected: Option<i64>, current: i64) -> Result<(), String> {
+    if expected.is_some_and(|value| value != current) {
+        return Err("CALENDAR_EVENT_REVISION_CONFLICT: 日程已被修改，请重新查询".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn delete_event_in_tx(
+    tx: &Transaction<'_>,
+    event_id: i64,
+    expected_update_time: Option<i64>,
+) -> Result<(), String> {
+    let (calendar_id, content_id, update_time): (i64, i64, i64) = tx
         .query_row(
-            "SELECT e.calendar_id, e.detail_content_id FROM calendar_event e WHERE e.id = ?1",
+            "SELECT e.calendar_id, e.detail_content_id, e.update_time FROM calendar_event e WHERE e.id = ?1",
             params![event_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
         .map_err(|e| db_err("CALENDAR_EVENT_QUERY_FAILED", "get event for delete", e))?
         .ok_or_else(|| "CALENDAR_EVENT_NOT_FOUND: 日程不存在".to_string())?;
     assert_user_calendar(tx, calendar_id)?;
+    check_event_revision(expected_update_time, update_time)?;
     if content_id > 0 {
         release_content_reference(tx, content_id)?;
     }
@@ -692,6 +805,101 @@ pub(crate) fn delete_event_in_tx(tx: &Transaction<'_>, event_id: i64) -> Result<
 mod time_zone_tests {
     use super::*;
     use chrono_tz::{America::New_York, Asia::Tokyo};
+
+    #[test]
+    fn stale_calendar_revisions_cannot_update_or_delete_a_newer_event() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::database::migrator::ensure_main_schema(&db).unwrap();
+        db.execute_batch("INSERT INTO calendar(id,title,color,create_time,update_time) VALUES(1,'个人','blue',1,1);
+            INSERT INTO calendar_event(id,calendar_id,title,start_date,all_day,create_time,update_time) VALUES(1,1,'原事件',0,1,1,1);").unwrap();
+        let future = now_millis() + 86_400_000;
+        db.execute(
+            "UPDATE calendar_event SET update_time=?1 WHERE id=1",
+            [future],
+        )
+        .unwrap();
+        let mut payload: UpdateCalendarEventPayload = serde_json::from_value(serde_json::json!({
+            "id":1,"calendarId":1,"title":"先提交的修改","allDay":true,"startDate":0,"expectedUpdateTime":future
+        })).unwrap();
+        let zone = CalendarTimeZone(chrono_tz::UTC);
+        let tx = db.transaction().unwrap();
+        update_event_in_tx(&tx, &payload, zone).unwrap();
+        tx.commit().unwrap();
+        let current = get_event_by_id_with_conn(&db, 1, zone).unwrap();
+        assert!(current.update_time > future);
+        payload.title = "迟到的修改".into();
+        let tx = db.transaction().unwrap();
+        assert!(update_event_in_tx(&tx, &payload, zone)
+            .unwrap_err()
+            .contains("CALENDAR_EVENT_REVISION_CONFLICT"));
+        assert!(delete_event_in_tx(&tx, 1, Some(future))
+            .unwrap_err()
+            .contains("CALENDAR_EVENT_REVISION_CONFLICT"));
+        tx.commit().unwrap();
+        let preserved = get_event_by_id_with_conn(&db, 1, zone).unwrap();
+        assert_eq!(
+            (preserved.title, preserved.update_time),
+            (current.title, current.update_time)
+        );
+    }
+
+    #[test]
+    fn title_edits_in_another_zone_preserve_all_stored_times_for_linked_events() {
+        for link in ["independent", "todo", "document"] {
+            let mut db = Connection::open_in_memory().unwrap();
+            crate::database::migrator::ensure_main_schema(&db).unwrap();
+            db.execute("INSERT INTO calendar(id,title,color,create_time,update_time) VALUES(1,'个人','blue',1,1)", []).unwrap();
+            let ny = CalendarTimeZone(New_York);
+            let tokyo = CalendarTimeZone(Tokyo);
+            let day = chrono::DateTime::parse_from_rfc3339("2026-03-08T00:00:00-05:00")
+                .unwrap()
+                .timestamp_millis();
+            let input: CreateCalendarEventPayload = serde_json::from_value(serde_json::json!({
+                "calendarId":1,"title":"原会议","startDate":day,
+                "startTime":1380,"endTime":1410,"allDay":false
+            }))
+            .unwrap();
+            let tx = db.transaction().unwrap();
+            insert_event_in_tx(&tx, &input, ny).unwrap();
+            let id = tx.last_insert_rowid();
+            match link {
+                "todo" => {
+                    tx.execute(
+                        "UPDATE calendar_event SET todo_item_id=17 WHERE id=?1",
+                        [id],
+                    )
+                    .unwrap();
+                }
+                "document" => {
+                    tx.execute("INSERT INTO doc_task_calendar_link(calendar_event_id,content_id,content_created_at,task_id,create_time) VALUES(?1,17,1,'task',1)", [id]).unwrap();
+                }
+                _ => {}
+            }
+            tx.commit().unwrap();
+            let stored = |conn: &Connection| {
+                conn.query_row("SELECT start_date,end_date,start_time,end_time,start_utc_ms,end_utc_ms,start_time_zone,end_time_zone FROM calendar_event WHERE id=?1", [id], |row| {
+                    (0..8).map(|index| row.get::<_,rusqlite::types::Value>(index)).collect::<rusqlite::Result<Vec<_>>>()
+                }).unwrap()
+            };
+            let before = stored(&db);
+            let event = get_event_by_id_with_conn(&db, id, tokyo).unwrap();
+            let payload: UpdateCalendarEventPayload = serde_json::from_value(serde_json::json!({
+                "id":id,"calendarId":1,"title":"改后的会议","location":"图书馆",
+                "startDate":event.start_date,"endDate":event.end_date,
+                "startTime":event.start_time,"endTime":event.end_time,"allDay":false
+            }))
+            .unwrap();
+            let tx = db.transaction().unwrap();
+            update_event_in_tx(&tx, &payload, tokyo).unwrap();
+            tx.commit().unwrap();
+            assert_eq!(stored(&db), before, "{link} 的非时间编辑不能重写存量时间");
+            let edited = get_event_by_id_with_conn(&db, id, ny).unwrap();
+            assert_eq!(
+                (edited.title.as_str(), edited.location.as_deref()),
+                ("改后的会议", Some("图书馆"))
+            );
+        }
+    }
 
     #[test]
     fn location_limit_preserves_unicode_characters_and_normalizes_empty_input() {

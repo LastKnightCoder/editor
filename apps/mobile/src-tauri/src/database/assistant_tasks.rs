@@ -82,7 +82,29 @@ pub(crate) fn sync_completion(
 ) -> Result<(), String> {
     let day = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()
         + chrono::Duration::days(zone.day(date));
-    conn.execute("UPDATE todo_occurrence_override SET state_json=json_set(state_json,'$.completedAt',?1,'$.skipped',json(?2)),update_time=?3 WHERE todo_item_id IN (SELECT todo_item_id FROM todo_recurrence WHERE id=?4) AND occurrence_date=?5",params![completed,if skipped {"true"} else {"false"},super::common::now_millis(),recurrence_id,day.format("%Y-%m-%d").to_string()]).map_err(|e|e.to_string())?;
+    let (todo_id, created): (i64,i64) = conn.query_row(
+        "SELECT t.id,t.create_time FROM todo_item t JOIN todo_recurrence r ON r.todo_item_id=t.id WHERE r.id=?1",
+        [recurrence_id], |row| Ok((row.get(0)?,row.get(1)?)),
+    ).map_err(|e| e.to_string())?;
+    let metadata = recurrence_state(conn, todo_id)?;
+    let date = day.format("%Y-%m-%d").to_string();
+    let Some(segment) = metadata["segments"].as_array().and_then(|segments| {
+        segments.iter().rev().find(|segment| {
+            segment["effectiveDate"]
+                .as_str()
+                .is_some_and(|effective| effective <= date.as_str())
+        })
+    }) else {
+        return Ok(());
+    };
+    let series = segment["seriesId"].as_str().ok_or("周期身份缺失")?;
+    let mut state = metadata["occurrenceState"][format!("{series}/{date}")].clone();
+    if state.is_null() {
+        state = json!({});
+    }
+    state["completedAt"] = json!(completed);
+    state["skipped"] = json!(skipped);
+    conn.execute("INSERT INTO todo_occurrence_override(todo_item_id,todo_created_at,series_id,occurrence_date,state_json,update_time) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(todo_item_id,todo_created_at,series_id,occurrence_date) DO UPDATE SET state_json=excluded.state_json,update_time=excluded.update_time",params![todo_id,created,series,date,state.to_string(),super::common::now_millis()]).map_err(|e|e.to_string())?;
     Ok(())
 }
 
@@ -91,6 +113,7 @@ pub(crate) fn original_date(
     recurrence_id: i64,
     date: i64,
     zone: super::calendar_time::CalendarTimeZone,
+    holidays: &super::calendar_holidays::HolidayDays,
 ) -> Result<i64, String> {
     let id = tx
         .query_row(
@@ -100,23 +123,17 @@ pub(crate) fn original_date(
         )
         .map_err(|e| e.to_string())?;
     let day = zone.day(date);
-    let candidates = super::todo_calendar_sync::assistant_occurrences(
-        tx,
-        id,
-        day,
-        day,
-        zone,
-        &super::calendar_holidays::HolidayDays::new(),
+    let metadata = recurrence_state(tx, id)?;
+    let candidates = super::todo_calendar_sync::scheduled_occurrences(
+        tx, id, &metadata, day, day, zone, holidays,
     )?;
-    if let Some(candidates) = candidates {
-        if candidates.len() > 1 {
-            return Err("OCCURRENCE_AMBIGUOUS: 当天有多个实例，请在助理中明确原始日期".into());
-        }
-        if let Some((original, _)) = candidates.first_key_value() {
-            return Ok(zone.day_start(*original));
-        }
+    if candidates.len() > 1 {
+        return Err("OCCURRENCE_AMBIGUOUS: 当天有多个实例，请在助理中明确原始日期".into());
     }
-    Ok(date)
+    candidates
+        .first_key_value()
+        .map(|(original, _)| zone.day_start(*original))
+        .ok_or_else(|| "TODO_RECURRENCE_INVALID: 该日期没有有效周期实例".into())
 }
 
 pub(crate) fn stop_rule(

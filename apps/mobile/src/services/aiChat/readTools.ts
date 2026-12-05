@@ -70,7 +70,7 @@ export const searchKnowledgeTool: HostTool = {
       query,
       page: 1,
       pageSize: limit,
-      ...(types?.length ? { types } : {}),
+      types: types?.length ? types : SEARCH_TYPES,
     });
     const results = response.items.map(item => ({
       id: item.id,

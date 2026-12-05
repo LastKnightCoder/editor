@@ -2,10 +2,20 @@ import { todoTranslator } from "./i18n";
 // 任务完成状态切换（含循环任务的当日完成语义），首页摘要与任务中心共用。
 
 import * as tauri from "../../services/tauri";
-import type { TodoItem } from "../../types";
+import type { TodoItem, TodoRecurrenceDay } from "../../types";
 import { getQueryClient } from "../../router";
-import { getTodayNormalized, isTodayScheduled } from "./recurrence";
+import { getTodayNormalized } from "./recurrence";
 import { useTodoStore } from "./store/useTodoStore";
+
+export function isItemCompletedToday(
+  item: TodoItem,
+  todayCompletions?: Record<number, TodoRecurrenceDay | null>
+): boolean {
+  if (item.type === "recurring") {
+    return todayCompletions?.[item.id]?.completedAt != null;
+  }
+  return item.isCompleted;
+}
 
 export async function toggleTodoComplete(
   item: TodoItem,
@@ -14,12 +24,16 @@ export async function toggleTodoComplete(
 ): Promise<void> {
   try {
     if (item.type === "recurring") {
-      const recurrence = item.recurrence ?? (await tauri.todoGetRecurrenceByItem(item.id));
-      if (!recurrence) throw new Error("TODO_RECURRENCE_NOT_FOUND: recurrence not found");
-      if (!isTodayScheduled(recurrence)) {
-        throw new Error("TODO_RECURRENCE_INVALID: today is not scheduled");
-      }
       const today = getTodayNormalized();
+      let recurrence = item.recurrence ?? (await tauri.todoGetRecurrenceByItem(item.id));
+      if (!recurrence) {
+        recurrence = await tauri.todoCreateRecurrence({
+          todoItemId: item.id,
+          type: "daily",
+          interval: 1,
+          startDate: today,
+        });
+      }
       if (isCompleted) {
         await tauri.todoCompleteRecurrence(recurrence.id, today);
       } else {

@@ -22,12 +22,12 @@ const harness = vi.hoisted(() => ({
   item: null as TodoItem | null,
   body: [] as Descendant[],
   list: vi.fn(),
+  getById: vi.fn(),
   update: vi.fn(),
   load: vi.fn(),
   save: vi.fn(),
   create: vi.fn(),
-  today: vi.fn(async () => null),
-  records: vi.fn(async () => []),
+  days: vi.fn(async () => ({})),
   reminders: vi.fn(async () => []),
   groups: vi.fn(),
   systems: vi.fn(),
@@ -44,12 +44,12 @@ vi.mock("../../../services/editorKit", () => ({
 vi.mock("../../../services/tauri", async importOriginal => ({
   ...(await importOriginal<typeof import("../../../services/tauri")>()),
   todoListItems: harness.list,
+  todoGetItemById: harness.getById,
   todoUpdateItem: harness.update,
   getContentDetail: harness.load,
   updateContent: harness.save,
   createContent: harness.create,
-  todoGetRecurrenceCompletion: harness.today,
-  todoGetRecurrenceCompletions: harness.records,
+  todoGetRecurrenceDays: harness.days,
   reminderList: harness.reminders,
   todoListGroups: harness.groups,
   todoGetSystemGroups: harness.systems,
@@ -80,6 +80,8 @@ it("详情切换语言保留标题和真实描述编辑器，周期请求不重�
     isArchived: false,
     createTime: 1,
     updateTime: 1,
+    priority: "none",
+    tags: [],
     recurrence: {
       id: 23,
       todoItemId: 17,
@@ -94,6 +96,9 @@ it("详情切换语言保留标题和真实描述编辑器，周期请求不重�
   harness.item = item;
   harness.body = [];
   harness.list.mockImplementation(async () => [harness.item]);
+  harness.getById.mockImplementation(async () => harness.item);
+  harness.groups.mockResolvedValue([]);
+  harness.systemItems.mockResolvedValue([item]);
   harness.create.mockImplementation(async (payload: { content: Descendant[] }) => {
     harness.body = structuredClone(payload.content);
     return 101;
@@ -189,8 +194,8 @@ it("详情切换语言保留标题和真实描述编辑器，周期请求不重�
     });
     const body = Node.string(editor);
     const calls = {
-      today: harness.today.mock.calls.length,
-      records: harness.records.mock.calls.length,
+      today: harness.days.mock.calls.length,
+      records: harness.days.mock.calls.length,
       list: harness.list.mock.calls.length,
       load: harness.load.mock.calls.length,
       update: harness.update.mock.calls.length,
@@ -214,8 +219,8 @@ it("详情切换语言保留标题和真实描述编辑器，周期请求不重�
       expect(Node.string(editor)).toBe(body);
       expect(body).toContain("描述草稿");
       expect({
-        today: harness.today.mock.calls.length,
-        records: harness.records.mock.calls.length,
+        today: harness.days.mock.calls.length,
+        records: harness.days.mock.calls.length,
         list: harness.list.mock.calls.length,
         load: harness.load.mock.calls.length,
         update: harness.update.mock.calls.length,
@@ -258,6 +263,8 @@ it("列表按 systemType 展示且保留新建草稿，语言不重置分组或�
     isArchived: false,
     createTime: 1,
     updateTime: 1,
+    priority: "none",
+    tags: [],
   };
   const custom = {
     id: 7,
@@ -268,6 +275,8 @@ it("列表按 systemType 展示且保留新建草稿，语言不重置分组或�
     isArchived: false,
     createTime: 1,
     updateTime: 1,
+    priority: "none",
+    tags: [],
   };
   const item: TodoItem = {
     id: 17,
@@ -280,6 +289,8 @@ it("列表按 systemType 展示且保留新建草稿，语言不重置分组或�
     isArchived: false,
     createTime: 1,
     updateTime: 1,
+    priority: "none",
+    tags: [],
   };
   harness.groups.mockResolvedValue([custom]);
   harness.systems.mockResolvedValue([system]);
@@ -321,21 +332,14 @@ it("列表按 systemType 展示且保留新建草稿，语言不重置分组或�
       await vi.waitFor(() => expect(harness.systemItems).toHaveBeenCalled());
     });
     vi.useFakeTimers();
-    const create = byText(todoTranslator.t("action.create"));
-    if (!create) throw new Error("新建任务菜单未挂载");
-    await act(async () => create.click());
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(350);
+      await vi.advanceTimersByTimeAsync(150);
     });
     const field = document.querySelector<HTMLInputElement>(
       `input[placeholder="${todoTranslator.t("task.placeholder")}"]`
     );
     if (!field) throw new Error("新建任务输入未挂载");
-    const type = [...document.querySelectorAll("button")].find(
-      button =>
-        button.textContent?.includes(todoTranslator.t("type")) &&
-        button.textContent.includes(todoTranslator.t("type.short.normal"))
-    );
+    const type = byText(todoTranslator.t("type.short.normal"));
     if (!type) throw new Error("类型入口未挂载");
     await act(async () => type.click());
     const deadline = byText(todoTranslator.t("type.short.deadline"));
