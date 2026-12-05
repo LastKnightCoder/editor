@@ -140,7 +140,7 @@ export default function DialogSection() {
             onChange={e => setBookName(e.target.value)}
             placeholder="给笔记本起个名字"
             data-autofocus
-            className="border-line-1 bg-surface text-ink-1 placeholder:text-ink-3 rounded-tau-sm focus:border-accent ease-tau-out h-[34px] w-full border px-3 outline-none transition-[border-color,box-shadow] duration-[160ms] focus:shadow-[var(--tau-focus-ring)]"
+            className="border-line-1 bg-surface text-ink-1 placeholder:text-ink-3 rounded-tau-sm focus:border-accent ease-tau-out h-[34px] w-full border px-3 transition-[border-color,box-shadow] duration-[160ms] outline-none focus:shadow-[var(--tau-focus-ring)]"
           />
           <div className="text-ink-3 mt-1.5 text-[11.5px]">
             首输入框 data-autofocus；Enter 走表单原生提交；空名时主按钮禁用
@@ -253,7 +253,10 @@ export default function DialogSection() {
               <td>
                 <code>Dialog · impact / impactDanger</code>
               </td>
-              <td>footer 影响行（后果量化贴决策点）；danger 主按钮时建议 impactDanger 走红字</td>
+              <td>
+                通栏影响提示带（正文与底栏之间，不挤占按钮行）；danger 主按钮时建议 impactDanger
+                走柔彩警示底
+              </td>
             </tr>
             <tr>
               <td>

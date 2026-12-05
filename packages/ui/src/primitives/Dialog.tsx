@@ -50,7 +50,7 @@ import { createPortal } from "react-dom";
 import { PortalScope, usePortalContainer } from "../UiProvider";
 import clsx from "clsx";
 import { cn } from "../cn";
-import { X } from "lucide-react";
+import { CircleAlert, Info, X } from "lucide-react";
 import { UiDismissBoundary } from "../UiHostProvider";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { FADE_SCROLL_CLASS } from "../hooks/fadeScrollClass";
@@ -74,7 +74,7 @@ export interface DialogProps {
   subtitle?: string;
   /** 操作对象（上下文徽标，随需出现；标题保持动作语义） */
   context?: string;
-  /** footer 影响行——后果量化贴决策点；impactDanger 走 danger 色 */
+  /** 通栏影响提示带（后果量化，置于正文与底栏之间）；impactDanger 走 danger 柔彩底 */
   impact?: string;
   impactDanger?: boolean;
   /** critical：无 ×，遮罩/Esc 抖动拒绝——「必须作答」档 */
@@ -236,6 +236,8 @@ export function Dialog({
 
   if (!mounted) return null;
 
+  const hasChildren = children !== null && children !== undefined && children !== false;
+
   return createPortal(
     <UiDismissBoundary
       open={visible}
@@ -327,26 +329,42 @@ export function Dialog({
                 )}
               </>
             )}
-            <DialogContext value={{ hasFooter: Boolean(footer || impact) }}>
+            <DialogContext value={{ hasFooter: Boolean(footer), hasImpact: Boolean(impact) }}>
               {children}
             </DialogContext>
-            {(footer || impact) && (
+            {impact && (
               <div
                 className={clsx(
-                  "border-line-2 flex items-center gap-2 border-t px-6 py-[14px]",
-                  !impact && "justify-end"
+                  "shrink-0 px-6",
+                  hasChildren ? "pt-1" : "pt-3",
+                  footer ? "pb-[18px]" : "pb-5"
                 )}
               >
-                {impact && (
-                  <div
-                    className={clsx(
-                      "min-w-0 flex-1 text-[11.5px] leading-[1.5]",
-                      impactDanger ? "text-danger" : "text-ink-3"
-                    )}
-                  >
-                    {impact}
-                  </div>
-                )}
+                <div
+                  className={clsx(
+                    "text-tau-sm flex items-start gap-2 rounded-[10px] px-3 py-[9px] leading-[1.55]",
+                    impactDanger ? "bg-danger-soft text-danger" : "bg-hover text-ink-2"
+                  )}
+                >
+                  {impactDanger ? (
+                    <CircleAlert
+                      className="mt-[2.5px] size-[14px] shrink-0"
+                      strokeWidth={1.9}
+                      aria-hidden
+                    />
+                  ) : (
+                    <Info
+                      className="mt-[2.5px] size-[14px] shrink-0"
+                      strokeWidth={1.9}
+                      aria-hidden
+                    />
+                  )}
+                  <span className="min-w-0 flex-1">{impact}</span>
+                </div>
+              </div>
+            )}
+            {footer && (
+              <div className="border-line-2 flex shrink-0 items-center justify-end gap-2 border-t px-6 py-[14px]">
                 {footer}
               </div>
             )}
@@ -358,7 +376,7 @@ export function Dialog({
   );
 }
 
-const DialogContext = createContext({ hasFooter: false });
+const DialogContext = createContext({ hasFooter: false, hasImpact: false });
 
 export interface DialogBodyProps {
   children?: ReactNode;
@@ -368,10 +386,10 @@ export interface DialogBodyProps {
 /**
  * Dialog 正文滚动区：同 FadeScroll 的内缩滚动条（轨道上下各留 10px，不贴头尾），右侧 6px
  * 透明边、右内边距相应减 6px；只纵向滚动（内容借位负外边距超出时不冒横向滚动条）。
- * 底部留白按有无应答区取：有则贴 hairline 前留 22px，无则滚动区离卡片底 16px。
+ * 底部留白按下方是否承接影响提示带或应答区取：有提示带留 10px，有应答区留 22px，无则离底 16px。
  */
 export function DialogBody({ children, className }: DialogBodyProps) {
-  const { hasFooter } = use(DialogContext);
+  const { hasFooter, hasImpact } = use(DialogContext);
   const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
   useEdgeFade(bodyEl);
   return (
@@ -379,8 +397,8 @@ export function DialogBody({ children, className }: DialogBodyProps) {
       ref={setBodyEl}
       className={cn(
         FADE_SCROLL_CLASS,
-        "min-h-0 overflow-x-hidden pl-6 pr-[18px] pt-[8px]",
-        hasFooter ? "pb-[22px]" : "mb-4 pb-[6px]",
+        "min-h-0 overflow-x-hidden pt-[8px] pr-[18px] pl-6",
+        hasImpact ? "pb-2.5" : hasFooter ? "pb-[22px]" : "mb-4 pb-[6px]",
         className
       )}
     >

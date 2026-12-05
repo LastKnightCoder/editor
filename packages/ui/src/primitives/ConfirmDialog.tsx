@@ -119,6 +119,8 @@ export function ConfirmDialog({
     if (canConfirm) confirmRef.current?.click();
   };
 
+  const hasDescription = description !== undefined && description !== null && description !== false;
+
   return (
     <Dialog
       onAfterClose={onAfterClose}
@@ -158,31 +160,33 @@ export function ConfirmDialog({
         </>
       }
     >
-      <DialogBody>
-        {description}
-        {typeToConfirm && (
-          <div className="mt-3">
-            <input
-              type="text"
-              value={confirmInput}
-              onChange={e => setConfirmInput(e.target.value)}
-              placeholder={t("confirmPlaceholder")}
-              autoComplete="off"
-              disabled={busy}
-              className={clsx(
-                "border-line-1 bg-surface text-ink-1 placeholder:text-ink-3",
-                "rounded-tau-sm focus:border-accent h-[36px] w-full border px-3 outline-none",
-                "ease-tau-out transition-[border-color,box-shadow] duration-[160ms]",
-                "focus:shadow-[var(--tau-focus-ring)]"
-              )}
-            />
-            <div className="text-ink-3 mt-1.5 text-[11.5px]">
-              {t("confirmHint", { action: confirmText })}
-              <code className="font-tau-mono text-accent-text">{typeToConfirm}</code>
+      {(hasDescription || typeToConfirm) && (
+        <DialogBody>
+          {description}
+          {typeToConfirm && (
+            <div className={hasDescription ? "mt-3" : undefined}>
+              <input
+                type="text"
+                value={confirmInput}
+                onChange={e => setConfirmInput(e.target.value)}
+                placeholder={t("confirmPlaceholder")}
+                autoComplete="off"
+                disabled={busy}
+                className={clsx(
+                  "border-line-1 bg-surface text-ink-1 placeholder:text-ink-3",
+                  "rounded-tau-sm focus:border-accent h-[36px] w-full border px-3 outline-none",
+                  "ease-tau-out transition-[border-color,box-shadow] duration-[160ms]",
+                  "focus:shadow-[var(--tau-focus-ring)]"
+                )}
+              />
+              <div className="text-ink-3 mt-1.5 text-[11.5px]">
+                {t("confirmHint", { action: confirmText })}
+                <code className="font-tau-mono text-accent-text">{typeToConfirm}</code>
+              </div>
             </div>
-          </div>
-        )}
-      </DialogBody>
+          )}
+        </DialogBody>
+      )}
     </Dialog>
   );
 }
