@@ -341,5 +341,7 @@
   "type.qaDescription": "自由回答型題目，適合總結與表述",
   "type.booleanDescription": "適合快速判斷概念正誤",
   "ui.shuffleOptions": "隨機選項",
-  "ui.shuffleOptionsHint": "複習時隨機打亂選擇題選項順序"
+  "ui.shuffleOptionsHint": "複習時隨機打亂選擇題選項順序",
+  "ui.sourceCitations": "出處",
+  "ui.jumpToCitation": "跳回 Notebook 原文定位"
 }

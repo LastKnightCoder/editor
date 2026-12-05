@@ -1,12 +1,9 @@
 import { memo, type MouseEvent, type ReactNode } from "react";
 import { useFocused, useSelected, type RenderElementProps } from "slate-react";
-import { Tooltip, cn, toast } from "@tau/ui";
-import useSettingStore from "@/stores/useSettingStore";
+import { Tooltip, cn } from "@tau/ui";
 import { notebookTranslator, useNotebookI18n } from "@/features/vibe-learning/i18n";
-import { useVLTaskStore } from "@/features/vibe-learning/views/VibeLearningView/tasks/store";
-import { openPage } from "@/services/page-navigation";
-import { isViewingPage } from "@/services/notifications/aiNotify";
-import { formatVLCitationLocation, type VLCitationTarget } from "@/utils/vlCitation";
+import { openVLCitationTarget } from "@/services/vlCitationNavigation";
+import { formatVLCitationLocation } from "@/utils/vlCitation";
 import type { VLCitationElement } from "../types";
 
 const t = notebookTranslator.t;
@@ -48,28 +45,8 @@ export const VLCitation = memo(({ attributes, element, children }: VLCitationPro
     event.preventDefault();
     event.stopPropagation();
 
-    const activeDb = useSettingStore.getState().setting.database.active;
-    if (
-      element.databaseName &&
-      activeDb &&
-      element.databaseName.replace(/\.db$/, "") !== activeDb.replace(/\.db$/, "")
-    ) {
-      toast.warning(t("citation.scopeMismatch"));
-      return;
-    }
-
-    if (
-      !element.projectId ||
-      element.projectId <= 0 ||
-      !element.resourceId ||
-      element.resourceId <= 0
-    ) {
-      toast.info(t("citation.missing"));
-      return;
-    }
-
-    const citation: VLCitationTarget = {
-      databaseName: element.databaseName || activeDb,
+    openVLCitationTarget({
+      databaseName: element.databaseName,
       projectId: element.projectId,
       resourceId: element.resourceId,
       resourceName: element.resourceName,
@@ -80,16 +57,7 @@ export const VLCitation = memo(({ attributes, element, children }: VLCitationPro
       timeMs: element.timeMs,
       label: element.label,
       previewText: element.previewText,
-    };
-
-    useVLTaskStore.getState().requestOpen(element.projectId, {
-      kind: "citation",
-      citation,
     });
-
-    if (!isViewingPage("vibe-learning-detail", params => Number(params.id) === element.projectId)) {
-      openPage("vibe-learning-detail", { id: element.projectId });
-    }
   };
 
   return (

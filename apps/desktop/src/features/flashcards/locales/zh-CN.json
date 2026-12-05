@@ -341,5 +341,7 @@
   "type.qaDescription": "自由回答型题目，适合总结与表述",
   "type.booleanDescription": "适合快速判断概念正误",
   "ui.shuffleOptions": "随机选项",
-  "ui.shuffleOptionsHint": "复习时随机打乱选择题选项顺序"
+  "ui.shuffleOptionsHint": "复习时随机打乱选择题选项顺序",
+  "ui.sourceCitations": "出处",
+  "ui.jumpToCitation": "跳回 Notebook 原文定位"
 }

@@ -2,8 +2,10 @@ import { flashcardsTranslator, useFlashcardsI18n } from "../../i18n";
 import useAnswerJudgement from "@/hooks/useAnswerJudgement";
 import type { Flashcard } from "@/types";
 import { cn } from "@tau/ui";
-import { CheckCircle2, FileText, XCircle } from "lucide-react";
+import { CheckCircle2, ExternalLink, FileText, XCircle } from "lucide-react";
 import type { ReactNode } from "react";
+import { openVLCitationTarget } from "@/services/vlCitationNavigation";
+import { formatVLCitationLocation } from "@/utils/vlCitation";
 import { type ReviewAnswer } from "../../model";
 
 import { JudgementBlock } from "./JudgementBlock";
@@ -30,6 +32,13 @@ export function CardBack({
 }) {
   useFlashcardsI18n();
   const explanation = card.data.explanation?.trim();
+  const citations = (card.data.citations ?? []).filter(
+    citation =>
+      typeof citation.projectId === "number" &&
+      citation.projectId > 0 &&
+      typeof citation.resourceId === "number" &&
+      citation.resourceId > 0
+  );
   const qaText = answer.qa?.trim();
 
   const answerValue =
@@ -89,6 +98,36 @@ export function CardBack({
         <JudgementBlock judgement={judgement} answer={qaText} card={card} />
       )}
       {explanation && <Row label={flashcardsTranslator.t("ui.explanation")}>{explanation}</Row>}
+      {citations.length > 0 && (
+        <Row label={flashcardsTranslator.t("ui.sourceCitations")}>
+          <div className="flex flex-wrap gap-1.5">
+            {citations.map((citation, idx) => {
+              const loc = formatVLCitationLocation(citation);
+              const baseName = citation.resourceName?.replace(/\.[^.]+$/, "");
+              const label = baseName
+                ? loc
+                  ? `${baseName} · ${loc}`
+                  : baseName
+                : loc
+                  ? `#${citation.resourceId} · ${loc}`
+                  : `#${citation.resourceId}`;
+              return (
+                <button
+                  key={`${citation.projectId}-${citation.resourceId}-${citation.startLine ?? idx}-${idx}`}
+                  type="button"
+                  title={flashcardsTranslator.t("ui.jumpToCitation")}
+                  onClick={() => openVLCitationTarget(citation)}
+                  className="bg-accent-soft text-accent-text hover:bg-selected ease-tau-out inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-[8px] px-2.5 text-[12.5px] font-medium transition-colors duration-[140ms]"
+                >
+                  <FileText className="size-3.5 flex-none" strokeWidth={1.75} />
+                  <span className="truncate">{label}</span>
+                  <ExternalLink className="size-3 flex-none opacity-70" strokeWidth={1.75} />
+                </button>
+              );
+            })}
+          </div>
+        </Row>
+      )}
       {card.references.length > 0 && (
         <Row label={flashcardsTranslator.t("ui.references")}>
           <div className="flex flex-wrap gap-1.5">

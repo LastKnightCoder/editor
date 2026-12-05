@@ -26,6 +26,8 @@
 
 包级内核说明就近维护：[Database](/packages/database/docs/architecture.md)、[Whiteboard](/packages/whiteboard/docs/architecture.md)、[Editor](/packages/editor/docs/architecture.md)、[正文绑定](/packages/editor-collab/README.md)、[Markdown](/packages/markdown/README.md)、[AI](/packages/ai/README.md)、[主题](/packages/themes/README.md)与 [UI](/packages/ui/README.md)。作者接口以 [SDK 文档](/plugins/tau-plugin-template/docs/portability.md)为准。
 
+Notebook 阅读、跨资料检索、摘录与测验导入闪卡的契约见[桌面业务域数据](./architecture/desktop/home-features.md#notebook-阅读与跨资料检索)。
+
 ## guides/ — 操作指南
 
 按持续需要执行的任务组织步骤和通过判据；架构事实链接到对应分篇，不复制过程记录。
@@ -122,8 +124,6 @@
 [Tau Markdown 写入侧块级语法糖（tau-md）](./tasks/tau-markdown-block-sugar.md) 记录面向 Agent 写入容器新子树的只进不出 `tau-md` 围栏方案、安全与防降级边界及验证计划。
 
 [Notebook 回答质量与上下文工程优化](./tasks/notebook-answer-quality/README.md) 记录 Notebook 检索瘦身、零成本目录大纲、标题感知与 Contextual Chunking 分块、Prefix Cache 保护及多文档调研的分阶段方案与验证计划。
-
-[Notebook 阅读底座统一与学习闭环演进](./tasks/notebook-reading-and-learning-loop/README.md) 记录复用 `MarkdownViewportSurface` 统一长文档阅读器、资料名片与目录透出、跨资料检索面板、以及划词摘录与错题入闪卡的四阶段实施方案。
 
 ## notes/ — 一次性产物
 

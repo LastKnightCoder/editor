@@ -362,5 +362,7 @@
   "review.summary_one": "{{reviewed}} card · {{percent}}% remembered · About {{minutes}} min",
   "review.summary_other": "{{reviewed}} cards · {{percent}}% remembered · About {{minutes}} min",
   "ui.shuffleOptions": "Shuffle options",
-  "ui.shuffleOptionsHint": "Randomize choice option order during review"
+  "ui.shuffleOptionsHint": "Randomize choice option order during review",
+  "ui.sourceCitations": "Source",
+  "ui.jumpToCitation": "Jump to Notebook source"
 }
