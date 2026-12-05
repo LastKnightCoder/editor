@@ -29,7 +29,7 @@ import type { Descendant } from "slate";
 import { Editor, type EditorRef, type IHotKeyConfig } from "@tau/editor";
 import {
   resolveChatInputPlaceholder,
-  type ChatInputAreaHandle,
+  type ChatInputAreaHandle as SharedChatInputAreaHandle,
   type MentionEntityType,
   type MentionRef,
   type MessageContentItem,
@@ -63,7 +63,11 @@ import {
 import { wrapContentLink } from "@/editor-extensions/content-link/components/utils";
 import { importFromMarkdown, getMarkdown } from "@/utils/markdown";
 
-export type { ChatInputAreaHandle };
+export interface ChatInputAreaHandle extends SharedChatInputAreaHandle {
+  setContent?: (content: MessageContentItem[]) => void;
+  /** 新输入或替换草稿才递增；发送后的清空不属于新编辑。 */
+  getEditRevision?: () => number;
+}
 
 /** 聊天输入场景（ER-016）：只要引用能力，不要content 专属块 */
 let chatInputKit: EditorKit | null = null;
@@ -239,6 +243,7 @@ const ChatInputArea = forwardRef<ChatInputAreaHandle, ChatInputAreaProps>(
     const [previewIndex, setPreviewIndex] = useState<number | null>(null);
     const [pendingBatches, setPendingBatches] = useState(0);
     const draftRevision = useRef(0);
+    const editRevision = useRef(0);
     const attachDisabled = !contentEditable || sendLoading;
 
     const addFiles = async (picked: File[], source: "pick" | "paste" | "drop") => {
@@ -250,7 +255,10 @@ const ChatInputArea = forwardRef<ChatInputAreaHandle, ChatInputAreaProps>(
           if (revision !== draftRevision.current) break;
           try {
             const item = await prepareChatAttachment(file, source, isSupportImage, isSupportFile);
-            if (revision === draftRevision.current) setAttachments(prev => [...prev, item]);
+            if (revision === draftRevision.current) {
+              editRevision.current++;
+              setAttachments(prev => [...prev, item]);
+            }
           } catch (error) {
             toast.error(
               error instanceof ChatAttachmentError
@@ -294,6 +302,7 @@ const ChatInputArea = forwardRef<ChatInputAreaHandle, ChatInputAreaProps>(
     };
 
     const removeAttachment = (id: string) => {
+      editRevision.current++;
       setAttachments(prev => prev.filter(item => item.id !== id));
     };
 
@@ -332,6 +341,7 @@ const ChatInputArea = forwardRef<ChatInputAreaHandle, ChatInputAreaProps>(
     );
 
     useImperativeHandle(ref, () => ({
+      getEditRevision: () => editRevision.current,
       getValue: (): MessageContentItem[] => {
         const content: MessageContentItem[] = [];
 
@@ -363,10 +373,45 @@ const ChatInputArea = forwardRef<ChatInputAreaHandle, ChatInputAreaProps>(
         setPreviewIndex(null);
       },
       setValue: (content: string) => {
+        editRevision.current++;
         const nextContent = content.trim()
           ? importFromMarkdown(content)
           : createEmptyEditorContent();
         applyEditorContent(nextContent);
+      },
+      setContent: (content: MessageContentItem[]) => {
+        editRevision.current++;
+        draftRevision.current++;
+        const text = content
+          .filter(item => item.type === "text")
+          .map(item => item.text)
+          .join("\n");
+        applyEditorContent(text.trim() ? importFromMarkdown(text) : createEmptyEditorContent());
+        setAttachments(
+          content.flatMap<ChatAttachment>(item => {
+            if (item.type === "text") return [];
+            const id = crypto.randomUUID();
+            return item.type === "image"
+              ? [
+                  {
+                    type: "image",
+                    id,
+                    name: t("add.image"),
+                    path: item.path ?? item.image,
+                    previewUrl: item.image,
+                  },
+                ]
+              : [
+                  {
+                    type: "file",
+                    id,
+                    name: item.fileName ?? item.file.split(/[\\/]/).pop() ?? t("add.file"),
+                    path: item.file,
+                  },
+                ];
+          })
+        );
+        setPreviewIndex(null);
       },
       appendMention: mention => {
         const editorHandle = editorRef.current;
@@ -669,6 +714,7 @@ const ChatInputArea = forwardRef<ChatInputAreaHandle, ChatInputAreaProps>(
               ref={editorRef}
               initValue={editorContent}
               onChange={value => {
+                if (getMarkdown(value) !== getMarkdown(editorContent)) editRevision.current++;
                 setEditorContent(value);
               }}
               readonly={!contentEditable}

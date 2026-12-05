@@ -287,7 +287,7 @@ export function preparePageChatSubmission(
     if (pending) clearPendingChatQuote(state.pendingQuoteSeq);
   };
   let accepted = false;
-  return {
+  const submission: ChatSubmission = {
     content: pending ? applyPendingChatQuote(content, pending) : content,
     restoreContent: content,
     turnContext: source?.buildTurnContext(options) ?? null,
@@ -319,4 +319,12 @@ export function preparePageChatSubmission(
         );
     },
   };
+  submission.edit = editedContent => ({
+    ...submission,
+    content: editedContent,
+    restoreContent: editedContent,
+    // 引用已经在可编辑内容里，失败时随草稿恢复，不能再挂回外部引用。
+    onRejected: undefined,
+  });
+  return submission;
 }

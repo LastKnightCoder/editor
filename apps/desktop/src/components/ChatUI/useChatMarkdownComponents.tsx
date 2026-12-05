@@ -14,9 +14,6 @@ import { isValidElement, useMemo, type MouseEvent, type ReactNode } from "react"
 import { Tooltip, toast } from "@tau/ui";
 import { openWebInDock } from "@/features/web/openInDock";
 import { getActivePageChatContext } from "@/services/active-page-chat-context";
-import { getChatDatabase } from "@/services/chatDatabase";
-import { bindDatabaseCommands, getWindowDatabaseConnection } from "@/services/command-context";
-import { findDiscussedPdfIds } from "@/commands/lineage";
 import { buildPdfCitationMarkerLabel, type PdfCitationTarget } from "@/utils/pdfCitation";
 import BlockCard from "@/components/BlockCard";
 import { RecoverableBoundary } from "@/components/ErrorState";
@@ -110,8 +107,8 @@ export function useChatMarkdownComponents({
       "data-markdown-block-code"?: string;
       node?: unknown;
     }) => {
-      const { messageMeta } = useMarkdownContext();
       const page = usePageOptional();
+      const { messageMeta } = useMarkdownContext();
       const match = /language-([\w-]+)/.exec(className || "");
       const language = match?.[1]?.toLowerCase();
       const isBlock =
@@ -199,7 +196,6 @@ export function useChatMarkdownComponents({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars
     const Span = ({ children, className, node: _node, ...props }: any) => {
       const page = usePageOptional();
-      const { messageMeta } = useMarkdownContext();
       if (className !== "pdf-citation") {
         return (
           <span className={className} {...props}>
@@ -223,32 +219,11 @@ export function useChatMarkdownComponents({
         previewText: props["data-preview-text"] || undefined,
         label: props["data-label"] || label,
       };
-      const handleJump = async () => {
-        const databaseName = getChatDatabase();
-        const connection = getWindowDatabaseConnection();
-        let target = citation;
+      const handleJump = () => {
+        const target = citation;
         if (!target.pdfId) {
-          if (!messageMeta?.chatId) {
-            toast.warning("这条旧引用未记录来源 PDF，无法定位");
-            return;
-          }
-          try {
-            const commands = bindDatabaseCommands({ findDiscussedPdfIds }, connection);
-            const ids = await commands.findDiscussedPdfIds(messageMeta.chatId);
-            if (
-              getChatDatabase() !== databaseName ||
-              getWindowDatabaseConnection()?.connectionId !== connection?.connectionId
-            )
-              return;
-            if (ids.length !== 1) {
-              toast.warning("这条旧引用的来源 PDF 无法唯一确定");
-              return;
-            }
-            target = { ...target, pdfId: ids[0] };
-          } catch {
-            toast.error("读取引用来源失败，请重试");
-            return;
-          }
+          toast.warning("这条旧引用未记录来源 PDF，无法定位");
+          return;
         }
         const currentKey = page?.navigator.current()?.key;
         const activeCtx = getActivePageChatContext(currentKey);

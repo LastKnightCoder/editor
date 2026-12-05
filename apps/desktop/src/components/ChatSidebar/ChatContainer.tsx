@@ -316,41 +316,48 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
      * 组件只负责发送编排（ensure 会话 + prompt）与 UI 展示，事件 → 聊天行的写入
      * 经 runtime 的常驻 reducer（单一事实源容器 + store 发布），卸载/切页不中断。
      */
-    const { processMessageSending, sendMessageContent, submitMessageContent, stopStreaming } =
-      useChatSending({
-        chatProviderConfig,
-        chatModelConfig,
-        chatScope,
-        toolScope,
-        customSystemPrompt,
-        onChatCreated,
-        beforeSendUserMessage,
-        prepareUserContent,
-        prepareSubmission,
-        beforeSubmitUserMessage,
-        onUserContentSubmitted,
-        getTurnContext,
-        skills,
-        thinkingLevel,
-        getConversationKey,
-        actualChatRef,
-        conversationKeyRef,
-        sendLoading,
-        setSessionPending,
-        setChatError,
-        setChatRetryStatus,
-        setUpdateCounter,
-        editSessionHistory,
-        scrollToBottom,
-        enableAutoScroll,
-        forceScrollToBottomSoon,
-        editTextRef,
-        buildPromptPayload,
-        editingDraft,
-        setEditingDraft,
-        hiddenPromptContext,
-        setHiddenPromptContext,
-      });
+    const {
+      processMessageSending,
+      sendMessageContent,
+      submitMessageContent,
+      stopStreaming,
+      editingQueued,
+      editQueuedSubmission,
+      cancelQueuedEdit,
+    } = useChatSending({
+      chatProviderConfig,
+      chatModelConfig,
+      chatScope,
+      toolScope,
+      customSystemPrompt,
+      onChatCreated,
+      beforeSendUserMessage,
+      prepareUserContent,
+      prepareSubmission,
+      beforeSubmitUserMessage,
+      onUserContentSubmitted,
+      getTurnContext,
+      skills,
+      thinkingLevel,
+      getConversationKey,
+      actualChatRef,
+      conversationKeyRef,
+      sendLoading,
+      setSessionPending,
+      setChatError,
+      setChatRetryStatus,
+      setUpdateCounter,
+      editSessionHistory,
+      scrollToBottom,
+      enableAutoScroll,
+      forceScrollToBottomSoon,
+      editTextRef,
+      buildPromptPayload,
+      editingDraft,
+      setEditingDraft,
+      hiddenPromptContext,
+      setHiddenPromptContext,
+    });
 
     useImperativeHandle(ref, () => ({
       scrollToTop: () => {
@@ -394,7 +401,8 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       sendMessageContent,
       editingDraft,
       hiddenPromptContext,
-      editTextRef,
+      editingQueued,
+      editQueuedSubmission,
     });
 
     const { steerFromInput, steerQueuedMessage } = useChatSteering({
@@ -811,25 +819,31 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
                         </div>
                       ) : null}
                       {/* 附件区排在编辑横幅之前：横幅靠 -mb-2 贴住输入框，中间不能插别的 */}
-                      {composerAccessory}
-                      {editingDraft || hiddenPromptContext ? (
+                      {!editingQueued && composerAccessory}
+                      {editingDraft || editingQueued || hiddenPromptContext ? (
                         <div className="bg-accent-soft text-tau-sm -mb-2 flex items-center justify-between gap-3 rounded-t-[16px] px-3.5 pt-2 pb-4">
                           <div className="text-accent-text min-w-0">
                             <span className="font-semibold">
-                              {editingDraft ? t("edit.message") : t("edit.image")}
+                              {editingDraft || editingQueued ? t("edit.message") : t("edit.image")}
                             </span>
                             <span className="text-ink-2 ml-2">
-                              {editingDraft ? t("edit.messageHint") : t("edit.imageHint")}
+                              {editingDraft || editingQueued
+                                ? t("edit.messageHint")
+                                : t("edit.imageHint")}
                             </span>
                           </div>
                           <button
                             type="button"
                             className="text-accent-text hover:bg-accent/15 shrink-0 rounded-[7px] px-2 py-0.5"
                             onClick={() =>
-                              editingDraft ? setEditingDraft(null) : setHiddenPromptContext(null)
+                              editingQueued
+                                ? cancelQueuedEdit()
+                                : editingDraft
+                                  ? setEditingDraft(null)
+                                  : setHiddenPromptContext(null)
                             }
                           >
-                            {editingDraft ? t("edit.cancel") : t("edit.exit")}
+                            {editingDraft || editingQueued ? t("edit.cancel") : t("edit.exit")}
                           </button>
                         </div>
                       ) : null}

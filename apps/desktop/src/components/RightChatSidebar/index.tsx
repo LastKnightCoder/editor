@@ -134,10 +134,16 @@ export const RightChatPanel = memo(
       };
     }, [entityKey, currentPageKey, lineageRevision]);
 
-    // 外部递交待发引用（划词问 AI / 轻气泡转深聊 / 字幕问 AI）时自动聚焦输入框并开启当前页附着
+    const attachedQuoteSeq = useRef<number | null>(null);
+    useEffect(() => {
+      if (!pendingQuote || attachedQuoteSeq.current === pendingQuoteSeq) return;
+      attachedQuoteSeq.current = pendingQuoteSeq;
+      setAttachActivePage(true);
+    }, [pendingQuote, pendingQuoteSeq]);
+
+    // 重新展开只恢复焦点，不撤销用户本轮移出上下文的选择。
     useEffect(() => {
       if (!pendingQuote || !open) return;
-      setAttachActivePage(true);
       const timer = window.setTimeout(() => chatContainerRef.current?.focusInput(), 80);
       return () => window.clearTimeout(timer);
     }, [pendingQuote, pendingQuoteSeq, open]);

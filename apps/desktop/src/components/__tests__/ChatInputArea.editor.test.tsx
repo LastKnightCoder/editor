@@ -188,6 +188,32 @@ const renderChatInputArea = async (ref: React.RefObject<ChatInputAreaHandle | nu
 };
 
 describe("桌面端 ChatInputArea Editor 输入", () => {
+  it("完整草稿恢复保留图片与文件，修改文字不会将附件降为占位文本", async () => {
+    const ref = { current: null } as React.RefObject<ChatInputAreaHandle | null>;
+    await renderChatInputArea(ref);
+    await act(async () => root?.render(<ChatInputArea ref={ref} isSupportImage isSupportFile />));
+    const attachments = [
+      { type: "image" as const, image: "data:image/png;base64,AQ==", path: "/saved/area.png" },
+      { type: "file" as const, file: "/saved/source.pdf", fileName: "source.pdf" },
+    ];
+    await act(async () =>
+      ref.current?.setContent?.([...attachments, { type: "text", text: "原问题" }])
+    );
+    expect(ref.current?.getValue().filter(item => item.type !== "text")).toEqual(attachments);
+    const revision = ref.current?.getEditRevision?.();
+    if (revision === undefined) throw new Error("输入框未提供草稿修订身份");
+    await act(async () => ref.current?.setValue("编辑后的问题"));
+    expect(ref.current?.getValue()).toEqual([
+      ...attachments,
+      expect.objectContaining({ type: "text", text: "编辑后的问题" }),
+    ]);
+    expect(ref.current?.getEditRevision?.()).toBeGreaterThan(revision);
+    const consumedRevision = ref.current?.getEditRevision?.();
+    await act(async () => ref.current?.clear());
+    expect(ref.current?.getValue()).toEqual([]);
+    expect(ref.current?.getEditRevision?.()).toBe(consumedRevision);
+  });
+
   afterEach(async () => {
     await act(async () => desktopLocaleSource.setLocale("zh-CN"));
     uploadFileMock.mockClear();

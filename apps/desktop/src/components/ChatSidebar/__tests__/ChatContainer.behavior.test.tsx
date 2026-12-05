@@ -163,24 +163,50 @@ vi.mock("@tau/chat-ui", async importOriginal => {
    inputRef 读取输入框状态；onSteer 出现与否由组件的 canSteerNow 决定（桩只接线） */
 const inputShell = vi.hoisted(() => ({
   native: false,
-  state: null as null | { text: string; clears: number; setValues: string[] },
+  state: null as null | {
+    text: string;
+    clears: number;
+    setValues: string[];
+    attachments: MessageContentItem[];
+    revision: number;
+  },
 }));
 vi.mock("@/components/ChatInputArea", async () => {
   const React = await import("react");
   const InputStub = React.forwardRef(function ChatInputAreaStub(_props: any, ref: any) {
-    const state = React.useRef({ text: "", clears: 0, setValues: [] as string[] });
+    const state = React.useRef({
+      text: "",
+      clears: 0,
+      setValues: [] as string[],
+      attachments: [] as MessageContentItem[],
+      revision: 0,
+    });
     const field = React.useRef<HTMLTextAreaElement | null>(null);
     inputShell.state = state.current;
     React.useImperativeHandle(ref, () => ({
-      getValue: () =>
-        state.current.text ? [{ type: "text" as const, text: state.current.text }] : [],
+      getValue: () => [
+        ...state.current.attachments,
+        ...(state.current.text ? [{ type: "text" as const, text: state.current.text }] : []),
+      ],
+      getEditRevision: () => state.current.revision,
+      setContent: (content: MessageContentItem[]) => {
+        state.current.revision += 1;
+        state.current.text = content
+          .filter(item => item.type === "text")
+          .map(item => item.text)
+          .join("\n");
+        state.current.attachments = content.filter(item => item.type !== "text");
+        if (field.current) field.current.value = state.current.text;
+      },
       setValue: (value: string) => {
         state.current.text = value;
+        state.current.revision += 1;
         state.current.setValues.push(value);
         if (field.current) field.current.value = value;
       },
       clear: () => {
         state.current.text = "";
+        state.current.attachments = [];
         state.current.clears += 1;
         if (field.current) field.current.value = "";
       },
@@ -195,6 +221,7 @@ vi.mock("@/components/ChatInputArea", async () => {
         defaultValue: state.current.text,
         onInput: (event: { currentTarget: HTMLTextAreaElement }) => {
           state.current.text = event.currentTarget.value;
+          state.current.revision += 1;
         },
       });
     return _props.onSteer
@@ -785,7 +812,7 @@ describe("发送失败与恢复", () => {
     // 发送时清空输入，失败后非中止类错误要恢复草稿（setTimeout 100ms）
     expect(inputShell.state!.clears).toBeGreaterThanOrEqual(1);
     await settleAct(150);
-    expect(inputShell.state!.setValues.at(-1)).toBe("第一问");
+    expect(inputShell.state!.text).toBe("第一问");
 
     // 乐观写入的用户消息与占位不回滚：失败重试语义由用户显式触发
     const opened = useChatSessionStore.getState().opened["draft-e1"];
@@ -1474,12 +1501,12 @@ const readingContext = (id: number): ActivePageChatContext => ({
   badgeLabel: `PDF ${id}`,
   buildTurnContext: () => `<active_pdf id="${id}" />`,
 });
-const mountReadingDock = async (contextFor = readingContext) => {
+const mountReadingDock = async (contextFor = readingContext, visibility = { open: true }) => {
   ipc.overrides.set("lineage:find-dst", () => []);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function Reader({ id }: { id: number }) {
     useActivePageChatContext(contextFor(id));
-    return <RightChatPanel open />;
+    return <RightChatPanel open={visibility.open} />;
   }
   const render = (id: number) =>
     root.render(
@@ -1653,4 +1680,158 @@ it("切页和标注筛选只改变当轮上下文，不重建主会话或修改�
     expect(refresh.args[0].systemPrompt).toBe(created.systemPrompt);
   }
   expect(callsOf("pi-session:set-active-tools")).toEqual([]);
+});
+
+// 队列编辑与迟到回执不能把已保留的来源、附件或新草稿替换掉。
+it("排队编辑后仍携带原文档上下文并向原文档记录关联", async () => {
+  await act(async () => resetActivePageChatContexts());
+  const render = await mountReadingDock();
+  await act(async () => coreShell.props.onSendMessageContent(text("第一问")));
+  const created = callsOf("pi-session:create").at(-1)?.args[0];
+  const key = chatSessionKey("main-chat", created.piSessionId);
+  usedSessionKeys.push(key);
+  emitPiEvent(created.sessionId, { type: "agent_start" });
+  await act(async () =>
+    openChatWithQuote(
+      { kind: "pdf", quote: { kind: "selection", pageNumber: 3, text: "来自 A 的证据" } },
+      readingContext(42)
+    )
+  );
+  await act(async () => coreShell.props.onSendMessageContent(text("解释这段")));
+  expect(piChatRuntime.listQueue(key)).toHaveLength(1);
+  await act(async () => render(99));
+  await clickStub('[aria-label="编辑待发送消息"]');
+  expect(inputShell.state?.text).toContain("来自 A 的证据");
+  await act(async () =>
+    coreShell.props.onSendMessageContent(coreShell.props.inputRef.current.getValue())
+  );
+  emitPiEvent(created.sessionId, { type: "agent_settled" });
+  await vi.waitFor(() => expect(promptPayloads()).toHaveLength(2));
+  expect(promptPayloads()[1].text).toContain('<active_pdf id="42" />');
+  expect(promptPayloads()[1].text).not.toContain('<active_pdf id="99" />');
+  expect(callsOf("lineage:record").map(call => call.args[0].src)).toEqual([
+    { kind: "pdf", id: 42 },
+    { kind: "pdf", id: 42 },
+  ]);
+  await act(async () => resetActivePageChatContexts());
+});
+
+it("迟到的发送失败保留用户后来输入的草稿", async () => {
+  await act(async () => resetActivePageChatContexts());
+  await mountReadingDock();
+  await act(async () =>
+    openChatWithQuote(
+      { kind: "media", media: "video", text: "A 引用", timeSec: 5 },
+      readingContext(42)
+    )
+  );
+  const reply = Promise.withResolvers<{ ok: boolean; error?: string }>();
+  ipc.overrides.set("pi-session:prompt", () => reply.promise);
+  let sending!: Promise<void>;
+  await act(async () => {
+    sending = coreShell.props.onSendMessageContent(text("原始问题 A"));
+    await flushMicrotasks();
+  });
+  const created = callsOf("pi-session:create").at(-1)?.args[0];
+  usedSessionKeys.push(chatSessionKey("main-chat", created.piSessionId));
+  await act(async () => coreShell.props.inputRef.current.setValue("正在编辑的新问题 B"));
+  await act(async () => {
+    reply.resolve({ ok: false, error: "请求被拒绝" });
+    await sending;
+  });
+  expect(inputShell.state?.text).toBe("正在编辑的新问题 B");
+  await act(async () => resetActivePageChatContexts());
+});
+
+it("关闭后重新打开 ChatDock 保留本轮移除上下文的选择", async () => {
+  await act(async () => resetActivePageChatContexts());
+  const visibility = { open: true };
+  const render = await mountReadingDock(readingContext, visibility);
+  await act(async () =>
+    openChatWithQuote(
+      { kind: "media", media: "video", text: "原句", timeSec: 5 },
+      readingContext(42)
+    )
+  );
+  await clickStub('button[title="本轮对话自动感知当前打开的文档；点击可暂时移出"]');
+  await act(async () => {
+    visibility.open = false;
+    render(42);
+  });
+  await act(async () => {
+    visibility.open = true;
+    render(42);
+  });
+  await act(async () => coreShell.props.onSendMessageContent(text("仅解释选句")));
+  const created = callsOf("pi-session:create").at(-1)?.args[0];
+  usedSessionKeys.push(chatSessionKey("main-chat", created.piSessionId));
+  expect(promptPayloads().at(-1)?.text).not.toContain("<active_pdf");
+  expect(callsOf("lineage:record")).toEqual([]);
+  await act(async () => resetActivePageChatContexts());
+});
+it("排队编辑后区域截图仍作为附件送给模型", async () => {
+  useSettingStore.setState(state => ({
+    setting: {
+      ...state.setting,
+      llmProviders: state.setting.llmProviders.map(provider => ({
+        ...provider,
+        models: provider.models.map(model => ({
+          ...model,
+          input: [...model.input, "image" as const],
+        })),
+      })),
+    },
+  }));
+  await act(async () => resetActivePageChatContexts());
+  await mountReadingDock();
+  await act(async () => coreShell.props.onSendMessageContent(text("第一问")));
+  const created = callsOf("pi-session:create").at(-1)?.args[0];
+  const key = chatSessionKey("main-chat", created.piSessionId);
+  usedSessionKeys.push(key);
+  emitPiEvent(created.sessionId, { type: "agent_start" });
+  await act(async () =>
+    openChatWithQuote(
+      {
+        kind: "pdf",
+        quote: { kind: "area", pageNumber: 3, text: "", imageUrl: "data:image/png;base64,AQ==" },
+      },
+      readingContext(42)
+    )
+  );
+  await act(async () => coreShell.props.onSendMessageContent(text("解释截图")));
+  expect(piChatRuntime.listQueue(key)[0].some(item => item.type === "image")).toBe(true);
+  await clickStub('[aria-label="编辑待发送消息"]');
+  await act(async () =>
+    coreShell.props.onSendMessageContent(coreShell.props.inputRef.current.getValue())
+  );
+  emitPiEvent(created.sessionId, { type: "agent_settled" });
+  await vi.waitFor(() => expect(promptPayloads()).toHaveLength(2));
+  expect(promptPayloads()[1].images).toEqual([{ dataUrl: "data:image/png;base64,AQ==" }]);
+  expect(promptPayloads()[1].display.content).toContainEqual(
+    expect.objectContaining({ type: "image", image: "data:image/png;base64,AQ==" })
+  );
+  await act(async () => resetActivePageChatContexts());
+});
+
+it("队列编辑在对话面卸载后保留最新内容与原来源，重新打开只发送一次", async () => {
+  await act(async () => resetActivePageChatContexts());
+  await mountReadingDock();
+  await act(async () => coreShell.props.onSendMessageContent(text("第一问")));
+  const created = callsOf("pi-session:create").at(-1)?.args[0];
+  const key = chatSessionKey("main-chat", created.piSessionId);
+  usedSessionKeys.push(key);
+  emitPiEvent(created.sessionId, { type: "agent_start" });
+  await act(async () => coreShell.props.onSendMessageContent(text("待编辑问题")));
+  await clickStub('[aria-label="编辑待发送消息"]');
+  await act(async () => coreShell.props.inputRef.current.setValue("修改后的问题"));
+  await act(async () => root.unmount());
+  expect(piChatRuntime.listQueue(key)).toEqual([text("修改后的问题")]);
+  root = createRoot(host);
+  const render = await mountReadingDock();
+  await act(async () => render(99));
+  emitPiEvent(created.sessionId, { type: "agent_settled" });
+  await vi.waitFor(() => expect(promptPayloads()).toHaveLength(2));
+  expect(promptPayloads()[1].text).toContain('<active_pdf id="42" />');
+  expect(promptPayloads()[1].display.content).toEqual(text("修改后的问题"));
+  expect(piChatRuntime.listQueue(key)).toEqual([]);
 });

@@ -164,7 +164,7 @@ flowchart TD
     - 会话下拉菜单按「与当前文档相关 / 最近对话」自动分组；
     - 发送或排队前捕获 `ChatSubmission`（原始输入、合并引用、页面隐藏上下文、资料库连接、目标会话、引用序号）；排队只交接引用，模型受理后才按捕获身份写入 `discussed_in`，失败保留原始输入和引用；
     - 引用保存来源文档，切页不改归属，切库清理并拒绝旧库引用；替换引用后旧回执不能消费新引用；纯截图可直接发送；
-  - 改造 `apps/desktop/src/components/ChatUI/useChatMarkdownComponents.tsx`：统一渲染 `:pdfref`（优先页内跳页闪烁，否则跨页打开目标 PDF 并定位）；无来源旧引用只在会话 PDF 来源唯一时定位，无法确定时明确提示
+  - 改造 `apps/desktop/src/components/ChatUI/useChatMarkdownComponents.tsx`：统一渲染 `:pdfref`（优先页内跳页闪烁，否则跨页打开目标 PDF 并定位）；无来源旧引用明确提示无法定位，不从可变的会话讨论关系推断历史出处
 - 页面接入与退役清理：
   - `apps/desktop/src/features/pdfs/views/PdfDetailView.tsx`：接入 `useActivePageChatContext`，移除纸内 `PdfChatPanel` 右栏、`chatWidth` 与 `useOwnAssist`；
   - `apps/desktop/src/features/projects/components/ProjectView/VideoNoteView/index.tsx`、`AudioNoteView/index.tsx`：接入 `useActivePageChatContext`，移除各自右栏与 `useOwnAssist`；

@@ -10,6 +10,8 @@ export interface ChatSubmission {
   onQueued?: () => void;
   onAccepted?: () => void;
   onRejected?: () => void;
+  /** 编辑队列中的完整展示内容，保留已捕获的来源与受理回调。 */
+  edit?: (content: MessageContentItem[]) => ChatSubmission;
 }
 
 export type PrepareChatSubmission = (

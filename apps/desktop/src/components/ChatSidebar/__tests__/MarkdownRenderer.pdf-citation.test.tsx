@@ -1,3 +1,6 @@
+import Database from "better-sqlite3";
+import EntityLineageTable from "../../../../src-electron/main/modules/tables/entity-lineage";
+import ChatSessionTable from "../../../../src-electron/main/modules/tables/chat-session";
 import { act } from "react";
 import type { ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -37,6 +40,12 @@ const unmount = async (root: Root, container: HTMLElement) => {
     root.unmount();
   });
   container.remove();
+};
+
+const clickCitation = async (container: HTMLElement) => {
+  const button = container.querySelector("button");
+  if (!button) throw new Error("缺少引用定位入口");
+  await act(async () => button.click());
 };
 
 describe("ChatSidebar MarkdownRenderer PDF 引用", () => {
@@ -79,12 +88,10 @@ describe("ChatSidebar MarkdownRenderer PDF 引用", () => {
 const wire = vi.hoisted(() => {
   const fixture = {
     nodes: [] as Array<{ kind: string; id: number }>,
-    wait: null as null | Promise<Array<{ kind: string; id: number }>>,
   };
   window.electron = {
     platform: "darwin",
-    invoke: async (channel: string) =>
-      channel === "lineage:find-src" ? (fixture.wait ?? fixture.nodes) : undefined,
+    invoke: async (channel: string) => (channel === "lineage:find-src" ? fixture.nodes : undefined),
     on: () => undefined,
     off: () => undefined,
     send: () => undefined,
@@ -136,7 +143,6 @@ function Citation({ content, currentPdf }: { content: string; currentPdf?: numbe
 }
 beforeEach(() => {
   wire.nodes = [];
-  wire.wait = null;
   jumpCurrent.mockClear();
   setChatDatabase("");
 });
@@ -145,31 +151,35 @@ afterEach(() => {
   setChatDatabase("");
 });
 
-it.each([undefined, 99])("旧引用依据唯一来源打开原 PDF，不猜测当前 PDF %s", async currentPdf => {
-  wire.nodes = [{ kind: "pdf", id: 42 }];
-  const mounted = await mount(
-    <PageProvider
-      initialKey={currentPdf ? "pdf-detail" : "citation-test-other"}
-      initialParams={currentPdf ? { pdfId: currentPdf } : undefined}
-    >
-      <Citation
-        content=":pdfref[第12页｜原文]{page=12 charStart=10 charEnd=20}"
-        currentPdf={currentPdf}
-      />
-    </PageProvider>
-  );
-  await act(async () => mounted.container.querySelector("button")?.click());
-  expect(jumpCurrent).not.toHaveBeenCalled();
-  expect(navigation.current()?.params).toEqual({ pdfId: 42, page: 12, charStart: 10, charEnd: 20 });
-  await unmount(mounted.root, mounted.container);
-});
-it("明确来源的引用在同一 PDF 页内定位，多来源旧引用保留当前页面", async () => {
+it.each([undefined, 99])(
+  "旧引用即使只有一个关联 PDF 也不猜测来源，当前 PDF %s",
+  async currentPdf => {
+    wire.nodes = [{ kind: "pdf", id: 42 }];
+    const mounted = await mount(
+      <PageProvider
+        initialKey={currentPdf ? "pdf-detail" : "citation-test-other"}
+        initialParams={currentPdf ? { pdfId: currentPdf } : undefined}
+      >
+        <Citation
+          content=":pdfref[第12页｜原文]{page=12 charStart=10 charEnd=20}"
+          currentPdf={currentPdf}
+        />
+      </PageProvider>
+    );
+    await clickCitation(mounted.container);
+    expect(jumpCurrent).not.toHaveBeenCalled();
+    expect(navigation.current()?.key).toBe(currentPdf ? "pdf-detail" : "citation-test-other");
+    expect(navigation.current()?.params).toEqual(currentPdf ? { pdfId: currentPdf } : {});
+    await unmount(mounted.root, mounted.container);
+  }
+);
+it("明确来源的引用在同一 PDF 页内定位，无来源旧引用保留当前页面", async () => {
   const mounted = await mount(
     <PageProvider initialKey="pdf-detail" initialParams={{ pdfId: 42 }}>
       <Citation content=":pdfref[第3页]{pdfId=42 page=3}" currentPdf={42} />
     </PageProvider>
   );
-  await act(async () => mounted.container.querySelector("button")?.click());
+  await clickCitation(mounted.container);
   expect(jumpCurrent).toHaveBeenCalledWith(expect.objectContaining({ pdfId: 42, pageNumber: 3 }));
   wire.nodes = [
     { kind: "pdf", id: 1 },
@@ -182,22 +192,40 @@ it("明确来源的引用在同一 PDF 页内定位，多来源旧引用保留�
       </PageProvider>
     )
   );
-  await act(async () => mounted.container.querySelector("button")?.click());
+  await clickCitation(mounted.container);
   expect(jumpCurrent).toHaveBeenCalledTimes(1);
   expect(navigation.current()?.params).toEqual({ pdfId: 42 });
   await unmount(mounted.root, mounted.container);
 });
-it("旧引用来源查询未返回时切库，迟到结果不打开目标页面", async () => {
-  const deferred = Promise.withResolvers<Array<{ kind: string; id: number }>>();
-  wire.wait = deferred.promise;
+// 讨论关系可以增删，唯一剩余来源不代表历史消息的原始出处。
+it("删除原 PDF 后旧无 ID 引用不能跳到后来讨论的 PDF", async () => {
+  const db = new Database(":memory:");
+  db.exec(`CREATE TABLE chat_session (id TEXT PRIMARY KEY,scope TEXT NOT NULL,domain_ref TEXT,session_file TEXT NOT NULL,cwd TEXT NOT NULL DEFAULT '',title TEXT NOT NULL DEFAULT '',title_dirty INTEGER NOT NULL DEFAULT 0,group_id INTEGER,order_num INTEGER,archived INTEGER NOT NULL DEFAULT 0,source TEXT NOT NULL DEFAULT 'desktop',message_count INTEGER NOT NULL DEFAULT 0,create_time INTEGER NOT NULL,update_time INTEGER NOT NULL);
+  CREATE TABLE entity_lineage (id INTEGER PRIMARY KEY AUTOINCREMENT,src_kind TEXT NOT NULL,src_id TEXT NOT NULL,src_anchor TEXT,dst_kind TEXT NOT NULL,dst_id TEXT NOT NULL,relation TEXT NOT NULL,create_time INTEGER NOT NULL,UNIQUE(src_kind,src_id,dst_kind,dst_id,relation));`);
+  ChatSessionTable.create(db, {
+    id: "legacy-chat",
+    scope: "pdf-chat",
+    domainRef: "42",
+    sessionFile: "legacy.jsonl",
+  });
+  ChatSessionTable.mergeLegacyReadingScopes(db);
+  const dst = { kind: "chat-session" as const, id: "legacy-chat" };
+  EntityLineageTable.record(db, { src: { kind: "pdf", id: 99 }, dst, relation: "discussed_in" });
+  EntityLineageTable.removeFromSrc(db, { kind: "pdf", id: 42 }, "discussed_in");
+  wire.nodes = EntityLineageTable.findSrc(db, dst, "discussed_in").filter(
+    n => n.kind === "pdf"
+  ) as Array<{ kind: string; id: number }>;
+  expect(wire.nodes).toEqual([{ kind: "pdf", id: 99 }]);
   const mounted = await mount(
     <PageProvider initialKey="citation-test-other">
-      <Citation content=":pdfref[第3页]{page=3}" />
+      <Citation content=":pdfref[第3页｜A 中的引用]{page=3}" />
     </PageProvider>
   );
-  await act(async () => mounted.container.querySelector("button")?.click());
-  setChatDatabase("different-library");
-  await act(async () => deferred.resolve([{ kind: "pdf", id: 42 }]));
-  expect(navigation.current()?.key).toBe("citation-test-other");
-  await unmount(mounted.root, mounted.container);
+  try {
+    await clickCitation(mounted.container);
+    expect(navigation.current()?.key).toBe("citation-test-other");
+  } finally {
+    await unmount(mounted.root, mounted.container);
+    db.close();
+  }
 });

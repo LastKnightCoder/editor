@@ -1,6 +1,14 @@
 import { sidebarT, sidebarNumber } from "../sidebar.binding";
 import { SidebarError, sidebarErrorText } from "../sidebar-errors";
-import type { Dispatch, RefObject, SetStateAction } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from "react";
 import { useMemoizedFn } from "ahooks";
 import { toast } from "@tau/ui";
 import { configureLlmAction } from "@/services/prerequisites";
@@ -59,6 +67,16 @@ const toPromptDisplay = (message: RequestMessage): PiPromptDisplay | undefined =
 
 // 同一对话可以在页面和停靠栏之间切换，停止操作必须找到最初发起的压缩。
 const manualCompactions = new Map<string, AbortController>();
+
+interface InputDraft {
+  conversationKey: string;
+  revision: number | undefined;
+  sequence: number;
+  onRestore?: () => void;
+}
+
+const editSubmission = (submission: ChatSubmission, content: MessageContentItem[]) =>
+  submission.edit?.(content) ?? { ...submission, content, restoreContent: content };
 
 interface ChatSendingOptions {
   chatProviderConfig: LLMProviderSetting | null;
@@ -137,6 +155,89 @@ export function useChatSending({
   setHiddenPromptContext,
 }: ChatSendingOptions) {
   const message = toast;
+  const inputSequence = useRef(0);
+  const queuedDraftRef = useRef<{ conversationKey: string; submission: ChatSubmission } | null>(
+    null
+  );
+  const [editingQueued, setEditingQueued] = useState(false);
+  const captureInputDraft = (): InputDraft => ({
+    conversationKey: conversationKeyRef.current,
+    revision: editTextRef.current?.getEditRevision?.(),
+    sequence: ++inputSequence.current,
+  });
+  const ownsInputDraft = (draft: InputDraft) =>
+    !!editTextRef.current &&
+    conversationKeyRef.current === draft.conversationKey &&
+    inputSequence.current === draft.sequence &&
+    editTextRef.current.getEditRevision?.() === draft.revision;
+  const setInputContent = (content: MessageContentItem[]) => {
+    const input = editTextRef.current;
+    if (input?.setContent) input.setContent(content);
+    else
+      input?.setValue(
+        content
+          .filter(item => item.type === "text")
+          .map(item => item.text)
+          .join("\n")
+      );
+  };
+  const restoreInputDraft = (draft: InputDraft, content: MessageContentItem[]) => {
+    if (!ownsInputDraft(draft)) return;
+    draft.onRestore?.();
+    if (editTextRef.current?.getValue().length) return;
+    setInputContent(content);
+    editTextRef.current?.focusEnd();
+  };
+  const editQueuedSubmission = useMemoizedFn((submission: ChatSubmission) => {
+    const previous = queuedDraftRef.current;
+    if (previous) {
+      piChatRuntime.requeueMessage(
+        previous.conversationKey,
+        editSubmission(
+          previous.submission,
+          editTextRef.current?.getValue() ?? previous.submission.content
+        )
+      );
+    }
+    queuedDraftRef.current = { conversationKey: conversationKeyRef.current, submission };
+    setEditingQueued(true);
+    setEditingDraft(null);
+    setHiddenPromptContext(null);
+    setInputContent(submission.content);
+    editTextRef.current?.focusEnd();
+  });
+  const cancelQueuedEdit = useMemoizedFn(() => {
+    const draft = queuedDraftRef.current;
+    if (!draft) return;
+    piChatRuntime.requeueMessage(draft.conversationKey, draft.submission);
+    queuedDraftRef.current = null;
+    setEditingQueued(false);
+    editTextRef.current?.clear();
+  });
+  const currentConversationKey = conversationKeyRef.current;
+  useEffect(() => {
+    const draft = queuedDraftRef.current;
+    if (!draft || draft.conversationKey === currentConversationKey) return;
+    piChatRuntime.requeueMessage(
+      draft.conversationKey,
+      editSubmission(draft.submission, editTextRef.current?.getValue() ?? draft.submission.content)
+    );
+    queuedDraftRef.current = null;
+    setEditingQueued(false);
+    editTextRef.current?.clear();
+  }, [currentConversationKey, editTextRef]);
+  const returnQueuedEdit = useMemoizedFn(() => {
+    const draft = queuedDraftRef.current;
+    queuedDraftRef.current = null;
+    if (!draft) return;
+    const content = editTextRef.current?.getValue() ?? draft.submission.content;
+    piChatRuntime.requeueMessage(draft.conversationKey, editSubmission(draft.submission, content));
+    editTextRef.current?.clear();
+  });
+  useLayoutEffect(() => {
+    setEditingQueued(queuedDraftRef.current !== null);
+    return returnQueuedEdit;
+  }, [returnQueuedEdit]);
 
   const sessionSetup = {
     chatProviderConfig,
@@ -155,6 +256,7 @@ export function useChatSending({
         shouldClearInput?: boolean;
         onAccepted?: () => void;
         submission?: ChatSubmission;
+        inputDraft?: InputDraft;
         /** 聊天流里展示的那一版（图片编辑时模型收到的文本拼了隐藏上下文） */
         persistedRequestMessage?: RequestMessage;
         /** 编辑重发 / 重新生成：先把会话回退到这条用户消息（entry id）之前再发 */
@@ -174,6 +276,8 @@ export function useChatSending({
       }
       const capturedScope = toolScope;
       const shouldClearInput = options?.shouldClearInput ?? true;
+      const inputDraft =
+        options?.inputDraft ?? (shouldClearInput ? captureInputDraft() : undefined);
       let promptAccepted = false;
       const persistedRequestMessage = options?.persistedRequestMessage ?? requestMessage;
       const perf = measurePerformance("sendMessage");
@@ -186,9 +290,8 @@ export function useChatSending({
               .map(item => item.text)
               .join("\n")
           : fallback;
-        if (!shouldClearInput || conversationKeyRef.current !== conversationKey) return;
-        editTextRef.current?.setValue(value);
-        editTextRef.current?.focusEnd();
+        if (!shouldClearInput || !inputDraft) return;
+        restoreInputDraft(inputDraft, content ?? [{ type: "text", text: value }]);
       };
       const clearPending = () => setSessionPending(conversationKey, false);
       setChatError(null);
@@ -229,7 +332,7 @@ export function useChatSending({
       enableAutoScroll();
       setTimeout(forceScrollToBottomSoon, 0);
 
-      if (shouldClearInput) {
+      if (shouldClearInput && inputDraft && ownsInputDraft(inputDraft)) {
         editTextRef.current?.clear();
       }
 
@@ -387,7 +490,8 @@ export function useChatSending({
       userContent: MessageContentItem[],
       expectedConversationKey = conversationKeyRef.current,
       onAccepted?: () => void,
-      submission?: ChatSubmission
+      submission?: ChatSubmission,
+      inputDraft?: InputDraft
     ): Promise<boolean | "deferred"> => {
       if (
         expectedConversationKey !== conversationKeyRef.current ||
@@ -464,10 +568,11 @@ export function useChatSending({
 
       setEditingDraft(null);
       const sent = await processMessageSending(requestMessageForModel, {
-        shouldClearInput: true,
+        shouldClearInput: !!inputDraft,
         persistedRequestMessage: newMessage,
         onAccepted,
         submission,
+        inputDraft,
         ...(editedEntryId ? { rewindBeforeEntryId: editedEntryId } : {}),
       });
 
@@ -557,20 +662,34 @@ export function useChatSending({
         return compactCurrentChat(conversationKey);
       }
       if (beforeSubmitUserMessage?.(rawContent) === false) return false;
+      const inputDraft = captureInputDraft();
+      const queuedDraft =
+        queuedDraftRef.current?.conversationKey === conversationKey ? queuedDraftRef.current : null;
       let submission: ChatSubmission | undefined;
       try {
-        submission = prepareSubmission?.(rawContent, actualChatRef.current);
+        submission = queuedDraft
+          ? editSubmission(queuedDraft.submission, rawContent)
+          : prepareSubmission?.(rawContent, actualChatRef.current);
       } catch (error) {
         message.error(error instanceof Error ? error.message : sidebarT("error.send"));
         return false;
       }
       const content =
         submission?.content ?? (prepareUserContent ? prepareUserContent(rawContent) : rawContent);
+      if (queuedDraft && submission) {
+        const edited = submission;
+        inputDraft.onRestore = () => {
+          queuedDraftRef.current = { conversationKey, submission: edited };
+          setEditingQueued(true);
+        };
+        queuedDraftRef.current = null;
+        setEditingQueued(false);
+      }
       let accepted = false;
       const accept = () => {
         if (accepted) return;
         accepted = true;
-        onUserContentSubmitted?.(content, true);
+        if (!queuedDraft) onUserContentSubmitted?.(content, true);
       };
       try {
         if (
@@ -597,7 +716,8 @@ export function useChatSending({
           content,
           conversationKey,
           onUserContentSubmitted || submission ? accept : undefined,
-          submission
+          submission,
+          inputDraft
         );
         const isConversationInactive =
           conversationKey !== conversationKeyRef.current ||
@@ -612,19 +732,20 @@ export function useChatSending({
       } finally {
         if (!accepted) {
           submission?.onRejected?.();
-          onUserContentSubmitted?.(content, false);
-          if (submission && conversationKeyRef.current === conversationKey) {
-            editTextRef.current?.setValue(
-              rawContent
-                .filter(item => item.type === "text")
-                .map(item => item.text)
-                .join("\n")
-            );
-          }
+          if (!queuedDraft) onUserContentSubmitted?.(content, false);
+          if (submission) restoreInputDraft(inputDraft, rawContent);
         }
       }
     }
   );
 
-  return { processMessageSending, sendMessageContent, submitMessageContent, stopStreaming };
+  return {
+    processMessageSending,
+    sendMessageContent,
+    submitMessageContent,
+    stopStreaming,
+    editingQueued,
+    editQueuedSubmission,
+    cancelQueuedEdit,
+  };
 }

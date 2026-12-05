@@ -1,6 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { useMemoizedFn } from "ahooks";
-import type { ChatInputAreaHandle } from "@/components/ChatInputArea";
 import type { ChatMessage } from "@/types";
 import { piChatRuntime } from "@/services/piChatRuntime";
 import type { MessageContentItem } from "@tau/shared";
@@ -25,7 +24,8 @@ interface ChatQueueOptions {
   ) => Promise<boolean | "deferred">;
   editingDraft: EditingDraftState | null;
   hiddenPromptContext: HiddenPromptContextState | null;
-  editTextRef: RefObject<ChatInputAreaHandle | null>;
+  editingQueued: boolean;
+  editQueuedSubmission: (submission: ChatSubmission) => void;
 }
 
 /** 待发送队列：队列/插话快照、逐条管理入口与挂载期间的自动排空（用户停止后暂停） */
@@ -41,7 +41,8 @@ export function useChatQueue({
   sendMessageContent,
   editingDraft,
   hiddenPromptContext,
-  editTextRef,
+  editingQueued,
+  editQueuedSubmission,
 }: ChatQueueOptions) {
   const { t } = useHooksFeedbackI18n();
   const queueDrainInProgressRef = useRef(false);
@@ -52,7 +53,8 @@ export function useChatQueue({
   const pendingSteers = piChatRuntime.listPendingSteers(sessionKey);
   const queuePaused = piChatRuntime.isQueuePaused(sessionKey);
   // 能否插话：会话在运行中，且不在「编辑重发/图片编辑」这类要重建会话的上下文里
-  const canSteerNow = piChatRuntime.canSteer(sessionKey) && !editingDraft && !hiddenPromptContext;
+  const canSteerNow =
+    piChatRuntime.canSteer(sessionKey) && !editingDraft && !hiddenPromptContext && !editingQueued;
 
   const queuedMessageText = useMemoizedFn((content: MessageContentItem[]) =>
     content
@@ -69,8 +71,7 @@ export function useChatQueue({
   const editQueuedMessage = useMemoizedFn((index: number) => {
     const submission = piChatRuntime.takeQueuedMessage(sessionKey, index);
     if (!submission) return;
-    editTextRef.current?.setValue(queuedMessageText(submission.content));
-    editTextRef.current?.focusEnd();
+    editQueuedSubmission(submission);
   });
 
   const removeQueuedMessage = useMemoizedFn((index: number) => {
