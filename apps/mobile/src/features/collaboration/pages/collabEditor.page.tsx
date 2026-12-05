@@ -18,7 +18,7 @@ type CollabEditorParams = typeof collabEditorSchema.type;
 
 function CollabEditorScreen() {
   const context = useRoomI18n();
-  const { params } = usePage<CollabEditorParams>();
+  const { params, entryId } = usePage<CollabEditorParams>();
   const navigator = useNavigator();
   const app = useAppContext();
   const session = useCollaborationStore(state =>
@@ -28,17 +28,21 @@ function CollabEditorScreen() {
   const [busy, setBusy] = useState(false);
   const [sessionEverSeen, setSessionEverSeen] = useState(false);
   const isOwner = session?.role === "owner";
+  const ended = sessionEverSeen && !session;
+  const activeScreen = navigator.getActiveScreen();
+  const overlay = navigator.getTopOverlay();
+  const isTopPage =
+    activeScreen?.id === entryId && (!overlay || overlay.createdAt < activeScreen.createdAt);
   useCollaborationRuntime();
 
-  // 会话就绪后消失（退出 / 被撤权 / 被结束）统一退栈：无论从协作中心、
-  // 详情页发起结果卡还是成员管理进入，goBack 都回到合理的上一层
+  // 等上层页面完成退场与结果回传后再退出自身，避免抢先弹掉成员面板。
   useEffect(() => {
     if (session) {
       setSessionEverSeen(true);
       return;
     }
-    if (sessionEverSeen && !busy) void navigator.goBack("code");
-  }, [session, sessionEverSeen, busy, navigator]);
+    if (ended && !busy && isTopPage) void navigator.goBackBypassed("code");
+  }, [session, ended, busy, isTopPage, navigator]);
 
   const exit = async () => {
     setBusy(true);
@@ -64,13 +68,17 @@ function CollabEditorScreen() {
   const text = leaveCollabText(isOwner, context);
   return (
     <>
-      <Suspense fallback={<CollaborationLoading />}>
-        <CollabEditorPage
-          documentId={params.documentId}
-          onBack={() => void navigator.goBack("ui")}
-          onExit={() => setConfirming(true)}
-        />
-      </Suspense>
+      {ended ? (
+        <CollaborationLoading />
+      ) : (
+        <Suspense fallback={<CollaborationLoading />}>
+          <CollabEditorPage
+            documentId={params.documentId}
+            onBack={() => void navigator.goBack("ui")}
+            onExit={() => setConfirming(true)}
+          />
+        </Suspense>
+      )}
       <MobileConfirmDialog
         open={confirming}
         danger
