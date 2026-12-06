@@ -219,7 +219,16 @@ export class DesktopPluginRuntime {
       plugins: readonly PluginDefinition[];
       openSettings?: (
         key: PluginSettingsKey,
-        target?: "sync" | "upload" | "tts" | "asr" | "images" | "embeddings" | "video" | "publish"
+        target?:
+          | "sync"
+          | "upload"
+          | "tts"
+          | "asr"
+          | "images"
+          | "embeddings"
+          | "video"
+          | "audio"
+          | "publish"
       ) => void;
       fetch?: typeof globalThis.fetch;
       services?: PluginServices;

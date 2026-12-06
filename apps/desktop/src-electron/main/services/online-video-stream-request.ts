@@ -1,3 +1,4 @@
+import type { VideoStream } from "@tau/plugins";
 import { lookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -168,3 +169,68 @@ export const requestVideoStream: VideoStreamFetch = async (value, options) => {
     outgoing.end();
   });
 };
+
+const STRIPPED_UPSTREAM_HEADERS = new Set([
+  "host",
+  "connection",
+  "keep-alive",
+  "proxy-connection",
+  "proxy-authorization",
+  "proxy-authenticate",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "content-length",
+]);
+
+/** 下载与播放共用逐跳校验，凭证只发送给原始播放源的同源地址。 */
+export async function fetchMediaStream(
+  stream: VideoStream,
+  options: {
+    url?: string;
+    method?: "GET" | "HEAD";
+    range?: string;
+    ifRange?: string;
+    signal: AbortSignal;
+    fetchImpl?: VideoStreamFetch;
+  }
+): Promise<VideoStreamResponse> {
+  const origin = videoStreamUrl(stream.url).origin;
+  let url = videoStreamUrl(options.url ?? stream.url);
+  const fetchImpl = options.fetchImpl ?? requestVideoStream;
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    options.signal.throwIfAborted();
+    const headers: Record<string, string> = {};
+    if (url.origin === origin) {
+      for (const [key, value] of Object.entries(stream.headers ?? {})) {
+        if (!STRIPPED_UPSTREAM_HEADERS.has(key.toLowerCase())) headers[key.toLowerCase()] = value;
+      }
+    }
+    if (options.range) headers.range = options.range;
+    if (options.ifRange) headers["if-range"] = options.ifRange;
+    headers["accept-encoding"] = "identity";
+    const response = await fetchImpl(url.href, {
+      method: options.method ?? "GET",
+      headers,
+      redirect: "manual",
+      signal: options.signal,
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status))
+      return {
+        status: response.status,
+        ok: response.ok,
+        headers: response.headers,
+        body: response.body,
+        url: url.href,
+      };
+    await response.body?.cancel();
+    const location = response.headers.get("location");
+    if (!location) throw new VideoStreamRequestError("redirect");
+    const next = videoStreamUrl(location, url.href);
+    if (url.protocol === "https:" && next.protocol !== "https:")
+      throw new VideoStreamRequestError("destination");
+    url = next;
+  }
+  throw new VideoStreamRequestError("redirect");
+}

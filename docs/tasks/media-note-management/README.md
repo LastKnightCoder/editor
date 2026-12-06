@@ -40,7 +40,7 @@
    - 目前标题主要存在 `project_item.title` 或在线插件 `meta_info.title`。新增实体层 `title` 列并在迁移中按 `project_item.title → meta_info.title → 文件名` 幂等回填；同时 `video_notes` 已有 `summary`（AI 摘要），用户一句话备注列命名为 `memo` 避免冲突。
 5. **跨文档跳转与多端协作衔接**：
    - [openVideoPage.ts](/apps/desktop/src/editor-extensions/video-ref/openVideoPage.ts) 当前在视频不属于任何项目（`place === null`）时按「已删除」处理，需改为打开独立 `video-note-detail` 页（与音频对齐）。
-   - 在线批量导入直接衔接 [在线视频批量添加](/docs/tasks/online-video-batch/README.md) 能力；来源丢失恢复衔接 [视频笔记共享](/docs/tasks/video-note-sharing/README.md) 契约。
+   - 在线批量导入直接衔接 [在线视频批量添加](/docs/architecture/desktop/plugins.md) 能力；来源丢失恢复衔接 [视频笔记共享](/docs/tasks/video-note-sharing/README.md) 契约。
 
 ---
 

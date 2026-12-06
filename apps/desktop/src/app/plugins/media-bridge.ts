@@ -6,7 +6,7 @@ import { deliverPluginReply } from "./bridge-reply";
 import type { MediaProviderRegistry } from "./media-provider-registry";
 
 type Registry = Pick<
-  MediaProviderRegistry<{ id: string; name: string }, { matches(url: string): boolean }>,
+  MediaProviderRegistry<{ id: string; name: string }, { matches?(url: string): boolean }>,
   "state" | "onChange"
 > & { execute(request: never, signal?: AbortSignal): Promise<unknown> };
 
@@ -30,7 +30,17 @@ export function connectMediaRenderer(channel: "video" | "audio", registry: Regis
         hostSession,
         response: {
           ok: true,
-          value: await registry.execute(message.request as never, controller.signal),
+          value:
+            message.request.kind === "picker"
+              ? await (
+                  await import("./media-picker")
+                ).openRendererMediaPicker(
+                  channel,
+                  message.requestId,
+                  message.request,
+                  controller.signal
+                )
+              : await registry.execute(message.request as never, controller.signal),
         },
       };
     } catch (error) {

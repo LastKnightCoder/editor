@@ -1,102 +1,115 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { desktopLocaleSource } from "@/app/i18n/runtime";
+import type { PluginContext, VideoPickerProps } from "@tau/plugins";
+import { rendererVideoRegistry } from "@/app/plugins/video-bridge";
 
 const mocks = vi.hoisted(() => ({
-  callVideo: vi.fn(),
   createResource: vi.fn(),
   addIndexTask: vi.fn(),
-  reorderResources: vi.fn(),
-  providers: { ready: true, providers: [{ id: "bilibili", name: "Bilibili" }] },
+  ensureResources: vi.fn(),
 }));
 
 vi.mock("@/commands/plugin-video", () => ({
-  callPluginVideo: mocks.callVideo,
-  getVideoProviders: () => mocks.providers,
-}));
-vi.mock("@/hooks/useVideoProviders", () => ({
-  useVideoProviders: () => mocks.providers,
+  savePluginVideoConfig: vi.fn(async () => undefined),
+  getVideoProviders: () => rendererVideoRegistry.state(),
+  subscribeVideoProviders: (listener: () => void) => rendererVideoRegistry.onChange(listener),
 }));
 vi.mock("@/commands/vibe-learning", () => ({
   createVLResource: mocks.createResource,
   addVLIndexTask: mocks.addIndexTask,
   ensureVLNoteResource: vi.fn(),
-  reorderVLResources: mocks.reorderResources,
+  ensureVLOnlineVideoResources: mocks.ensureResources,
 }));
 vi.mock("@/components/EntityPicker", () => ({
   EntityPicker: () => null,
 }));
-vi.mock("@/utils/mediaSource", async original => {
-  const actual = await original<typeof import("@/utils/mediaSource")>();
-  return { ...actual, resolveMediaSource: async (url: string) => ({ url, method: "remote" }) };
-});
 
 import AddResourceModal from "../AddResourceModal";
 
 let root: Root | undefined;
 let host: HTMLDivElement;
+const disposables: Array<{ dispose(): void }> = [];
 
 afterEach(async () => {
   await act(async () => root?.unmount());
   host?.remove();
   document.body.innerHTML = "";
-  desktopLocaleSource.setLocale("zh-CN");
+  while (disposables.length) disposables.pop()?.dispose();
   vi.clearAllMocks();
 });
 
-function setUrlInput(value: string) {
-  const input = document.querySelector<HTMLInputElement>('input[type="url"]');
-  if (!input) throw new Error("missing URL input");
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  return input;
-}
-
-function findButton(text: string): HTMLButtonElement {
-  const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-    item => item.textContent?.trim() === text
-  );
-  if (!button) throw new Error(`missing button: ${text}`);
-  return button;
-}
-
-it("合集页链接直接进入勾选，批量加入与失败重试后按列表顺序重排资料", async () => {
+it("Notebook 在线视频页签原位挂载插件 picker，支持切换来源并按顺序批量入库重排", async () => {
   let nextId = 100;
-  let failSecond = true;
   mocks.createResource.mockImplementation(async params => ({
     id: nextId++,
     ...params,
   }));
   mocks.addIndexTask.mockResolvedValue({ accepted: true, reason: "queued_new" });
-  mocks.reorderResources.mockResolvedValue(3);
+  mocks.ensureResources.mockImplementation(async params =>
+    params.map((item: object) => ({ id: nextId++, ...item }))
+  );
 
-  mocks.callVideo.mockImplementation(async request => {
-    if (request.kind === "match") return "bilibili";
-    if (request.url === "https://space.bilibili.com/1/lists/9") {
-      return {
-        title: "第 1 集",
-        variants: [{ label: "1080P", ref: { bvid: "BV0" } }],
-        list: {
-          title: "系统课程",
-          label: "合集",
-          items: [
-            { title: "第 1 集", url: "https://video.test/0" },
-            { title: "第 2 集", url: "https://video.test/1" },
-            { title: "第 3 集", url: "https://video.test/2" },
-          ],
-        },
-      };
-    }
-    if (request.url === "https://video.test/1" && failSecond) {
-      throw new Error("限流");
-    }
-    const index = Number(request.url.split("/").pop());
-    return {
-      title: `第 ${index + 1} 集`,
-      variants: [{ label: "1080P", ref: { bvid: `BV${index}` } }],
-    };
-  });
+  function BiliPicker(props: VideoPickerProps) {
+    return (
+      <div data-picker="bili" data-embedded={String(props.embedded)}>
+        <button
+          type="button"
+          data-submit-batch
+          onClick={() =>
+            void props.onConfirm({
+              groupTitle: "系统课程",
+              items: [
+                { title: "第 1 集", url: "https://video.test/0", ref: { bvid: "BV0" } },
+                { title: "第 2 集", url: "https://video.test/1", ref: { bvid: "BV1" } },
+                { title: "第 3 集", url: "https://video.test/2", ref: { bvid: "BV2" } },
+              ],
+            })
+          }
+        >
+          提交多集
+        </button>
+      </div>
+    );
+  }
+
+  function DrivePicker(props: VideoPickerProps) {
+    return (
+      <div data-picker="drive" data-multiple={String(props.multiple)}>
+        drive picker
+      </div>
+    );
+  }
+
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  disposables.push(
+    rendererVideoRegistry.register(
+      { pluginId: "bilibili", signal: c1.signal } as unknown as PluginContext,
+      {
+        id: "bilibili",
+        name: "Bilibili",
+        picker: BiliPicker,
+        create: () => ({
+          cacheKey: ref => String(ref.bvid),
+          getPlayback: async () => ({ kind: "file", stream: { url: "https://cdn/0.mp4" } }),
+        }),
+      }
+    ),
+    rendererVideoRegistry.register(
+      { pluginId: "quark", signal: c2.signal } as unknown as PluginContext,
+      {
+        id: "quark",
+        name: "夸克网盘",
+        picker: DrivePicker,
+        pickerSize: "lg",
+        create: () => ({
+          cacheKey: ref => String(ref.fid),
+          getPlayback: async () => ({ kind: "hls", stream: { url: "https://cdn/m.m3u8" } }),
+        }),
+      }
+    )
+  );
 
   const onClose = vi.fn();
   const onSuccess = vi.fn();
@@ -116,62 +129,73 @@ it("合集页链接直接进入勾选，批量加入与失败重试后按列表�
     )
   );
 
-  await act(async () => {
-    const input = setUrlInput("https://space.bilibili.com/1/lists/9");
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  });
+  expect(document.querySelector('[data-picker="bili"]')?.getAttribute("data-embedded")).toBe(
+    "true"
+  );
 
-  const rows = [...document.querySelectorAll<HTMLElement>('[role="checkbox"]')];
-  expect(rows).toHaveLength(3);
-  expect(rows.every(row => row.getAttribute("aria-checked") === "false")).toBe(true);
+  // 切换到第二个视频来源
+  const quarkTab = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(el =>
+    el.textContent?.includes("夸克网盘")
+  );
+  if (!quarkTab) throw new Error("missing quark tab");
+  await act(async () => quarkTab.click());
+  expect(document.querySelector('[data-picker="drive"]')?.getAttribute("data-multiple")).toBe(
+    "true"
+  );
 
-  // 全选并提交：第 2 集首次失败，弹窗保持打开以便重试
-  const selectAll = document.querySelector<HTMLInputElement>('input[type="checkbox"]');
-  if (!selectAll) throw new Error("missing select all checkbox");
-  await act(async () => selectAll.click());
-  await act(async () => findButton("添加 3 个").click());
+  // 切回 Bilibili 并提交多集，Notebook 按选中顺序创建资料并重排
+  const biliTab = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(el =>
+    el.textContent?.includes("Bilibili")
+  );
+  if (!biliTab) throw new Error("missing bili tab");
+  await act(async () => biliTab.click());
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-submit-batch]")?.click());
 
-  expect(onClose).not.toHaveBeenCalled();
-  expect(mocks.createResource.mock.calls.map(([arg]) => arg.name)).toEqual([
+  expect(mocks.ensureResources.mock.calls[0][0].map((arg: { name: string }) => arg.name)).toEqual([
     "第 1 集.mp4",
+    "第 2 集.mp4",
     "第 3 集.mp4",
   ]);
-  expect(mocks.addIndexTask).toHaveBeenCalledTimes(2);
-  expect(mocks.reorderResources).toHaveBeenLastCalledWith(42, [100, 101]);
-
-  // 重试失败项后，第 2 集（id 102）插回第 1 集（100）与第 3 集（101）之间并关闭弹窗
-  failSecond = false;
-  await act(async () => findButton("重试失败的 1 个").click());
-
-  expect(mocks.createResource).toHaveBeenCalledTimes(3);
   expect(mocks.addIndexTask).toHaveBeenCalledTimes(3);
-  expect(mocks.reorderResources).toHaveBeenLastCalledWith(42, [100, 102, 101]);
+
+  expect(onSuccess).toHaveBeenCalledTimes(1);
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-it("合集内单集链接先显示单集确认，选择多个默认勾选当前集且返回回到单集确认", async () => {
-  mocks.callVideo.mockImplementation(async request => {
-    if (request.kind === "match") return "bilibili";
-    return {
-      title: "第 2 集",
-      variants: [
-        { label: "720P", ref: { bvid: "BV1", qn: 64 } },
-        { label: "1080P", ref: { bvid: "BV1", qn: 80 } },
-      ],
-      defaultVariant: 1,
-      list: {
-        title: "系列讲座",
-        label: "合集",
-        current: 1,
-        items: [
-          { title: "第 1 集", url: "https://video.test/0" },
-          { title: "第 2 集", url: "https://video.test/1" },
-          { title: "第 3 集", url: "https://video.test/2" },
-        ],
-      },
-    };
-  });
-
+it("宿主写入失败时保留同一个 picker 的选择并允许重试", async () => {
+  let rejectWrite!: (error: Error) => void;
+  mocks.ensureResources.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectWrite = reject;
+      })
+  );
+  let props!: VideoPickerProps;
+  let pending: Promise<void> | undefined;
+  const onClose = vi.fn();
+  const Picker = (value: VideoPickerProps) => {
+    props = value;
+    const [chosen, choose] = useState(false);
+    return (
+      <button data-chosen={String(chosen)} onClick={() => choose(true)}>
+        choose
+      </button>
+    );
+  };
+  disposables.push(
+    rendererVideoRegistry.register(
+      { pluginId: "retry.video", signal: new AbortController().signal } as PluginContext,
+      {
+        id: "retry.video",
+        name: "Retry",
+        picker: Picker,
+        create: () => ({
+          cacheKey: () => "a",
+          getPlayback: async () => ({ kind: "file", stream: { url: "https://example.com/a" } }),
+        }),
+      }
+    )
+  );
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -182,26 +206,33 @@ it("合集内单集链接先显示单集确认，选择多个默认勾选当前�
         initialTab="video"
         projectId={42}
         mainDbName="main"
-        onClose={vi.fn()}
-        onSuccess={vi.fn()}
+        onClose={onClose}
+        onSuccess={() => {}}
       />
     )
   );
-
-  await act(async () => {
-    const input = setUrlInput("https://video.test/1");
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  });
-
-  // 单集确认页显示清晰度与「选择多个」入口
-  expect(document.querySelector('[role="combobox"]')).not.toBeNull();
-  await act(async () => findButton("选择多个").click());
-
-  const rows = [...document.querySelectorAll<HTMLElement>('[role="checkbox"]')];
-  expect(rows.map(row => row.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
-
-  // 返回回到单集确认页，而非清空回链接输入框
-  await act(async () => findButton("返回").click());
-  expect(document.querySelector('[role="combobox"]')).not.toBeNull();
-  expect(document.querySelector('input[type="url"]')).toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-chosen]")?.click());
+  const selection = { items: [{ title: "A", ref: { id: "a" } }] };
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await act(async () => {
+      pending = Promise.resolve(props.onConfirm(selection));
+      pending.catch(() => {});
+    });
+    expect(document.querySelector("[data-chosen]")?.getAttribute("data-chosen")).toBe("true");
+    await act(async () => {
+      rejectWrite(new Error("write failed"));
+      await expect(pending).rejects.toThrow("write failed");
+    });
+    expect(document.querySelector("[data-chosen]")?.getAttribute("data-chosen")).toBe("true");
+    expect(onClose).not.toHaveBeenCalled();
+    mocks.ensureResources.mockResolvedValueOnce([{ id: 10, name: "A.mp4", originalPath: "" }]);
+    mocks.addIndexTask.mockResolvedValue({ accepted: true });
+    await act(async () => {
+      await props.onConfirm(selection);
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    errors.mockRestore();
+  }
 });

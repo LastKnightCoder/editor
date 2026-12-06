@@ -1,11 +1,10 @@
 /**
- * 资源选择弹窗（视频 / 音频 / PDF / 网页等「粘贴链接添加」类）共用的正文片段：字段、错误提示、解析结果预览。
+ * 资源选择弹窗（远程视频 / 音频 / PDF / 网页等「粘贴链接添加」类）共用的正文片段：字段与错误提示。
  * 外壳统一用 @tau/ui 的 Dialog，版式对齐「添加资料」弹窗。
  */
 
 import type { ReactNode } from "react";
 import { Input, cn, type InputProps } from "@tau/ui";
-import LocalImage from "@/components/LocalImage";
 
 /** 链接 / 标题输入框：比表单默认档（34px）高一档，粘贴长链接时更从容 */
 export function ResourceSelectInput({ wrapperClassName, className, ...props }: InputProps) {
@@ -47,34 +46,5 @@ export function ResourceSelectError({ text }: { text: string }) {
     >
       {text}
     </p>
-  );
-}
-
-/** 解析结果：封面 + 标题 + 来源说明 */
-export function ResourceSelectPreview({
-  cover,
-  title,
-  meta,
-}: {
-  cover?: string;
-  title: string;
-  meta: string;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      {cover && (
-        <LocalImage
-          url={cover}
-          alt={title}
-          className="rounded-tau-sm h-[54px] w-24 shrink-0 object-cover"
-        />
-      )}
-      <div className="min-w-0 flex-1">
-        <div className="text-tau-body text-ink-1 truncate font-semibold" title={title}>
-          {title}
-        </div>
-        <div className="text-tau-sm text-ink-3">{meta}</div>
-      </div>
-    </div>
   );
 }

@@ -2,7 +2,7 @@ import { VideoHostFailure } from "../../../shared/video-host-failure";
 import type { Disposable, PluginContext } from "@tau/plugins";
 import type { VideoProvidersState } from "../../../shared/video-renderer";
 
-interface Registration<Definition> {
+export interface MediaProviderRegistration<Definition> {
   context: PluginContext;
   definition: Definition;
 }
@@ -12,12 +12,14 @@ interface Registration<Definition> {
  * 每次调用新建实例，并把插件停用与调用取消合并为同一个中止信号。
  */
 export abstract class MediaProviderRegistry<
-  Definition extends { id: string; name: string },
-  Instance extends { matches(url: string): boolean },
+  Definition extends { id: string; name: string; pickerSize?: "md" | "lg" },
+  Instance extends { matches?(url: string): boolean },
 > {
-  protected readonly registrations = new Map<string, Registration<Definition>>();
+  protected readonly registrations = new Map<string, MediaProviderRegistration<Definition>>();
   private readonly listeners = new Set<() => void>();
   private ready = false;
+  private snapshotCache: readonly MediaProviderRegistration<Definition>[] = [];
+  private stateCache: VideoProvidersState = { ready: false, providers: [] };
 
   constructor(private readonly label: string) {}
 
@@ -31,6 +33,15 @@ export abstract class MediaProviderRegistry<
   }
 
   private notify() {
+    this.snapshotCache = [...this.registrations.values()];
+    this.stateCache = {
+      ready: this.ready,
+      providers: this.snapshotCache.map(({ definition }) => ({
+        id: definition.id,
+        name: definition.name,
+        ...(definition.pickerSize ? { pickerSize: definition.pickerSize } : {}),
+      })),
+    };
     for (const listener of this.listeners) {
       try {
         listener();
@@ -40,14 +51,19 @@ export abstract class MediaProviderRegistry<
     }
   }
 
+  /** 返回当前窗口注册的提供方对象（包含 UI 组件与插件上下文），引用在变更前保持稳定。 */
+  listRegistrations(): readonly MediaProviderRegistration<Definition>[] {
+    return this.snapshotCache;
+  }
+
+  getRegistration(pluginId: string): MediaProviderRegistration<Definition> | undefined {
+    const registration = this.registrations.get(pluginId);
+    if (!registration || registration.context.signal.aborted) return undefined;
+    return registration;
+  }
+
   state(): VideoProvidersState {
-    return {
-      ready: this.ready,
-      providers: [...this.registrations.values()].map(({ definition }) => ({
-        id: definition.id,
-        name: definition.name,
-      })),
-    };
+    return this.stateCache;
   }
 
   /** 首次插件激活完成后调用，此后缺少的提供方视为未安装或未启用。 */
@@ -83,10 +99,10 @@ export abstract class MediaProviderRegistry<
 
   /** 返回识别该链接的提供方；指定 pluginId 时只检查该提供方。 */
   protected match(url: string, pluginId?: string): string | null {
-    if (pluginId) return this.instance(pluginId).instance.matches(url) ? pluginId : null;
+    if (pluginId) return this.instance(pluginId).instance.matches?.(url) ? pluginId : null;
     for (const id of this.registrations.keys()) {
       try {
-        if (this.instance(id).instance.matches(url)) return id;
+        if (this.instance(id).instance.matches?.(url)) return id;
       } catch (error) {
         console.error(`${this.label}插件 ${id} 识别链接失败`, error);
       }

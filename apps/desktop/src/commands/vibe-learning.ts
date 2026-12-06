@@ -34,6 +34,14 @@ export const createVLResource = async (params: CreateVLResource): Promise<VLReso
   return resource;
 };
 
+export const ensureVLOnlineVideoResources = async (
+  params: CreateVLResource[]
+): Promise<VLResource[]> => {
+  const resources = await invoke<VLResource[]>("vl-ensure-online-video-resources", params);
+  invalidateResourceCount();
+  return resources;
+};
+
 function invalidateResourceCount() {
   void queryClient.invalidateQueries({ queryKey: ["vibe-learning", "list"] });
 }

@@ -1,19 +1,22 @@
 import type { VideoHostResponse } from "./video-host-failure";
 import type { MediaProgressSemantic } from "./media-progress";
-import type { ResolvedVideo, VideoPlaybackSource, VideoRef, VideoCaptions } from "@tau/plugins";
+import type { MediaPickerRequest } from "./media-picker";
+import type { SelectedVideoItem, VideoCaptions, VideoPlaybackSource, VideoRef } from "@tau/plugins";
 
 /** 在线视频提供方请求：主窗口渲染宿主按当前设置创建插件实例后执行。 */
 export type VideoRendererRequest =
-  /** 返回识别该链接的提供方 ID；指定 pluginId 时只检查该提供方。 */
+  | MediaPickerRequest
+  /** 返回识别该链接的提供方 ID（仅支持无界面链接解析的提供方参与匹配）。 */
   | { kind: "match"; url: string; pluginId?: string }
-  | { kind: "resolve"; pluginId: string; url: string }
+  | { kind: "resolveUrl"; pluginId: string; url: string }
   | { kind: "cacheKey"; pluginId: string; ref: VideoRef }
   | { kind: "playback"; pluginId: string; ref: VideoRef }
   | { kind: "captions"; pluginId: string; ref: VideoRef };
 
 export interface VideoRendererResults {
+  picker: boolean;
   match: string | null;
-  resolve: ResolvedVideo;
+  resolveUrl: SelectedVideoItem;
   cacheKey: string;
   playback: VideoPlaybackSource;
   captions: VideoCaptions | null;
@@ -22,6 +25,7 @@ export interface VideoRendererResults {
 export interface VideoProviderInfo {
   id: string;
   name: string;
+  pickerSize?: "md" | "lg";
 }
 
 /** ready 为 false 时主窗口插件尚未完成首次激活，缺少提供方不代表未安装。 */

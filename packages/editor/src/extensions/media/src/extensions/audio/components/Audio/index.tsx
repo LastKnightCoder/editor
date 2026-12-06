@@ -69,7 +69,7 @@ const Audio = (props: IExtensionBaseProps<AudioElement>) => {
     <div className="relative" suppressContentEditableWarning contentEditable={"false"}>
       <div {...attributes}>
         <LoadingOverlay loading={!!uploading}>
-          {src ? (
+          {src || element.metaInfo ? (
             <div
               className={cn("rounded-tau-md relative", selected && MEDIA_SELECTED_OUTLINE_CLASS)}
               onClickCapture={() => {

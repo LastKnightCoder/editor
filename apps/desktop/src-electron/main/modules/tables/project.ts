@@ -17,7 +17,13 @@ import {
   CreateProjectItem,
   UpdateProjectItem,
   EProjectItemType,
+  CreateOnlineProjectMedia,
+  OnlineProjectMediaResult,
 } from "@/types/project";
+import AudioNoteTable from "./audio-note";
+import VideoNoteTable from "./video-note";
+import { isOnlineVideoType } from "@/types/online-video";
+import { isOnlineAudioType } from "@/types/online-audio";
 import Operation from "./operation";
 import { Descendant } from "slate";
 import { getContentLength } from "@/utils/helper";
@@ -136,6 +142,7 @@ export default class ProjectTable {
       "get-all-project-items": this.getAllProjectItems.bind(this),
       "get-project-items-by-content-id": this.getProjectItemsByContentId.bind(this),
       "add-root-project-item": this.addRootProjectItem.bind(this),
+      "project:add-online-media": this.addOnlineMedia.bind(this),
       "add-child-project-item": (
         db: Database.Database,
         parentId: number,
@@ -777,6 +784,68 @@ export default class ProjectTable {
     projectItem: CreateProjectItem
   ): [Project, ProjectItem | null] {
     return this.itemOwnership(db).addRoot(projectId, projectItem);
+  }
+
+  static addOnlineMedia(
+    db: Database.Database,
+    input: CreateOnlineProjectMedia
+  ): OnlineProjectMediaResult {
+    if (!Array.isArray(input.items) || !input.items.length || input.items.length > 500)
+      throw new Error("请选择有效的音视频条目");
+    if (input.kind !== "video" && input.kind !== "audio") throw new Error("媒体类型无效");
+    return db.transaction(() => {
+      this.getProject(db, input.projectId);
+      if (
+        input.parentId &&
+        !this.getProjectItem(db, input.parentId)?.projects.includes(input.projectId)
+      )
+        throw new Error("添加位置已不在当前项目中");
+      const mount = (item: CreateProjectItem, parentId = input.parentId) => {
+        const result = parentId
+          ? this.addChildProjectItem(db, parentId, item)
+          : this.addRootProjectItem(db, input.projectId, item);
+        const created = result?.[1];
+        if (!created) throw new Error("添加音视频条目失败");
+        return created;
+      };
+      const base = { children: [], count: 0, whiteboardContentId: 0 };
+      const group =
+        input.group && input.items.length > 1
+          ? mount({
+              ...base,
+              ...input.group,
+              refType: "",
+              refId: 0,
+              projectItemType: EProjectItemType.Document,
+            })
+          : null;
+      const items = input.items.map(item => {
+        const online = input.kind === "video" ? isOnlineVideoType : isOnlineAudioType;
+        if (!online(item.metaInfo?.type)) throw new Error("在线媒体来源无效");
+        const refId =
+          input.kind === "video"
+            ? VideoNoteTable.createEmptyVideoNote(db, { ...item.metaInfo }).id
+            : AudioNoteTable.create(db, item.metaInfo).id;
+        return mount(
+          {
+            ...base,
+            title: item.title,
+            content: [],
+            refId,
+            refType: input.kind === "video" ? "video-note" : "audio-note",
+            projectItemType:
+              input.kind === "video" ? EProjectItemType.VideoNote : EProjectItemType.AudioNote,
+          },
+          group?.id ?? input.parentId
+        );
+      });
+      return {
+        project: this.getProject(db, input.projectId),
+        parent: input.parentId ? this.getProjectItem(db, input.parentId) : null,
+        group: group ? this.getProjectItem(db, group.id) : null,
+        items,
+      };
+    })();
   }
 
   static addChildProjectItem(

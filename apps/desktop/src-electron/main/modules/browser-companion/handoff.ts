@@ -311,16 +311,12 @@ async function resolveVideo(provider: { id: string }, url: string) {
   const timer = setTimeout(() => controller.abort(), VIDEO_RESOLVE_TIMEOUT_MS);
   try {
     const resolved = await pluginVideoRelay.call(
-      { kind: "resolve", pluginId: provider.id, url },
+      { kind: "resolveUrl", pluginId: provider.id, url },
       controller.signal
     );
-    const preferred = resolved.defaultVariant ?? 0;
-    const chosen =
-      resolved.variants[preferred >= 0 && preferred < resolved.variants.length ? preferred : 0];
-    if (!chosen) throw new Error("视频插件未返回可用清晰度");
     return {
       resolved,
-      meta: buildOnlineVideoMeta(provider.id, chosen.ref, resolved.title, resolved.cover),
+      meta: buildOnlineVideoMeta(provider.id, resolved.ref, resolved.title, resolved.cover),
     };
   } finally {
     clearTimeout(timer);

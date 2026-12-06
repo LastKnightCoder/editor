@@ -1,18 +1,17 @@
 import { useMediaNoteI18n } from "@/components/MediaNote/i18n";
 import { mediaNoteT } from "@/components/MediaNote/binding";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileAudio, FileVideo, FolderOpen, Globe, Mic, Plug } from "lucide-react";
 import { Button, Checkbox, Dialog, DialogBody, Input, Loading, Select, cn, toast } from "@tau/ui";
 import { selectFile } from "@/commands";
 import OnlineVideoSelectModal, {
-  type OnlineVideoBatchTarget,
-  type OnlineVideoSelection,
+  type OnlineVideoPickerResult,
 } from "@/components/OnlineVideoSelectModal";
 import OnlineAudioSelectModal, {
-  type OnlineAudioSelection,
+  type OnlineAudioPickerResult,
 } from "@/components/OnlineAudioSelectModal";
-import { useVideoProviders } from "@/hooks/useVideoProviders";
-import { useAudioProviders } from "@/hooks/useAudioProviders";
+import { useVideoPickerProviders } from "@/hooks/useVideoProviders";
+import { useAudioPickerProviders } from "@/hooks/useAudioProviders";
 import { buildOnlineVideoMeta } from "@/types/online-video";
 import { buildOnlineAudioMeta } from "@/types/online-audio";
 import type { MediaFolderScanEntry, MediaNoteEntry, MediaNoteKind } from "@/types/media-note";
@@ -66,19 +65,19 @@ export function MediaAddDialog({
   const [remoteTitle, setRemoteTitle] = useState("");
   const [remoteTag, setRemoteTag] = useState(defaultTag);
 
-  const { providers } = useVideoProviders();
-  const { providers: audioProviders } = useAudioProviders();
+  const providers = useVideoPickerProviders();
+  const audioProviders = useAudioPickerProviders();
   const [providerId, setProviderId] = useState("");
   const [pluginOpen, setPluginOpen] = useState(false);
   const [audioProviderId, setAudioProviderId] = useState("");
   const [audioPluginOpen, setAudioPluginOpen] = useState(false);
   useEffect(() => {
-    if (!providers.some(provider => provider.id === providerId))
-      setProviderId(providers[0]?.id ?? "");
+    if (!providers.some(({ definition }) => definition.id === providerId))
+      setProviderId(providers[0]?.definition.id ?? "");
   }, [providers, providerId]);
   useEffect(() => {
-    if (!audioProviders.some(provider => provider.id === audioProviderId))
-      setAudioProviderId(audioProviders[0]?.id ?? "");
+    if (!audioProviders.some(({ definition }) => definition.id === audioProviderId))
+      setAudioProviderId(audioProviders[0]?.definition.id ?? "");
   }, [audioProviders, audioProviderId]);
   // 实时录音态
   const [recTitle, setRecTitle] = useState("");
@@ -246,80 +245,112 @@ export function MediaAddDialog({
     }
   };
 
-  const createOnline = async (selection: OnlineVideoSelection) => {
+  const handleOnlineVideoConfirm = async (payload: OnlineVideoPickerResult) => {
     const generation = ++onlineGeneration.current;
-    const result = await mutations.createItem({
-      kind: "video",
-      metaInfo: buildOnlineVideoMeta(
-        selection.providerId,
-        selection.ref,
-        selection.title,
-        selection.cover
-      ),
-      title: selection.title,
-      tags: parseTagInput(remoteTag),
-    });
-    if (generation !== onlineGeneration.current || !mutations.isCurrent()) return null;
-    if (!result.created) {
-      toast.info(mediaNoteT("library.plugin.duplicateSkipped"));
-      return null;
-    }
-    return result;
-  };
-  const createOnlineAudio = async (selection: OnlineAudioSelection) => {
-    const generation = ++onlineGeneration.current;
-    const result = await mutations.createItem({
-      kind: "audio",
-      metaInfo: buildOnlineAudioMeta(
-        selection.providerId,
-        selection.ref,
-        selection.title,
-        selection.cover
-      ),
-      title: selection.title,
-      tags: parseTagInput(remoteTag),
-    });
-    if (generation !== onlineGeneration.current || !mutations.isCurrent()) return null;
-    if (!result.created) {
-      toast.info(mediaNoteT("library.plugin.duplicateSkipped"));
-      return null;
-    }
-    return result;
-  };
-  const onlineBatch = useMemo<OnlineVideoBatchTarget>(() => {
-    let generation = 0;
-    let added = 0;
     const current = () => generation === onlineGeneration.current && mutations.isCurrent();
-    return {
-      start: async () => {
-        generation = ++onlineGeneration.current;
-        added = 0;
-        const tags = parseTagInput(remoteTag);
-        return async selection => {
-          if (!current()) throw new Error(mediaNoteT("library.databaseChanged"));
-          const result = await mutations.createItem({
-            kind: "video",
-            title: selection.title,
-            tags,
-            metaInfo: buildOnlineVideoMeta(
-              selection.providerId,
-              selection.ref,
-              selection.title,
-              selection.cover
-            ),
-          });
-          if (result.created) added++;
-          if (!current()) throw new Error(mediaNoteT("library.databaseChanged"));
-        };
-      },
-      finish: () => {
-        if (!current()) return;
-        setPluginOpen(false);
-        toast.success(mediaNoteT("library.add.onlineDone", { value1: added }));
-        handleOpenChange(false);
-      },
-    };
-  }, [mutations, remoteTag, onOpenChange]);
+    if (!current()) return;
+    const tags = parseTagInput(remoteTag);
+    if (payload.items.length === 1) {
+      const selected = payload.items[0];
+      const metaInfo = buildOnlineVideoMeta(
+        payload.providerId,
+        selected.ref,
+        selected.title,
+        selected.cover
+      );
+      const result = await mutations.createItem({
+        kind: "video",
+        metaInfo,
+        title: selected.title,
+        tags,
+      });
+      if (!current()) return;
+      setPluginOpen(false);
+      if (!result.created) {
+        toast.info(mediaNoteT("library.plugin.duplicateSkipped"));
+        return;
+      }
+      if (!mutations.isCurrent()) return;
+      handleOpenChange(false);
+      onCreated?.(result);
+      return;
+    }
+
+    let added = 0;
+    for (const selected of payload.items) {
+      if (!current()) return;
+      const metaInfo = buildOnlineVideoMeta(
+        payload.providerId,
+        selected.ref,
+        selected.title,
+        selected.cover
+      );
+      const result = await mutations.createItem({
+        kind: "video",
+        title: selected.title,
+        tags,
+        metaInfo,
+      });
+      if (result.created) added += 1;
+    }
+    if (!current()) return;
+    setPluginOpen(false);
+    toast.success(mediaNoteT("library.add.onlineDone", { value1: added }));
+    handleOpenChange(false);
+  };
+  const handleOnlineAudioConfirm = async (payload: OnlineAudioPickerResult) => {
+    const generation = ++onlineGeneration.current;
+    const current = () => generation === onlineGeneration.current && mutations.isCurrent();
+    if (!current()) return;
+    const tags = parseTagInput(remoteTag);
+    if (payload.items.length === 1) {
+      const selected = payload.items[0];
+      const metaInfo = buildOnlineAudioMeta(
+        payload.providerId,
+        selected.ref,
+        selected.title,
+        selected.cover
+      );
+      const result = await mutations.createItem({
+        kind: "audio",
+        metaInfo,
+        title: selected.title,
+        tags,
+      });
+      if (!current()) return;
+      setAudioPluginOpen(false);
+      if (!result.created) {
+        toast.info(mediaNoteT("library.plugin.duplicateSkipped"));
+        return;
+      }
+      if (!mutations.isCurrent()) return;
+      handleOpenChange(false);
+      onCreated?.(result);
+      return;
+    }
+
+    let added = 0;
+    for (const selected of payload.items) {
+      if (!current()) return;
+      const metaInfo = buildOnlineAudioMeta(
+        payload.providerId,
+        selected.ref,
+        selected.title,
+        selected.cover
+      );
+      const result = await mutations.createItem({
+        kind: "audio",
+        title: selected.title,
+        tags,
+        metaInfo,
+      });
+      if (result.created) added += 1;
+    }
+    if (!current()) return;
+    setAudioPluginOpen(false);
+    toast.success(mediaNoteT("library.add.onlineDone", { value1: added }));
+    handleOpenChange(false);
+  };
 
   const handleStartRec = async () => {
     setBusy(true);
@@ -560,7 +591,8 @@ export function MediaAddDialog({
                     {mediaNoteT("library.plugin.section")}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
-                    {providers.map(definition => {
+                    {providers.map(({ definition }) => {
+                      const Icon = definition.icon ?? Plug;
                       return (
                         <Button
                           key={`v:${definition.id}`}
@@ -570,12 +602,13 @@ export function MediaAddDialog({
                             setPluginOpen(true);
                           }}
                         >
-                          <Plug className="size-3.5" />
+                          <Icon className="size-3.5" />
                           {definition.name}
                         </Button>
                       );
                     })}
-                    {audioProviders.map(definition => {
+                    {audioProviders.map(({ definition }) => {
+                      const Icon = definition.icon ?? Plug;
                       return (
                         <Button
                           key={`a:${definition.id}`}
@@ -585,7 +618,7 @@ export function MediaAddDialog({
                             setAudioPluginOpen(true);
                           }}
                         >
-                          <Plug className="size-3.5" />
+                          <Icon className="size-3.5" />
                           {definition.name}
                         </Button>
                       );
@@ -686,22 +719,14 @@ export function MediaAddDialog({
             onlineGeneration.current++;
             setPluginOpen(false);
           }}
-          batch={onlineBatch}
-          onConfirm={selection => {
-            const pending = createOnline(selection);
+          onConfirm={result => {
+            const pending = handleOnlineVideoConfirm(result);
             const generation = onlineGeneration.current;
-            void pending
-              .then(result => {
-                if (generation !== onlineGeneration.current || !mutations.isCurrent()) return;
-                setPluginOpen(false);
-                if (!result) return;
-                handleOpenChange(false);
-                onCreated?.(result);
-              })
-              .catch(() => {
-                if (generation === onlineGeneration.current && mutations.isCurrent())
-                  toast.error(mediaNoteT("library.add.linkFailed"));
-              });
+            return pending.catch(error => {
+              if (generation === onlineGeneration.current && mutations.isCurrent())
+                toast.error(mediaNoteT("library.add.linkFailed"));
+              throw error;
+            });
           }}
         />
       )}
@@ -709,25 +734,19 @@ export function MediaAddDialog({
         <OnlineAudioSelectModal
           providerId={audioProviderId}
           open={audioPluginOpen && open}
+          initialUrl={remoteUrl}
           onCancel={() => {
             onlineGeneration.current++;
             setAudioPluginOpen(false);
           }}
-          onConfirm={selection => {
-            const pending = createOnlineAudio(selection);
+          onConfirm={result => {
+            const pending = handleOnlineAudioConfirm(result);
             const generation = onlineGeneration.current;
-            void pending
-              .then(result => {
-                if (generation !== onlineGeneration.current || !mutations.isCurrent()) return;
-                setAudioPluginOpen(false);
-                if (!result) return;
-                handleOpenChange(false);
-                onCreated?.(result);
-              })
-              .catch(() => {
-                if (generation === onlineGeneration.current && mutations.isCurrent())
-                  toast.error(mediaNoteT("library.add.linkFailed"));
-              });
+            return pending.catch(error => {
+              if (generation === onlineGeneration.current && mutations.isCurrent())
+                toast.error(mediaNoteT("library.add.linkFailed"));
+              throw error;
+            });
           }}
         />
       )}

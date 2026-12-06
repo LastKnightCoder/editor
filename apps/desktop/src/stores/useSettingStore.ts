@@ -221,6 +221,10 @@ export interface ISetting {
   onlineVideo: {
     configurations: Record<string, unknown>;
   };
+  /** 在线音频提供方插件配置，键为插件 ID，结构由插件定义。 */
+  onlineAudio: {
+    configurations: Record<string, unknown>;
+  };
   misc: {
     webClip: {
       translateToChinese: boolean;
@@ -446,6 +450,9 @@ const initialState: IState = {
       plugins: {},
     },
     onlineVideo: {
+      configurations: {},
+    },
+    onlineAudio: {
       configurations: {},
     },
     misc: {

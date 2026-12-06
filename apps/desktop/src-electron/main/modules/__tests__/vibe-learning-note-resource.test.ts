@@ -1,3 +1,5 @@
+import Database from "better-sqlite3";
+import MAIN_SCHEMA_SQL from "../../../../../../packages/db-schema/schema/main.sql?raw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
@@ -81,10 +83,7 @@ describe("VibeLearningResourceTable.ensureNoteResource", () => {
       transcriptSegments: null,
     } as const;
 
-    vi.spyOn(
-      VibeLearningResourceTable,
-      "getNoteResourceByContentId",
-    ).mockReturnValue(null);
+    vi.spyOn(VibeLearningResourceTable, "getNoteResourceByContentId").mockReturnValue(null);
     const createSpy = vi
       .spyOn(VibeLearningResourceTable, "createResource")
       .mockReturnValue(createdResource);
@@ -109,7 +108,7 @@ describe("VibeLearningResourceTable.ensureNoteResource", () => {
         originalPath: "note://9002",
         resourceType: "md",
         sourceType: "note",
-      }),
+      })
     );
     expect(createSpy.mock.calls[0]?.[1]).toEqual(
       expect.objectContaining({
@@ -119,7 +118,48 @@ describe("VibeLearningResourceTable.ensureNoteResource", () => {
           title: "重点提炼",
           originalId: 22,
         }),
-      }),
+      })
     );
   });
+});
+
+it("在线视频批量写入可回滚，按私有引用复用空 URL 资料并保持选中顺序", () => {
+  const db = new Database(":memory:");
+  db.exec(MAIN_SCHEMA_SQL);
+  db.prepare(
+    "INSERT INTO vibe_learning_project (id,create_time,update_time,title,desc) VALUES (1,1,1,'Notebook','[]')"
+  ).run();
+  try {
+    const inputs = ["a", "b"].map(id => ({
+      projectId: 1,
+      name: `${id}.mp4`,
+      originalPath: "",
+      resourceType: "video" as const,
+      sourceType: "cloud",
+      sourceMetaInfo: JSON.stringify({ type: "cloud", id, title: id }),
+    }));
+    db.exec(
+      "CREATE TRIGGER reject_second BEFORE INSERT ON vibe_learning_resources WHEN NEW.name='b.mp4' BEGIN SELECT RAISE(ABORT, 'resource rejected'); END;"
+    );
+    expect(() => VibeLearningResourceTable.ensureOnlineVideoResources(db, inputs)).toThrow(
+      "resource rejected"
+    );
+    expect(VibeLearningResourceTable.getResourcesByProjectId(db, 1)).toEqual([]);
+    db.exec("DROP TRIGGER reject_second");
+    const first = VibeLearningResourceTable.ensureOnlineVideoResources(db, inputs);
+    const retry = VibeLearningResourceTable.ensureOnlineVideoResources(
+      db,
+      inputs.map(input => ({
+        ...input,
+        sourceMetaInfo: input.sourceMetaInfo.replace('"title":"a"', '"title":"new title"'),
+      }))
+    );
+    expect(retry.map(item => item.id)).toEqual(first.map(item => item.id));
+    expect(VibeLearningResourceTable.getResourcesByProjectId(db, 1).map(item => item.id)).toEqual(
+      first.map(item => item.id)
+    );
+    expect(first[0].id).not.toBe(first[1].id);
+  } finally {
+    db.close();
+  }
 });

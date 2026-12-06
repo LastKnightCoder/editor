@@ -203,6 +203,18 @@ class UserSettingModule {
     }));
   }
 
+  /** 在线音频提供方每个插件一份配置，不改变其他插件的配置。 */
+  async updateAudioPlugin(pluginId: string, config: unknown): Promise<void> {
+    const snapshot = structuredClone(config);
+    await this.updateSetting(current => ({
+      ...current,
+      onlineAudio: {
+        ...current.onlineAudio,
+        configurations: { ...current.onlineAudio?.configurations, [pluginId]: snapshot },
+      },
+    }));
+  }
+
   /** 嵌入插件每个插件一份连接配置，不影响其他插件与当前选用。 */
   async updateEmbeddingPlugin(pluginId: string, config: unknown): Promise<void> {
     const snapshot = structuredClone(config);

@@ -26,7 +26,10 @@ interface Host {
 
 interface Pending {
   caller: number;
+  contents: WebContents | null;
+  picker: boolean;
   host: Host;
+  selection?: { resolve(): void; reject(error: Error): void };
   resolve(value: unknown): void;
   reject(error: Error): void;
 }
@@ -95,7 +98,11 @@ export class PluginMediaRelay<
     if (host?.session !== session) return;
     host.state = {
       ready: state.ready === true,
-      providers: state.providers.map(({ id, name }) => ({ id, name })),
+      providers: state.providers.map(({ id, name, pickerSize }) => ({
+        id,
+        name,
+        ...(pickerSize === "md" || pickerSize === "lg" ? { pickerSize } : {}),
+      })),
     };
     this.broadcast();
   }
@@ -134,6 +141,7 @@ export class PluginMediaRelay<
       if (pending.caller === owner || pending.host.contents.id === owner) {
         this.pending.delete(id);
         this.notifyCancel(pending.host, id);
+        pending.selection?.reject(new VideoHostFailure("hostReleased"));
         pending.reject(new VideoHostFailure("hostReleased", {}, { name: "AbortError" }));
       }
   }
@@ -159,7 +167,14 @@ export class PluginMediaRelay<
     if (this.pending.has(requestId))
       return Promise.reject(new VideoHostFailure("requestDuplicate"));
     return new Promise<unknown>((resolve, reject) => {
-      this.pending.set(requestId, { caller: caller?.id ?? MAIN_CALLER, host, resolve, reject });
+      this.pending.set(requestId, {
+        caller: caller?.id ?? MAIN_CALLER,
+        contents: caller,
+        picker: request.kind === "picker",
+        host,
+        resolve,
+        reject,
+      });
       try {
         host.contents.send(`plugin-${this.channel}:request`, {
           requestId,
@@ -178,6 +193,7 @@ export class PluginMediaRelay<
     if (!pending || pending.caller !== caller) return;
     this.pending.delete(requestId);
     this.notifyCancel(pending.host, requestId);
+    pending.selection?.reject(new VideoHostFailure("requestCancelled"));
     pending.reject(new VideoHostFailure("requestCancelled", {}, { name: "AbortError" }));
   }
 
@@ -190,8 +206,49 @@ export class PluginMediaRelay<
     )
       return;
     this.pending.delete(reply.requestId);
+    pending.selection?.reject(new VideoHostFailure("requestCancelled"));
     if (reply.response.ok) pending.resolve(reply.response.value);
     else pending.reject(videoHostFailureFromData(reply.response.failure));
+  }
+
+  /** 选择界面留在主窗口，只有发起窗口确认写入成功后才结束提交。 */
+  async select(
+    owner: number,
+    requestId: string,
+    selection: unknown
+  ): Promise<VideoHostResponse<void>> {
+    const pending = this.pending.get(requestId);
+    if (
+      !pending?.picker ||
+      pending.host.contents.id !== owner ||
+      !pending.contents ||
+      pending.contents.isDestroyed()
+    )
+      return { ok: false, failure: videoHostFailureData(new VideoHostFailure("callerClosed")) };
+    if (pending.selection)
+      return { ok: false, failure: videoHostFailureData(new VideoHostFailure("requestDuplicate")) };
+    try {
+      await new Promise<void>((resolve, reject) => {
+        pending.selection = { resolve, reject };
+        try {
+          pending.contents?.send(`plugin-${this.channel}:selection`, { requestId, selection });
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
+      return { ok: true, value: undefined };
+    } catch (error) {
+      return { ok: false, failure: videoHostFailureData(error) };
+    } finally {
+      pending.selection = undefined;
+    }
+  }
+
+  selectionReply(caller: number, requestId: string, response: VideoHostResponse<void>): void {
+    const pending = this.pending.get(requestId);
+    if (!pending || pending.caller !== caller || !pending.selection) return;
+    if (response.ok) pending.selection.resolve();
+    else pending.selection.reject(videoHostFailureFromData(response.failure));
   }
 
   /** IPC-only envelope; request/call keep their original rejection contract. */

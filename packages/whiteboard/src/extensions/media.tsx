@@ -30,7 +30,10 @@ export interface MediaCapabilities {
 export interface MediaExtensionOptions {
   resolveUrl?: (url: string) => Promise<string>;
   /** 音频插件提供的音频取播放地址；缺省时这类音频无法播放 */
-  resolveOnlineAudio?: (meta: OnlineAudioMeta) => Promise<string>;
+  resolveOnlineAudio?: (
+    meta: OnlineAudioMeta,
+    signal: AbortSignal
+  ) => Promise<{ url: string; release(): void }>;
   actions?: readonly string[];
   videoSources?: () => readonly VideoSourceEntry[];
   audioSources?: () => readonly VideoSourceEntry[];

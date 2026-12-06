@@ -12,22 +12,25 @@ import {
   Clapperboard,
   FileText,
   Globe,
+  MonitorPlay,
   NotebookPen,
   Plus,
   Upload as UploadIcon,
 } from "lucide-react";
 import { useMemoizedFn } from "ahooks";
-import { Button, Dialog, DialogBody, Segmented, Select, Spinner, cn, toast } from "@tau/ui";
+import { Button, Dialog, DialogBody, Segmented, Spinner, cn, toast } from "@tau/ui";
 import { ResourceSelectInput } from "@/components/ResourceSelectDialog";
-
-import LocalImage from "@/components/LocalImage";
 import { EntityPicker } from "@/components/EntityPicker";
+import {
+  OnlineVideoPickerSlot,
+  type OnlineVideoPickerResult,
+} from "@/components/OnlineVideoSelectModal";
 import type { EntityCandidate, EntityKind } from "@/types/entity";
 import {
   createVLResource,
   addVLIndexTask,
   ensureVLNoteResource,
-  reorderVLResources,
+  ensureVLOnlineVideoResources,
 } from "@/commands/vibe-learning";
 import { uploadResource } from "@/hooks/useUploadResource";
 import { desktopFetch } from "@/commands/fetch";
@@ -35,20 +38,7 @@ import { createSmartExtractProvider } from "@/utils/web-clipper/providers";
 import { collectClipStream } from "@/utils/web-clipper/stream";
 import { Webview } from "@tau/shared";
 import type { WebviewRef } from "@tau/shared";
-import { useOnlineVideoResolver, type OnlineVideoSelection } from "@/hooks/useOnlineVideoResolver";
-import {
-  useOnlineVideoBatch,
-  useOnlineVideoList,
-  useVideoBatchHeader,
-  type OnlineVideoBatchTarget,
-} from "@/hooks/useOnlineVideoBatch";
-import {
-  VideoBatchDialogContent,
-  VideoBatchDialogFooter,
-  VideoListHint,
-} from "@/components/OnlineVideoSelectModal/VideoListRows";
-import { useVideoSelectorI18n } from "@/services/video-selector.i18n";
-import { useVideoProviders } from "@/hooks/useVideoProviders";
+import { useVideoPickerProviders } from "@/hooks/useVideoProviders";
 import { buildOnlineVideoMeta } from "@/types/online-video";
 import { importPdf, savePdfThumbnail } from "@/commands";
 import { isElectron } from "@/electron";
@@ -180,7 +170,6 @@ const extractTitleFromHtml = (html: string): string | null => {
 
 const AddResourceModal = memo((props: AddResourceModalProps) => {
   useNotebookI18n();
-  const { t: videoT } = useVideoSelectorI18n();
   const {
     open,
     projectId,
@@ -208,93 +197,63 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
   const [resourceTitle, setResourceTitle] = useState("");
   const [processingStep, setProcessingStep] = useState<ProcessingStep>("idle");
   const [error, setError] = useState<{ cause: unknown } | null>(null);
-  const [videoLocalError, setVideoLocalError] = useState<{ cause: unknown } | null>(null);
 
-  // 视频相关状态
-  const [videoUrl, setVideoUrl] = useState("");
+  // 视频相关状态（选片 UI 交由各视频提供方插件的 picker 原位渲染）
   const [videoPhase, setVideoPhase] = useState<VideoPhase>("idle");
-  const { providers: videoProviders } = useVideoProviders();
+  const [videoPickerLocked, setVideoPickerLocked] = useState(false);
+  const videoProviders = useVideoPickerProviders();
   const [videoSource, setVideoSource] = useState("");
-  // 选中的插件被停用时回落到第一个启用的视频插件
   const activeVideoProvider =
-    videoProviders.find(provider => provider.id === videoSource) ?? videoProviders[0];
-  const activeVideoSource = activeVideoProvider?.id ?? "";
-  const videoResolver = useOnlineVideoResolver(activeVideoSource);
-  const { analyzing: isAnalyzing, error: rawVideoError, resolved: videoInfo } = videoResolver;
-  const videoError = videoLocalError
-    ? notebookError(videoLocalError.cause, "resource.videoFailed")
-    : rawVideoError;
-  const videoStep = videoPhase !== "idle" ? videoPhase : videoInfo ? "config" : "input";
-  const videoInputRef = useRef<HTMLInputElement>(null);
+    videoProviders.find(entry => entry.definition.id === videoSource) ?? videoProviders[0];
+  const activeVideoSource = activeVideoProvider?.definition.id ?? "";
 
-  const addVideoResource = useMemoizedFn(async (selection: OnlineVideoSelection) => {
-    const name = `${selection.title}.mp4`;
-    const resource = await createVLResource({
-      projectId,
-      name,
-      originalPath: selection.url,
-      resourceType: "video",
-      sourceType: selection.providerId,
-      sourceMetaInfo: JSON.stringify(
-        buildOnlineVideoMeta(selection.providerId, selection.ref, selection.title, selection.cover)
-      ),
-    });
-    await addVLIndexTask({
-      resourceId: resource.id,
-      projectId,
-      mainDbName,
-      originalPath: selection.url,
-      resourceName: name,
-      type: "full",
-    });
-    return resource;
-  });
-
-  // 批量加入合集 / 分 P：createVLResource 默认把新项插到最前，按列表下标重排以保持集数顺序
-  const videoBatchTarget = useMemo<OnlineVideoBatchTarget>(
-    () => ({
-      start: async () => {
-        const created = new Map<number, number>();
-        return async (selection, index) => {
-          const resource = await addVideoResource(selection);
-          created.set(index, resource.id);
-          if (created.size > 1) {
-            const orderedIds = [...created.entries()].sort(([a], [b]) => a - b).map(([, id]) => id);
-            try {
-              await reorderVLResources(projectId, orderedIds);
-            } catch (err) {
-              console.error("Failed to reorder batch video resources:", err);
-            }
-          }
-          notifySuccess();
-        };
-      },
-      finish: added => {
-        if (added > 0) {
-          notifySuccess();
-          toast.success(notebookCount("resource.videosAdded", added));
+  const handleVideoPickerConfirm = useMemoizedFn(async (result: OnlineVideoPickerResult) => {
+    setVideoPhase("adding");
+    try {
+      const commands = bindDatabaseCommands(
+        { ensureVLOnlineVideoResources, addVLIndexTask },
+        {
+          databaseName: mainDbName,
+          connectionId,
         }
-        closeModal();
-      },
-    }),
-    [addVideoResource, projectId, notifySuccess, closeModal]
-  );
-
-  const batchProviderId = videoInfo?.providerId ?? activeVideoSource;
-  const batchProviderName =
-    videoInfo?.providerName ?? activeVideoProvider?.name ?? activeVideoSource;
-  const videoBatch = useOnlineVideoBatch(batchProviderId, batchProviderName, videoBatchTarget);
-  const videoList = videoInfo?.list;
-  const videoListPicker = useOnlineVideoList(videoList);
-  const videoProgress = !!videoList && videoBatch.rows.size > 0;
-  const videoListMode =
-    activeTab === "video" && !!videoList && (videoListPicker.picking || videoProgress);
-  const videoBatchHeader = useVideoBatchHeader(
-    videoList,
-    batchProviderName,
-    videoBatch.rows,
-    videoBatch.running
-  );
+      );
+      const resources = await commands.ensureVLOnlineVideoResources(
+        result.items.map(item => ({
+          projectId,
+          name: `${item.title}.mp4`,
+          originalPath: item.url ?? "",
+          resourceType: "video",
+          sourceType: result.providerId,
+          sourceMetaInfo: JSON.stringify(
+            buildOnlineVideoMeta(result.providerId, item.ref, item.title, item.cover)
+          ),
+        }))
+      );
+      for (const resource of resources) {
+        await commands.addVLIndexTask({
+          resourceId: resource.id,
+          projectId,
+          mainDbName,
+          originalPath: resource.originalPath,
+          resourceName: resource.name,
+          type: "full",
+        });
+      }
+      notifySuccess();
+      setVideoPhase("done");
+      toast.success(
+        result.items.length > 1
+          ? notebookCount("resource.videosAdded", result.items.length)
+          : t("resource.videoSuccess")
+      );
+      closeModal();
+    } catch (err) {
+      console.error("Add video failed:", err);
+      setVideoPhase("idle");
+      toast.error(notebookError(err, "resource.videoFailed"));
+      throw err;
+    }
+  });
 
   // 笔记：关掉本弹窗后打开公共检索（EntityPicker）；PDF 库：打开 SelectPdfDialog
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -323,12 +282,8 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
     setProcessingStep("idle");
     setError(null);
     // 重置视频状态
-    setVideoUrl("");
     setVideoPhase("idle");
-    videoResolver.reset();
-    videoBatch.reset();
-    videoListPicker.reset();
-    setVideoLocalError(null);
+    setVideoPickerLocked(false);
     // 重置 Webview 状态
     setWebviewUrl(null);
     webviewLoadResolve.current = null;
@@ -662,46 +617,6 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
     }
   });
 
-  const handleAnalyzeVideo = useMemoizedFn(() => {
-    if (!videoUrl.trim()) {
-      setVideoLocalError({ cause: new NotebookUiError("resource.enterVideo", "请输入视频链接") });
-      return;
-    }
-    setVideoLocalError(null);
-    void videoResolver.analyze(videoUrl);
-  });
-
-  const handleAddVideo = useMemoizedFn(async () => {
-    const selection = videoResolver.selection();
-    if (!selection) return;
-    setVideoPhase("adding");
-    videoResolver.setError(null);
-    setVideoLocalError(null);
-
-    try {
-      await addVideoResource(selection);
-
-      setVideoPhase("done");
-      toast.success(t("resource.videoSuccess"));
-      notifySuccess();
-
-      setTimeout(() => {
-        closeModal();
-      }, 1000);
-    } catch (err) {
-      console.error("Add video failed:", err);
-      setVideoLocalError({ cause: err });
-      setVideoPhase("idle");
-    }
-  });
-
-  const handleVideoBack = useMemoizedFn(() => {
-    videoResolver.reset();
-    videoBatch.reset();
-    videoListPicker.reset();
-    setVideoLocalError(null);
-  });
-
   // 笔记：EntityPicker 的类型 → 资料里记录的笔记类型
   const NOTE_KINDS: EntityKind[] = ["card", "article", "project_item", "diary-moment"];
   const NOTE_TYPE: Record<string, string> = {
@@ -745,14 +660,12 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
   const busy =
     uploading ||
     (processingStep !== "idle" && processingStep !== "done") ||
-    isAnalyzing ||
-    videoStep === "adding" ||
-    videoBatch.running;
+    videoPhase === "adding" ||
+    videoPickerLocked;
 
   const handleDialogClose = useMemoizedFn(() => {
     if (busy) return;
-    if (activeTab === "video" && videoProgress) videoBatch.finish();
-    else closeModal();
+    closeModal();
   });
 
   const fileTab = (
@@ -850,96 +763,54 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
     );
 
   const videoTab =
-    videoStep === "done" ? (
+    videoPhase === "done" ? (
       <StatusBlock tone="ok" text={t("resource.added")} sub={t("resource.videoBackground")} />
-    ) : videoStep === "adding" ? (
-      <StatusBlock text={t("resource.addingVideo")} />
-    ) : videoStep === "config" && videoInfo ? (
-      <div className="flex flex-col gap-3.5">
-        <div className="flex items-center gap-3">
-          {videoInfo.cover && (
-            <LocalImage
-              url={videoInfo.cover}
-              alt={videoInfo.title}
-              className="rounded-tau-sm h-[54px] w-24 shrink-0 object-cover"
-            />
-          )}
-          <div className="min-w-0 flex-1">
-            <div
-              className="text-tau-body text-ink-1 truncate font-semibold"
-              title={videoInfo.title}
-            >
-              {videoInfo.title}
-            </div>
-            <div className="text-tau-sm text-ink-3">{videoInfo.providerName}</div>
-          </div>
-        </div>
-        {videoInfo.variants.length > 1 && (
-          <FieldRow label={t("resource.resolution")}>
-            <Select
-              aria-label={t("resource.resolution")}
-              value={videoResolver.variant}
-              onValueChange={v => videoResolver.setVariant(v)}
-              options={videoInfo.variants.map((item, index) => ({
-                value: index,
-                label: item.hint ? `${item.label} · ${item.hint}` : item.label,
-              }))}
-            />
-          </FieldRow>
-        )}
-        {videoList && (
-          <VideoListHint
-            text={videoT("partOf", {
-              label: videoList.label,
-              title: videoList.title,
-              count: videoList.items.length,
-            })}
-            action={videoT("pickMany")}
-            onPick={() => videoListPicker.setPicking(true)}
-          />
-        )}
-        {videoError && <ErrorNote text={videoError} />}
-      </div>
+    ) : videoProviders.length === 0 ? (
+      <p className="text-tau-meta text-ink-2 m-0">{t("resource.pluginHint")}</p>
     ) : (
       <div className="flex flex-col gap-3.5">
-        {videoProviders.length === 0 ? (
-          <p className="text-tau-meta text-ink-2 m-0">{t("resource.pluginHint")}</p>
-        ) : (
-          videoProviders.length > 1 && (
-            <FieldRow label={t("resource.source")}>
-              <Select
-                aria-label={t("resource.videoSource")}
-                value={activeVideoSource}
-                onValueChange={value => {
-                  setVideoSource(value);
-                  videoResolver.setError(null);
-                  setVideoLocalError(null);
-                }}
-                options={videoProviders.map(provider => ({
-                  value: provider.id,
-                  label: provider.name,
-                }))}
-              />
-            </FieldRow>
-          )
+        {videoProviders.length > 1 && (
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="tablist"
+            aria-label={t("resource.videoSource")}
+          >
+            {videoProviders.map(({ definition }) => {
+              const active = definition.id === activeVideoSource;
+              const Icon = definition.icon ?? MonitorPlay;
+              return (
+                <button
+                  key={definition.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  disabled={busy}
+                  onClick={() => setVideoSource(definition.id)}
+                  className={cn(
+                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+                    active
+                      ? "border-accent/35 bg-accent-soft text-accent"
+                      : "border-line-1 bg-surface text-ink-2 hover:bg-hover hover:text-ink-1"
+                  )}
+                >
+                  <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
+                  <span>{definition.name}</span>
+                </button>
+              );
+            })}
+          </div>
         )}
-        <FieldRow label={t("resource.videoLink")}>
-          <ResourceSelectInput
-            data-autofocus
-            ref={videoInputRef}
-            type="url"
-            value={videoUrl}
-            onChange={e => {
-              setVideoUrl(e.target.value);
-              videoResolver.setError(null);
-              setVideoLocalError(null);
-            }}
-            placeholder={t("resource.pasteVideo")}
-            disabled={isAnalyzing || !activeVideoSource}
-            onKeyDown={e => e.key === "Enter" && !isAnalyzing && handleAnalyzeVideo()}
+        {activeVideoSource && (
+          <OnlineVideoPickerSlot
+            key={activeVideoSource}
+            providerId={activeVideoSource}
+            multiple
+            embedded
+            setLocked={setVideoPickerLocked}
+            onConfirm={handleVideoPickerConfirm}
+            onCancel={closeModal}
           />
-        </FieldRow>
-        {videoError && <ErrorNote text={videoError} />}
+        )}
       </div>
     );
 
@@ -1030,23 +901,11 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
     </div>
   );
 
+  const hasEmbeddedVideoPicker =
+    activeTab === "video" && videoPhase !== "done" && videoProviders.length > 0;
+
   const footer = (() => {
-    if (videoListMode && videoList) {
-      return (
-        <VideoBatchDialogFooter
-          rows={videoBatch.rows}
-          running={videoBatch.running}
-          selectedCount={videoListPicker.selected.size}
-          onBack={() =>
-            videoList.current === undefined ? handleVideoBack() : videoListPicker.setPicking(false)
-          }
-          onAdd={() => void videoBatch.run(videoList, videoListPicker.selectedIndexes)}
-          onStop={videoBatch.stop}
-          onFinish={videoBatch.finish}
-          onRetryFailed={indexes => void videoBatch.run(videoList, indexes)}
-        />
-      );
-    }
+    if (hasEmbeddedVideoPicker) return undefined;
     if (activeTab === "url" && processingStep === "idle")
       return (
         <>
@@ -1058,59 +917,26 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
           </Button>
         </>
       );
-    if (activeTab === "video" && videoStep === "input")
-      return (
-        <>
-          <Button variant="secondary" size="sm" disabled={isAnalyzing} onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            loading={isAnalyzing}
-            loadingText={t("resource.parsing")}
-            disabled={!videoUrl.trim() || !activeVideoSource}
-            onClick={handleAnalyzeVideo}
-          >
-            {t("resource.parseVideo")}
-          </Button>
-        </>
-      );
-    if (activeTab === "video" && videoStep === "config")
-      return (
-        <>
-          <Button variant="secondary" size="sm" onClick={handleVideoBack}>
-            {t("common.back")}
-          </Button>
-          <Button variant="primary" size="sm" onClick={handleAddVideo}>
-            {t("resource.add")}
-          </Button>
-        </>
-      );
     return (
       <Button variant="secondary" size="sm" disabled={busy} onClick={onClose}>
-        {uploadedFiles.length > 0 || processingStep === "done" || videoStep === "done"
+        {uploadedFiles.length > 0 || processingStep === "done" || videoPhase === "done"
           ? t("common.done")
           : t("common.cancel")}
       </Button>
     );
   })();
 
+  const dialogWidth =
+    hasEmbeddedVideoPicker && activeVideoProvider?.definition.pickerSize === "lg" ? 640 : 540;
+
   return (
     <>
       <Dialog
         open={open}
         onOpenChange={next => !next && handleDialogClose()}
-        title={videoListMode ? videoBatchHeader.title : t("resource.addTitle")}
-        subtitle={videoListMode ? videoBatchHeader.subtitle : undefined}
-        icon={
-          videoListMode ? (
-            <Clapperboard className="size-4" strokeWidth={1.75} />
-          ) : (
-            <Plus className="size-4" strokeWidth={1.75} />
-          )
-        }
-        width={videoListMode ? 560 : 540}
+        title={t("resource.addTitle")}
+        icon={<Plus className="size-4" strokeWidth={1.75} />}
+        width={dialogWidth}
         locked={busy}
         footer={footer}
       >
@@ -1126,39 +952,28 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
               />
             </div>
           )}
-          {videoListMode && videoList ? (
-            <VideoBatchDialogContent
-              list={videoList}
-              rows={videoBatch.rows}
-              selected={videoListPicker.selected}
-              allSelected={videoListPicker.allSelected}
-              onToggle={videoListPicker.toggle}
-              onToggleAll={videoListPicker.toggleAll}
-            />
-          ) : (
-            <div className="flex flex-col gap-4">
-              <Segmented
-                label={t("resource.resourceSource")}
-                size="md"
-                value={activeTab}
-                onValueChange={v => setActiveTab(v as TabType)}
-                disabled={busy}
-              >
-                <Segmented.Item value="file" icon={FileText} label={t("resource.file")} />
-                {isElectron && (
-                  <Segmented.Item value="pdf" icon={BookOpen} label={t("resource.pdfLibrary")} />
-                )}
-                <Segmented.Item value="url" icon={Globe} label={t("resource.web")} />
-                <Segmented.Item value="video" icon={Clapperboard} label={t("resource.video")} />
-                <Segmented.Item value="note" icon={NotebookPen} label={t("kind.note")} />
-              </Segmented>
-              {activeTab === "file" && fileTab}
-              {activeTab === "pdf" && pdfLibraryTab}
-              {activeTab === "url" && urlTab}
-              {activeTab === "video" && videoTab}
-              {activeTab === "note" && noteTab}
-            </div>
-          )}
+          <div className="flex flex-col gap-4">
+            <Segmented
+              label={t("resource.resourceSource")}
+              size="md"
+              value={activeTab}
+              onValueChange={v => setActiveTab(v as TabType)}
+              disabled={busy}
+            >
+              <Segmented.Item value="file" icon={FileText} label={t("resource.file")} />
+              {isElectron && (
+                <Segmented.Item value="pdf" icon={BookOpen} label={t("resource.pdfLibrary")} />
+              )}
+              <Segmented.Item value="url" icon={Globe} label={t("resource.web")} />
+              <Segmented.Item value="video" icon={Clapperboard} label={t("resource.video")} />
+              <Segmented.Item value="note" icon={NotebookPen} label={t("kind.note")} />
+            </Segmented>
+            {activeTab === "file" && fileTab}
+            {activeTab === "pdf" && pdfLibraryTab}
+            {activeTab === "url" && urlTab}
+            {activeTab === "video" && videoTab}
+            {activeTab === "note" && noteTab}
+          </div>
         </DialogBody>
       </Dialog>
       <EntityPicker

@@ -378,6 +378,14 @@ export default {
         await userSetting.updateVideoPlugin(pluginId, copyJson(config));
       }
     );
+    ipcMain.handle(
+      "plugin-local:audio-config",
+      async (_event, pluginId: string, config: import("@tau/plugins").JsonValue) => {
+        const artifact = await packages.load(pluginId);
+        if (artifact.manifest.id !== pluginId) throw new Error("插件身份无效");
+        await userSetting.updateAudioPlugin(pluginId, copyJson(config));
+      }
+    );
     for (const [channel, relay, name] of [
       ["video", pluginVideoRelay, "视频"],
       ["audio", pluginAudioRelay, "音频"],
@@ -406,6 +414,17 @@ export default {
       );
       ipcMain.handle(`plugin-local:${channel}-cancel`, (event, id: string) =>
         relay.cancel(event.sender.id, id)
+      );
+      ipcMain.handle(`plugin-local:${channel}-selection`, (event, id: string, selection: unknown) =>
+        relay.select(event.sender.id, id, selection)
+      );
+      ipcMain.handle(
+        `plugin-local:${channel}-selection-reply`,
+        (
+          event,
+          id: string,
+          response: import("../../../shared/video-host-failure").VideoHostResponse<void>
+        ) => relay.selectionReply(event.sender.id, id, response)
       );
     }
     ipcMain.handle(

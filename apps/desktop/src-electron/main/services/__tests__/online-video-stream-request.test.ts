@@ -3,7 +3,11 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { beforeEach, expect, it, vi } from "vitest";
-import { requestVideoStream } from "../online-video-stream-request";
+import {
+  requestVideoStream,
+  fetchMediaStream,
+  type VideoStreamFetch,
+} from "../online-video-stream-request";
 
 const wire = vi.hoisted(() => ({
   lookup: vi.fn(),
@@ -79,4 +83,50 @@ it("压缩清单解码后删除压缩长度，取消在途读取也能回收流"
   expect(await new Response(response.body).text()).toBe(playlist);
   const cancelled = await requestVideoStream("https://cdn.test/master.m3u8", options());
   await cancelled.body?.cancel();
+});
+
+it("下载与播放逐跳校验目标，跨源跳转不转发任何来源凭证", async () => {
+  const transport = vi.fn<VideoStreamFetch>();
+  transport.mockResolvedValueOnce(
+    new Response(null, { status: 302, headers: { location: "https://other.test/audio" } })
+  );
+  transport.mockResolvedValueOnce(new Response("audio"));
+  const response = await fetchMediaStream(
+    {
+      url: "https://cdn.test/audio",
+      headers: {
+        Cookie: "sid=synthetic",
+        Authorization: "Bearer synthetic",
+        "X-API-Key": "synthetic",
+      },
+    },
+    { signal: new AbortController().signal, fetchImpl: transport }
+  );
+  expect(transport.mock.calls[0][1].headers).toMatchObject({
+    cookie: "sid=synthetic",
+    authorization: "Bearer synthetic",
+    "x-api-key": "synthetic",
+  });
+  const forwarded = transport.mock.calls[1][1].headers;
+  expect(forwarded.cookie).toBeUndefined();
+  expect(forwarded.authorization).toBeUndefined();
+  expect(forwarded["x-api-key"]).toBeUndefined();
+  await response.body?.cancel();
+  transport.mockClear();
+  await expect(
+    fetchMediaStream(
+      { url: "http://127.0.0.1/audio" },
+      { signal: new AbortController().signal, fetchImpl: transport }
+    )
+  ).rejects.toMatchObject({ code: "destination" });
+  expect(transport).not.toHaveBeenCalled();
+  transport.mockResolvedValueOnce(
+    new Response(null, { status: 302, headers: { location: "http://cdn.test/audio" } })
+  );
+  await expect(
+    fetchMediaStream(
+      { url: "https://cdn.test/audio" },
+      { signal: new AbortController().signal, fetchImpl: transport }
+    )
+  ).rejects.toMatchObject({ code: "destination" });
 });

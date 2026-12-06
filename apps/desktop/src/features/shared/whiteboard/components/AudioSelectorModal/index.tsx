@@ -6,7 +6,7 @@ import { toast } from "@tau/ui";
 import RemoteAudioSelectModal from "@/components/RemoteAudioSelectModal";
 import TTSGenerateModal from "@/components/TTSGenerateModal";
 import OnlineAudioSelectModal, {
-  type OnlineAudioSelection,
+  type OnlineAudioPickerResult,
 } from "@/components/OnlineAudioSelectModal";
 import { buildOnlineAudioMeta } from "@/types/online-audio";
 import { Board as Board } from "@tau/whiteboard";
@@ -96,17 +96,20 @@ const AudioSelectorModal = ({ open, onClose, board, action }: AudioSelectorModal
     }
   });
 
-  const handleOnlineConfirm = useMemoizedFn(async (result: OnlineAudioSelection) => {
+  const handleOnlineConfirm = useMemoizedFn(async (result: OnlineAudioPickerResult) => {
+    const selected = result.items[0];
+    if (!selected) return;
     try {
       await AudioUtil.insertAudioFromMeta(
         board,
-        buildOnlineAudioMeta(result.providerId, result.ref, result.title, result.cover),
-        result.url
+        buildOnlineAudioMeta(result.providerId, selected.ref, selected.title, selected.cover),
+        selected.url ?? ""
       );
       handleClose();
     } catch (error) {
       console.error("添加插件音频失败:", error);
       toast.error(whiteboardAvT("error.audio"));
+      throw error;
     }
   });
 
@@ -143,6 +146,7 @@ const AudioSelectorModal = ({ open, onClose, board, action }: AudioSelectorModal
         <OnlineAudioSelectModal
           providerId={sourceId}
           open
+          multiple={false}
           onCancel={handleClose}
           onConfirm={handleOnlineConfirm}
         />

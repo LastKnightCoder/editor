@@ -178,3 +178,31 @@ it.runIf(process.env.TAU_PROJECT_TREE_STRESS === "1")(
   },
   120000
 );
+
+it.each(["video", "audio"] as const)(
+  "批量添加 %s 中途失败会回滚笔记与父文档，重试只写入一次",
+  kind => {
+    seed(1);
+    const before = ProjectTable.getProjectTree(db, 7).map(item => item.id);
+    const noteTable = kind === "video" ? "video_notes" : "audio_note_sources";
+    db.exec(`CREATE TRIGGER reject_second BEFORE INSERT ON ${noteTable}
+    WHEN json_extract(NEW.meta_info, '$.id') = 'b' BEGIN SELECT RAISE(ABORT, 'media rejected'); END;`);
+    const input = {
+      projectId: 7,
+      parentId: 1,
+      kind,
+      group: { title: "合集", content: [] },
+      items: ["a", "b"].map(id => ({ title: id, metaInfo: { type: "cloud.media", id } })),
+    };
+    expect(() => ProjectTable.addOnlineMedia(db, input)).toThrow("media rejected");
+    expect(ProjectTable.getProjectTree(db, 7).map(item => item.id)).toEqual(before);
+    expect(db.prepare(`SELECT id FROM ${noteTable}`).all()).toEqual([]);
+    db.exec("DROP TRIGGER reject_second");
+    const created = ProjectTable.addOnlineMedia(db, input);
+    expect(created.items.map(item => item.title)).toEqual(["a", "b"]);
+    expect(ProjectTable.getProjectItem(db, created.group!.id)?.children).toEqual(
+      created.items.map(item => item.id)
+    );
+    expect(ProjectTable.getProjectItem(db, 1)?.children).toEqual([created.group!.id]);
+  }
+);

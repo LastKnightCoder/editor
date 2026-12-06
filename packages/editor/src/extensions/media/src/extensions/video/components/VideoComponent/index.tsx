@@ -207,7 +207,11 @@ const VideoComponent = (props: IExtensionBaseProps<VideoElement>) => {
   ];
 
   // 包裹视频的容器，添加调整大小功能；也是业务内容源解析出地址后的通用播放入口
-  const renderPlayback = (videoUrl: string, useLocalVideo = true) => {
+  const renderPlayback = (
+    videoUrl: string,
+    useLocalVideo = true,
+    persistKey = src || element.uuid
+  ) => {
     const currentWidth = resize.size.width ?? width;
     const activePreset =
       currentWidth == null
@@ -217,6 +221,7 @@ const VideoComponent = (props: IExtensionBaseProps<VideoElement>) => {
       ref: videoRef,
       className: "w-full cursor-default",
       src: videoUrl,
+      persistKey,
       playbackRate,
       onPlaybackRateChange: handlePlaybackRateChange,
       info,
@@ -251,7 +256,7 @@ const VideoComponent = (props: IExtensionBaseProps<VideoElement>) => {
           <Video {...playerProps} controls />
         ) : (
           // 流式地址每次解析都会变，续播按节点的原始地址记忆
-          <VideoPlayer {...playerProps} persistKey={src} />
+          <VideoPlayer {...playerProps} />
         )}
         {!readOnly && isSelected && !touch && (
           <>
@@ -299,8 +304,8 @@ const VideoComponent = (props: IExtensionBaseProps<VideoElement>) => {
     <div contentEditable={false} className="relative">
       <div {...attributes}>
         <LoadingOverlay loading={!!uploading}>
-          <If condition={!src}>{renderEmpty()}</If>
-          <If condition={!!src}>
+          <If condition={!src && !matchedProvider}>{renderEmpty()}</If>
+          <If condition={!!src || !!matchedProvider}>
             {matchedProvider ? (
               <matchedProvider.Content
                 element={element}

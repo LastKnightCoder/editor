@@ -1,226 +1,213 @@
-import { useVideoSelectorI18n } from "@/services/video-selector.i18n";
-import { VideoSelectionFailure } from "@/services/video-selector-error";
-import { useEffect, useState } from "react";
+import { isElectron } from "@/electron";
+import { isMainWindow } from "@/utils/window-role";
+import { RemoteMediaPicker } from "@/components/OnlineMediaPicker/RemoteMediaPicker";
+import { useCallback, useEffect, useState } from "react";
+import { produce } from "immer";
 import { MonitorPlay } from "lucide-react";
-import { Button, Dialog, DialogBody, Select } from "@tau/ui";
-import {
-  ResourceSelectError,
-  ResourceSelectField,
-  ResourceSelectInput,
-  ResourceSelectPreview,
-} from "@/components/ResourceSelectDialog";
-import { useOnlineVideoResolver, type OnlineVideoSelection } from "@/hooks/useOnlineVideoResolver";
-import {
-  useOnlineVideoBatch,
-  useOnlineVideoList,
-  useVideoBatchHeader,
-  type OnlineVideoBatchTarget,
-} from "@/hooks/useOnlineVideoBatch";
-import { useVideoProviderName } from "@/hooks/useVideoProviders";
-import { VideoBatchDialogContent, VideoBatchDialogFooter, VideoListHint } from "./VideoListRows";
+import type { JsonValue, SelectedVideoItem, VideoPickerSelection } from "@tau/plugins";
+import { Button, Dialog, DialogBody, EmptyNote, UiProvider } from "@tau/ui";
+import { PickerLifetime, usePickerSession } from "@/app/plugins/picker-session";
+import { PluginComponentScope } from "@/app/plugins/component-scope";
+import { validateVideoPickerSelection } from "@/app/plugins/video-registry";
+import { savePluginVideoConfig } from "@/commands/plugin-video";
+import { RecoverableBoundary } from "@/components/ErrorState";
+import { useVideoPickerRegistration, useVideoProviderName } from "@/hooks/useVideoProviders";
+import { openPage } from "@/services/page-navigation";
+import { useVideoSelectorI18n } from "@/services/video-selector.i18n";
+import useSettingStore from "@/stores/useSettingStore";
 
-export type { OnlineVideoSelection } from "@/hooks/useOnlineVideoResolver";
-export type { OnlineVideoBatchTarget } from "@/hooks/useOnlineVideoBatch";
-
-interface OnlineVideoSelectModalProps {
-  /** 视频插件 ID，弹窗只用该插件解析 */
+export interface OnlineVideoPickerResult {
   providerId: string;
-  open: boolean;
-  onCancel: () => void;
-  onConfirm: (result: OnlineVideoSelection) => void;
-  /** 传入时支持从合集 / 分 P 中勾选多个一次添加；不传只添加单个 */
-  batch?: OnlineVideoBatchTarget;
-  initialUrl?: string;
+  providerName: string;
+  items: readonly SelectedVideoItem[];
+  groupTitle?: string;
 }
 
-/** 添加某个视频插件的视频：粘贴链接由该插件解析，解析后选择清晰度，或从所属列表勾选多个。 */
-export default function OnlineVideoSelectModal({
+export interface OnlineVideoPickerSlotProps {
+  providerId: string;
+  multiple?: boolean;
+  initialUrl?: string;
+  embedded?: boolean;
+  setLocked?: (locked: boolean) => void;
+  onConfirm: (result: OnlineVideoPickerResult) => void | Promise<void>;
+  onCancel: () => void;
+}
+
+const EMPTY_CONFIG: JsonValue = Object.freeze({});
+
+/** 挂载视频提供方插件自绘的选片组件（隔离错误边界、提供配置读写与插件上下文）。 */
+export function OnlineVideoPickerSlot(props: OnlineVideoPickerSlotProps) {
+  const providerName = String(useVideoProviderName(props.providerId) ?? props.providerId);
+  if (isElectron && !isMainWindow())
+    return <RemoteMediaPicker {...props} kind="video" providerName={providerName} />;
+  return <LocalOnlineVideoPickerSlot {...props} />;
+}
+
+function LocalOnlineVideoPickerSlot({
   providerId,
-  open,
-  onCancel,
+  multiple = true,
+  initialUrl,
+  embedded = false,
+  setLocked,
   onConfirm,
-  batch,
-  initialUrl = "",
-}: OnlineVideoSelectModalProps) {
+  onCancel,
+}: OnlineVideoPickerSlotProps) {
   const { t } = useVideoSelectorI18n();
-  const [url, setUrl] = useState(initialUrl);
-  const resolver = useOnlineVideoResolver(providerId);
-  const name = String(useVideoProviderName(providerId));
-  const runner = useOnlineVideoBatch(providerId, name, batch);
-  const { analyzing, error, resolved, variant, reset } = resolver;
-  const list = batch ? resolved?.list : undefined;
-  const picker = useOnlineVideoList(list);
-  const batchHeader = useVideoBatchHeader(list, name, runner.rows, runner.running);
+  const registration = useVideoPickerRegistration(providerId);
+  const providerName = String(useVideoProviderName(providerId) ?? providerId);
+  const storedConfig = useSettingStore(
+    state => (state.setting.onlineVideo.configurations[providerId] ?? EMPTY_CONFIG) as JsonValue
+  );
 
-  const { reset: resetBatch } = runner;
-  const { reset: resetPicker } = picker;
-  const { setError } = resolver;
-  const batchEnabled = !!batch;
+  const saveConfig = useCallback(
+    async (next: JsonValue) => {
+      registration?.context.signal.throwIfAborted();
+      await savePluginVideoConfig(providerId, next);
+      useSettingStore.setState(state => ({
+        setting: produce(state.setting, draft => {
+          draft.onlineVideo.configurations[providerId] = next;
+        }),
+      }));
+    },
+    [providerId, registration]
+  );
 
-  const resetAll = () => {
-    reset();
-    resetBatch();
-    resetPicker();
-  };
+  const handleConfirm = useCallback(
+    (selection: VideoPickerSelection) => {
+      const validated = validateVideoPickerSelection(selection, multiple);
+      return onConfirm({
+        providerId,
+        providerName: registration?.definition.name ?? providerName,
+        items: validated.items,
+        ...(validated.groupTitle ? { groupTitle: validated.groupTitle } : {}),
+      });
+    },
+    [multiple, onConfirm, providerId, providerName, registration]
+  );
 
-  useEffect(() => {
-    if (!open) return;
-    setUrl(initialUrl);
-    reset();
-    resetBatch();
-    resetPicker();
-  }, [open, initialUrl, providerId, reset, resetBatch, resetPicker]);
+  const session = usePickerSession(registration ?? providerId, setLocked, handleConfirm, onCancel);
+  const { cancel: cancelPicker } = session;
+  const openSettings = useCallback(() => {
+    cancelPicker();
+    void openPage("plugin-detail", { pluginId: providerId, tab: "settings" });
+  }, [cancelPicker, providerId]);
 
-  // 不支持批量的入口遇到纯列表链接时给出提示
-  useEffect(() => {
-    if (batchEnabled || !resolved?.list || resolved.list.current !== undefined) return;
-    reset();
-    setError(new VideoSelectionFailure("listOnly"));
-  }, [resolved, batchEnabled, reset, setError]);
-
-  const analyze = () => {
-    if (!url.trim()) {
-      resolver.setError(new VideoSelectionFailure("empty"));
-      return;
-    }
-    void resolver.analyze(url);
-  };
-
-  const confirm = () => {
-    const selection = resolver.selection();
-    if (selection) onConfirm(selection);
-  };
-
-  const progress = !!list && runner.rows.size > 0;
-  const close = () => {
-    if (runner.running) return;
-    if (progress) runner.finish();
-    else onCancel();
-  };
-
-  if (list && (picker.picking || progress)) {
+  if (!registration) {
     return (
-      <Dialog
-        open={open}
-        onOpenChange={next => !next && close()}
-        title={batchHeader.title}
-        subtitle={batchHeader.subtitle}
-        icon={<MonitorPlay className="size-4" strokeWidth={1.75} />}
-        size="lg"
-        locked={runner.running}
-        footer={
-          <VideoBatchDialogFooter
-            rows={runner.rows}
-            running={runner.running}
-            selectedCount={picker.selected.size}
-            onBack={() => (list.current === undefined ? resetAll() : picker.setPicking(false))}
-            onAdd={() => void runner.run(list, picker.selectedIndexes)}
-            onStop={runner.stop}
-            onFinish={runner.finish}
-            onRetryFailed={indexes => void runner.run(list, indexes)}
-          />
-        }
-      >
-        <DialogBody>
-          <VideoBatchDialogContent
-            list={list}
-            rows={runner.rows}
-            selected={picker.selected}
-            allSelected={picker.allSelected}
-            onToggle={picker.toggle}
-            onToggleAll={picker.toggleAll}
-          />
-        </DialogBody>
-      </Dialog>
+      <EmptyNote className="mt-0">{t("pickerUnavailable", { provider: providerName })}</EmptyNote>
     );
   }
+
+  const Picker = registration.definition.picker;
+  return (
+    <RecoverableBoundary
+      resetKeys={[providerId]}
+      fallback={({ error, reset }) => (
+        <div className="flex items-center gap-3">
+          <EmptyNote className="mt-0 min-w-0 flex-1">
+            {t("pickerFailed", {
+              message: error instanceof Error ? error.message : String(error),
+            })}
+          </EmptyNote>
+          <Button size="sm" variant="ghost" onClick={reset}>
+            {t("retry")}
+          </Button>
+        </div>
+      )}
+    >
+      <PickerLifetime release={session.release}>
+        <UiProvider className="contents">
+          <PluginComponentScope context={registration.context}>
+            <Picker
+              context={registration.context}
+              config={storedConfig}
+              saveConfig={saveConfig}
+              openSettings={openSettings}
+              multiple={multiple}
+              initialUrl={initialUrl}
+              embedded={embedded}
+              setLocked={session.lock}
+              onConfirm={session.confirm}
+              onCancel={session.cancel}
+            />
+          </PluginComponentScope>
+        </UiProvider>
+      </PickerLifetime>
+    </RecoverableBoundary>
+  );
+}
+
+interface OnlineVideoSelectModalProps {
+  /** 视频提供方插件 ID */
+  providerId: string;
+  open: boolean;
+  /** 当前入口是否支持一次添加多个视频（白板为 false，其余入口默认为 true） */
+  multiple?: boolean;
+  initialUrl?: string;
+  onCancel: () => void;
+  onConfirm: (result: OnlineVideoPickerResult) => void | Promise<void>;
+}
+
+/** 宿主统一的选片弹窗外框：负责 Esc / 遮罩 / 尺寸 / 错误边界，内部选片完全交给插件 picker。 */
+function LocalOnlineVideoSelectModal({
+  providerId,
+  open,
+  multiple = true,
+  initialUrl,
+  onCancel,
+  onConfirm,
+}: OnlineVideoSelectModalProps) {
+  const { t } = useVideoSelectorI18n();
+  const registration = useVideoPickerRegistration(providerId);
+  const fallbackName = useVideoProviderName(providerId);
+  const name = registration?.definition.name ?? String(fallbackName ?? providerId);
+  const [locked, setLocked] = useState(false);
+
+  useEffect(() => {
+    if (!open) setLocked(false);
+  }, [open, providerId]);
+
+  const Icon = registration?.definition.icon ?? MonitorPlay;
+  const size = registration?.definition.pickerSize ?? "md";
 
   return (
     <Dialog
       open={open}
-      onOpenChange={next => !next && onCancel()}
-      title={t("title", { provider: name })}
-      subtitle={resolved ? undefined : t("hint")}
-      icon={<MonitorPlay className="size-4" strokeWidth={1.75} />}
-      locked={analyzing}
+      onOpenChange={next => {
+        if (!next && !locked) onCancel();
+      }}
+      title={name}
+      icon={<Icon className="size-4" strokeWidth={1.75} />}
+      size={size}
+      locked={locked}
       footer={
-        resolved ? (
-          <>
-            <Button variant="secondary" size="sm" onClick={resetAll}>
-              {t("back")}
-            </Button>
-            <Button variant="primary" size="sm" onClick={confirm}>
-              {t("confirm")}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button variant="secondary" size="sm" disabled={analyzing} onClick={onCancel}>
-              {t("cancel")}
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              loading={analyzing}
-              loadingText={t("loading")}
-              disabled={!url.trim()}
-              onClick={analyze}
-            >
-              {t("analyze")}
-            </Button>
-          </>
-        )
+        !registration ? (
+          <Button variant="secondary" size="sm" onClick={onCancel}>
+            {t("close")}
+          </Button>
+        ) : undefined
       }
     >
       <DialogBody>
-        <div className="flex flex-col gap-3.5">
-          {resolved ? (
-            <>
-              <ResourceSelectPreview cover={resolved.cover} title={resolved.title} meta={name} />
-              {resolved.variants.length > 1 && (
-                <ResourceSelectField label={t("quality")}>
-                  <Select
-                    aria-label={t("quality")}
-                    value={variant}
-                    onValueChange={value => resolver.setVariant(value)}
-                    options={resolved.variants.map((item, index) => ({
-                      value: index,
-                      label: item.hint ? `${item.label} · ${item.hint}` : item.label,
-                    }))}
-                  />
-                </ResourceSelectField>
-              )}
-              {list && (
-                <VideoListHint
-                  text={t("partOf", {
-                    label: list.label,
-                    title: list.title,
-                    count: list.items.length,
-                  })}
-                  action={t("pickMany")}
-                  onPick={() => picker.setPicking(true)}
-                />
-              )}
-            </>
-          ) : (
-            <ResourceSelectField label={t("url")}>
-              <ResourceSelectInput
-                data-autofocus
-                type="url"
-                value={url}
-                onChange={event => {
-                  setUrl(event.target.value);
-                  resolver.setError(null);
-                }}
-                placeholder="https://"
-                disabled={analyzing}
-                onKeyDown={event => event.key === "Enter" && !analyzing && analyze()}
-              />
-            </ResourceSelectField>
-          )}
-          {error && <ResourceSelectError text={error} />}
-        </div>
+        {open && (
+          <OnlineVideoPickerSlot
+            key={providerId}
+            providerId={providerId}
+            multiple={multiple}
+            initialUrl={initialUrl}
+            setLocked={setLocked}
+            onConfirm={onConfirm}
+            onCancel={onCancel}
+          />
+        )}
       </DialogBody>
     </Dialog>
   );
+}
+
+export default function OnlineVideoSelectModal(props: OnlineVideoSelectModalProps) {
+  const providerName = String(useVideoProviderName(props.providerId) ?? props.providerId);
+  if (isElectron && !isMainWindow())
+    return <RemoteMediaPicker {...props} kind="video" providerName={providerName} />;
+  return <LocalOnlineVideoSelectModal {...props} />;
 }

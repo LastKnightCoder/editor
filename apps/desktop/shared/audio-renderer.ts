@@ -1,16 +1,19 @@
-import type { AudioPlayback, AudioRef, ResolvedAudio } from "@tau/plugins";
+import type { AudioPlayback, AudioRef, SelectedAudioItem } from "@tau/plugins";
 import type { VideoProvidersState } from "./video-renderer";
+import type { MediaPickerRequest } from "./media-picker";
 
 /** 在线音频提供方请求：主窗口渲染宿主创建插件实例后执行。 */
 export type AudioRendererRequest =
+  | MediaPickerRequest
   /** 返回识别该链接的提供方 ID；指定 pluginId 时只检查该提供方。 */
   | { kind: "match"; url: string; pluginId?: string }
-  | { kind: "resolve"; pluginId: string; url: string }
+  | { kind: "resolveUrl"; pluginId: string; url: string }
   | { kind: "playback"; pluginId: string; ref: AudioRef };
 
 export interface AudioRendererResults {
+  picker: boolean;
   match: string | null;
-  resolve: ResolvedAudio;
+  resolveUrl: SelectedAudioItem;
   playback: AudioPlayback;
 }
 

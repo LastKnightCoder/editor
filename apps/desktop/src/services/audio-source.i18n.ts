@@ -10,23 +10,7 @@ export function useAudioSourceI18n() {
 
 export const audioSourceT = desktopI18n.get(audioSourceMessages).t;
 
-type SelectionCode = "empty" | "invalid" | "otherProvider" | "unsupported" | "resolve";
-
-/** 添加音频时的输入与识别失败，文案按当前语言渲染。 */
-export class AudioSelectionFailure extends Error {
-  constructor(
-    readonly code: SelectionCode,
-    readonly params: { provider?: string } = {},
-    options?: ErrorOptions
-  ) {
-    super(code, options);
-    this.name = "AudioSelectionFailure";
-  }
-}
-
 export function audioSourceFailureText(error: unknown): string {
-  if (error instanceof AudioSelectionFailure)
-    return audioSourceT(`failure.${error.code}`, error.params);
   if (error instanceof VideoHostFailure && error.code) return videoHostFailureText(error);
   return error instanceof Error ? error.message : String(error);
 }

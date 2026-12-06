@@ -8,13 +8,18 @@ import { MonitorPlay } from "lucide-react";
 import RemoteVideoLoader from "@/components/RemoteVideoLoader";
 import OnlineVideoLoader from "@/components/OnlineVideoLoader";
 import OnlineVideoSelectModal, {
-  type OnlineVideoSelection,
+  type OnlineVideoPickerResult,
 } from "@/components/OnlineVideoSelectModal";
 import { getVideoProviders } from "@/commands/plugin-video";
+import { rendererVideoRegistry } from "@/app/plugins/video-bridge";
 import { useOnlineVideo } from "@/hooks/useOnlineVideo";
 import { useRemoteVideoStream } from "@/hooks/useRemoteVideoStream";
 import useSettingStore from "@/stores/useSettingStore";
-import { buildOnlineVideoMeta, isOnlineVideoType } from "@/types/online-video";
+import {
+  buildOnlineVideoMeta,
+  isOnlineVideoType,
+  onlineVideoPlaybackKey,
+} from "@/types/online-video";
 import { isHlsVideoUrl } from "@/utils/video";
 
 import { showMediaNode } from "./mediaModalHost";
@@ -46,7 +51,13 @@ const OnlineContent: VideoContentProvider["Content"] = ({ element, renderPlaybac
         streamProgress={streamProgress}
         onRetry={retry}
       />
-      {videoUrl && !loading && !error ? renderPlayback(videoUrl, !isStreaming) : null}
+      {videoUrl && !loading && !error
+        ? renderPlayback(
+            videoUrl,
+            !isStreaming,
+            onlineVideoPlaybackKey(element.src, { ...element.metaInfo, type: providerId })
+          )
+        : null}
     </>
   );
 };
@@ -102,40 +113,27 @@ export const desktopVideoContentProviders: VideoContentProvider[] = [
 
 // ---- 插入来源 ----
 
-/** 每个启用的视频插件一个入口，名称取插件名；插件启停后下次打开菜单即更新。 */
+/** 每个启用的视频提供方一个入口，名称与图标取提供方定义；插件启停后下次打开菜单即更新。 */
 export const getDesktopVideoInsertSources = (): MediaInsertSource[] =>
-  getVideoProviders().providers.map(provider => ({
-    id: `video-plugin:${provider.id}`,
-    label: provider.name,
-    icon: MonitorPlay,
+  getVideoProviders().providers.map(definition => ({
+    id: `video-plugin:${definition.id}`,
+    label: definition.name,
+    icon: rendererVideoRegistry.getRegistration(definition.id)?.definition.icon ?? MonitorPlay,
     mediaTypes: ["video"],
     open: ({ onInsert }) => {
-      const toPayload = (result: OnlineVideoSelection) => ({
-        src: result.url,
-        metaInfo: buildOnlineVideoMeta(result.providerId, result.ref, result.title),
-      });
-      // 批量时先收集，结束后按列表顺序一次插入，避免逐个插入打断光标位置
-      const pending = new Map<number, ReturnType<typeof toPayload>>();
       const close = showMediaNode(
         <OnlineVideoSelectModal
-          providerId={provider.id}
+          providerId={definition.id}
           open
           onCancel={() => close()}
-          onConfirm={result => {
-            onInsert(toPayload(result));
+          onConfirm={(result: OnlineVideoPickerResult) => {
+            const payloads = result.items.map(item => ({
+              src: item.url ?? "",
+              metaInfo: buildOnlineVideoMeta(result.providerId, item.ref, item.title, item.cover),
+            }));
+            if (payloads.length === 1) onInsert(payloads[0]);
+            else if (payloads.length > 1) onInsert(payloads);
             close();
-          }}
-          batch={{
-            start: async () => async (result, index) => {
-              pending.set(index, toPayload(result));
-            },
-            finish: () => {
-              const payloads = [...pending.entries()]
-                .sort(([a], [b]) => a - b)
-                .map(([, payload]) => payload);
-              if (payloads.length) onInsert(payloads);
-              close();
-            },
           }}
         />
       );

@@ -1,5 +1,7 @@
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import { Descendant } from "slate";
+import type { AudioMetaInfo } from "./audio-note";
+import type { VideoMetaInfo } from "./video-note";
 
 export interface Project {
   id: number;
@@ -60,6 +62,21 @@ export type CreateProjectItem = Omit<
 > & {
   contentId?: number;
 };
+
+export interface CreateOnlineProjectMedia {
+  projectId: number;
+  parentId?: number;
+  kind: "video" | "audio";
+  items: readonly { title: string; metaInfo: VideoMetaInfo | AudioMetaInfo }[];
+  group?: Pick<CreateProjectItem, "title" | "content" | "contracts">;
+}
+
+export interface OnlineProjectMediaResult {
+  project: Project;
+  parent: ProjectItem | null;
+  group: ProjectItem | null;
+  items: ProjectItem[];
+}
 export type UpdateProjectItem = Omit<
   ProjectItem,
   "createTime" | "updateTime" | "content" | "count"

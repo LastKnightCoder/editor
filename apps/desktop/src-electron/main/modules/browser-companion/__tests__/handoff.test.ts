@@ -71,7 +71,7 @@ vi.mock("../../../services/plugin-video", () => ({
       const part = new URL(request.url).searchParams.get("p") ?? "1";
       return {
         title: "视频",
-        variants: [{ ref: { bvid: "BV1xx411c7mD", cid: part === "2" ? "200" : "100" } }],
+        ref: { bvid: "BV1xx411c7mD", cid: part === "2" ? "200" : "100" },
       };
     },
   },
@@ -347,7 +347,7 @@ it("视频插件解析期间切库时两份库都不写入，旧解析结果不�
   const other = createDatabase("B.db");
   env.db = other;
   try {
-    pending.resolve({ title: "旧解析", variants: [{ ref: { bvid: "BV1xx411c7mD", cid: "100" } }] });
+    pending.resolve({ title: "旧解析", ref: { bvid: "BV1xx411c7mD", cid: "100" } });
     await expect(saving).rejects.toThrow("资料库已切换");
     for (const connection of [db, other])
       expect(connection.prepare("SELECT count(*) FROM video_notes").pluck().get()).toBe(0);

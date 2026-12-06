@@ -1,3 +1,4 @@
+import { addOnlineProjectMedia } from "@/services/online-media-project";
 import { useProjectsI18n } from "@/features/projects/i18n";
 import { useState, useEffect, memo, useRef, useMemo } from "react";
 import classnames from "classnames";
@@ -257,12 +258,10 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   );
   const audioAdd = useAudioNoteAdd();
   const [videoSourceId, setVideoSourceId] = useState<string | null>(null);
-  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm, onlineVideoBatch } = useVideoHandlers(
-    {
-      closeModal,
-      strategy: videoStrategy,
-    }
-  );
+  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm } = useVideoHandlers({
+    closeModal,
+    strategy: videoStrategy,
+  });
 
   const { handleRemotePdfConfirm, handleSelectPdfConfirm } = usePdfHandlers({
     closeModal,
@@ -623,12 +622,25 @@ const ProjectItem = memo((props: IProjectItemProps) => {
         projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
       }
     } else if (
-      await audioAdd.handle(key, async createProjectItem => {
-        const [parentProjectItem] = await addChildProjectItem(projectItemId, createProjectItem);
-        if (parentProjectItem) {
-          setProjectItem(parentProjectItem);
-          projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
-        }
+      await audioAdd.handle(key, {
+        add: async createProjectItem => {
+          const [parentProjectItem, created] = await addChildProjectItem(
+            projectItemId,
+            createProjectItem
+          );
+          if (parentProjectItem) {
+            setProjectItem(parentProjectItem);
+            projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
+          }
+          return created;
+        },
+        addOnlineMedia: async result => {
+          const created = await addOnlineProjectMedia("audio", result, projectId, projectItemId);
+          if (created.parent) {
+            setProjectItem(created.parent);
+            projectItemEventBus.publishProjectItemEvent("project-item:updated", created.parent);
+          }
+        },
       })
     ) {
       // 音频的本地 / 远程 / 插件入口
@@ -980,7 +992,6 @@ const ProjectItem = memo((props: IProjectItemProps) => {
           open={modalStates.onlineVideo}
           onCancel={() => closeModal(ModalKey.OnlineVideo)}
           onConfirm={handleOnlineVideoConfirm}
-          batch={onlineVideoBatch}
         />
       )}
     </>

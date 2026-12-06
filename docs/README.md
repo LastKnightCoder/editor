@@ -109,8 +109,6 @@ Notebook 阅读、跨资料检索、摘录与测验导入闪卡的契约见[桌�
 
 [白板标签插件](./tasks/whiteboard-tag-plugin/README.md) 记录标签插件的数据模型、为它补的 SDK 通用倾斜与元素文字输入、设计稿位置与验收清单。
 
-[在线视频批量添加](./tasks/online-video-batch/README.md) 记录 B 站合集 / 分 P 批量添加的 SDK 可选接口、宿主流程、入口范围与设计稿位置。
-
 [功能开关与首次启动选用途](./tasks/feature-toggles.md) 记录设置 › 功能、侧栏就地隐藏、常用组合与新工作区首次启动的存储、接入点与验证方案。
 
 [白板思维导图增强](./tasks/whiteboard-mindmap.md) 记录多种布局、快捷键与 Markdown 互转、概要/外框/联系线的分批方案与验证。

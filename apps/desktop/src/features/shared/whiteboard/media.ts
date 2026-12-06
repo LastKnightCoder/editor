@@ -7,7 +7,8 @@ import { IResourceService } from "@tau/shared/host-services";
 import type { Board } from "@tau/whiteboard";
 import type { MediaCapabilities, VideoSourceEntry } from "@tau/whiteboard/extensions";
 import { getVideoProviders } from "@/commands/plugin-video";
-import { callPluginAudio, getAudioProviders } from "@/commands/plugin-audio";
+import { getAudioProviders } from "@/commands/plugin-audio";
+import { closeOnlineAudioStream, openOnlineAudioStream } from "@/commands/online-audio-cache";
 import { onlineAudioRef } from "@/types/online-audio";
 import type { OnlineAudioMeta } from "@tau/whiteboard";
 import { uploadResource } from "@/hooks/useUploadResource";
@@ -38,15 +39,34 @@ export const desktopMediaActions = [
 
 /** 每个启用的视频插件一个添加入口 */
 export const desktopVideoSources = (): VideoSourceEntry[] =>
-  getVideoProviders().providers.map(provider => ({ id: provider.id, label: provider.name }));
+  getVideoProviders().providers.map(definition => ({
+    id: definition.id,
+    label: definition.name,
+  }));
 
 /** 每个启用的音频插件一个添加入口 */
 export const desktopAudioSources = (): VideoSourceEntry[] =>
-  getAudioProviders().providers.map(provider => ({ id: provider.id, label: provider.name }));
+  getAudioProviders().providers.map(definition => ({
+    id: definition.id,
+    label: definition.name,
+  }));
 
-/** 插件音频的播放地址每次经提供方获取 */
-export const resolveDesktopOnlineAudio = async (meta: OnlineAudioMeta) =>
-  (await callPluginAudio({ kind: "playback", pluginId: meta.type, ref: onlineAudioRef(meta) })).url;
+/** 插件音频的播放地址每次经提供方获取（带请求头或过期时间时经本机代理） */
+export async function resolveDesktopOnlineAudio(meta: OnlineAudioMeta, signal: AbortSignal) {
+  const opened = await openOnlineAudioStream(
+    { providerId: meta.type, ref: onlineAudioRef(meta) },
+    signal
+  );
+  return {
+    url: opened.url,
+    release: () => {
+      if (opened.sessionId)
+        void closeOnlineAudioStream(opened.sessionId).catch(error =>
+          console.warn("释放白板音频播放流失败", error)
+        );
+    },
+  };
+}
 
 /** 图片渲染组件（本地资源解析等桌面能力） */
 function DesktopMediaImage(props: ComponentProps<typeof LocalImage>) {

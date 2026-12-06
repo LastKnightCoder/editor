@@ -1,3 +1,4 @@
+import { canonicalContractJson } from "@tau/db-schema/content-contracts";
 import type { JsonValue, VideoRef } from "@tau/plugins";
 
 /** 宿主在视频元数据中占用的键，其余字段属于提供方插件的引用。 */
@@ -35,4 +36,8 @@ export function buildOnlineVideoMeta(
     ...(title ? { title } : {}),
     ...(thumbnail ? { thumbnail } : {}),
   };
+}
+
+export function onlineVideoPlaybackKey(src: string, meta: OnlineVideoMetaInfo): string {
+  return src || `online-video:${meta.type}:${canonicalContractJson(onlineVideoRef(meta))}`;
 }

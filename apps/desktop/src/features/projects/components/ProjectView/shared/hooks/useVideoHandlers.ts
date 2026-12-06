@@ -1,14 +1,10 @@
 import { projectsTranslator } from "@/features/projects/i18n";
 import { useMemoizedFn } from "ahooks";
-import { useMemo } from "react";
 import { createEmptyVideoNote } from "@/commands";
 import { CreateProjectItem, EProjectItemType, type ProjectItem as IProjectItem } from "@/types";
 import { ModalKey } from "../constants/modalKeys";
-import type {
-  OnlineVideoBatchTarget,
-  OnlineVideoSelection,
-} from "@/components/OnlineVideoSelectModal";
-import { buildOnlineVideoMeta } from "@/types/online-video";
+import type { OnlineVideoPickerResult } from "@/components/OnlineVideoSelectModal";
+import { addOnlineProjectMedia } from "@/services/online-media-project";
 import type { RemoteVideoSelectResult } from "@/components/RemoteVideoSelectModal";
 import { toast } from "@tau/ui";
 
@@ -21,12 +17,7 @@ export interface VideoAddStrategy {
     createItem: CreateProjectItem,
     options?: { quiet?: boolean }
   ) => Promise<IProjectItem | null>;
-  /** 添加到已有项之下（批量添加的视频笔记挂在合集文档下） */
-  addChildItem: (
-    parentId: number,
-    createItem: CreateProjectItem,
-    beforeId?: number
-  ) => Promise<IProjectItem>;
+  addOnlineMedia(result: OnlineVideoPickerResult): Promise<void>;
 }
 
 /**
@@ -72,16 +63,18 @@ export const createChildVideoStrategy = (config: ChildVideoStrategyConfig): Vide
     }
     return created;
   },
-  addChildItem: async (parentId: number, createItem: CreateProjectItem, beforeId?: number) => {
-    const [parentProjectItem, created] = await config.addChildProjectItem(
-      parentId,
-      createItem,
-      beforeId
+  addOnlineMedia: async result => {
+    if (!config.projectItem || !config.projectId) throw new Error(t("loading.document"));
+    const created = await addOnlineProjectMedia(
+      "video",
+      result,
+      config.projectId,
+      config.projectItem.id
     );
-    if (!created) throw new Error(t("video.createFailed"));
-    if (parentProjectItem)
-      config.projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
-    return created;
+    if (created.parent) {
+      config.setProjectItem(created.parent);
+      config.projectItemEventBus.publishProjectItemEvent("project-item:updated", created.parent);
+    }
   },
 });
 
@@ -93,62 +86,23 @@ export const useVideoHandlers = (options: UseVideoHandlersOptions) => {
   const { closeModal, strategy } = options;
 
   /**
-   * 处理视频插件视频添加
+   * 处理视频插件选片提交：单项直接添加，多项有分组标题时先建父文档再按序挂载。
    */
-  const handleOnlineVideoConfirm = useMemoizedFn(async (result: OnlineVideoSelection) => {
+  const handleOnlineVideoConfirm = useMemoizedFn(async (result: OnlineVideoPickerResult) => {
     try {
-      const createProjectItem = await createOnlineVideoNoteItem(result);
-      if (!createProjectItem) {
-        toast.error(t("video.createFailed"));
-        return;
-      }
-      await strategy.addProjectItem(createProjectItem);
+      await strategy.addOnlineMedia(result);
       closeModal(ModalKey.OnlineVideo);
-      toast.success(t("video.added"));
+      toast.success(
+        result.items.length === 1
+          ? t("video.added")
+          : t("video.batchAdded", { count: result.items.length })
+      );
     } catch (error) {
       console.error("添加插件视频失败:", error);
       toast.error(t("video.addFailed"));
+      throw error;
     }
   });
-
-  /** 批量添加：先在当前位置建一个以列表命名的文档，视频笔记按顺序挂在它下面。 */
-  const onlineVideoBatch = useMemo<OnlineVideoBatchTarget>(
-    () => ({
-      start: async list => {
-        const folder = await strategy.addProjectItem(
-          {
-            title: list.title,
-            content: [{ type: "paragraph", children: [{ type: "formatted", text: "" }] }],
-            children: [],
-            refType: "",
-            refId: 0,
-            projectItemType: EProjectItemType.Document,
-            count: 0,
-            whiteboardContentId: 0,
-          },
-          { quiet: true }
-        );
-        if (!folder) throw new Error(t("video.addFailed"));
-        const children = new Map<number, number>();
-        return async (selection, index) => {
-          const createProjectItem = await createOnlineVideoNoteItem(selection);
-          if (!createProjectItem) throw new Error(t("video.createFailed"));
-          const next = [...children.keys()].filter(key => key > index).sort((a, b) => a - b)[0];
-          const created = await strategy.addChildItem(
-            folder.id,
-            createProjectItem,
-            children.get(next)
-          );
-          children.set(index, created.id);
-        };
-      },
-      finish: added => {
-        closeModal(ModalKey.OnlineVideo);
-        if (added) toast.success(t("video.batchAdded", { count: added }));
-      },
-    }),
-    [closeModal, strategy]
-  );
 
   /**
    * 处理远程视频添加
@@ -187,28 +141,8 @@ export const useVideoHandlers = (options: UseVideoHandlersOptions) => {
 
   return {
     handleOnlineVideoConfirm,
-    onlineVideoBatch,
     handleRemoteVideoConfirm,
   };
 };
 
 const t = projectsTranslator.t;
-
-async function createOnlineVideoNoteItem(
-  result: OnlineVideoSelection
-): Promise<CreateProjectItem | null> {
-  const item = await createEmptyVideoNote(
-    buildOnlineVideoMeta(result.providerId, result.ref, result.title, result.cover)
-  );
-  if (!item) return null;
-  return {
-    title: result.title || `${result.providerName} 视频`,
-    content: [],
-    children: [],
-    refType: "video-note",
-    refId: item.id,
-    projectItemType: EProjectItemType.VideoNote,
-    count: 0,
-    whiteboardContentId: 0,
-  };
-}

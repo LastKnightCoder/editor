@@ -2577,13 +2577,34 @@ export class PluginHost {
         unavailableError: "当前宿主不支持视频提供方",
         notActiveError: "视频插件尚未激活",
         adapter: this.options.video,
+        validate: definition => {
+          if (!isComponentType(definition.picker))
+            throw new Error("视频提供方必须提供选片组件 picker");
+          if (definition.icon !== undefined && !isComponentType(definition.icon))
+            throw new Error("视频提供方的图标必须是 React 组件");
+          if (
+            definition.pickerSize !== undefined &&
+            definition.pickerSize !== "md" &&
+            definition.pickerSize !== "lg"
+          )
+            throw new Error("视频提供方的弹窗尺寸必须是 md 或 lg");
+        },
+        extraFields: definition => ({
+          picker: definition.picker,
+          ...(definition.icon ? { icon: definition.icon } : {}),
+          ...(definition.pickerSize ? { pickerSize: definition.pickerSize } : {}),
+        }),
         invoke: (create, config) => {
           const instance = create(copyJson(config));
-          for (const method of ["matches", "resolve", "cacheKey", "getPlayback"] as const)
+          for (const method of ["cacheKey", "getPlayback"] as const)
             if (typeof instance?.[method] !== "function")
               throw new Error(`视频提供方缺少 ${method} 方法`);
           if (instance.getCaptions !== undefined && typeof instance.getCaptions !== "function")
             throw new Error("视频提供方 getCaptions 必须是方法");
+          if (instance.matches !== undefined && typeof instance.matches !== "function")
+            throw new Error("视频提供方 matches 必须是方法");
+          if (instance.resolveUrl !== undefined && typeof instance.resolveUrl !== "function")
+            throw new Error("视频提供方 resolveUrl 必须是方法");
           return instance;
         },
       }),
@@ -2598,11 +2619,31 @@ export class PluginHost {
         unavailableError: "当前宿主不支持音频提供方",
         notActiveError: "音频插件尚未激活",
         adapter: this.options.audio,
-        invoke: create => {
-          const instance = create();
-          for (const method of ["matches", "resolve", "getPlayback"] as const)
-            if (typeof instance?.[method] !== "function")
-              throw new Error(`音频提供方缺少 ${method} 方法`);
+        validate: definition => {
+          if (!isComponentType(definition.picker))
+            throw new Error("音频提供方必须提供选音组件 picker");
+          if (definition.icon !== undefined && !isComponentType(definition.icon))
+            throw new Error("音频提供方的图标必须是 React 组件");
+          if (
+            definition.pickerSize !== undefined &&
+            definition.pickerSize !== "md" &&
+            definition.pickerSize !== "lg"
+          )
+            throw new Error("音频提供方的弹窗尺寸必须是 md 或 lg");
+        },
+        extraFields: definition => ({
+          picker: definition.picker,
+          ...(definition.icon ? { icon: definition.icon } : {}),
+          ...(definition.pickerSize ? { pickerSize: definition.pickerSize } : {}),
+        }),
+        invoke: (create, config) => {
+          const instance = create(copyJson(config));
+          if (typeof instance?.getPlayback !== "function")
+            throw new Error("音频提供方缺少 getPlayback 方法");
+          if (instance.matches !== undefined && typeof instance.matches !== "function")
+            throw new Error("音频提供方 matches 必须是方法");
+          if (instance.resolveUrl !== undefined && typeof instance.resolveUrl !== "function")
+            throw new Error("音频提供方 resolveUrl 必须是方法");
           return instance;
         },
       }),

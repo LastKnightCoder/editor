@@ -1,11 +1,12 @@
 import { VideoHostFailure } from "../../../shared/video-host-failure";
 import type {
   AudioInstance,
+  AudioPickerSelection,
   AudioPlayback,
   AudioProviderDefinition,
   AudioRef,
   JsonValue,
-  ResolvedAudio,
+  SelectedAudioItem,
 } from "@tau/plugins";
 import { copyJson } from "@tau/plugins/host";
 import { MediaProviderRegistry } from "./media-provider-registry";
@@ -16,16 +17,39 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const optionalText = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 
-function validateResolved(value: ResolvedAudio): ResolvedAudio {
-  if (!isRecord(value) || typeof value.title !== "string" || !isRecord(value.ref))
+const optionalExpiresAt = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+
+const SELECTION_LIMIT = 500;
+
+function validateSelectedItem(item: unknown): SelectedAudioItem {
+  if (!isRecord(item) || typeof item.title !== "string" || !isRecord(item.ref))
     throw new VideoHostFailure("audioResolved");
-  const cover = optionalText(value.cover);
-  const author = optionalText(value.author);
+  const cover = optionalText(item.cover);
+  const author = optionalText(item.author);
+  const url = optionalText(item.url);
   return {
-    title: value.title,
+    title: item.title.trim(),
     ...(cover ? { cover } : {}),
     ...(author ? { author } : {}),
-    ref: copyJson(value.ref as JsonValue) as AudioRef,
+    ...(url ? { url } : {}),
+    ref: copyJson(item.ref as JsonValue) as AudioRef,
+  };
+}
+
+/** 校验并深拷贝插件选音器提交的音频列表；单选入口只取第一项。 */
+export function validateAudioPickerSelection(
+  value: unknown,
+  multiple: boolean
+): AudioPickerSelection {
+  if (!isRecord(value) || !Array.isArray(value.items) || value.items.length === 0)
+    throw new VideoHostFailure("audioResolved");
+  const rawItems = multiple ? value.items.slice(0, SELECTION_LIMIT) : value.items.slice(0, 1);
+  const items = rawItems.map(validateSelectedItem);
+  const groupTitle = optionalText(value.groupTitle)?.trim() || undefined;
+  return {
+    items,
+    ...(groupTitle ? { groupTitle } : {}),
   };
 }
 
@@ -36,20 +60,34 @@ function validatePlayback(value: AudioPlayback): AudioPlayback {
   } catch {
     throw new VideoHostFailure("playback");
   }
-  return { url: value.url };
+  const headers = isRecord(value.headers)
+    ? Object.fromEntries(
+        Object.entries(value.headers).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string"
+        )
+      )
+    : undefined;
+  const mimeType = optionalText(value.mimeType);
+  const expiresAt = optionalExpiresAt(value.expiresAt);
+  return {
+    url: value.url,
+    ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
+    ...(mimeType ? { mimeType } : {}),
+    ...(expiresAt !== undefined ? { expiresAt } : {}),
+  };
 }
 
-/** 音频提供方只在主窗口渲染进程执行，每次调用新建实例。 */
+/** 音频提供方只在主窗口渲染进程执行，每次调用按当前配置新建实例。 */
 export class RendererAudioRegistry extends MediaProviderRegistry<
   AudioProviderDefinition,
   AudioInstance
 > {
-  constructor() {
+  constructor(private readonly readConfig: (pluginId: string) => JsonValue) {
     super("音频");
   }
 
-  protected create(_pluginId: string, definition: AudioProviderDefinition) {
-    return definition.create();
+  protected create(pluginId: string, definition: AudioProviderDefinition) {
+    return definition.create(this.readConfig(pluginId));
   }
 
   async execute<K extends AudioRendererRequest["kind"]>(
@@ -60,11 +98,12 @@ export class RendererAudioRegistry extends MediaProviderRegistry<
     switch (request.kind) {
       case "match":
         return this.match(request.url, request.pluginId);
-      case "resolve":
-        return validateResolved(
-          await this.run(request.pluginId, signal, (instance, scoped) =>
-            instance.resolve(request.url, scoped)
-          )
+      case "resolveUrl":
+        return validateSelectedItem(
+          await this.run(request.pluginId, signal, (instance, scoped) => {
+            if (!instance.resolveUrl) throw new VideoHostFailure("audioResolved");
+            return instance.resolveUrl(request.url, scoped);
+          })
         );
       case "playback":
         return validatePlayback(

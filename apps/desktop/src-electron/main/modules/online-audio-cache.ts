@@ -19,6 +19,9 @@ import { libraryRequestHandler } from "../services/library-storage/request";
 import { writeJsonAtomically } from "../services/library-storage/files";
 import { isMissingFile } from "../services/library-storage/error";
 import { pluginAudioRelay } from "../services/plugin-video";
+import { fetchMediaStream } from "../services/online-video-stream-request";
+import { onlineVideoStreamService } from "../services/online-video-stream";
+import { VideoHostFailure, type VideoHostResponse } from "../../../shared/video-host-failure";
 
 const CACHE_DIR = "online-audio-cache";
 const INDEX_FILE = "index.json";
@@ -41,6 +44,11 @@ export interface OnlineAudioCacheProgress {
   requestId: string;
   downloaded: number;
   total: number;
+}
+
+export interface OnlineAudioStreamResult {
+  url: string;
+  sessionId?: string;
 }
 
 interface CacheEntry {
@@ -136,11 +144,12 @@ interface Flight {
 const flights = new Map<string, Flight>();
 
 async function downloadTo(target: OnlineAudioTarget, id: string, flight: Flight) {
-  const { url } = await pluginAudioRelay.call(
+  const playback = await pluginAudioRelay.call(
     { kind: "playback", pluginId: target.providerId, ref: target.ref },
     flight.controller.signal
   );
-  const response = await fetch(url, { signal: flight.controller.signal });
+  const { url } = playback;
+  const response = await fetchMediaStream(playback, { signal: flight.controller.signal });
   if (!response.ok || !response.body) throw new Error(`下载音频失败（HTTP ${response.status}）`);
   const total = Number(response.headers.get("content-length")) || 0;
   const dir = cacheDir();
@@ -258,11 +267,102 @@ const clearCache = () =>
   });
 
 const requests = new Map<string, AbortController>();
+let unsubscribeAudioProviders: (() => void) | null = null;
+let knownAudioProviders = new Set<string>();
+
 const send = (sender: WebContents, progress: OnlineAudioCacheProgress) => {
   if (!sender.isDestroyed()) sender.send("online-audio-cache:progress", progress);
 };
 
+async function openOnlineAudioStream(
+  owner: WebContents,
+  target: OnlineAudioTarget,
+  signal: AbortSignal
+): Promise<OnlineAudioStreamResult> {
+  const playback = await pluginAudioRelay.call(
+    { kind: "playback", pluginId: target.providerId, ref: target.ref },
+    signal
+  );
+  signal.throwIfAborted();
+  if (owner.isDestroyed()) throw new DOMException("播放窗口已关闭", "AbortError");
+  if (!playback.headers && playback.expiresAt === undefined) {
+    return { url: playback.url };
+  }
+  const opened = onlineVideoStreamService.openStream({
+    owner,
+    providerId: target.providerId,
+    kind: "stream",
+    stream: {
+      url: playback.url,
+      ...(playback.headers ? { headers: playback.headers } : {}),
+    },
+    ...(playback.mimeType ? { mimeType: playback.mimeType } : {}),
+    ...(playback.expiresAt !== undefined ? { expiresAt: playback.expiresAt } : {}),
+    refresh: async refreshSignal => {
+      const next = await pluginAudioRelay.call(
+        { kind: "playback", pluginId: target.providerId, ref: target.ref },
+        refreshSignal
+      );
+      return {
+        stream: {
+          url: next.url,
+          ...(next.headers ? { headers: next.headers } : {}),
+        },
+        ...(next.mimeType ? { mimeType: next.mimeType } : {}),
+        ...(next.expiresAt !== undefined ? { expiresAt: next.expiresAt } : {}),
+      };
+    },
+  });
+  return { url: opened.url, sessionId: opened.sessionId };
+}
+
 export function init() {
+  unsubscribeAudioProviders?.();
+  knownAudioProviders = new Set(
+    pluginAudioRelay.providers().providers.map(provider => provider.id)
+  );
+  unsubscribeAudioProviders = pluginAudioRelay.subscribeProviders(state => {
+    const active = new Set(state.providers.map(provider => provider.id));
+    for (const previous of knownAudioProviders) {
+      if (!active.has(previous)) onlineVideoStreamService.closeProvider(previous);
+    }
+    knownAudioProviders = active;
+  });
+
+  ipcMain.handle(
+    "online-audio-cache:open-stream",
+    async (
+      event,
+      requestId: string,
+      target: OnlineAudioTarget
+    ): Promise<VideoHostResponse<OnlineAudioStreamResult>> => {
+      const key = `${event.sender.id}\0${requestId}`;
+      const controller = new AbortController();
+      requests.set(key, controller);
+      const release = () => controller.abort();
+      event.sender.once("destroyed", release);
+      event.sender.once("did-navigate", release);
+      event.sender.once("render-process-gone", release);
+      try {
+        return {
+          ok: true,
+          value: await openOnlineAudioStream(event.sender, target, controller.signal),
+        };
+      } catch (error) {
+        if (error instanceof VideoHostFailure) return { ok: false, failure: error.toData() };
+        throw error;
+      } finally {
+        requests.delete(key);
+        event.sender.off("destroyed", release);
+        event.sender.off("did-navigate", release);
+        event.sender.off("render-process-gone", release);
+      }
+    }
+  );
+  ipcMain.handle("online-audio-cache:close-stream", (event, sessionId: string) => {
+    if (typeof sessionId === "string" && sessionId)
+      onlineVideoStreamService.close(sessionId, event.sender.id);
+  });
   registerLibraryHandler(
     "online-audio-cache:ensure",
     async (event, requestId: string, target: OnlineAudioTarget) => {
@@ -282,7 +382,7 @@ export function init() {
       }
     }
   );
-  registerLibraryHandler("online-audio-cache:cancel", (event, requestId: string) => {
+  ipcMain.handle("online-audio-cache:cancel", (event, requestId: string) => {
     requests.get(`${event.sender.id}\0${requestId}`)?.abort();
   });
   registerLibraryHandler("online-audio-cache:status", (_event, target: OnlineAudioTarget) =>

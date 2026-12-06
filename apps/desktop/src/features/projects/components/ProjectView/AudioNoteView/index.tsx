@@ -59,8 +59,12 @@ import { isElementVisible } from "@/features/video-note-share/useVideoPageSource
 import type { MediaController } from "@/components/VideoNotePanel/VideoController";
 import { resolveMediaSource } from "@/utils/mediaSource";
 import { resolveLocalMediaPath, toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
-import { callPluginAudio } from "@/commands/plugin-audio";
-import { ensureOnlineAudio, getOnlineAudioCacheStatus } from "@/commands/online-audio-cache";
+import {
+  closeOnlineAudioStream,
+  ensureOnlineAudio,
+  getOnlineAudioCacheStatus,
+  openOnlineAudioStream,
+} from "@/commands/online-audio-cache";
 import { useAudioProviderName, useAudioProviders } from "@/hooks/useAudioProviders";
 import { isOnlineAudioMeta, onlineAudioRef } from "@/types/online-audio";
 import { usePage, usePageParams } from "@/page/PageProvider";
@@ -172,6 +176,7 @@ function usePlaybackSource(note: AudioNote | null) {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
+    let streamSessionId: string | undefined;
     const ownedUrls = new Set<string>();
     const ownUrl = (url: string) => {
       if (url.startsWith("blob:")) {
@@ -197,12 +202,14 @@ function usePlaybackSource(note: AudioNote | null) {
           return;
         }
         if (!pluginAvailable) return ready ? fail("plugin-missing") : undefined;
-        const { url } = await callPluginAudio(
-          { kind: "playback", pluginId: providerId, ref },
-          controller.signal
-        );
-        if (cancelled) return;
-        setSource({ url });
+        const opened = await openOnlineAudioStream(target, controller.signal);
+        if (cancelled) {
+          if (opened.sessionId)
+            void closeOnlineAudioStream(opened.sessionId).catch(() => undefined);
+          return;
+        }
+        streamSessionId = opened.sessionId;
+        setSource({ url: opened.url });
         try {
           const local = await ensureOnlineAudio(target, { signal: controller.signal });
           if (!cancelled) withLocal(local.localPath);
@@ -229,6 +236,7 @@ function usePlaybackSource(note: AudioNote | null) {
     return () => {
       cancelled = true;
       controller.abort();
+      if (streamSessionId) void closeOnlineAudioStream(streamSessionId).catch(() => undefined);
       ownedUrls.forEach(url => URL.revokeObjectURL(url));
     };
   }, [target, pluginKey, pluginAvailable, ready, hasNote, waiting]);

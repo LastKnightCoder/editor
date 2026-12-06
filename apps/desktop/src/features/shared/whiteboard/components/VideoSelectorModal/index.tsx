@@ -4,7 +4,7 @@ import React, { useRef, useState, useEffect } from "react";
 import { useMemoizedFn } from "ahooks";
 import { toast } from "@tau/ui";
 import OnlineVideoSelectModal, {
-  type OnlineVideoSelection,
+  type OnlineVideoPickerResult,
 } from "@/components/OnlineVideoSelectModal";
 import { buildOnlineVideoMeta } from "@/types/online-video";
 import RemoteVideoSelectModal, {
@@ -92,17 +92,20 @@ const VideoSelectorModal = ({ open, onClose, board, action }: VideoSelectorModal
     }
   });
 
-  const handleOnlineConfirm = useMemoizedFn(async (result: OnlineVideoSelection) => {
+  const handleOnlineConfirm = useMemoizedFn(async (result: OnlineVideoPickerResult) => {
+    const selected = result.items[0];
+    if (!selected) return;
     try {
       await VideoUtil.insertVideoFromMeta(
         board,
-        buildOnlineVideoMeta(result.providerId, result.ref, result.title),
-        result.url
+        buildOnlineVideoMeta(result.providerId, selected.ref, selected.title, selected.cover),
+        selected.url ?? ""
       );
       handleClose();
     } catch (error) {
       console.error("添加插件视频失败:", error);
       toast.error(whiteboardAvT("error.video"));
+      throw error;
     }
   });
 
@@ -121,6 +124,7 @@ const VideoSelectorModal = ({ open, onClose, board, action }: VideoSelectorModal
         <OnlineVideoSelectModal
           providerId={sourceId}
           open
+          multiple={false}
           onCancel={handleClose}
           onConfirm={handleOnlineConfirm}
         />

@@ -1,3 +1,4 @@
+import { canonicalContractJson } from "@tau/db-schema/content-contracts";
 import type { AudioRef, JsonValue } from "@tau/plugins";
 
 /** 宿主在音频元数据中占用的键，其余字段属于提供方插件的引用。 */
@@ -38,4 +39,8 @@ export function buildOnlineAudioMeta(
     ...(title ? { title } : {}),
     ...(cover ? { cover } : {}),
   };
+}
+
+export function onlineAudioPlaybackKey(src: string, meta: OnlineAudioMetaInfo): string {
+  return src || `online-audio:${meta.type}:${canonicalContractJson(onlineAudioRef(meta))}`;
 }

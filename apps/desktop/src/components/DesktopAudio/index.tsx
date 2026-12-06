@@ -4,7 +4,11 @@ import LocalAudio from "@/components/LocalAudio";
 import { useAudioProviderName } from "@/hooks/useAudioProviders";
 import { useOnlineAudio } from "@/hooks/useOnlineAudio";
 import { useAudioSourceI18n } from "@/services/audio-source.i18n";
-import { isOnlineAudioMeta, type OnlineAudioMetaInfo } from "@/types/online-audio";
+import {
+  isOnlineAudioMeta,
+  onlineAudioPlaybackKey,
+  type OnlineAudioMetaInfo,
+} from "@/types/online-audio";
 
 type OnlineAudioProps = AudioPlayerProps & { src: string; meta: OnlineAudioMetaInfo };
 
@@ -39,7 +43,7 @@ const OnlineAudio = forwardRef<HTMLAudioElement, OnlineAudioProps>(
         autoCacheRemote={cached ? undefined : false}
         label={meta.title}
         info={status}
-        persistKey={src}
+        persistKey={onlineAudioPlaybackKey(src, meta)}
         {...rest}
       />
     );

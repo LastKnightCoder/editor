@@ -100,6 +100,28 @@ try {
     options
   );
   const declarations = new Map();
+  const inferredImports = new Map();
+  const resolveDeclarationImport = (specifier, source) => {
+    const direct = ts.resolveModuleName(specifier, source, options, ts.sys).resolvedModule;
+    if (direct || specifier.startsWith(".")) return direct;
+    if (!inferredImports.has(specifier)) {
+      // 推导出的公开类型可能来自传递依赖，pnpm 不会将它提升到源码包目录。
+      const candidates = new Map();
+      for (const file of program.getSourceFiles()) {
+        if (!program.isSourceFileFromExternalLibrary(file)) continue;
+        const resolved = ts.resolveModuleName(
+          specifier,
+          file.fileName,
+          options,
+          ts.sys
+        ).resolvedModule;
+        if (resolved) candidates.set(resolved.resolvedFileName, resolved);
+      }
+      if (candidates.size > 1) throw new Error(`推导类型存在多个依赖版本：${specifier}`);
+      inferredImports.set(specifier, candidates.values().next().value);
+    }
+    return inferredImports.get(specifier);
+  };
   for (const source of program.getSourceFiles()) {
     if (
       !isWorkspaceSource(source.fileName) ||
@@ -180,7 +202,7 @@ try {
             ts.isModuleDeclaration(node.parent) ||
             (ts.isLiteralTypeNode(node.parent) && ts.isImportTypeNode(node.parent.parent)))
         ) {
-          const resolved = ts.resolveModuleName(node.text, source, options, ts.sys).resolvedModule;
+          const resolved = resolveDeclarationImport(node.text, source);
           if (!resolved) throw new Error(`无法解析声明 ${source}: ${node.text}`);
           const dependency = resolved.resolvedFileName;
           if (isWorkspaceSource(dependency)) {

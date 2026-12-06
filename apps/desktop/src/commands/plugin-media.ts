@@ -1,5 +1,9 @@
-import { unwrapVideoHostResponse, type VideoHostResponse } from "../../shared/video-host-failure";
-import { invoke, isElectron, on } from "@/electron";
+import {
+  unwrapVideoHostResponse,
+  videoHostFailureData,
+  type VideoHostResponse,
+} from "../../shared/video-host-failure";
+import { invoke, isElectron, on, off } from "@/electron";
 import { withModule } from "./module-init";
 import type { VideoProvidersState } from "../../shared/video-renderer";
 
@@ -11,7 +15,8 @@ export function createMediaProviderChannel<
   /** 经主进程转发到主窗口的插件；取消时同步通知插件侧。 */
   function call<K extends Request["kind"]>(
     request: Extract<Request, { kind: K }>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onSelection?: (selection: unknown) => void | Promise<void>
   ): Promise<Results[K]> {
     return withModule("plugin-local", async () => {
       signal?.throwIfAborted();
@@ -20,6 +25,27 @@ export function createMediaProviderChannel<
         void invoke(`plugin-local:${channel}-cancel`, requestId).catch(() => undefined);
       };
       signal?.addEventListener("abort", cancel, { once: true });
+      const selected = async (
+        _event: unknown,
+        message: { requestId: string; selection: unknown }
+      ) => {
+        if (message.requestId !== requestId || !onSelection) return;
+        let response: VideoHostResponse<void>;
+        try {
+          signal?.throwIfAborted();
+          await onSelection(message.selection);
+          response = { ok: true, value: undefined };
+        } catch (error) {
+          response = { ok: false, failure: videoHostFailureData(error) };
+        }
+        try {
+          await invoke(`plugin-local:${channel}-selection-reply`, requestId, response);
+        } catch (error) {
+          cancel();
+          console.warn(`${channel} 选片提交响应失败`, error);
+        }
+      };
+      if (onSelection) on(`plugin-${channel}:selection`, selected);
       try {
         const result = await invoke<VideoHostResponse<Results[K]>>(
           `plugin-local:${channel}-request`,
@@ -29,6 +55,7 @@ export function createMediaProviderChannel<
         signal?.throwIfAborted();
         return unwrapVideoHostResponse(result);
       } finally {
+        if (onSelection) off(`plugin-${channel}:selection`, selected);
         signal?.removeEventListener("abort", cancel);
       }
     });

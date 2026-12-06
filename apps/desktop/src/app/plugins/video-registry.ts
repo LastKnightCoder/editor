@@ -1,13 +1,13 @@
 import { VideoHostFailure } from "../../../shared/video-host-failure";
 import type {
   JsonValue,
+  SelectedVideoItem,
+  VideoCaptions,
   VideoInstance,
+  VideoPickerSelection,
   VideoPlaybackSource,
   VideoProviderDefinition,
-  ResolvedVideo,
-  VideoList,
   VideoRef,
-  VideoCaptions,
 } from "@tau/plugins";
 import { copyJson } from "@tau/plugins/host";
 import { MediaProviderRegistry } from "./media-provider-registry";
@@ -18,64 +18,34 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const optionalText = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 
-const LIST_LIMIT = 500;
+const SELECTION_LIMIT = 500;
 
-/** 列表只是附加能力：结构不合法时整个丢弃，单个视频照常可用。 */
-function validateList(value: unknown): VideoList | undefined {
-  if (!isRecord(value) || typeof value.title !== "string" || typeof value.label !== "string")
-    return undefined;
-  if (!Array.isArray(value.items)) return undefined;
-  const items = Array.from(value.items.slice(0, LIST_LIMIT), item => {
-    if (!isRecord(item) || typeof item.title !== "string" || typeof item.url !== "string")
-      return null;
-    const cover = optionalText(item.cover);
-    const duration =
-      typeof item.duration === "number" && Number.isFinite(item.duration) && item.duration > 0
-        ? item.duration
-        : undefined;
-    return {
-      title: item.title,
-      url: item.url,
-      ...(cover ? { cover } : {}),
-      ...(duration !== undefined ? { duration } : {}),
-    };
-  });
-  if (!items.length || items.some(item => item === null)) return undefined;
-  const current = Number.isInteger(value.current) ? (value.current as number) : -1;
+function validateSelectedItem(item: unknown): SelectedVideoItem {
+  if (!isRecord(item) || typeof item.title !== "string" || !isRecord(item.ref))
+    throw new VideoHostFailure("resolved");
+  const cover = optionalText(item.cover);
+  const url = optionalText(item.url);
   return {
-    title: value.title,
-    label: value.label,
-    items: items as VideoList["items"],
-    ...(current >= 0 && current < items.length ? { current } : {}),
+    title: item.title.trim(),
+    ...(cover ? { cover } : {}),
+    ...(url ? { url } : {}),
+    ref: copyJson(item.ref as JsonValue) as VideoRef,
   };
 }
 
-/** 逐字段归一插件结果：可选字段允许缺省或为 undefined，引用须为纯 JSON。 */
-function validateResolved(value: ResolvedVideo): ResolvedVideo {
-  if (!isRecord(value) || typeof value.title !== "string") throw new VideoHostFailure("resolved");
-  if (!Array.isArray(value.variants) || value.variants.length === 0)
-    throw new VideoHostFailure("variants");
-  const variants = value.variants.map(variant => {
-    if (!isRecord(variant) || typeof variant.label !== "string" || !isRecord(variant.ref))
-      throw new VideoHostFailure("variant");
-    const hint = optionalText(variant.hint);
-    return {
-      label: variant.label,
-      ...(hint ? { hint } : {}),
-      ref: copyJson(variant.ref as JsonValue) as VideoRef,
-    };
-  });
-  const cover = optionalText(value.cover);
-  const index = Number.isInteger(value.defaultVariant) ? value.defaultVariant : undefined;
-  const list = validateList(value.list);
+/** 校验并深拷贝插件选片器提交的视频列表；单选入口只取第一项。 */
+export function validateVideoPickerSelection(
+  value: unknown,
+  multiple: boolean
+): VideoPickerSelection {
+  if (!isRecord(value) || !Array.isArray(value.items) || value.items.length === 0)
+    throw new VideoHostFailure("resolved");
+  const rawItems = multiple ? value.items.slice(0, SELECTION_LIMIT) : value.items.slice(0, 1);
+  const items = rawItems.map(validateSelectedItem);
+  const groupTitle = optionalText(value.groupTitle)?.trim() || undefined;
   return {
-    title: value.title,
-    ...(cover ? { cover } : {}),
-    ...(list ? { list } : {}),
-    variants,
-    ...(index !== undefined && index >= 0 && index < variants.length
-      ? { defaultVariant: index }
-      : {}),
+    items,
+    ...(groupTitle ? { groupTitle } : {}),
   };
 }
 
@@ -202,11 +172,12 @@ export class RendererVideoRegistry extends MediaProviderRegistry<
     switch (request.kind) {
       case "match":
         return this.match(request.url, request.pluginId);
-      case "resolve":
-        return validateResolved(
-          await this.run(request.pluginId, signal, (instance, scoped) =>
-            instance.resolve(request.url, scoped)
-          )
+      case "resolveUrl":
+        return validateSelectedItem(
+          await this.run(request.pluginId, signal, (instance, scoped) => {
+            if (!instance.resolveUrl) throw new VideoHostFailure("resolved");
+            return instance.resolveUrl(request.url, scoped);
+          })
         );
       case "cacheKey": {
         const key = await this.run(request.pluginId, signal, instance =>

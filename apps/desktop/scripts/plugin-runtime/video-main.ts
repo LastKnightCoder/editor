@@ -26,6 +26,9 @@ async function start() {
     });
   const main = create();
   const auxiliary = create();
+  main.webContents.on("console-message", event => {
+    if (event.level === "error") console.error(`[video-renderer] ${event.message}`);
+  });
   const relay = new PluginVideoRelay();
   const artifacts = JSON.parse(await readFile(path.join(directory, "artifacts.json"), "utf8"));
   ipcMain.handle("video-test:artifacts", () => artifacts);
@@ -82,18 +85,20 @@ async function start() {
   assert.equal(await call("m2", { kind: "match", url: "https://youtu.be/abc" }), "youtube");
   assert.equal(await call("m3", { kind: "match", url: "https://example.com/a.mp4" }), null);
 
-  const bilibili = await call("r1", { kind: "resolve", pluginId: "bilibili", url: bilibiliUrl });
+  const bilibili = await call("r1", {
+    kind: "resolveUrl",
+    pluginId: "bilibili",
+    url: bilibiliUrl,
+  });
   assert.equal(bilibili.title, "测试视频 - 第二讲");
-  if (bilibili.defaultVariant === undefined) throw new Error("missing default variant");
-  const chosen = bilibili.variants[bilibili.defaultVariant];
   // 设置中保存的登录凭据经插件配置注入，大会员默认选最高清晰度
-  assert.deepEqual(chosen.ref, { bvid: "BV1xx411c7mD", cid: "200", quality: 112 });
+  assert.deepEqual(bilibili.ref, { bvid: "BV1xx411c7mD", cid: "200", quality: 112 });
   assert.equal(
-    await call("k1", { kind: "cacheKey", pluginId: "bilibili", ref: chosen.ref }),
+    await call("k1", { kind: "cacheKey", pluginId: "bilibili", ref: bilibili.ref }),
     "BV1xx411c7mD-200-112"
   );
   // 主进程调用路径（学习资料后台索引）
-  const playback = await relay.call({ kind: "playback", pluginId: "bilibili", ref: chosen.ref });
+  const playback = await relay.call({ kind: "playback", pluginId: "bilibili", ref: bilibili.ref });
   assert.equal(playback.kind, "split");
   assert.equal(
     playback.kind === "split" && playback.video.headers?.Referer,
@@ -101,25 +106,23 @@ async function start() {
   );
 
   const youtube = await call("r2", {
-    kind: "resolve",
+    kind: "resolveUrl",
     pluginId: "youtube",
     url: "https://www.youtube.com/watch?v=abc",
   });
-  assert.deepEqual(youtube.variants[0].ref, {
+  assert.deepEqual(youtube.ref, {
     url: "https://www.youtube.com/watch?v=abc",
     videoStream: "299",
     audioStream: "140",
   });
-  assert.deepEqual(
-    await call("p2", { kind: "playback", pluginId: "youtube", ref: youtube.variants[0].ref }),
-    {
-      kind: "extract",
-      url: "https://www.youtube.com/watch?v=abc",
-      videoFormat: "299",
-      audioFormat: "140",
-      proxy: "http://127.0.0.1:7890",
-    }
-  );
+  assert.deepEqual(await call("p2", { kind: "playback", pluginId: "youtube", ref: youtube.ref }), {
+    kind: "extract",
+    url: "https://www.youtube.com/watch?v=abc",
+    videoFormat: "299",
+    audioFormat: "140",
+    proxy: "http://127.0.0.1:7890",
+  });
+  assert.equal(await main.webContents.executeJavaScript("window.videoTest.hasPickers()"), true);
 
   const requests = await main.webContents.executeJavaScript("window.videoTest.requests");
   assert.ok(
@@ -132,7 +135,7 @@ async function start() {
   );
 
   const pending = call("slow", {
-    kind: "resolve",
+    kind: "resolveUrl",
     pluginId: "bilibili",
     url: "https://b23.tv/slow",
   });
@@ -145,7 +148,7 @@ async function start() {
   assert.equal(await main.webContents.executeJavaScript("window.videoTest.lastAborted()"), true);
 
   const stopped = call("stopped", {
-    kind: "resolve",
+    kind: "resolveUrl",
     pluginId: "bilibili",
     url: "https://b23.tv/slow",
   });
@@ -153,7 +156,7 @@ async function start() {
   await main.webContents.executeJavaScript("window.videoTest.disable()");
   await assert.rejects(stopped);
   await assert.rejects(
-    call("late", { kind: "resolve", pluginId: "bilibili", url: bilibiliUrl }),
+    call("late", { kind: "resolveUrl", pluginId: "bilibili", url: bilibiliUrl }),
     /安装并启用/
   );
   assert.deepEqual(
@@ -162,12 +165,12 @@ async function start() {
   );
   await main.webContents.executeJavaScript("window.videoTest.installFault()");
   await assert.rejects(
-    call("host-code", { kind: "resolve", pluginId: "video-test.fault", url: "fixture" }),
-    { name: "Error", code: "variants", message: "插件未返回可选的清晰度" }
+    call("host-code", { kind: "resolveUrl", pluginId: "video-test.fault", url: "fixture" }),
+    { name: "Error", code: "resolved" }
   );
   await main.webContents.executeJavaScript('window.videoTest.faultMode("plugin")');
   const diagnostic = await auxiliary.webContents.executeJavaScript<VideoHostResponse<unknown>>(
-    'window.electron.invoke("plugin-local:video-request","unknown-name",{kind:"resolve",pluginId:"video-test.fault",url:"fixture"})'
+    'window.electron.invoke("plugin-local:video-request","unknown-name",{kind:"resolveUrl",pluginId:"video-test.fault",url:"fixture"})'
   );
   assert.equal(diagnostic.ok, false);
   if (diagnostic.ok) throw new Error("expected plugin diagnostic");

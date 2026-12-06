@@ -51,7 +51,10 @@ import {
 } from "@/features/projects/queries";
 import { importLocalPdf } from "../shared/utils/bookImport";
 import useSettingStore from "@/stores/useSettingStore";
-import OnlineVideoSelectModal from "@/components/OnlineVideoSelectModal";
+import { addOnlineProjectMedia } from "@/services/online-media-project";
+import OnlineVideoSelectModal, {
+  type OnlineVideoPickerResult,
+} from "@/components/OnlineVideoSelectModal";
 import RemoteVideoSelectModal from "@/components/RemoteVideoSelectModal";
 import RemotePdfSelectModal from "@/components/RemotePdfSelectModal";
 import WebViewSelectModal, { type WebViewSelectResult } from "@/components/WebViewSelectModal";
@@ -236,13 +239,30 @@ const Project = () => {
         setAddingParentProjectItemId(undefined);
         return projectItem;
       },
-      addChildItem: async (parentId: number, createItem: CreateProjectItem, beforeId?: number) => {
-        const [, created] = await addProjectItemToTarget(createItem, parentId, beforeId);
-        if (!created) throw new Error(t("video.createFailed"));
-        return created;
+      addOnlineMedia: async (result: OnlineVideoPickerResult) => {
+        if (!project) throw new Error(t("loading.project"));
+        const created = await addOnlineProjectMedia(
+          "video",
+          result,
+          project.id,
+          addingParentProjectItemId
+        );
+        applyProject(created.project);
+        void reloadProjectTree();
+        setAddingParentProjectItemId(undefined);
+        if (result.items.length === 1)
+          navigator.push("project-detail", { id: created.project.id, itemId: created.items[0].id });
       },
     }),
-    [addProjectItemToTarget, addingParentProjectItemId, navigator, project, t]
+    [
+      addProjectItemToTarget,
+      addingParentProjectItemId,
+      navigator,
+      project,
+      t,
+      applyProject,
+      reloadProjectTree,
+    ]
   );
 
   const { providers: videoProviders } = useVideoProviders();
@@ -253,12 +273,10 @@ const Project = () => {
   );
   const audioAdd = useAudioNoteAdd();
   const [videoSourceId, setVideoSourceId] = useState<string | null>(null);
-  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm, onlineVideoBatch } = useVideoHandlers(
-    {
-      closeModal,
-      strategy: targetAwareAddStrategy,
-    }
-  );
+  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm } = useVideoHandlers({
+    closeModal,
+    strategy: targetAwareAddStrategy,
+  });
 
   const { handleRemotePdfConfirm, handleSelectPdfConfirm } = usePdfHandlers({
     closeModal,
@@ -487,14 +505,33 @@ const Project = () => {
         navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
       }
     } else if (
-      await audioAdd.handle(key, async createProjectItem => {
-        const [newProject, projectItem] = await addProjectItemToTarget(
-          createProjectItem,
-          parentProjectItemId
-        );
-        if (projectItem) {
-          navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
-        }
+      await audioAdd.handle(key, {
+        add: async (createProjectItem, options) => {
+          const [newProject, projectItem] = await addProjectItemToTarget(
+            createProjectItem,
+            parentProjectItemId
+          );
+          if (projectItem && !options?.quiet) {
+            navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
+          }
+          return projectItem;
+        },
+        addOnlineMedia: async result => {
+          if (!project) throw new Error(t("loading.project"));
+          const created = await addOnlineProjectMedia(
+            "audio",
+            result,
+            project.id,
+            parentProjectItemId
+          );
+          applyProject(created.project);
+          void reloadProjectTree();
+          if (result.items.length === 1)
+            navigator.push("project-detail", {
+              id: created.project.id,
+              itemId: created.items[0].id,
+            });
+        },
       })
     ) {
       // 音频的本地 / 远程 / 插件入口
@@ -770,7 +807,6 @@ const Project = () => {
               open={modalStates.onlineVideo}
               onCancel={() => closeModal(ModalKey.OnlineVideo)}
               onConfirm={handleOnlineVideoConfirm}
-              batch={onlineVideoBatch}
             />
           )}
 

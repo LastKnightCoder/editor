@@ -7,7 +7,16 @@ import {
 import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { produce } from "immer";
-import { Clapperboard, Layers, Mic, Pencil, Plus, Send, type LucideIcon } from "lucide-react";
+import {
+  AudioLines,
+  Clapperboard,
+  Layers,
+  Mic,
+  Pencil,
+  Plus,
+  Send,
+  type LucideIcon,
+} from "lucide-react";
 import { providerFormSummary, type JsonValue, type PluginSettingsProps } from "@tau/plugins";
 import { useSettingsDraftController } from "@tau/plugins/settings-draft";
 import { copyJson } from "@tau/plugins/host";
@@ -26,6 +35,7 @@ import useSettingStore, { EPublishProvider } from "@/stores/useSettingStore";
 import { savePluginTTSConfig } from "@/commands/plugin-tts";
 import { savePluginImagesConfig } from "@/commands/plugin-images";
 import { savePluginVideoConfig } from "@/commands/plugin-video";
+import { savePluginAudioConfig } from "@/commands/plugin-audio";
 import { savePluginEmbeddingConfig } from "@/commands/plugin-embeddings";
 import { savePublishPluginConfig, checkPublishConnection } from "@/commands/publish";
 import { updateSpeechInput } from "@/services/speechInput";
@@ -417,7 +427,7 @@ function AccountForm({
   );
 }
 
-type SingleTarget = "asr" | "video" | "publish" | "embeddings";
+type SingleTarget = "asr" | "video" | "audio" | "publish" | "embeddings";
 const CAPABILITIES: Record<SingleTarget, { icon: LucideIcon; title: string; description: string }> =
   {
     asr: {
@@ -436,6 +446,15 @@ const CAPABILITIES: Record<SingleTarget, { icon: LucideIcon; title: string; desc
       },
       get description() {
         return t("account.videoHint");
+      },
+    },
+    audio: {
+      icon: AudioLines,
+      get title() {
+        return t("account.audio");
+      },
+      get description() {
+        return t("account.audioHint");
       },
     },
     publish: {
@@ -466,12 +485,14 @@ function SingleAccount({ section }: { section: RegisteredPluginSettings }) {
   const account = setting.speechInput?.plugin.configurations[pluginId];
   const stored = copyJson(
     ((target === "video"
-      ? setting.onlineVideo.configurations[pluginId]
-      : target === "publish"
-        ? setting.publish.plugin.configurations[pluginId]
-        : target === "embeddings"
-          ? setting.embedding.plugins[pluginId]?.config
-          : (account?.config ?? {})) as JsonValue) ?? {}
+      ? setting.onlineVideo?.configurations?.[pluginId]
+      : target === "audio"
+        ? setting.onlineAudio?.configurations?.[pluginId]
+        : target === "publish"
+          ? setting.publish.plugin.configurations[pluginId]
+          : target === "embeddings"
+            ? setting.embedding.plugins[pluginId]?.config
+            : (account?.config ?? {})) as JsonValue) ?? {}
   );
   const [modelId, setModelId] = useState(
     account?.modelId || section.definition.models?.[0]?.id || ""
@@ -504,11 +525,19 @@ function SingleAccount({ section }: { section: RegisteredPluginSettings }) {
         config,
       });
     if (target === "video") await savePluginVideoConfig(pluginId, config);
+    else if (target === "audio") await savePluginAudioConfig(pluginId, config);
     else if (target === "embeddings") await savePluginEmbeddingConfig(pluginId, config);
     else await savePublishPluginConfig(pluginId, config);
     update(draft => {
-      if (target === "video") draft.onlineVideo.configurations[pluginId] = config;
-      else if (target === "embeddings") draft.embedding.plugins[pluginId] = { config };
+      if (target === "video") {
+        draft.onlineVideo = {
+          configurations: { ...draft.onlineVideo?.configurations, [pluginId]: config },
+        };
+      } else if (target === "audio") {
+        draft.onlineAudio = {
+          configurations: { ...draft.onlineAudio?.configurations, [pluginId]: config },
+        };
+      } else if (target === "embeddings") draft.embedding.plugins[pluginId] = { config };
       else draft.publish.plugin.configurations[pluginId] = config;
     });
   };
@@ -576,6 +605,7 @@ function SingleAccount({ section }: { section: RegisteredPluginSettings }) {
         <Component
           context={section.context}
           videoConfig={target === "video" ? binding : undefined}
+          audioConfig={target === "audio" ? binding : undefined}
           publishConfig={target === "publish" ? binding : undefined}
           asrConfig={target === "asr" ? { value: stored, modelId, save } : undefined}
         />

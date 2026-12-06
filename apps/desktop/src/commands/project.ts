@@ -19,7 +19,26 @@ import {
   CreateProjectItem,
   UpdateProjectItem,
   EProjectItemType,
+  CreateOnlineProjectMedia,
+  OnlineProjectMediaResult,
 } from "@/types/project";
+
+export async function createOnlineProjectMedia(
+  input: CreateOnlineProjectMedia
+): Promise<OnlineProjectMediaResult> {
+  const command = bindDatabaseCommands({ invoke }, currentCommandScope());
+  if (input.group)
+    input = {
+      ...input,
+      group: {
+        ...input.group,
+        ...(await (
+          await import("@/services/editorKit")
+        ).prepareNewContent(input.group.content, input.group.contracts)),
+      },
+    };
+  return command.invoke("project:add-online-media", input);
+}
 
 export const createProject = async (project: CreateProject): Promise<Project> => {
   return await invoke("create-project", project);

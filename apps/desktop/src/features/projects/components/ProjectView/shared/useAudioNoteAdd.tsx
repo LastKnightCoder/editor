@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
-import type { AudioMetaInfo, CreateProjectItem } from "@/types";
-import { buildOnlineAudioMeta } from "@/types/online-audio";
+import { useEffect, useRef, useState } from "react";
+import { type AudioMetaInfo, type CreateProjectItem, type ProjectItem } from "@/types";
 import RemoteAudioSelectModal from "@/components/RemoteAudioSelectModal";
-import OnlineAudioSelectModal from "@/components/OnlineAudioSelectModal";
+import OnlineAudioSelectModal, {
+  type OnlineAudioPickerResult,
+} from "@/components/OnlineAudioSelectModal";
 import { AUDIO_PLUGIN_MENU_PREFIX } from "./constants/menuItems";
 import { audioProjectItem, pickLocalAudioProjectItem } from "./audioNoteItem";
 import { desktopI18n } from "@/app/i18n/runtime";
@@ -10,7 +11,10 @@ import { projectAudioT } from "../AudioNoteView/binding";
 import useSettingStore from "@/stores/useSettingStore";
 import { recordingKey, useRecordingSession } from "@/components/MediaNote/recordingSession";
 
-type AddItem = (item: CreateProjectItem) => unknown;
+export interface AudioAddTarget {
+  add: (item: CreateProjectItem, options?: { quiet?: boolean }) => Promise<ProjectItem | null>;
+  addOnlineMedia(result: OnlineAudioPickerResult): Promise<void>;
+}
 
 const titleOfUrl = (url: string) => {
   try {
@@ -28,12 +32,25 @@ export function useAudioNoteAdd() {
   const [modal, setModal] = useState<
     { kind: "remote" } | { kind: "plugin"; providerId: string } | null
   >(null);
-  const pending = useRef<AddItem | null>(null);
+  const pending = useRef<{ target: AudioAddTarget; generation: number } | null>(null);
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      generation.current++;
+      pending.current = null;
+    },
+    []
+  );
+  const cancel = () => {
+    generation.current++;
+    pending.current = null;
+    setModal(null);
+  };
 
-  const handle = async (key: string, add: AddItem): Promise<boolean> => {
+  const handle = async (key: string, target: AudioAddTarget): Promise<boolean> => {
     if (key === "add-local-audio-note-project-item") {
       const item = await pickLocalAudioProjectItem();
-      if (item) await add(item);
+      if (item) await target.add(item);
       return true;
     }
     if (key === "add-record-audio-note-project-item") {
@@ -54,16 +71,16 @@ export function useAudioNoteAdd() {
         .autoStart.add(
           recordingKey(useSettingStore.getState().setting.database.active, item.refId)
         );
-      await add(item);
+      await target.add(item);
       return true;
     }
     if (key === "add-remote-audio-note-project-item") {
-      pending.current = add;
+      pending.current = { target, generation: ++generation.current };
       setModal({ kind: "remote" });
       return true;
     }
     if (key.startsWith(AUDIO_PLUGIN_MENU_PREFIX)) {
-      pending.current = add;
+      pending.current = { target, generation: ++generation.current };
       setModal({ kind: "plugin", providerId: key.slice(AUDIO_PLUGIN_MENU_PREFIX.length) });
       return true;
     }
@@ -71,36 +88,35 @@ export function useAudioNoteAdd() {
   };
 
   const finish = async (meta: AudioMetaInfo, title: string) => {
-    const add = pending.current;
-    setModal(null);
-    pending.current = null;
+    const current = pending.current;
+    if (!current) return;
     const item = await audioProjectItem(meta, title);
-    if (item && add) await add(item);
+    if (generation.current !== current.generation) return;
+    if (!item) throw new Error("audio create failed");
+    await current.target.add(item);
+    if (generation.current === current.generation) cancel();
+  };
+
+  const handleOnlineAudioConfirm = async (result: OnlineAudioPickerResult) => {
+    const current = pending.current;
+    if (!current) throw new DOMException("选择已结束", "AbortError");
+    await current.target.addOnlineMedia(result);
+    if (generation.current === current.generation) cancel();
   };
 
   const modals = (
     <>
       <RemoteAudioSelectModal
         open={modal?.kind === "remote"}
-        onCancel={() => setModal(null)}
-        onConfirm={url => void finish({ type: "remote", url }, titleOfUrl(url))}
+        onCancel={cancel}
+        onConfirm={url => finish({ type: "remote", url }, titleOfUrl(url))}
       />
       {modal?.kind === "plugin" && (
         <OnlineAudioSelectModal
           open
           providerId={modal.providerId}
-          onCancel={() => setModal(null)}
-          onConfirm={selection =>
-            void finish(
-              buildOnlineAudioMeta(
-                selection.providerId,
-                selection.ref,
-                selection.title,
-                selection.cover
-              ),
-              selection.title
-            )
-          }
+          onCancel={cancel}
+          onConfirm={handleOnlineAudioConfirm}
         />
       )}
     </>

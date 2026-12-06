@@ -155,7 +155,7 @@ it("跨桥只给自有错误附码，未知同名同code异常保原name/message
   const relay = new PluginVideoRelay();
   relay.connect(window(1), "session");
   const pending = relay.requestResponse(window(2), "unknown", {
-    kind: "resolve",
+    kind: "resolveUrl",
     pluginId: "source",
     url: "url",
   });
@@ -203,4 +203,54 @@ it("等待就绪不会把启动中的空提供方误报为未安装，取消后�
     ready: true,
     providers: [{ id: "video.provider", name: "Video" }],
   });
+});
+
+it("辅助窗口写入失败传回 picker，原选择会话可继续提交且其他窗口不能冒领应答", async () => {
+  const relay = new PluginVideoRelay(),
+    host = window(1),
+    caller = window(2);
+  relay.connect(host, "picker-host");
+  const request = relay.request(caller, "picker", {
+    kind: "picker",
+    pluginId: "cloud",
+    multiple: true,
+  });
+  const selection = { items: [{ title: "A", ref: { id: "a" } }] };
+  const failed = relay.select(1, "picker", selection);
+  relay.selectionReply(3, "picker", { ok: true, value: undefined });
+  relay.selectionReply(2, "picker", {
+    ok: false,
+    failure: videoHostFailureData(new Error("write failed")),
+  });
+  expect(await failed).toMatchObject({ ok: false, failure: { message: "write failed" } });
+  const retry = relay.select(1, "picker", selection);
+  expect(sent(caller, "plugin-video:selection").at(-1)?.[1]).toEqual({
+    requestId: "picker",
+    selection,
+  });
+  relay.selectionReply(2, "picker", { ok: true, value: undefined });
+  expect(await retry).toEqual({ ok: true, value: undefined });
+  relay.reply(1, {
+    requestId: "picker",
+    hostSession: "picker-host",
+    response: { ok: true, value: true },
+  });
+  expect(await request).toBe(true);
+});
+
+it("辅助窗口关闭时同时释放选择等待与原始 picker 请求", async () => {
+  const relay = new PluginVideoRelay(),
+    host = window(1),
+    caller = window(2);
+  relay.connect(host, "picker-host");
+  const request = relay.requestResponse(caller, "picker", {
+    kind: "picker",
+    pluginId: "cloud",
+    multiple: false,
+  });
+  const submitting = relay.select(1, "picker", { items: [{ title: "A", ref: { id: "a" } }] });
+  caller.emit("destroyed");
+  expect(await request).toMatchObject({ ok: false, failure: { code: "hostReleased" } });
+  expect(await submitting).toMatchObject({ ok: false });
+  expect(await relay.select(1, "picker", {})).toMatchObject({ ok: false });
 });

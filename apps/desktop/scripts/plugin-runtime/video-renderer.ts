@@ -1,9 +1,15 @@
-import { definePlugin, type PluginServices, type PluginContext } from "@tau/plugins";
+import {
+  defineI18n,
+  definePlugin,
+  useI18n,
+  type PluginServices,
+  type PluginContext,
+} from "@tau/plugins";
 import { PluginHost, createMemoryStorage, type DevelopmentPluginPackage } from "@tau/plugins/host";
 import { evaluatePluginPackage } from "@tau/plugins/rendering";
 import * as React from "react";
 import * as jsx from "react/jsx-runtime";
-import { Button, Input } from "@tau/ui";
+import { Button, Input, Select } from "@tau/ui";
 import useSettingStore from "../../src/stores/useSettingStore";
 import { connectVideoRenderer, rendererVideoRegistry } from "../../src/app/plugins/video-bridge";
 
@@ -87,8 +93,8 @@ async function start() {
     },
   });
   const modules = {
-    "@tau/plugins": { definePlugin },
-    "@tau/ui": { Button, Input },
+    "@tau/plugins": { definePlugin, defineI18n, useI18n },
+    "@tau/ui": { Button, Input, Select },
     react: React,
     "react/jsx-runtime": jsx,
   };
@@ -105,10 +111,11 @@ async function start() {
       {
         id: "video-test.fault",
         name: "runtime fault fixture",
+        picker: () => null,
         create: () => ({
           matches: () => false,
-          resolve: async () => {
-            if (faultMode === "host") return { title: "raw provider title", variants: [] };
+          resolveUrl: async () => {
+            if (faultMode === "host") return { title: "raw provider title" } as never;
             throw Object.assign(new TypeError("opaque provider diagnostic"), {
               code: "providerMissing",
               params: { pluginId: "must-not-cross" },
@@ -137,6 +144,12 @@ async function start() {
       },
       removeFault: () => stopFault?.(),
       requests,
+      hasPickers: () =>
+        artifacts.every(
+          artifact =>
+            typeof rendererVideoRegistry.getRegistration(artifact.manifest.id)?.definition
+              .picker === "function"
+        ),
       lastAborted: () => lastSignal?.aborted,
       probeProxy: () => probeProxy,
       disable: () => host.disable("bilibili"),

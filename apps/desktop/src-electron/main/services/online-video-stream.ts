@@ -9,6 +9,7 @@ import { resolveCorsOrigin, resolveDevServerOrigin } from "../modules/server-acc
 import { rewriteHlsPlaylist } from "./online-video-hls";
 import {
   requestVideoStream,
+  fetchMediaStream,
   videoStreamUrl,
   VideoStreamRequestError,
   type VideoStreamFetch,
@@ -21,20 +22,6 @@ const MAX_RESOURCES_PER_SESSION = 50_000;
 const MAX_PLAYLIST_BYTES = 10 * 1024 * 1024;
 const PROACTIVE_REFRESH_MARGIN_MS = 15_000;
 const REFRESH_COOLDOWN_MS = 10_000;
-
-const STRIPPED_UPSTREAM_HEADERS = new Set([
-  "host",
-  "connection",
-  "keep-alive",
-  "proxy-connection",
-  "proxy-authorization",
-  "proxy-authenticate",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-  "content-length",
-]);
 
 const HLS_MIME_RE = /(?:application\/vnd\.apple\.mpegurl|application\/x-mpegurl|audio\/mpegurl)/i;
 
@@ -100,21 +87,6 @@ export function isHttpVideoUrl(value: string): boolean {
   } catch {
     return false;
   }
-}
-
-function buildUpstreamHeaders(stream: VideoStream, req: Request, url: URL): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (stream.headers && url.origin === new URL(stream.url).origin) {
-    for (const [key, value] of Object.entries(stream.headers)) {
-      if (!STRIPPED_UPSTREAM_HEADERS.has(key.toLowerCase())) headers[key.toLowerCase()] = value;
-    }
-  }
-  const range = req.headers.range;
-  if (typeof range === "string" && range) headers.range = range;
-  const ifRange = req.headers["if-range"];
-  if (typeof ifRange === "string" && ifRange) headers["if-range"] = ifRange;
-  headers["accept-encoding"] = "identity";
-  return headers;
 }
 
 function applyStreamCorsHeaders(req: Request, res: Response, devServerOrigin: string | null) {
@@ -389,38 +361,16 @@ export class OnlineVideoStreamService {
     controller: AbortController,
     playlist = false
   ): Promise<VideoStreamResponse> {
-    let url = videoStreamUrl(value);
-    for (let redirects = 0; redirects <= 5; redirects++) {
-      controller.signal.throwIfAborted();
-      const headers = buildUpstreamHeaders(session.stream, req, url);
-      if (playlist) {
-        delete headers.range;
-        delete headers["if-range"];
-      }
-      const response = await this.fetchImpl(url.href, {
-        method: playlist ? "GET" : req.method === "HEAD" ? "HEAD" : "GET",
-        headers,
-        redirect: "manual",
-        signal: controller.signal,
-      });
-      if (![301, 302, 303, 307, 308].includes(response.status)) {
-        return {
-          status: response.status,
-          ok: response.ok,
-          headers: response.headers,
-          body: response.body,
-          url: url.href,
-        };
-      }
-      await response.body?.cancel().catch(() => undefined);
-      const location = response.headers.get("location");
-      if (!location) throw new VideoStreamRequestError("redirect");
-      const next = videoStreamUrl(location, url.href);
-      if (url.protocol === "https:" && next.protocol !== "https:")
-        throw new VideoStreamRequestError("destination");
-      url = next;
-    }
-    throw new VideoStreamRequestError("redirect");
+    return fetchMediaStream(session.stream, {
+      url: value,
+      method: playlist ? "GET" : req.method === "HEAD" ? "HEAD" : "GET",
+      ...(!playlist && typeof req.headers.range === "string" ? { range: req.headers.range } : {}),
+      ...(!playlist && typeof req.headers["if-range"] === "string"
+        ? { ifRange: req.headers["if-range"] }
+        : {}),
+      signal: controller.signal,
+      fetchImpl: this.fetchImpl,
+    });
   }
 
   /** 上游地址到期或鉴权失败时在后台静默刷新一次播放源，失败不抛异常交由原错误响应回落。 */
