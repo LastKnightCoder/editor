@@ -1,5 +1,6 @@
 import type Board from "../Board";
 import type { BoardElement } from "../types/element";
+import { projectManualWaypoints } from "./orthogonalWaypoints";
 
 export function projectArrow(
   board: Board,
@@ -18,7 +19,23 @@ export function projectArrow(
       target && board.getArrowBindPoint(target, end.connectId, end.customOffset, children);
     if (point && at >= 0) points[at] = point;
   }
-  return JSON.stringify(points) === JSON.stringify(node.points) ? node : { ...node, points };
+  if (JSON.stringify(points) === JSON.stringify(node.points)) return node;
+
+  // 双端绑定节点整体同移预览（如拖动画框或多选）时，同步刚性平移手动拐点
+  if (
+    Array.isArray(node.waypoints) &&
+    node.waypoints.length > 0 &&
+    node.points?.length === 2 &&
+    points.length === 2
+  ) {
+    return {
+      ...node,
+      points,
+      waypoints: projectManualWaypoints(node.waypoints, node.points, points),
+    };
+  }
+
+  return { ...node, points };
 }
 
 export function projectArrowTree(

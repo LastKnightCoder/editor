@@ -230,11 +230,22 @@ export class ArrowConnectTracker {
       }
     }
 
+    const bindingChanged =
+      source.bindId !== newSource.bindId ||
+      source.connectId !== newSource.connectId ||
+      source.customOffset?.u !== newSource.customOffset?.u ||
+      source.customOffset?.v !== newSource.customOffset?.v ||
+      target.bindId !== newTarget.bindId ||
+      target.connectId !== newTarget.connectId ||
+      target.customOffset?.u !== newTarget.customOffset?.u ||
+      target.customOffset?.v !== newTarget.customOffset?.v;
+
     return {
       ...originalArrow,
       points: newPoints,
       source: newSource,
       target: newTarget,
+      ...(bindingChanged && originalArrow.waypoints ? { waypoints: undefined } : {}),
     };
   };
 }

@@ -13,6 +13,7 @@ import { ARROW_SIZE, ARROW_CONNECT_ID } from "../constants";
 import { getConnectEdgeOrientation } from "./ConnectPointUtil";
 import { rotatePoint } from "./tilt";
 import { routeOrthogonalPath, type OrthogonalRouteContext } from "./orthogonalRouter";
+import { reconcileManualOrthogonalPath, sanitizeOrthogonalWaypoints } from "./orthogonalWaypoints";
 
 /** 倾斜端点先沿边缘法线伸出的长度（画布坐标） */
 const TILTED_EDGE_STUB = 20;
@@ -31,7 +32,7 @@ interface ObstacleEntry {
 interface BoardOrthogonalCache {
   version: number;
   childrenRef: readonly BoardElement[];
-  obstacles: ObstacleEntry[];
+  obstacles?: ObstacleEntry[];
   routePoints: Map<string, Point[]>;
 }
 
@@ -40,8 +41,13 @@ const boardOrthogonalCaches = new WeakMap<object, BoardOrthogonalCache>();
 const formatOffsetKey = (offset?: CustomOffset) =>
   offset ? `${offset.u.toFixed(4)},${offset.v.toFixed(4)}` : "";
 
+const formatWaypointsKey = (waypoints?: readonly Point[]) =>
+  sanitizeOrthogonalWaypoints(waypoints)
+    .map(p => `${p.x},${p.y}`)
+    .join(";");
+
 const buildOrthogonalRouteKey = (
-  arrow: Pick<ArrowElement, "id" | "points" | "source" | "target">,
+  arrow: Pick<ArrowElement, "id" | "points" | "source" | "target" | "waypoints">,
   sourceRotation: number,
   targetRotation: number
 ) => {
@@ -60,11 +66,15 @@ const buildOrthogonalRouteKey = (
     arrow.target.connectId ?? "",
     formatOffsetKey(arrow.target.customOffset),
     targetRotation,
+    formatWaypointsKey(arrow.waypoints),
   ].join("|");
 };
 
 /** 连接点所在边的外法线（元素自身方向）；中心或无法判定的自定义点返回 null */
-function edgeNormal(connectId?: string, customOffset?: CustomOffset): Point | null {
+export function getOrthogonalEdgeNormal(
+  connectId?: string,
+  customOffset?: CustomOffset
+): Point | null {
   if (connectId === ARROW_CONNECT_ID.TOP) return { x: 0, y: -1 };
   if (connectId === ARROW_CONNECT_ID.BOTTOM) return { x: 0, y: 1 };
   if (connectId === ARROW_CONNECT_ID.LEFT) return { x: -1, y: 0 };
@@ -83,7 +93,7 @@ function extendAlongEdge(
   customOffset: CustomOffset | undefined,
   rotation: number
 ): Point {
-  const normal = edgeNormal(connectId, customOffset);
+  const normal = getOrthogonalEdgeNormal(connectId, customOffset);
   if (!normal) return point;
   const direction = rotatePoint(normal, { x: 0, y: 0 }, rotation);
   return {
@@ -93,6 +103,19 @@ function extendAlongEdge(
 }
 
 export class ArrowUtil {
+  static getOrthogonalStubFlags(
+    arrow: Pick<ArrowElement, "source" | "target">,
+    rotations: { sourceRotation: number; targetRotation: number }
+  ) {
+    return {
+      hasTiltedStart:
+        rotations.sourceRotation !== 0 &&
+        !!getOrthogonalEdgeNormal(arrow.source.connectId, arrow.source.customOffset),
+      hasTiltedEnd:
+        rotations.targetRotation !== 0 &&
+        !!getOrthogonalEdgeNormal(arrow.target.connectId, arrow.target.customOffset),
+    };
+  }
   private static getBoardOrthogonalCache(
     board: Pick<Board, "children" | "getBounds" | "capabilityService"> & {
       getElementVersion?: () => number;
@@ -104,6 +127,22 @@ export class ArrowUtil {
       return cached;
     }
 
+    const next: BoardOrthogonalCache = {
+      version,
+      childrenRef: board.children,
+      routePoints: new Map(),
+    };
+    boardOrthogonalCaches.set(board, next);
+    return next;
+  }
+
+  private static getOrthogonalObstacles(
+    board: Pick<Board, "children" | "getBounds" | "capabilityService"> & {
+      getElementVersion?: () => number;
+    }
+  ): ObstacleEntry[] {
+    const cache = this.getBoardOrthogonalCache(board);
+    if (cache.obstacles) return cache.obstacles;
     const obstacles: ObstacleEntry[] = [];
     const visit = (nodes: readonly BoardElement[]) => {
       for (const node of nodes) {
@@ -124,14 +163,8 @@ export class ArrowUtil {
     };
 
     visit(board.children);
-    const next: BoardOrthogonalCache = {
-      version,
-      childrenRef: board.children,
-      obstacles,
-      routePoints: new Map(),
-    };
-    boardOrthogonalCaches.set(board, next);
-    return next;
+    cache.obstacles = obstacles;
+    return obstacles;
   }
 
   /** 收集正交线避障所需的起止元素与走廊内非容器障碍包围盒（按画布元素版本缓存障碍索引） */
@@ -180,7 +213,7 @@ export class ArrowUtil {
     if (arrow.source.bindId) excludedIds.add(arrow.source.bindId);
     if (arrow.target.bindId) excludedIds.add(arrow.target.bindId);
 
-    const { obstacles: indexedObstacles } = this.getBoardOrthogonalCache(board);
+    const indexedObstacles = this.getOrthogonalObstacles(board);
     for (const entry of indexedObstacles) {
       if (excludedIds.has(entry.id)) continue;
       const { bounds } = entry;
@@ -200,13 +233,13 @@ export class ArrowUtil {
     return { sourceBounds, targetBounds, obstacles };
   }
 
-  /** 带版本缓存的两点正交线路径点：同版本内命中测试、包围盒、视口剔除与渲染共用一次 A* 路由 */
+  /** 带版本缓存的两点正交线路径点：同版本内命中测试、包围盒、视口剔除与渲染共用一次路由 */
   static getCachedOrthogonalPoints(
     board: Pick<Board, "children" | "getBounds" | "capabilityService" | "getRotation"> & {
       getElementVersion?: () => number;
     },
     find: (id: string) => BoardElement | null | undefined,
-    arrow: Pick<ArrowElement, "id" | "points" | "source" | "target">
+    arrow: Pick<ArrowElement, "id" | "points" | "source" | "target" | "waypoints">
   ): Point[] {
     if (arrow.points.length !== 2) return arrow.points;
     const cache = this.getBoardOrthogonalCache(board);
@@ -215,7 +248,11 @@ export class ArrowUtil {
     const cached = cache.routePoints.get(key);
     if (cached) return cached;
 
-    const routeContext = this.getOrthogonalRouteContext(board, find, arrow);
+    const waypoints = sanitizeOrthogonalWaypoints(arrow.waypoints);
+    const hasManualWaypoints = waypoints.length > 0;
+    const routeContext = hasManualWaypoints
+      ? undefined
+      : this.getOrthogonalRouteContext(board, find, arrow);
     const points = this.getOrthogonalPoints(
       arrow.points[0],
       arrow.points[1],
@@ -225,7 +262,8 @@ export class ArrowUtil {
       arrow.target.customOffset,
       sourceRotation,
       targetRotation,
-      routeContext
+      routeContext,
+      waypoints
     );
     cache.routePoints.set(key, points);
     return points;
@@ -329,7 +367,8 @@ export class ArrowUtil {
     targetCustomOffset?: CustomOffset,
     sourceRotation = 0,
     targetRotation = 0,
-    routeContext?: OrthogonalRouteContext
+    routeContext?: OrthogonalRouteContext,
+    waypoints?: readonly Point[]
   ): Point[] => {
     const start = sourceRotation
       ? extendAlongEdge(startPoint, sourceConnectId, sourceCustomOffset, sourceRotation)
@@ -337,24 +376,43 @@ export class ArrowUtil {
     const end = targetRotation
       ? extendAlongEdge(endPoint, targetConnectId, targetCustomOffset, targetRotation)
       : endPoint;
-    const axisFallback = ArrowUtil.getAxisOrthogonalPoints(
-      start,
-      end,
-      sourceConnectId,
-      targetConnectId,
-      sourceCustomOffset,
-      targetCustomOffset
-    );
-    const points = routeContext
-      ? routeOrthogonalPath({
-          startPoint: start,
-          endPoint: end,
-          sourceNormal: sourceRotation ? null : edgeNormal(sourceConnectId, sourceCustomOffset),
-          targetNormal: targetRotation ? null : edgeNormal(targetConnectId, targetCustomOffset),
-          fallbackPoints: axisFallback,
-          context: routeContext,
-        })
-      : axisFallback;
+    const sourceNormal = sourceRotation
+      ? null
+      : getOrthogonalEdgeNormal(sourceConnectId, sourceCustomOffset);
+    const targetNormal = targetRotation
+      ? null
+      : getOrthogonalEdgeNormal(targetConnectId, targetCustomOffset);
+
+    let points: Point[];
+    const manual = sanitizeOrthogonalWaypoints(waypoints);
+    if (manual.length > 0) {
+      points = reconcileManualOrthogonalPath({
+        startPoint: start,
+        endPoint: end,
+        waypoints: manual,
+        sourceNormal,
+        targetNormal,
+      });
+    } else {
+      const axisFallback = ArrowUtil.getAxisOrthogonalPoints(
+        start,
+        end,
+        sourceConnectId,
+        targetConnectId,
+        sourceCustomOffset,
+        targetCustomOffset
+      );
+      points = routeContext
+        ? routeOrthogonalPath({
+            startPoint: start,
+            endPoint: end,
+            sourceNormal,
+            targetNormal,
+            fallbackPoints: axisFallback,
+            context: routeContext,
+          })
+        : axisFallback;
+    }
     if (start !== startPoint) points.unshift({ ...startPoint });
     if (end !== endPoint) points.push({ ...endPoint });
     return points;
@@ -594,7 +652,8 @@ export class ArrowUtil {
           arrow.targetCustomOffset,
           arrow.sourceRotation,
           arrow.targetRotation,
-          arrow.routeContext
+          arrow.routeContext,
+          arrow.waypoints
         );
 
         return orthogonalPoints.reduce((path, point, index) => {

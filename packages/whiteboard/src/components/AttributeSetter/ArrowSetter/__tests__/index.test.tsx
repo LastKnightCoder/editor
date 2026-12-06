@@ -76,6 +76,30 @@ afterEach(async () => {
 });
 
 describe("ArrowSetter 组件", () => {
+  it("切出正交线型会清空手动路径，样式预设不保存几何坐标", () => {
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      const { received } = mountSetter(
+        makeElement({
+          lineType: EArrowLineType.ORTHOGONAL,
+          waypoints: [
+            { x: 50, y: 0 },
+            { x: 50, y: 100 },
+          ],
+        })
+      );
+      openPopover("线型");
+      clickOption("直线");
+      expect(received.at(-1)?.lineType).toBe(EArrowLineType.STRAIGHT);
+      expect(received.at(-1)?.waypoints).toBeUndefined();
+      const saved = writes.mock.calls.at(-1);
+      if (!saved) throw new Error("样式预设没有写入");
+      const preset = JSON.parse(saved[1]);
+      expect(Object.hasOwn(preset, "points") || Object.hasOwn(preset, "waypoints")).toBe(false);
+    } finally {
+      writes.mockRestore();
+    }
+  });
   it("端点弹层的起点和终点预览各自引用可见的箭头图形", () => {
     mountSetter(makeElement());
     openPopover("端点");

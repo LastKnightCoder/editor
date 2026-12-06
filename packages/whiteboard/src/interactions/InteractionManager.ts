@@ -1,6 +1,6 @@
 import { allowsElementInteraction } from "../constants/tools";
 import type Board from "../Board";
-import type { IBoardPlugin } from "../types";
+import type { ArrowElement, IBoardPlugin } from "../types";
 import type { Operation } from "../types/operation";
 import { BoardUtil, PointUtil } from "../utils";
 import type { InteractionState } from "./InteractionState";
@@ -14,6 +14,7 @@ import { ARROW_KEYS } from "./states/ContinuousArrowMoveState";
 import { ResizingState, type ResizeCallbacks } from "./states/ResizingState";
 import { claimBoardPointer } from "../utils/events";
 import { BOARD_TO_CONTAINER } from "../constants/map";
+import { ArrowEditingState, type ArrowEditCallbacks } from "./states/ArrowEditingState";
 
 const batchesPointerChanges = (state: InteractionState) =>
   !(state instanceof PanningState) &&
@@ -36,6 +37,52 @@ export class InteractionManager {
   private keyState: InteractionState | null = null;
 
   constructor(private board: Board) {}
+
+  startArrowEdit(
+    event: PointerEvent,
+    arrow: ArrowElement,
+    callbacks: ArrowEditCallbacks
+  ): (() => void) | undefined {
+    if (
+      event.button !== 0 ||
+      this.pointerState ||
+      this.keyState ||
+      arrow.locked ||
+      !this.board.captureSubmission(arrow)() ||
+      !allowsElementInteraction(this.board.activeTool)
+    )
+      return;
+    const current = BoardUtil.getElementById(this.board, arrow.id);
+    const point = PointUtil.screenToViewPort(this.board, event.clientX, event.clientY);
+    if (
+      current?.type !== "arrow" ||
+      current.locked ||
+      !point ||
+      !claimBoardPointer(this.board, event)
+    )
+      return;
+    const state = new ArrowEditingState(
+      this.board,
+      event,
+      current as ArrowElement,
+      point,
+      callbacks
+    );
+    this.pointerState = state;
+    this.board.document?.beginGesture();
+    event.preventDefault();
+    event.stopPropagation();
+    BOARD_TO_CONTAINER.get(this.board)?.focus({ preventScroll: true });
+    return () => {
+      if (this.pointerState === state) this.exitPointerState();
+    };
+  }
+
+  cancelArrowEdit(): boolean {
+    if (!(this.pointerState instanceof ArrowEditingState)) return false;
+    this.exitPointerState();
+    return true;
+  }
 
   private resizePreviewState: ResizingState | null = null;
   get resizePreview() {

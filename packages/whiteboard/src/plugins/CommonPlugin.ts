@@ -1,3 +1,4 @@
+import { getRectConnectPoint } from "../utils/ConnectPointUtil";
 import type {
   Board,
   IBoardPlugin,
@@ -229,41 +230,7 @@ export abstract class CommonPlugin implements IBoardPlugin {
     connectId: string,
     customOffset?: CustomOffset
   ) {
-    const { x, y, width, height } = element;
-
-    if (connectId === ARROW_CONNECT_ID.CUSTOM) {
-      if (!customOffset) return null;
-      return CommonPlugin.getCustomBindPoint(element, customOffset);
-    }
-
-    if (connectId === ARROW_CONNECT_ID.LEFT) {
-      return {
-        x: x,
-        y: y + 0.5 * height,
-      };
-    } else if (connectId === ARROW_CONNECT_ID.RIGHT) {
-      return {
-        x: x + width,
-        y: y + 0.5 * height,
-      };
-    } else if (connectId === ARROW_CONNECT_ID.TOP) {
-      return {
-        x: x + 0.5 * width,
-        y: y,
-      };
-    } else if (connectId === ARROW_CONNECT_ID.BOTTOM) {
-      return {
-        x: x + 0.5 * width,
-        y: y + height,
-      };
-    } else if (connectId === ARROW_CONNECT_ID.CENTER) {
-      return {
-        x: x + 0.5 * width,
-        y: y + 0.5 * height,
-      };
-    }
-
-    return null;
+    return getRectConnectPoint(element, connectId, customOffset);
   }
 
   isHit(_board: Board, element: CommonElement, x: number, y: number) {

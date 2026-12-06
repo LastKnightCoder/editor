@@ -20,6 +20,7 @@ import ArrowElementComponent from "../components/ArrowElementComponent";
 import { ARROW_TOOL_ID } from "../constants/tools";
 import { ArrowUtil, BoardUtil, CanvasUtil, PointUtil, selectAreaToRect, PathUtil } from "../utils";
 import { isMindRelation } from "../utils/mindRelation";
+import { sanitizeOrthogonalWaypoints } from "../utils/orthogonalWaypoints";
 
 export class ArrowPlugin implements IBoardPlugin {
   name = "arrow";
@@ -101,11 +102,17 @@ export class ArrowPlugin implements IBoardPlugin {
             ctx.board.apply({
               type: "set_node",
               path,
-              properties: { source: arrow.source, target: arrow.target, points: arrow.points },
+              properties: {
+                source: arrow.source,
+                target: arrow.target,
+                points: arrow.points,
+                ...(arrow.waypoints ? { waypoints: arrow.waypoints } : {}),
+              },
               newProperties: {
                 source: swap(arrow.target, arrow.source),
                 target: swap(arrow.source, arrow.target),
                 points: [...arrow.points].reverse(),
+                ...(arrow.waypoints ? { waypoints: [...arrow.waypoints].reverse() } : {}),
               },
             });
           },
@@ -162,6 +169,48 @@ export class ArrowPlugin implements IBoardPlugin {
             },
           });
         }
+      }
+
+      if (
+        element.type === "arrow" &&
+        element.lineType === EArrowLineType.ORTHOGONAL &&
+        element.points.length === 2 &&
+        !context.board.readonly &&
+        !element.locked &&
+        Array.isArray(element.waypoints) &&
+        element.waypoints.length > 0
+      ) {
+        items.push({
+          key: "reset-orthogonal-route",
+          ...menuText(context.board, "menus.arrow.resetRoute"),
+          icon: <RotateCcw size={14} />,
+          priority: 100,
+          onSelect: (ctx: ContextMenuContext) => {
+            const target = ctx.targetElements.find(el => el.type === "arrow");
+            const arrow =
+              target && (BoardUtil.getElementById(ctx.board, target.id) as ArrowElement | null);
+            if (
+              !arrow ||
+              arrow.locked ||
+              !ctx.board.captureSubmission(arrow)() ||
+              arrow.lineType !== EArrowLineType.ORTHOGONAL ||
+              !arrow.waypoints?.length
+            )
+              return;
+
+            const arrowPath = PathUtil.getPathByElement(ctx.board, arrow);
+            if (!arrowPath) return;
+
+            ctx.board.apply([
+              {
+                type: "set_node",
+                path: arrowPath,
+                properties: { waypoints: arrow.waypoints },
+                newProperties: { waypoints: undefined },
+              },
+            ]);
+          },
+        });
       }
     }
 
@@ -261,7 +310,7 @@ export class ArrowPlugin implements IBoardPlugin {
   }
 
   moveElement(_board: Board, element: ArrowElement, dx: number, dy: number) {
-    const { source, target, midPoint } = element;
+    const { source, target, midPoint, waypoints } = element;
     if (source.bindId || target.bindId) return null;
 
     return {
@@ -276,6 +325,13 @@ export class ArrowPlugin implements IBoardPlugin {
           y: midPoint.y + dy,
         },
       }),
+      ...(Array.isArray(waypoints) &&
+        waypoints.length > 0 && {
+          waypoints: sanitizeOrthogonalWaypoints(waypoints).map(point => ({
+            x: point.x + dx,
+            y: point.y + dy,
+          })),
+        }),
     };
   }
 

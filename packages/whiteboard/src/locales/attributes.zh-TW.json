@@ -154,5 +154,6 @@
   "attributes.mind.palette.berry": "莓果",
   "attributes.mind.palette.neon": "霓虹",
   "attributes.tilt": "傾斜",
-  "attributes.tilt.random": "隨手一點"
+  "attributes.tilt.random": "隨手一點",
+  "attributes.arrow.resetRoute": "重設自動路由"
 }

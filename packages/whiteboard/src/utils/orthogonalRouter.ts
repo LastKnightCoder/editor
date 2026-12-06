@@ -84,11 +84,11 @@ function pathIntersectsAny(points: readonly Point[], rects: readonly ElementBoun
 }
 
 /** 合并共线与极近冗余点 */
-export function simplifyOrthogonalPoints(points: readonly Point[]): Point[] {
+export function simplifyOrthogonalPoints(points: readonly Point[], epsilon = EPS): Point[] {
   const deduped: Point[] = [];
   for (const pt of points) {
     const prev = deduped[deduped.length - 1];
-    if (!prev || Math.abs(prev.x - pt.x) > EPS || Math.abs(prev.y - pt.y) > EPS) {
+    if (!prev || Math.abs(prev.x - pt.x) > epsilon || Math.abs(prev.y - pt.y) > epsilon) {
       deduped.push({ x: pt.x, y: pt.y });
     }
   }
@@ -99,8 +99,8 @@ export function simplifyOrthogonalPoints(points: readonly Point[]): Point[] {
     const prev = result[result.length - 1];
     const curr = deduped[i];
     const next = deduped[i + 1];
-    const sameX = Math.abs(prev.x - curr.x) <= EPS && Math.abs(curr.x - next.x) <= EPS;
-    const sameY = Math.abs(prev.y - curr.y) <= EPS && Math.abs(curr.y - next.y) <= EPS;
+    const sameX = Math.abs(prev.x - curr.x) <= epsilon && Math.abs(curr.x - next.x) <= epsilon;
+    const sameY = Math.abs(prev.y - curr.y) <= epsilon && Math.abs(curr.y - next.y) <= epsilon;
     if (!sameX && !sameY) {
       result.push(curr);
     }

@@ -45,6 +45,8 @@ export interface ArrowElement extends BoardElement {
   animated?: boolean;
   animationSpeed?: number; // 流动速度，1-10
   midPoint?: Point; // 曲线通过的中间点（用户可拖动，显示为蓝色圆圈）
+  /** 正交线手动拐点（仅保存内部折点，不含首末绑定端点） */
+  waypoints?: Point[];
   description?: Descendant[];
   // 主题颜色ID（自动适配深浅色模式）
   themeColorId?: string;
@@ -60,6 +62,8 @@ export interface GetArrowPathParams {
   sourceCustomOffset?: CustomOffset;
   targetCustomOffset?: CustomOffset;
   midPoint?: Point; // 曲线通过的中间点
+  /** 正交线手动拐点 */
+  waypoints?: Point[];
   /** 端点所绑元素的倾斜角（度）；正交线据此让首末段垂直于倾斜的边 */
   sourceRotation?: number;
   targetRotation?: number;

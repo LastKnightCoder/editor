@@ -96,7 +96,11 @@ export const isMindRelation = (board: Board, arrow: ArrowElement) =>
   );
 
 /** 节点被收起时联系线改接到最近的可见祖先；返回实际显示的节点和是否被收起 */
-export function visibleRelationEnd(board: Board, node: MindNodeElement, children = board.children) {
+export function visibleRelationEnd(
+  board: Pick<Board, "children">,
+  node: MindNodeElement,
+  children = board.children
+) {
   const end = relationIndex(children).get(node.id);
   if (!end?.hidden) return { node, hidden: false };
   const dx = node.x - end.node.x,

@@ -26,6 +26,7 @@ interface ArrowProps {
   animated?: boolean;
   animationSpeed?: number;
   midPoint?: Point;
+  waypoints?: Point[];
   sourceRotation?: number;
   targetRotation?: number;
   routeContext?: OrthogonalRouteContext;

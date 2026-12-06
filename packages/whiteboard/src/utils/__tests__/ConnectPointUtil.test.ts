@@ -5,6 +5,7 @@ import {
   isInteriorConnectBound,
   isInteriorConnectElement,
   getConnectEdgeOrientation,
+  getRectConnectPoint,
 } from "../ConnectPointUtil";
 import { ARROW_CONNECT_ID } from "../../constants";
 import type { ArrowElement, BoardElement } from "../../types";
@@ -20,6 +21,17 @@ const rect = (x: number, y: number, w: number, h: number) =>
     id: "r",
     type: "richtext",
   }) as BoardElement & { x: number; y: number; width: number; height: number };
+
+it("矩形端口和同位置自定义端口在倾斜后保持一致，无效坐标不产生绑定点", () => {
+  const box = rect(0, 0, 100, 60);
+  const right = getRectConnectPoint(box, "right", undefined, 30);
+  if (!right) throw new Error("右侧端口没有生成连接点");
+  expect(right.x).toBeCloseTo(50 + 25 * Math.sqrt(3));
+  expect(right.y).toBeCloseTo(55);
+  expect(getRectConnectPoint(box, "custom", { u: 1, v: 0.5 }, 30)).toEqual(right);
+  expect(getRectConnectPoint(box, "custom", { u: NaN, v: 0.5 })).toBeNull();
+  expect(getRectConnectPoint({ ...box, x: Infinity }, "right")).toBeNull();
+});
 
 describe("getCustomConnectCandidate - 射线与 bbox 边缘交点", () => {
   it("鼠标在右侧外（closing 范围内）：命中右边中点附近", () => {

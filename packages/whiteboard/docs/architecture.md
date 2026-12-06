@@ -90,6 +90,7 @@ Board（数据内核：Operation / undo / 事件总线；阶段 A 未改动，�
    ├─ SelectingState    点选/框选（组合内嵌拖拽阶段）   ← 原 SelectPlugin 指针部分
    │   └─ DraggingState 拖拽移动、吸附、容器拖入/拖出    ← 原 MovePlugin 指针部分
    ├─ PanningState      抓手或右键拖拽平移，右键点击打开菜单      ← 原 ViewPortPlugin 指针部分
+   ├─ ArrowEditingState 箭头端点与正交线段手柄编辑
    ├─ KeyboardMoveState / ViewportMoveState（继承 ContinuousArrowMoveState）
    │                     方向键移动选中元素 / 平移视口    ← 原 MovePlugin + ViewPortPlugin 键盘部分
    └─ claimPointerGesture 声明的自定义手势
@@ -104,6 +105,8 @@ Board（数据内核：Operation / undo / 事件总线；阶段 A 未改动，�
 - **消费语义**：手势状态的处理器返回 `true` 表示事件已被处理，Board 跳过插件广播（原 `return false` 的内核化替代）。
 - **浮层边界**：阅读纸内发起的操作不进入画布；已归属画布的指针手势由全局捕获收尾，即使在阅读纸内松手也直接分发给原画布，避免浮层过滤遗留活动手势。
 - **插件瘦身**：MovePlugin 已删除；SelectPlugin 仅保留键盘命令（mod+a / delete）；ViewPortPlugin 仅保留滚轮与缩放快捷键；MindPlugin 保留拖拽状态机并通过 `claimPointerGesture` 声明接管。
+
+箭头端点和正交线段手柄通过 `startArrowEdit` 发起手势，交互内核按稳定元素 ID 写入、合并撤销，并在取消、协作更新、失焦或卸载时回滚。正交箭头的 `points` 保持起终点两点，内部手动折点存于可选 `waypoints`，沿用原箭头契约身份；重置路由通过 unset 清除该字段。绑定两端整体同移时，预览平移内部折点，落点提交同步持久化端点和折点；有序布局内未发生的位移不写入。
 
 ### 文档绑定数据流
 

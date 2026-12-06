@@ -4,6 +4,67 @@ import { buildSchematic, parseFill } from "../schematic";
 
 const opts = { aspect: 16 / 10, dark: false };
 
+it("手动线示意图按当前绑定节点重对齐，末端朝向与实际末段一致", () => {
+  const nodes: BoardElement[] = [
+    { id: "source", type: "richtext", x: -100, y: 10, width: 100, height: 60 },
+    { id: "target", type: "richtext", x: 200, y: 130, width: 100, height: 60 },
+    {
+      id: "edge",
+      type: "arrow",
+      lineType: "orthogonal",
+      lineWidth: 2,
+      source: { marker: "none", bindId: "source", connectId: "right" },
+      target: { marker: "arrow", bindId: "target", connectId: "left" },
+      points: [
+        { x: 0, y: 0 },
+        { x: 200, y: 100 },
+      ],
+      waypoints: [
+        { x: 100, y: 0 },
+        { x: 100, y: 100 },
+      ],
+    },
+  ];
+  const result = buildSchematic(nodes, opts);
+  if (!result) throw new Error("手动连线没有生成示意图");
+  const path = result.shapes.find(shape => shape.kind === "path");
+  if (path?.kind !== "path") throw new Error("手动连线没有生成路径");
+  const points = [...path.d.matchAll(/[ML]\s*(-?[\d.]+)\s+(-?[\d.]+)/g)].map(match => ({
+    x: Number(match[1]),
+    y: Number(match[2]),
+  }));
+  expect(points[0]).toEqual({ x: 0, y: 40 });
+  expect(points.at(-1)).toEqual({ x: 200, y: 160 });
+  for (let i = 1; i < points.length; i++)
+    expect(points[i].x === points[i - 1].x || points[i].y === points[i - 1].y).toBe(true);
+  const head = result.shapes.find(shape => shape.kind === "arrowhead");
+  expect(head?.kind === "arrowhead" && head.angle).toBe(0);
+});
+
+it("异常拐点不会污染示意图范围或箭头方向", () => {
+  const result = buildSchematic(
+    [
+      {
+        id: "edge",
+        type: "arrow",
+        lineType: "orthogonal",
+        source: { marker: "none" },
+        target: { marker: "arrow" },
+        points: [
+          { x: 0, y: 0 },
+          { x: 200, y: 100 },
+        ],
+        waypoints: [null, { x: Infinity, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }],
+      },
+    ],
+    opts
+  );
+  if (!result) throw new Error("无效拐点阻断示意图生成");
+  expect(Object.values(result.viewBox).every(Number.isFinite)).toBe(true);
+  const head = result.shapes.find(shape => shape.kind === "arrowhead");
+  expect(head?.kind === "arrowhead" && Number.isFinite(head.angle)).toBe(true);
+});
+
 const mind = (patch: Record<string, unknown>, children: unknown[] = []) => ({
   id: String(Math.random()),
   type: "mind-node",
@@ -16,6 +77,38 @@ const mind = (patch: Record<string, unknown>, children: unknown[] = []) => ({
 });
 
 describe("buildSchematic", () => {
+  it("手动联系线的隐藏端点接到可见祖先，旧子节点坐标不撑大范围", () => {
+    const child = mind({ id: "child", x: 5000, y: 5000, level: 2 });
+    const root = mind({ id: "root", x: 0, y: 0, isRightFold: true }, [child]);
+    const result = buildSchematic(
+      [
+        root,
+        {
+          id: "edge",
+          type: "arrow",
+          lineType: "orthogonal",
+          source: { marker: "none", bindId: "child", connectId: "right" },
+          target: { marker: "arrow" },
+          points: [
+            { x: 5080, y: 5020 },
+            { x: 300, y: 100 },
+          ],
+          waypoints: [
+            { x: 200, y: 20 },
+            { x: 200, y: 100 },
+          ],
+        },
+      ] as BoardElement[],
+      opts
+    );
+    if (!result) throw new Error("折叠联系线没有生成示意图");
+    const line = result.shapes.find(shape => shape.kind === "path");
+    if (line?.kind !== "path") throw new Error("联系线没有生成路径");
+    const first = line.d.match(/^M\s+([-\d.]+)\s+([-\d.]+)/);
+    if (!first) throw new Error("路径缺少有限的起点");
+    expect({ x: Number(first[1]), y: Number(first[2]) }).toEqual({ x: 80, y: 20 });
+    expect(result.viewBox.x + result.viewBox.w).toBeLessThan(2000);
+  });
   // 回归：旋转只作用于图元、范围仍取原框，长条旋转后会被示意图裁掉。
   it("视口完整包含旋转后的细长元素", () => {
     const schematic = buildSchematic(

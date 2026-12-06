@@ -1,7 +1,7 @@
 import { attributeColor } from "../../../attribute-labels";
 import { useAttributeI18n, type AttributeTranslate } from "../../../attributes-i18n";
 import { produce } from "immer";
-import { Waves } from "lucide-react";
+import { RotateCcw, Waves } from "lucide-react";
 
 import useTheme from "../../../hooks/useTheme";
 import Arrow from "../../Arrow";
@@ -11,6 +11,7 @@ import { getArrowDisplayColor } from "../../../utils/color";
 import { saveArrowStylePresetFromElement } from "../../../utils";
 import { THEME_COLORS, getDefaultThemeColorId } from "../../../constants/theme-colors";
 import {
+  AttrAction,
   AttrPopover,
   AttrToggle,
   Field,
@@ -175,9 +176,31 @@ const ArrowSetter = ({ element, onChange }: ArrowSetterProps) => {
             showLabel: true,
           }))}
           value={element.lineType}
-          onChange={v => set(d => void (d.lineType = v))}
+          onChange={v =>
+            set(d => {
+              d.lineType = v;
+              if (v !== EArrowLineType.ORTHOGONAL && d.waypoints) {
+                d.waypoints = undefined;
+              }
+            })
+          }
         />
       </AttrPopover>
+      {element.lineType === EArrowLineType.ORTHOGONAL &&
+        Array.isArray(element.waypoints) &&
+        element.waypoints.length > 0 && (
+          <AttrAction
+            label={t("attributes.arrow.resetRoute")}
+            icon={<RotateCcw strokeWidth={1.75} />}
+            onClick={() =>
+              onChange(
+                produce(element, d => {
+                  d.waypoints = undefined;
+                })
+              )
+            }
+          />
+        )}
       <AttrPopover label={t("attributes.endpoints")} icon={<MarkerEndIcon />} width={264}>
         <Field label={t("attributes.start")}>
           {markerGrid(

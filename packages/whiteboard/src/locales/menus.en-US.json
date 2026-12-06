@@ -4,6 +4,7 @@
   "menus.arrow.reverse": "Reverse direction",
   "menus.arrow.removeRelation": "Delete relationship",
   "menus.arrow.straight": "Restore straight line",
+  "menus.arrow.resetRoute": "Reset auto route",
   "menus.frame": "Frame",
   "menus.frame.dissolve": "Dissolve frame",
   "menus.frame.fit": "Fit content",

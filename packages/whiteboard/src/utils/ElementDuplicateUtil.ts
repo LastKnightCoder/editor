@@ -6,6 +6,7 @@ import {
 import type { Board, BoardElement, Point } from "../types";
 import { BoardUtil } from "./BoardUtil";
 import { dropSelectedDescendants } from "./ElementEditUtil";
+import { sanitizeOrthogonalWaypoints } from "./orthogonalWaypoints";
 
 const isKnown = (board: Board, element: { id: string }) =>
   !board.document || board.document.supportsElement?.(element.id) === true;
@@ -65,6 +66,8 @@ export function translateDuplicateElements(
     if (node.type === "arrow" && isKnown(board, node)) {
       node.points = shiftPoints(node.points, dx, dy);
       if (node.midPoint) node.midPoint = shiftPoint(node.midPoint, dx, dy);
+      if (Array.isArray(node.waypoints))
+        node.waypoints = shiftPoints(sanitizeOrthogonalWaypoints(node.waypoints), dx, dy);
     }
     delete node.locked;
     if (node.style) delete node.style[WHITEBOARD_EDITING_STYLE_KEYS.locked];
@@ -91,6 +94,8 @@ export function shiftDuplicateTransfer(
         const points = shiftPoints(data.points, dx, dy);
         data.points = points;
         if (data.midPoint) data.midPoint = shiftPoint(data.midPoint, dx, dy);
+        if (Array.isArray(data.waypoints))
+          data.waypoints = shiftPoints(sanitizeOrthogonalWaypoints(data.waypoints), dx, dy);
         const xs = points.map(point => point.x),
           ys = points.map(point => point.y);
         node.geometry = {

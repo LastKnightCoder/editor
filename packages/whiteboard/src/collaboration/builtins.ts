@@ -59,6 +59,7 @@ const specs: Readonly<Record<string, BuiltinSpec>> = {
       "animated",
       "animationSpeed",
       "midPoint",
+      "waypoints",
       "themeColorId",
     ],
     body: "description",

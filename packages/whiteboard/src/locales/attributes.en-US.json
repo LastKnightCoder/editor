@@ -155,5 +155,6 @@
   "attributes.mind.palette.berry": "Berry",
   "attributes.mind.palette.neon": "Neon",
   "attributes.tilt": "Tilt",
-  "attributes.tilt.random": "Random tilt"
+  "attributes.tilt.random": "Random tilt",
+  "attributes.arrow.resetRoute": "Reset auto route"
 }

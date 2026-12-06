@@ -24,6 +24,29 @@ export interface ElementCustomConnectCandidate extends CustomConnectCandidate {
 }
 
 const EPSILON = 1e-6;
+const RECT_CONNECT_OFFSETS: Readonly<Partial<Record<string, CustomOffset>>> = {
+  [ARROW_CONNECT_ID.LEFT]: { u: 0, v: 0.5 },
+  [ARROW_CONNECT_ID.RIGHT]: { u: 1, v: 0.5 },
+  [ARROW_CONNECT_ID.TOP]: { u: 0.5, v: 0 },
+  [ARROW_CONNECT_ID.BOTTOM]: { u: 0.5, v: 1 },
+  [ARROW_CONNECT_ID.CENTER]: { u: 0.5, v: 0.5 },
+};
+
+/** 矩形连接点的纯几何计算，画布绑定与离线示意图共用。 */
+export function getRectConnectPoint(
+  box: BoardElement,
+  connectId?: string,
+  customOffset?: CustomOffset,
+  rotation = 0
+): Point | null {
+  const { x, y, width, height } = box;
+  if (![x, y, width, height].every(Number.isFinite)) return null;
+  const offset =
+    connectId === ARROW_CONNECT_ID.CUSTOM ? customOffset : RECT_CONNECT_OFFSETS[connectId ?? ""];
+  if (!offset || !Number.isFinite(offset.u) || !Number.isFinite(offset.v)) return null;
+  const point = { x: x + offset.u * width, y: y + offset.v * height };
+  return rotation ? rotatePoint(point, { x: x + width / 2, y: y + height / 2 }, rotation) : point;
+}
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 

@@ -32,6 +32,49 @@ function setup(elements: BoardElement[]) {
   return board;
 }
 
+it.each([false, true])(
+  "粘贴非正交线型清空内部拐点，撤销恢复原线型与路径，文档=%s",
+  async documentMode => {
+    const target: BoardElement = {
+      id: "manual",
+      type: "arrow",
+      lineType: "orthogonal",
+      lineWidth: 2,
+      source: { marker: "none" },
+      target: { marker: "arrow" },
+      points: [
+        { x: 0, y: 0 },
+        { x: 200, y: 100 },
+      ],
+      waypoints: [
+        { x: 100, y: 0 },
+        { x: 100, y: 100 },
+      ],
+    };
+    const source = { ...target, id: "style", lineType: "straight", waypoints: undefined };
+    const fixture = documentMode ? await createRemovalFixture() : undefined;
+    const board = fixture?.board ?? setup([source, target]);
+    try {
+      if (fixture) {
+        fixture.insert(source);
+        fixture.insert(target);
+        fixture.binding.history.clear();
+      }
+      board.undos = [];
+      copyElementStyle(board, board.children[0]);
+      commitElementChanges(board, pasteElementStyle(board, [board.children[1]]));
+      expect(board.children[1].lineType).toBe("straight");
+      expect(board.children[1].waypoints).toBeUndefined();
+      board.undo();
+      expect(board.children[1].lineType).toBe("orthogonal");
+      expect(board.children[1].waypoints).toEqual(target.waypoints);
+      expect(board.canUndo()).toBe(false);
+    } finally {
+      fixture?.dispose();
+    }
+  }
+);
+
 it.each(["frame", "column", "mind-node"])("%s 的非位置属性可编辑、可撤销，子元素不移动", type => {
   const child =
     type === "mind-node"

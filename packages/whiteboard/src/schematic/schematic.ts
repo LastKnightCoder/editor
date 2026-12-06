@@ -16,6 +16,10 @@ import { getMindLayout, isHiddenChild, rangeBox, summaryBrace } from "../utils/m
 import { getThemeColorById } from "../constants/theme-colors";
 import { outlineToSvgPath } from "../utils/HandwriteUtil";
 import { getTextBandColor, getTextSurface, resolveTextStyle } from "../constants/text-style";
+import { ArrowUtil } from "../utils/ArrowUtil";
+import { getRectConnectPoint } from "../utils/ConnectPointUtil";
+import { projectManualWaypoints, sanitizeOrthogonalWaypoints } from "../utils/orthogonalWaypoints";
+import { visibleRelationEnd } from "../utils/mindRelation";
 
 import type { SchematicFill, SchematicShape } from "../types/schematic";
 export type { SchematicFill, SchematicShape } from "../types/schematic";
@@ -57,6 +61,8 @@ const hasBox = (e: AnyElement) =>
   Number.isFinite(e.x) && Number.isFinite(e.y) && e.width > 0 && e.height > 0;
 
 interface Ctx {
+  children: BoardElement[];
+  elements: Map<string, BoardElement>;
   definitions: Map<string, WhiteboardElementDefinition>;
   resolveDefinition?: (element: BoardElement) => WhiteboardElementDefinition | undefined;
   isBuiltin?: (element: BoardElement) => boolean;
@@ -318,9 +324,34 @@ function mindTree(ctx: Ctx, root: AnyElement) {
 /* ───────── 箭头 ───────── */
 
 function arrow(ctx: Ctx, e: AnyElement) {
-  const points = (e.points ?? []) as Array<{ x: number; y: number }>;
+  const stored = sanitizeOrthogonalWaypoints(e.points);
+  const points = [...stored];
   if (points.length < 2) return;
-  points.forEach(p => grow(ctx, p.x, p.y));
+  const manual =
+    e.lineType === "orthogonal" && points.length === 2
+      ? sanitizeOrthogonalWaypoints(e.waypoints)
+      : [];
+  const rotations = { sourceRotation: 0, targetRotation: 0 };
+  if (manual.length) {
+    for (const [key, index, rotationKey] of [
+      ["source", 0, "sourceRotation"],
+      ["target", 1, "targetRotation"],
+    ] as const) {
+      const end = e[key];
+      const bound = end?.bindId ? ctx.elements.get(end.bindId) : undefined;
+      if (!bound || (bound.contractId && ctx.isBuiltin?.(bound) !== true)) continue;
+      const node =
+        bound.type === "mind-node" ? visibleRelationEnd(ctx, bound as MindNodeElement).node : bound;
+      const rotation = builtinRotation(bound);
+      const connectId =
+        node.type === "mind-node" && !["left", "right", "top", "bottom"].includes(end.connectId)
+          ? "center"
+          : end.connectId;
+      const point = getRectConnectPoint(node, connectId, end.customOffset, rotation);
+      if (point) points[index] = point;
+      rotations[rotationKey] = rotation;
+    }
+  }
   const color = themeColor(e.themeColorId, ctx.dark, INK);
   const first = points[0];
   const last = points[points.length - 1];
@@ -334,12 +365,31 @@ function arrow(ctx: Ctx, e: AnyElement) {
     d = `M ${first.x} ${first.y} Q ${c.x} ${c.y} ${last.x} ${last.y}`;
     from = c;
   } else if (e.lineType === "orthogonal" && points.length === 2) {
-    const mx = (first.x + last.x) / 2;
-    d = `M ${first.x} ${first.y} H ${mx} V ${last.y} H ${last.x}`;
-    from = { x: mx, y: last.y };
+    if (manual.length > 0) {
+      const full = ArrowUtil.getOrthogonalPoints(
+        first,
+        last,
+        e.source?.connectId,
+        e.target?.connectId,
+        e.source?.customOffset,
+        e.target?.customOffset,
+        rotations.sourceRotation,
+        rotations.targetRotation,
+        undefined,
+        projectManualWaypoints(manual, stored, points)
+      );
+      full.forEach(p => grow(ctx, p.x, p.y));
+      d = ArrowUtil.pointsToPolylinePath(full);
+      from = full[full.length - 2] ?? first;
+    } else {
+      const mx = (first.x + last.x) / 2;
+      d = `M ${first.x} ${first.y} H ${mx} V ${last.y} H ${last.x}`;
+      from = { x: mx, y: last.y };
+    }
   } else {
     d = `M ${points.map(p => `${p.x} ${p.y}`).join(" L ")}`;
   }
+  points.forEach(p => grow(ctx, p.x, p.y));
   ctx.shapes.push({ kind: "path", d, stroke: color, strokeOpacity: 0.75, strokeWidth: 1 });
   if (e.target?.marker && e.target.marker !== "none") {
     const angle = Math.atan2(last.y - from.y, last.x - from.x);
@@ -523,6 +573,8 @@ export function buildSchematic(
 ): Schematic | null {
   if (!elements?.length) return null;
   const ctx: Ctx = {
+    children: elements,
+    elements: new Map(),
     definitions: new Map(
       (options.definitions ?? []).map(definition => [definition.type, definition])
     ),
@@ -533,6 +585,13 @@ export function buildSchematic(
     shapes: [],
     bounds: { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
   };
+  const collect = (nodes: BoardElement[]) => {
+    for (const node of nodes) {
+      ctx.elements.set(node.id, node);
+      if (node.children) collect(node.children);
+    }
+  };
+  collect(elements);
   for (const e of elements) element(ctx, e as AnyElement);
   const { minX, minY, maxX, maxY } = ctx.bounds;
   if (!ctx.shapes.length || !Number.isFinite(minX) || !Number.isFinite(maxY)) return null;

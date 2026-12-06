@@ -1,5 +1,6 @@
 import { Board, BoardElement, Point } from "../types";
 import { isValid } from "./common";
+import { sanitizeOrthogonalWaypoints } from "./orthogonalWaypoints";
 
 const CLIPBOARD_SOURCE = "editor-white-board";
 
@@ -22,6 +23,12 @@ export const buildClipboardPayload = (board: Board, elements: BoardElement[]): s
           x: point.x + 20,
           y: point.y + 20,
         }));
+        if (element.type === "arrow" && Array.isArray(element.waypoints)) {
+          element.waypoints = sanitizeOrthogonalWaypoints(element.waypoints).map(point => ({
+            x: point.x + 20,
+            y: point.y + 20,
+          }));
+        }
         return element;
       }
       return element;

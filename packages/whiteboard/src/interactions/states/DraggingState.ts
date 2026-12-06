@@ -11,6 +11,11 @@ import {
   isLockedOnBoard,
 } from "../../utils";
 import { getElementDropDestinations } from "../../utils/ElementDropUtil";
+import {
+  buildCoMovedArrowWaypointOps,
+  collectCoMovedArrowSnapshots,
+  type CoMovedArrowSnapshot,
+} from "../../utils/orthogonalWaypoints";
 import type { InteractionState } from "../InteractionState";
 import { hasSnapBounds, unionBounds } from "../../utils/snap/SnapGeometry";
 
@@ -24,6 +29,7 @@ export class DraggingState implements InteractionState {
   isFinished = false;
 
   private moveElements: BoardElement[] | null = null;
+  private coMovedArrows: CoMovedArrowSnapshot[] = [];
   private startPoint: { x: number; y: number } | null = null;
   private isHitSelected = false;
   private isMoved = false;
@@ -108,6 +114,7 @@ export class DraggingState implements InteractionState {
 
     const state = new DraggingState();
     state.moveElements = moveElements;
+    state.coMovedArrows = collectCoMovedArrowSnapshots(board, moveElements);
     state.startPoint = startPoint;
     state.isHitSelected = isHitSelected || Boolean(board.enteredGroupId);
     state.dropAsCopy = e.altKey;
@@ -392,7 +399,19 @@ export class DraggingState implements InteractionState {
     this.frameTarget = undefined;
     board.framePresentation.setFlush(undefined);
     board.framePresentation.end();
-    if (!this.isFinished) this.clearAllContainerDragState(board);
+    if (!this.isFinished) {
+      if (!board.document) {
+        const restore: Operation[] = [];
+        for (const origin of this.moveElements ?? []) {
+          const current = BoardUtil.getElementById(board, origin.id);
+          const path = current && PathUtil.getPathByElement(board, current);
+          if (current && path)
+            restore.push(...board.capabilityService.buildElementMoveOps(current, origin, path));
+        }
+        if (restore.length) board.apply(restore, false);
+      }
+      this.clearAllContainerDragState(board);
+    }
   }
 
   /**
@@ -469,11 +488,23 @@ export class DraggingState implements InteractionState {
 
     const frame = this.framePosition(e, board);
     if (frame) {
+      const originFrame = this.moveElements[0];
       this.frameTarget = frame;
       board.framePresentation.move(frame.x, frame.y);
       this.flushFrame(board);
       board.document?.flushFramePosition?.();
       board.framePresentation.end();
+      const coMovedOps = originFrame
+        ? buildCoMovedArrowWaypointOps(
+            board,
+            this.coMovedArrows,
+            frame.x - originFrame.x,
+            frame.y - originFrame.y
+          )
+        : [];
+      if (coMovedOps.length > 0) {
+        board.apply(coMovedOps, true);
+      }
       if (this.isHitSelected) {
         const node = BoardUtil.getElementById(board, frame.id);
         board.apply(
@@ -516,7 +547,24 @@ export class DraggingState implements InteractionState {
     // 统一容器拖拽检测（Frame 和 Column）- 执行实际移动
     // 注意：这是同步调用，异步的高度测量会在内部处理
     // 传递鼠标位置用于判断是否进入容器
-    this.commitContainerDragMove(board, movedElements, endPoint);
+    const rigidIds = this.commitContainerDragMove(board, movedElements, endPoint);
+    const reference = movedElements.find(
+      node => node.type !== "arrow" && typeof node.x === "number" && typeof node.y === "number"
+    );
+    const origin = reference && this.moveElements.find(node => node.id === reference.id);
+    if (reference && origin) {
+      const snapshots = this.coMovedArrows.filter(snapshot => {
+        const arrow = BoardUtil.getElementById(board, snapshot.id);
+        return arrow && rigidIds.has(arrow.source?.bindId) && rigidIds.has(arrow.target?.bindId);
+      });
+      const waypointOps = buildCoMovedArrowWaypointOps(
+        board,
+        snapshots,
+        reference.x - origin.x,
+        reference.y - origin.y
+      );
+      if (waypointOps.length) board.apply(waypointOps, true);
+    }
 
     const operations: Operation[] = [];
 
@@ -562,16 +610,22 @@ export class DraggingState implements InteractionState {
     board: Board,
     movedElements: BoardElement[],
     pointerPosition?: { x: number; y: number }
-  ) {
-    if (!movedElements || movedElements.length === 0) return;
+  ): Set<string> {
+    const rigidIds = new Set<string>();
+    const collectRigid = (node: BoardElement) => {
+      rigidIds.add(node.id);
+      node.children?.forEach(collectRigid);
+    };
+    if (!movedElements || movedElements.length === 0) return rigidIds;
 
     const capService = board.capabilityService;
 
     // 使用能力检测获取所有容器元素（Frame/Column 等），排除随拖动集合移动的容器
     const containers = this.getDropTargetContainers(board, movedElements);
     if (containers.length === 0) {
+      movedElements.forEach(collectRigid);
       this.clearAllContainerDragState(board);
-      return;
+      return rigidIds;
     }
 
     const moveInfos: Array<{
@@ -633,6 +687,13 @@ export class DraggingState implements InteractionState {
         targetContainer,
       });
     });
+
+    // 有序布局内的重排和落入不构成刚性平移；拖出到自由布局则保留本次落点位移。
+    for (const moved of movedElements) {
+      const info = moveInfos.find(item => item.element.id === moved.id);
+      if (info?.targetContainer && capService.hasOrderedChildren(info.targetContainer)) continue;
+      collectRigid(moved);
+    }
 
     // 按容器分组计算最终状态
     // 收集需要移动的元素信息
@@ -774,6 +835,7 @@ export class DraggingState implements InteractionState {
         }
       }
     }
+    return rigidIds;
   }
 
   /**

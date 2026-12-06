@@ -475,7 +475,10 @@ class Board {
       if (this.document) {
         this.interactions.cancel();
         this.document.endGesture(false);
-      } else this.interactions.cancelResize();
+      } else {
+        this.interactions.cancelResize();
+        this.interactions.cancelArrowEdit();
+      }
     }
     if (value !== this._readonly) this.submissionVersion++;
     this._readonly = value;
@@ -1393,7 +1396,7 @@ class Board {
   }
 
   undo() {
-    if (this.interactions.cancelResize()) return;
+    if (this.interactions.cancelResize() || this.interactions.cancelArrowEdit()) return;
     if (this.readonly) return;
     if (this.document) {
       try {
@@ -1420,7 +1423,7 @@ class Board {
   }
 
   redo() {
-    if (this.interactions.cancelResize()) return;
+    if (this.interactions.cancelResize() || this.interactions.cancelArrowEdit()) return;
     if (this.readonly) return;
     if (this.document) {
       try {

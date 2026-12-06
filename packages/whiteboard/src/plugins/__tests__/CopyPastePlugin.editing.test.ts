@@ -5,6 +5,7 @@ import { createStandardWhiteboardExtensions } from "../../extensions/builtins";
 import { createRemovalFixture } from "../../collaboration/__tests__/removal-fixture";
 import { ColumnUtil } from "../../utils/ColumnUtil";
 import { FrameUtil } from "../../utils/FrameUtil";
+import { buildClipboardPayload } from "../../utils/ClipboardUtil";
 import { commitElementChanges, toggleElementsLock } from "../../utils/ElementEditUtil";
 import { CopyPastePlugin } from "../CopyPastePlugin";
 import { defineWhiteboardExtension, type WhiteboardExtension } from "../../extensions/api";
@@ -68,6 +69,60 @@ async function setup(document: boolean, extra: WhiteboardExtension[] = []) {
       board.apply({ type: "insert_node", path: [board.children.length], node }),
   };
 }
+
+it.each([false, true])(
+  "剪贴板 paste 保持两点契约并同步拐点位移，整次可撤销，文档=%s",
+  async documentMode => {
+    const f = await setup(documentMode);
+    const source = {
+      ...arrow("manual"),
+      lineType: "orthogonal",
+      points: [
+        { x: 100, y: 30 },
+        { x: 200, y: 30 },
+      ],
+      waypoints: [
+        { x: 120, y: 30 },
+        { x: 120, y: 110 },
+        { x: 180, y: 110 },
+        { x: 180, y: 30 },
+      ],
+    };
+    f.insert(source);
+    f.board.undos = [];
+    if ("binding" in f) f.binding.history.clear();
+    const payload = buildClipboardPayload(f.board, [f.board.children[0]]);
+    if (!payload) throw new Error("剪贴板载荷未生成");
+    const input = {
+      target: null,
+      clipboardData: {
+        types: ["application/json"],
+        items: [],
+        files: [],
+        getData: (type: string) => (type === "application/json" ? payload : ""),
+      },
+      preventDefault: vi.fn(),
+      stopImmediatePropagation: vi.fn(),
+    } as unknown as ClipboardEvent;
+    new CopyPastePlugin().onPaste(input, f.board);
+    await vi.waitFor(() =>
+      expect(f.board.selection.selectedElements.some(node => node.id !== "manual")).toBe(true)
+    );
+    const copy = f.board.selection.selectedElements.find(node => node.id !== "manual");
+    if (!copy) throw new Error("粘贴没有生成副本");
+    const offset = documentMode ? 0 : 20;
+    expect(copy.points).toEqual(
+      source.points.map((p: { x: number; y: number }) => ({ x: p.x + offset, y: p.y + offset }))
+    );
+    expect(copy.waypoints).toEqual(
+      source.waypoints.map(p => ({ x: p.x + offset, y: p.y + offset }))
+    );
+    f.board.undo();
+    expect(f.board.children.map(node => node.id)).toEqual(["manual"]);
+    expect(f.board.children[0].waypoints).toEqual(source.waypoints);
+    expect(f.board.canUndo()).toBe(false);
+  }
+);
 
 // 回归：文档导入只收纳副本，没有把自适应画框的扩展合入同一事务。
 it.each([false, true])("副本收纳扩展画框，撤销重做同时还原副本和边界，文档=%s", async document => {

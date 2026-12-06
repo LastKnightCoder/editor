@@ -9,7 +9,14 @@ vi.mock("../../components/ArrowElementComponent", () => ({
 }));
 
 import Board from "../../Board";
-import { ArrowElement, EArrowLineType, EMarkerType, Point, Selection } from "../../types";
+import {
+  ArrowElement,
+  EArrowLineType,
+  EMarkerType,
+  Point,
+  Selection,
+  type ContextMenuContext,
+} from "../../types";
 import { ArrowUtil } from "../../utils";
 import { ArrowPlugin } from "../ArrowPlugin";
 
@@ -36,6 +43,69 @@ const selectArea = (x1: number, y1: number, x2: number, y2: number): Selection["
 
 const plugin = new ArrowPlugin();
 const stubBoard = {} as unknown as Board;
+
+describe("手动正交路径的选择与编辑边界", () => {
+  const boards: Board[] = [];
+  afterEach(() => boards.splice(0).forEach(board => board.destroy()));
+  function setup() {
+    const arrow = createArrow(
+      [
+        { x: 0, y: 0 },
+        { x: 200, y: 0 },
+      ],
+      undefined,
+      {
+        lineType: EArrowLineType.ORTHOGONAL,
+        waypoints: [
+          { x: 0, y: 200 },
+          { x: 200, y: 200 },
+        ],
+      }
+    );
+    const board = new Board(
+      [arrow],
+      { minX: 0, minY: 0, width: 800, height: 600, zoom: 1 },
+      { selectArea: null, selectedElements: [arrow] }
+    );
+    board.addPlugin(plugin);
+    boards.push(board);
+    const context: ContextMenuContext = {
+      board,
+      targetElements: [arrow],
+      selectedElements: [arrow],
+      hitElements: [arrow],
+      viewPortPoint: { x: 100, y: 200 },
+      clientX: 100,
+      clientY: 200,
+      isHitSelected: true,
+    };
+    return { board, arrow, context };
+  }
+  it("只框选远离端点的手动内部段仍能选中，包围盒包含该段", () => {
+    const { board, arrow } = setup();
+    expect(plugin.getBounds(board, arrow).maxY).toBe(200);
+    expect(plugin.isElementSelected(board, arrow, selectArea(80, 180, 120, 220))).toBe(true);
+  });
+  it("只读或锁定时不提供重置，菜单打开后的锁定也不能被旧回调绕过", () => {
+    const { board, arrow, context } = setup();
+    const reset = plugin
+      .getContextMenu(context)
+      .find(item => item.key === "reset-orthogonal-route")!;
+    board.apply(
+      { type: "set_node", path: [0], properties: {}, newProperties: { locked: true } },
+      false
+    );
+    reset.onSelect?.(context);
+    expect(board.children[0].waypoints).toEqual(arrow.waypoints);
+    expect(
+      plugin
+        .getContextMenu({ ...context, targetElements: board.children })
+        .some(item => item.key === reset.key)
+    ).toBe(false);
+    board.readonly = true;
+    expect(plugin.getContextMenu(context).some(item => item.key === reset.key)).toBe(false);
+  });
+});
 
 describe("ArrowUtil.getQuadraticControlPoint", () => {
   it("由 midPoint 反推二次贝塞尔控制点", () => {

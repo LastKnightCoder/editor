@@ -4,6 +4,7 @@
   "menus.arrow.reverse": "反转方向",
   "menus.arrow.removeRelation": "删除联系线",
   "menus.arrow.straight": "恢复直线",
+  "menus.arrow.resetRoute": "重置自动路由",
   "menus.frame": "画框",
   "menus.frame.dissolve": "解散画框",
   "menus.frame.fit": "自适应内容",

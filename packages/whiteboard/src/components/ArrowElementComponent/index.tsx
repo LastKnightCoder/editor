@@ -13,12 +13,14 @@ import { ArrowElement, BoardElement, EArrowLineType } from "../../types";
 import Arrow from "../Arrow";
 import ArrowActivePoint from "./ArrowActivePoint";
 import ArrowMidPointHandle from "./ArrowMidPointHandle";
+import ArrowWaypointHandles from "./ArrowWaypointHandles";
 import { ArrowUtil, BoardUtil, PathUtil } from "../../utils";
 import { getArrowDisplayColor } from "../../utils/color";
 import useTheme from "../../hooks/useTheme";
 import { getLabelAnchorByPath, offsetAnchorAlongNormal } from "./labelGeometry";
 import { handTextClass } from "../../utils/sketch";
 import { mindRelationOpacity } from "../../utils/mindRelation";
+import { sanitizeOrthogonalWaypoints } from "../../utils/orthogonalWaypoints";
 const styles = {
   descriptionContainer: "pointer-events-auto inline-flex h-fit w-fit items-center justify-start",
   descriptionEditor: "min-h-9 w-fit rounded-tau-sm",
@@ -126,6 +128,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
     animated,
     animationSpeed,
     midPoint,
+    waypoints,
     description,
   } = element;
 
@@ -161,13 +164,14 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
 
   const displayColor = getArrowDisplayColor(element, isDark);
   const relationOpacity = mindRelationOpacity(board, element);
-  // 正交线在走廊内有障碍物移动时同步重算避障路径（仅在走廊签名变化时触发重渲）
+  const hasManualWaypoints = sanitizeOrthogonalWaypoints(waypoints).length > 0;
+  // 正交线在自动路由模式下，走廊内有障碍物移动时同步重算避障路径（仅在走廊签名变化时触发重渲）
   const [routeRevision, setRouteRevision] = useState(0);
   const routeSigRef = useRef("");
   const elementRef = useRef(element);
   elementRef.current = element;
   useEffect(() => {
-    if (lineType !== EArrowLineType.ORTHOGONAL) return;
+    if (lineType !== EArrowLineType.ORTHOGONAL || hasManualWaypoints) return;
     const check = () => {
       const nextCtx = ArrowUtil.getOrthogonalRouteContext(
         board,
@@ -184,7 +188,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
     return () => {
       board.off("value:change", check);
     };
-  }, [board, lineType]);
+  }, [board, lineType, hasManualWaypoints]);
 
   // 只有正交线按端点倾斜与避障上下文调整路径；其余线型不读，避免每次渲染查找元素
   const { sourceRotation, targetRotation } =
@@ -192,7 +196,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
       ? ArrowUtil.getBoundRotations(board, id => BoardUtil.getElementById(board, id), element)
       : { sourceRotation: 0, targetRotation: 0 };
   const routeContext = useMemo(() => {
-    if (lineType !== EArrowLineType.ORTHOGONAL) return undefined;
+    if (lineType !== EArrowLineType.ORTHOGONAL || hasManualWaypoints) return undefined;
     const ctx = ArrowUtil.getOrthogonalRouteContext(
       board,
       id => BoardUtil.getElementById(board, id),
@@ -202,17 +206,22 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
     return ctx;
     // routeRevision 驱动走廊障碍变化后重算
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, element, lineType, routeRevision]);
+  }, [board, element, hasManualWaypoints, lineType, routeRevision]);
+
+  const orthogonalPoints = useMemo(() => {
+    if (lineType !== EArrowLineType.ORTHOGONAL || points.length !== 2) return null;
+    return ArrowUtil.getCachedOrthogonalPoints(
+      board,
+      id => BoardUtil.getElementById(board, id),
+      element
+    );
+    // routeRevision 驱动自动避障重算
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [board, element, lineType, points.length, routeRevision]);
 
   const labelPath = useMemo(() => {
-    if (lineType === EArrowLineType.ORTHOGONAL && points.length === 2) {
-      return ArrowUtil.pointsToPolylinePath(
-        ArrowUtil.getCachedOrthogonalPoints(
-          board,
-          id => BoardUtil.getElementById(board, id),
-          element
-        )
-      );
+    if (orthogonalPoints) {
+      return ArrowUtil.pointsToPolylinePath(orthogonalPoints);
     }
     return ArrowUtil.getArrowPath({
       lineType,
@@ -224,18 +233,19 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
       sourceCustomOffset: source.customOffset,
       targetCustomOffset: target.customOffset,
       midPoint,
+      waypoints,
       sourceRotation,
       targetRotation,
       routeContext,
     });
   }, [
-    board,
-    element,
+    orthogonalPoints,
     routeContext,
     sourceRotation,
     targetRotation,
     lineType,
     midPoint,
+    waypoints,
     points,
     source.connectId,
     source.customOffset,
@@ -594,6 +604,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
         animated={animated}
         animationSpeed={animationSpeed}
         midPoint={midPoint}
+        waypoints={waypoints}
         sourceRotation={sourceRotation}
         targetRotation={targetRotation}
         routeContext={routeContext}
@@ -650,6 +661,15 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
         ))}
         {/* 中间点手柄（仅对 STRAIGHT 类型的两点直线显示） */}
         <ArrowMidPointHandle arrowElement={element} />
+        {/* 正交线段中点手柄（编辑标签时隐藏以免遮挡） */}
+        {!isEditingDescription && orthogonalPoints && (
+          <ArrowWaypointHandles
+            arrowElement={element}
+            resolvedPoints={orthogonalPoints}
+            sourceRotation={sourceRotation}
+            targetRotation={targetRotation}
+          />
+        )}
       </If>
     </g>
   );

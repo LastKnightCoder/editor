@@ -1,5 +1,5 @@
 import { v4 as getUuid } from "uuid";
-import { Board, BoardElement, MindNodeElement, Operation } from "../types";
+import { Board, BoardElement, MindNodeElement, Operation, EArrowLineType } from "../types";
 import { BoardUtil } from "./BoardUtil";
 import { MindUtil } from "./MindUtil";
 import { PathUtil } from "./PathUtil";
@@ -410,10 +410,13 @@ export const pasteElementStyle = (board: Board, elements: BoardElement[]): Board
             key => CROSS_TYPE_STYLE_KEYS.has(key) && styleKeysOf(clip.type).includes(key)
           );
     if (keys.length === 0) return [];
-    const next = keys.reduce(
+    let next = keys.reduce(
       (acc, key) => withField(acc, key, structuredClone(clip.values[key])),
       element
     );
+    if (next.type === "arrow" && next.lineType !== EArrowLineType.ORTHOGONAL && next.waypoints) {
+      next = withField(next, "waypoints", undefined);
+    }
     if (next.type === "handwrite" && keys.includes("style")) {
       const ink = next as HandwriteElement;
       const style = { ...getDefaultHandwriteStyle(), ...ink.style };
