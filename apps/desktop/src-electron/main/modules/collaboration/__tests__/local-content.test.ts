@@ -1,5 +1,6 @@
 import { createTestDocument } from "@tau/collaboration/src/testing/node-document";
 import { BUILTIN_CONTENT_RESOURCES } from "@tau/db-schema/content-resources";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -119,7 +120,11 @@ describe("通用内容和本地恢复", () => {
     );
     store.remove(documentId);
     rmSync(folder, { recursive: true, force: true });
-    const localPath = value.content[0].url as string;
+    const localPath = resolveLibraryResourcePath(String(value.content[0].url), {
+      directory,
+      home: directory,
+      locationId: "test-library",
+    });
     expect(existsSync(localPath)).toBe(true);
     expect(readFileSync(localPath, "utf8")).toBe("PNG-FIXTURE");
     expect(localPath).toContain(join("resources", "collaboration"));
