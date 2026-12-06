@@ -477,7 +477,11 @@ export async function queryEvents(
     for (const occDateMs of occDates) {
       if (skippedDates.has(occDateMs)) continue;
       masterEvent ??= readCalendarEvent(db, masterId);
-      const item = expandCalendarOccurrenceEvent(masterRow, masterEvent, occDateMs);
+      const item = {
+        ...expandCalendarOccurrenceEvent(masterRow, masterEvent, occDateMs),
+        // 实例版本不能用于主日程写入，修改须先查询持久主日程。
+        writable: false,
+      };
       const from = dateTime(item.start);
       const to = dateTime(item.end);
       if (from < windowEnd && (to > start || (from === to && from >= start))) {
