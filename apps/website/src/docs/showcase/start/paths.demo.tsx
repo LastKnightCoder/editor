@@ -50,6 +50,7 @@ const PATHS: Path[] = [
       { slug: "editor", title: "编辑器基础", why: "了解语法和快捷键" },
       { slug: "articles", title: "文章", why: "在创作模式中参照资料写作" },
       { slug: "projects", title: "项目", why: "按目录组织一整套文档" },
+      { slug: "public-share", title: "公开分享", why: "把单篇笔记变成网页链接" },
       { slug: "publish", title: "发布", why: "把内容发布为网站" },
     ],
   },

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import {
   BookMarked,
+  Earth,
   FileText,
   FlaskConical,
   Footprints,
@@ -85,14 +86,16 @@ const STAGES: Stage[] = [
   },
   {
     name: "分享",
-    verb: "发布与协作",
-    line: "把内容发布为自己的网站，或邀请别人一起实时编辑。",
+    verb: "对外分享",
+    line: "把单篇笔记生成公开链接、把多篇内容发布为网站，或邀请别人一起实时编辑。",
     features: [
       { icon: Send, label: "发布" },
+      { icon: Earth, label: "公开分享" },
       { icon: Users, label: "协作" },
     ],
     docs: [
       { slug: "publish", title: "发布" },
+      { slug: "public-share", title: "公开分享" },
       { slug: "collaboration", title: "协作" },
     ],
   },

@@ -11,6 +11,7 @@ import {
   Calendar,
   ChevronDown,
   ChevronsLeft,
+  Earth,
   FileText,
   Flame,
   FlaskConical,
@@ -56,6 +57,7 @@ export type NavKey =
   | "skills"
   | "mcp"
   | "collaboration"
+  | "public-share"
   | "publish"
   | "plugins"
   | "feedback"
@@ -110,6 +112,7 @@ const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
     label: "分享",
     items: [
       { key: "collaboration", label: "协作", icon: Users },
+      { key: "public-share", label: "公开分享", icon: Earth },
       { key: "publish", label: "发布", icon: Send },
     ],
   },

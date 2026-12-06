@@ -55,6 +55,7 @@ const NAV: [string, NavItem[]][] = [
     "分享",
     [
       { label: "协作", icon: "users" },
+      { label: "公开分享", icon: "globe" },
       { label: "发布", icon: "send" },
     ],
   ],
