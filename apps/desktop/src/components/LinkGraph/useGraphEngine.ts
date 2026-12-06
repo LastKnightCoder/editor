@@ -948,28 +948,31 @@ export function useGraphEngine(options: GraphEngineOptions): GraphEngineHandle {
         if (!nodes.length) return;
         const width = container.clientWidth;
         const height = container.clientHeight;
-        // 留出标题签与气泡的位置
         const margin = 90;
-        const inView = nodes.every(node => {
-          const [x, y] = camera.toCanvas(node.x, node.y);
-          return x >= margin && x <= width - margin && y >= margin && y <= height - margin;
-        });
-        if (inView) return;
         const xs = nodes.map(node => node.x);
         const ys = nodes.map(node => node.y);
         const spanX = Math.max(...xs) - Math.min(...xs);
         const spanY = Math.max(...ys) - Math.min(...ys);
         const fitScale = Math.min(
-          (width - margin * 2) / Math.max(1, spanX),
-          (height - margin * 2) / Math.max(1, spanY)
+          (width - margin * 2) / Math.max(120, spanX),
+          (height - margin * 2) / Math.max(120, spanY)
         );
+        // 支持对小簇适度放大聚焦（上限 1.6），避免全局远景下看不清选中节点
+        const targetScale = Math.max(0.05, Math.min(fitScale, 1.6));
+        const inView = nodes.every(node => {
+          const [x, y] = camera.toCanvas(node.x, node.y);
+          return x >= margin && x <= width - margin && y >= margin && y <= height - margin;
+        });
+        const scaleCloseEnough =
+          camera.scale >= targetScale * 0.72 && camera.scale <= Math.max(targetScale * 1.4, 1.8);
+        if (inView && scaleCloseEnough) return;
         camera.flyTo(
           {
             x: (Math.max(...xs) + Math.min(...xs)) / 2,
             y: (Math.max(...ys) + Math.min(...ys)) / 2,
-            scale: Math.min(camera.scale, fitScale),
+            scale: targetScale,
           },
-          500
+          420
         );
         dirtyRef.current = true;
       },

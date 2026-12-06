@@ -10,6 +10,10 @@ import type Database from "better-sqlite3";
 import { BrowserWindow, ipcMain } from "electron";
 import log from "electron-log";
 import type { KnowledgeMap } from "@/knowledge-map/types";
+import type { InsightActionRequest } from "@/types/insight-actions";
+import type { DatabaseConnection } from "@/types/database-connection";
+import { onContentWritten } from "./content-events";
+import { performInsightAction, completeInsightOutput } from "./insight-actions";
 import type { InsightStatus } from "@/types/content-insights";
 import type {
   KnowledgeInsightNode,
@@ -25,12 +29,14 @@ import { ENTITY_CONTEXT_CHANGED } from "./entity-context";
 import knowledgeMapBuilder from "./knowledge-map-builder";
 import { resolveUsageSlot, type LlmRef, type SettingForLlmSlots } from "./llm-usage-slot";
 import PiAiRuntimeModule from "./pi-ai-runtime";
+import { readPromptExchanges } from "./chat-prompt-exchanges";
 import { createPatternCard, discardPatternCard } from "./pattern-card";
 import { projectsDue, reviewProject } from "./project-review";
 import KnowledgeAiInsightsTable, {
   linkCardsMutually,
   type KnowledgeAiInsightsRow,
 } from "./tables/knowledge-ai-insights";
+import CardTable from "./tables/card";
 import KnowledgeMapTable from "./tables/knowledge-map";
 import {
   COVERAGE_GATE,
@@ -196,6 +202,10 @@ class KnowledgeInsightsModule implements Module {
       this.abort?.abort();
       return true;
     });
+    ipcMain.handle("knowledge-insights:read-prompt-exchanges", async (event, prompts: unknown) => {
+      const { mainDb } = await this.databases(event.sender);
+      return readPromptExchanges(mainDb, prompts);
+    });
     ipcMain.handle(
       "knowledge-insights:set-status",
       async (event, input: { id: number; itemId: string; status: InsightStatus }) => {
@@ -210,6 +220,72 @@ class KnowledgeInsightsModule implements Module {
         return ok;
       }
     );
+    ipcMain.handle(
+      "knowledge-insights:action",
+      (event, request: InsightActionRequest & { scope: DatabaseConnection }) => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        const dbName = win && databaseModule.windowToDatabase.get(win.id);
+        if (
+          !dbName ||
+          typeof request?.scope?.databaseName !== "string" ||
+          dbName.replace(/\.db$/, "") !== request?.scope?.databaseName?.replace(/\.db$/, "") ||
+          databaseModule.commandConnection(dbName).connectionId !== request?.scope?.connectionId
+        )
+          throw new Error("DATABASE_CONNECTION_CHANGED");
+        const db = databaseModule.getDatabase(dbName);
+        if (!db?.open) throw new Error("DATABASE_CONNECTION_CHANGED");
+        const result = performInsightAction(db, request);
+        if (request.kind === "composition") return result;
+        broadcastDatabaseChange(KNOWLEDGE_INSIGHTS_CHANGED_EVENT, dbName);
+        broadcastDatabaseChange("content-insights:changed", dbName);
+        this.afterContentLinksChanged(dbName);
+        if (request.kind === "defer" || request.kind === "undoDefer")
+          databaseModule.notifyExternalWrite(
+            request.kind === "defer" ? "todo:create-item" : "todo:delete-item",
+            dbName
+          );
+        if (request.kind === "compose")
+          databaseModule.notifyExternalWrite("create-article", dbName);
+        return result;
+      }
+    );
+    const completeWritten = (dbName: string, contentId: number) => {
+      const db = databaseModule.getDatabase(dbName);
+      queueMicrotask(() => {
+        if (!db?.open || databaseModule.getDatabase(dbName) !== db) return;
+        try {
+          if (completeInsightOutput(db, contentId))
+            broadcastDatabaseChange(KNOWLEDGE_INSIGHTS_CHANGED_EVENT, dbName);
+        } catch (error) {
+          log.warn("[KnowledgeInsights] 完成回写失败，保留待完成记录", error);
+        }
+      });
+    };
+    onContentWritten(event => {
+      if (event.action !== "delete") completeWritten(event.dbName, event.contentId);
+    });
+    databaseModule.onDatabaseConnected(dbName => {
+      const db = databaseModule.getDatabase(dbName);
+      if (db?.open)
+        for (const row of KnowledgeAiInsightsTable.list(db)) {
+          for (const mark of row.result.marks)
+            if (mark.composition?.pending) completeWritten(dbName, mark.composition.contentId);
+            else if (mark.draftCardId) {
+              const card = CardTable.getCardById(db, mark.draftCardId);
+              if (card) completeWritten(dbName, card.contentId);
+            }
+        }
+    });
+    if (current?.open)
+      for (const row of KnowledgeAiInsightsTable.list(current)) {
+        for (const mark of row.result.marks)
+          if (mark.composition?.pending)
+            completeWritten(databaseModule.getCurrentDatabaseName(), mark.composition.contentId);
+          else if (mark.draftCardId) {
+            const card = CardTable.getCardById(current, mark.draftCardId);
+            if (card) completeWritten(databaseModule.getCurrentDatabaseName(), card.contentId);
+          }
+      }
     log.info("[KnowledgeInsights] Module initialized");
   }
 

@@ -1,3 +1,4 @@
+import { insightActionText } from "@/services/insight-actions.i18n";
 /**
  * 创作模式的白板栏：按正文取素材板（没有时先问写作意图再建），挂画布；建板时先把文章已关联的资料摆成一组，
  * 再召集资料并按组摆上白板，
@@ -20,7 +21,7 @@ import {
 } from "@tau/whiteboard";
 import { getWhiteboardDocument } from "@tau/whiteboard/collaboration";
 import type { ContentEntityReference } from "@tau/db-schema/content-identities";
-import { BoardCanvas } from "@/features/whiteboards/components/BoardCanvas";
+import { BoardCanvas, type BoardCanvasHandle } from "@/features/whiteboards/components/BoardCanvas";
 import {
   DocumentHostContext,
   type DocumentHost,
@@ -38,6 +39,8 @@ import {
   registerActiveSurface,
 } from "@/services/notifications/aiNotify";
 import { openEntity } from "@/services/open-content";
+import { insightAction } from "@/commands/insight-actions";
+import { captureInsightScope, type InsightScope } from "@/services/insight-scope";
 import { entityRefKey, type EntityRef, type EntityRefKind } from "@/entity/ref";
 import type { GatherGroup, GatherPhase, GatherResult } from "@/types/compose";
 import {
@@ -179,12 +182,14 @@ async function linkedGroup(hostRef: EntityRef): Promise<GatherGroup | null> {
 interface Placement {
   groups: GatherGroup[];
   gathered: boolean;
+  seedId?: string;
 }
 
 interface QueuedPlacement extends Placement {
   databaseName: string;
   contentId: number;
   entities?: ReadonlyMap<string, ContentEntityReference>;
+  scope: InsightScope;
 }
 
 export function ComposeBoard({
@@ -210,13 +215,14 @@ export function ComposeBoard({
   /** 画布还没挂上时先排队，按到达顺序摆（已关联的总在召集结果之前） */
   const queue = useRef<QueuedPlacement[]>([]);
   const flushing = useRef(false);
+  const canvasRef = useRef<BoardCanvasHandle>(null);
   const gatherController = useRef<AbortController | null>(null);
 
   const flush = useCallback(() => {
     if (flushing.current) return;
     const applyOne = (
       target: NonNullable<ReturnType<typeof session.getState>["board"]>,
-      { groups, gathered }: Placement,
+      { groups, gathered, seedId }: Placement,
       entities?: ReadonlyMap<string, ContentEntityReference>
     ) => {
       const frames = layoutGather(groups, boundsOf(target.children), { gathered, entities });
@@ -224,6 +230,10 @@ export function ComposeBoard({
         if (gathered) setStatus({ state: "empty" });
         return;
       }
+      if (seedId)
+        frames.forEach(frame => {
+          frame.id = seedId;
+        });
       target.apply(
         frames.map((node, index) => ({
           type: "insert_node" as const,
@@ -248,6 +258,7 @@ export function ComposeBoard({
           const next = queue.current[0];
           const context = placementContext.current;
           if (
+            !next.scope.isCurrent() ||
             next.databaseName !== context.databaseName ||
             next.databaseName !== useSettingStore.getState().setting.database.active ||
             next.contentId !== context.contentId
@@ -257,7 +268,7 @@ export function ComposeBoard({
           }
           const target = session.getState().board;
           if (!target || !target.captureSubmission()() || !getWhiteboardDocument(target)) return;
-          if (!next.entities) {
+          if (!next.entities && !(next.seedId && BoardUtil.getElementById(target, next.seedId))) {
             const refs = new Map<
               string,
               EntityRef & { kind: "card" | "article" | "project-item" | "diary-moment" | "pdf" }
@@ -274,6 +285,7 @@ export function ComposeBoard({
               )
             );
             if (queue.current[0] !== next) continue;
+            if (!next.scope.isCurrent()) continue;
             const failure = settled.find(result => result.status === "rejected");
             if (failure?.status === "rejected") throw failure.reason;
             const entities = new Map<string, ContentEntityReference>();
@@ -283,7 +295,23 @@ export function ComposeBoard({
             next.entities = entities;
             continue;
           }
-          applyOne(target, next, next.entities);
+          if (!next.seedId || !BoardUtil.getElementById(target, next.seedId))
+            applyOne(target, next, next.entities);
+          if (next.seedId) {
+            if (!canvasRef.current) return;
+            await canvasRef.current.flush();
+            if (
+              !next.scope.isCurrent() ||
+              session.getState().board !== target ||
+              !target.captureSubmission()()
+            )
+              return;
+            await insightAction(
+              "seedApplied",
+              { contentId: next.contentId, seedId: next.seedId },
+              next.scope
+            );
+          }
           queue.current.shift();
         }
       } finally {
@@ -295,12 +323,15 @@ export function ComposeBoard({
     void runQueue().catch(error => {
       console.error("创作素材放入白板失败", error);
       setStatus({ state: "idle" });
-      toast.error(composeGatherFailure(error));
+      toast.error(composeGatherFailure(error), {
+        action: { label: insightActionText("retry"), onClick: flush },
+      });
     });
   }, [session]);
   const place = useCallback(
     (placement: Placement) => {
-      queue.current.push({ ...placement, databaseName, contentId });
+      if (placement.seedId && queue.current.some(item => item.seedId === placement.seedId)) return;
+      queue.current.push({ ...placement, databaseName, contentId, scope: captureInsightScope() });
       flush();
     },
     [flush, databaseName, contentId]
@@ -417,6 +448,34 @@ export function ComposeBoard({
     if (group) place({ groups: [group], gathered: false });
   });
 
+  // 从 AI 洞见「在创作模式起草文章」跳转进来时，自动把涉及笔记摆上白板
+  useEffect(() => {
+    if (!board) return;
+    const scope = captureInsightScope();
+    let cancelled = false;
+    const load = () =>
+      insightAction("composition", { contentId }, scope)
+        .then(seed => {
+          if (!cancelled && scope.isCurrent() && seed?.seedPending)
+            place({ groups: seed.groups, gathered: false, seedId: seed.seedId });
+        })
+        .catch(error => {
+          if (!cancelled && scope.isCurrent())
+            toast.error(composeGatherFailure(error), {
+              action: {
+                label: insightActionText("retry"),
+                onClick: () => {
+                  void load();
+                },
+              },
+            });
+        });
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [board, contentId, place]);
+
   const actions = useRef<BoardActions>({
     onRemoved: keys => dismiss.mutate(keys),
   }).current;
@@ -428,7 +487,7 @@ export function ComposeBoard({
       <BoardActionsContext.Provider value={actions}>
         <div className="relative h-full w-full">
           {board ? (
-            <BoardCanvas id={board.pageId} extensions={extensions} />
+            <BoardCanvas ref={canvasRef} id={board.pageId} extensions={extensions} />
           ) : (
             <div className="bg-page h-full w-full bg-[radial-gradient(var(--tau-line-1)_1px,transparent_1.2px)] [background-size:20px_20px]" />
           )}

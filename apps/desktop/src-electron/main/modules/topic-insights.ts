@@ -16,13 +16,14 @@ import type { Descendant } from "slate";
 import { normalizeEntityRefKind, type EntityRef } from "@/entity/ref";
 import { prepareContentNodes } from "../services/content-conversion";
 import type { KnowledgeMap } from "@/knowledge-map/types";
-import type {
-  KnowledgeEndpoint,
-  KnowledgeInsightNode,
-  KnowledgeInsightResult,
-  KnowledgeInsightsPayload,
-  KnowledgeInsightsPhase,
-  KnowledgeMark,
+import {
+  isMapMacroKind,
+  type KnowledgeEndpoint,
+  type KnowledgeInsightNode,
+  type KnowledgeInsightResult,
+  type KnowledgeInsightsPayload,
+  type KnowledgeInsightsPhase,
+  type KnowledgeMark,
 } from "@/types/knowledge-insights";
 import type { PiSingleShotRequest } from "@/types/pi-llm";
 import { locateAnchor, promptSectionsOf } from "./content-insights-prompt";
@@ -87,7 +88,6 @@ export const TIER_FULL_FROM = 0.4;
 export const MAX_INCREMENTS = 3;
 export const GLOBAL_MIN_INTERVAL_MS = 6 * 3600_000;
 const SUBTOPIC_NOTE_LIMIT = 80;
-const SUBTOPIC_PAIR_LIMIT = 20;
 const SUBTOPIC_MARK_LIMIT = 5;
 /** 有元信息的成员少于这么多的组不单独调用（只计入主题的数量） */
 const MIN_GROUP_NOTES = 3;
@@ -563,6 +563,7 @@ export async function runSubtopic(
     ? row.result.marks.filter(
         mark =>
           mark.status === "open" &&
+          isMapMacroKind(mark.kind) &&
           mark.ends.every(end => {
             const key = `${end.ref.kind}:${end.ref.id}`;
             return memberKeys.has(key) && !changed.has(key);
@@ -570,69 +571,15 @@ export async function runSubtopic(
       )
     : [];
 
-  let chosen = incremental
+  const chosen = incremental
     ? group.members.filter(member => changed.has(member.key))
     : prioritize(ctx, group.members, SUBTOPIC_NOTE_LIMIT);
-  await prepareInsightThreshold(deps, ctx, signal);
-  const { pairs } =
-    ctx.threshold != null
-      ? await requestInsightCandidates(
-          deps,
-          ctx,
-          {
-            kind: "subtopic",
-            keys: group.members.map(member => member.key),
-            links: candidateLinks(ctx),
-            threshold: ctx.threshold,
-            limit: SUBTOPIC_PAIR_LIMIT,
-            involving: incremental ? [...changed] : undefined,
-            longDocs: group.members.filter(isLongDoc).map(member => member.key),
-          },
-          signal
-        )
-      : { pairs: [] };
-  // 笔记对里的笔记都要在提示词里
-  const chosenKeys = new Set(chosen.map(member => member.key));
-  for (const pair of pairs) {
-    for (const key of [pair.left, pair.right]) {
-      if (chosenKeys.has(key)) continue;
-      const entity = ctx.byKey.get(key);
-      if (!entity) continue;
-      chosenKeys.add(key);
-      chosen = [...chosen, entity];
-    }
-  }
-  chosen.sort((a, b) => a.createdAt - b.createdAt);
-  const noOf = new Map(chosen.map((entity, index) => [entity.key, index + 1]));
   const byNo = new Map(chosen.map((entity, index) => [index + 1, entity]));
-  const pairPrompts: PromptPair[] = [];
-  const pairInfo = new Map<
-    number,
-    { left: MapEntity; right: MapEntity; sections: Map<string, SectionHit> }
-  >();
-  pairs.forEach((pair, index) => {
-    const left = ctx.byKey.get(pair.left);
-    const right = ctx.byKey.get(pair.right);
-    const leftNo = left ? noOf.get(left.key) : undefined;
-    const rightNo = right ? noOf.get(right.key) : undefined;
-    if (!left || !right || leftNo === undefined || rightNo === undefined) return;
-    const built = buildPair(
-      ctx,
-      index + 1,
-      { entity: left, no: leftNo },
-      { entity: right, no: rightNo },
-      pair.sections
-    );
-    pairPrompts.push(built.prompt);
-    pairInfo.set(index + 1, { left, right, sections: built.sections });
-  });
-
   const prompt = buildSubtopicPrompt({
     topic: topicLabel.split(" › ")[0],
     subtopic: group.label,
     total: group.members.length,
     notes: chosen.map((entity, index) => promptNote(ctx, entity, index + 1)),
-    pairs: pairPrompts,
     ...(incremental
       ? {
           previous: {
@@ -654,7 +601,7 @@ export async function runSubtopic(
     SUBTOPIC_SYSTEM_PROMPT,
     prompt,
     `subtopic:${group.key}`,
-    text => parseSubtopicOutput(text, new Set(byNo.keys()), new Set(pairInfo.keys())),
+    text => parseSubtopicOutput(text, new Set(byNo.keys())),
     signal,
     ctx.assertCurrent
   ).then(value => {
@@ -664,8 +611,7 @@ export async function runSubtopic(
       value,
       (prefix, no) => {
         if (!prefix) return noteTitle(byNo.get(no));
-        const pair = pairInfo.get(no);
-        return pair ? `《${noteTitle(pair.left)}》与《${noteTitle(pair.right)}》` : null;
+        return null;
       },
       "P"
     );
@@ -677,29 +623,6 @@ export async function runSubtopic(
       const entity = byNo.get(no);
       return entity ? [endpoint(ctx, entity, topicLabel)] : [];
     });
-  for (const pair of parsed.pairs) {
-    const info = pairInfo.get(pair.pair);
-    if (!info) continue;
-    marks.push({
-      id: "",
-      kind: pair.type,
-      why: pair.why,
-      ends: await Promise.all(
-        [info.left, info.right].map(entity => {
-          const no = noOf.get(entity.key);
-          return verifiedEndpoint(
-            ctx,
-            entity,
-            topicLabel,
-            info.sections.get(entity.key),
-            no === undefined ? undefined : pair.anchors[no]
-          );
-        })
-      ),
-      ...(pair.claims ? { claims: pair.claims } : {}),
-      status: "open",
-    });
-  }
   if (parsed.chain) {
     const chainEnds = ends(parsed.chain.notes);
     const index = parsed.chain.notes.indexOf(parsed.chain.missingBefore);
@@ -741,7 +664,7 @@ export async function runSubtopic(
   const result: KnowledgeInsightResult = {
     ...emptyResult(),
     marks: merged,
-    candidates: pairs.length,
+    candidates: 0,
   };
   signal?.throwIfAborted();
   ctx.assertCurrent();
@@ -1252,7 +1175,8 @@ export async function analyzeKnowledge(
 export const toNode = (
   row: KnowledgeAiInsightsRow,
   topicId: number | null,
-  label?: string
+  label?: string,
+  macroOnly = false
 ): KnowledgeInsightNode => ({
   id: row.id,
   scope: row.scope,
@@ -1260,7 +1184,9 @@ export const toNode = (
   projectId: row.projectId,
   label: label ?? row.label,
   topicId,
-  result: row.result,
+  result: macroOnly
+    ? { ...row.result, marks: row.result.marks.filter(mark => isMapMacroKind(mark.kind)) }
+    : row.result,
   model: row.model,
   updateTime: row.updateTime,
   ...(row.overview.kind ? { reviewKind: row.overview.kind } : {}),
@@ -1278,7 +1204,7 @@ export function readKnowledgeInsights(
     return {
       ...state,
       coverage: 0,
-      global: globalRow ? toNode(globalRow, null) : null,
+      global: globalRow ? toNode(globalRow, null, undefined, true) : null,
       topics: [],
       projects,
     };
@@ -1294,8 +1220,10 @@ export function readKnowledgeInsights(
   return {
     ...state,
     coverage: metaCoverage(ctx),
-    global: globalRow ? toNode(globalRow, null) : null,
-    topics: [...matched.entries()].map(([topic, row]) => toNode(row, topic.topicId, topic.label)),
+    global: globalRow ? toNode(globalRow, null, undefined, true) : null,
+    topics: [...matched.entries()].map(([topic, row]) =>
+      toNode(row, topic.topicId, topic.label, true)
+    ),
     projects,
   };
 }

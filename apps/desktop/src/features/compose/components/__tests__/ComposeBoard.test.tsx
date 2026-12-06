@@ -20,13 +20,16 @@ import { ComposeBoard } from "../ComposeBoard";
 
 const io = vi.hoisted(() => ({
   reference: vi.fn(),
+  insight: vi.fn(),
   canvas: vi.fn(),
+  flush: vi.fn(),
   gather: vi.fn(),
 }));
 vi.mock("@/commands/whiteboard-document", () => ({ referenceWhiteboardEntity: io.reference }));
+vi.mock("@/commands/insight-actions", () => ({ insightAction: io.insight }));
 vi.mock("@/features/whiteboards/components/BoardCanvas", () => ({
   BoardCanvas: (props: ComponentProps<typeof BoardCanvas>) => {
-    useImperativeHandle(props.ref, () => ({ flush: async () => undefined }), []);
+    useImperativeHandle(props.ref, () => ({ flush: io.flush }), []);
     return io.canvas(props);
   },
 }));
@@ -60,7 +63,8 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-async function setup() {
+async function setup(seed = false) {
+  io.flush.mockResolvedValue(undefined);
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -109,6 +113,32 @@ async function setup() {
     finish = resolve;
   });
   io.reference.mockReturnValue(waiting);
+  io.insight.mockImplementation(async (kind: string) =>
+    kind === "composition" && seed
+      ? {
+          ref: { kind: "article", id: 1 },
+          contentId: 1,
+          seedId: "insight-seed",
+          seedPending: true,
+          pending: true,
+          groups: [
+            {
+              name: "素材",
+              items: [
+                {
+                  ref: { kind: "card", id: 7 },
+                  contentId: 8,
+                  title: "资料",
+                  heading: "",
+                  block: 0,
+                  why: "",
+                },
+              ],
+            },
+          ],
+        }
+      : null
+  );
   io.gather.mockResolvedValue({
     groups: [
       {
@@ -151,8 +181,10 @@ async function setup() {
   const gatherButton = [...host.querySelectorAll("button")].find(
     button => button.title === composeBoardTranslator.t("board.moreHint")
   );
-  if (!gatherButton) throw new Error("召集入口未就绪");
-  await act(async () => gatherButton.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  if (!seed) {
+    if (!gatherButton) throw new Error("召集入口未就绪");
+    await act(async () => gatherButton.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  }
   const api = session.getState().board;
   if (!api) throw new Error("白板 API 未就绪");
   return {
@@ -199,4 +231,21 @@ it("引用解析期间切库，迟到结果不写回原画布", async () => {
     f.finish();
   });
   expect(f.documents()).toEqual([]);
+});
+
+it("洞见素材落盘确认后才确认消费，恢复页面不会重复摆放", async () => {
+  const f = await setup(true);
+  const barrier = Promise.withResolvers<void>();
+  io.flush.mockReturnValueOnce(barrier.promise);
+  expect(io.insight.mock.calls.some(([kind]) => kind === "seedApplied")).toBe(false);
+  await act(async () => {
+    f.finish();
+  });
+  expect(f.documents().map(node => node.entity)).toEqual([f.target]);
+  expect(io.insight.mock.calls.some(([kind]) => kind === "seedApplied")).toBe(false);
+  await act(async () => barrier.resolve());
+  expect(io.insight.mock.calls.some(([kind]) => kind === "seedApplied")).toBe(true);
+  await act(async () => f.render("hidden"));
+  await act(async () => f.render("visible"));
+  expect(f.documents().map(node => node.entity)).toEqual([f.target]);
 });

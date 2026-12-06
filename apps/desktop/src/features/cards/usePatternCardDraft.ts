@@ -19,7 +19,11 @@ export function usePatternCardDraft(cardId: number | null, rootRef: RefObject<HT
 
   useEffect(() => {
     if (!cardId || !placeholder) return;
-    watchPatternCard(cardId, () => isBlankCardContent(editorRef.current?.children ?? []));
+    watchPatternCard(
+      cardId,
+      () => isBlankCardContent(editorRef.current?.children ?? []),
+      () => editorRef.current
+    );
     const root = rootRef.current;
     return () => {
       // 保活隐藏也会清理 effect：节点还在文档里就是隐藏；已经移出文档才是关闭了详情页
@@ -32,6 +36,12 @@ export function usePatternCardDraft(cardId: number | null, rootRef: RefObject<HT
   const onInit = useCallback(
     (editor: Editor) => {
       editorRef.current = editor;
+      if (cardId && isDraft)
+        watchPatternCard(
+          cardId,
+          () => isBlankCardContent(editorRef.current?.children ?? []),
+          () => editorRef.current
+        );
       if (!isDraft) return;
       // 点完「写成卡片」直接就能打字
       window.setTimeout(() => {
@@ -43,7 +53,7 @@ export function usePatternCardDraft(cardId: number | null, rootRef: RefObject<HT
         }
       }, 0);
     },
-    [isDraft]
+    [isDraft, cardId]
   );
 
   return { placeholder, onInit };

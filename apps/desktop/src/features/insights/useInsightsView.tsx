@@ -1,3 +1,7 @@
+import { insightActionText as actionText } from "@/services/insight-actions.i18n";
+import { subscribeEditorChanges } from "@/services/editor-changes";
+import { hasGapAddition } from "./gap-writing";
+import { contentMarkKey } from "@/types/insight-actions";
 /**
  * 洞见视图（KL-058）：点「AI 洞见」后正文就地进入——读（报告卡位置的骨架 + 阶段说明，正文不动）→ 点亮（报告卡 + 标记依次画出）
  * → 气泡处理 / 逐条看 → 退出（再点按钮、Esc、点正文或开始输入）。
@@ -13,12 +17,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Editor as SlateEditor, Transforms, type Editor } from "slate";
+import {
+  Editor as SlateEditor,
+  Node as SlateNode,
+  Transforms,
+  type Editor,
+  type PathRef,
+} from "slate";
 import { ReactEditor } from "slate-react";
 import { Plus } from "lucide-react";
 import { cn, toast } from "@tau/ui";
 import { contextCount } from "@/features/context/model";
 import { useEntityContext } from "@/features/context/queries";
+import { isDockContentKind, openContentInDock } from "@/features/content-dock/openInDock";
 import type { EntityRef } from "@/entity/ref";
 import { useOverlayDismiss } from "@/page/PageProvider";
 import {
@@ -26,6 +37,7 @@ import {
   takeInsightFocus,
   type InsightFocus,
 } from "@/services/insight-focus";
+import { deferInsightWithUndo, linkEntitiesWithUndo } from "@/services/insight-actions";
 import { discussInsight, type InsightNote } from "@/services/insight-chat";
 import { useSettingsStore } from "@/app/settingsStore";
 import { aiNotifyText } from "@/services/notifications/ai.i18n";
@@ -37,9 +49,10 @@ import {
   registerActiveSurface,
 } from "@/services/notifications/aiNotify";
 import { openEntity } from "@/services/open-content";
-import type { InsightAsk, InsightKind, InsightMark } from "@/types/content-insights";
+import type { InsightAsk, InsightKind, InsightMark, InsightStatus } from "@/types/content-insights";
 import { createInsightDecorate } from "./anchors";
 import { connectInsightMark } from "./connect";
+import { GapWritingStrip } from "./components/GapWritingStrip";
 import { InsightCurrentContext, InsightLeaf } from "./components/InsightLeaf";
 import { InsightPopover, primaryActionOf } from "./components/InsightPopover";
 import { InsightsReport } from "./components/InsightsReport";
@@ -93,6 +106,16 @@ export function useInsightsView({
   const [freshLink, setFreshLink] = useState<string | null>(null);
   const [frameEl, setFrameEl] = useState<HTMLDivElement | null>(null);
   const [focus, setFocus] = useState<InsightFocus | null>(null);
+  /** 正在补写的 gap：保持常驻参考条，记录开启时正文快照以判定真实输入 */
+  const [activeGap, setActiveGap] = useState<{
+    mark: InsightMark;
+    snapshot: string;
+    path: PathRef;
+    onResolved?: InsightFocus["onResolved"];
+  } | null>(null);
+  const [gapEdited, setGapEdited] = useState(false);
+  const activeGapRef = useRef(activeGap);
+  activeGapRef.current = activeGap;
   const phase = useInsightsPhase(contentId, view === "reading");
   const on = view === "on";
 
@@ -118,7 +141,11 @@ export function useInsightsView({
   }, []);
 
   // 切到另一篇时收起
-  useEffect(() => exit(), [ref.kind, ref.id, exit]);
+  useEffect(() => {
+    exit();
+    setActiveGap(null);
+    setGapEdited(false);
+  }, [ref.kind, ref.id, exit]);
   useEffect(() => registerActiveSurface(`insights:${ref.kind}:${ref.id}`), [ref.kind, ref.id]);
 
   const isOnInsightsSurface = useCallback(
@@ -272,18 +299,24 @@ export function useInsightsView({
     );
   }, [analyze, context?.self.title, isOnInsightsSurface, openThisEntity, ref.id, ref.kind]);
 
-  useOverlayDismiss(() => {
-    if (current && !walking) setCurrent(null);
-    else if (walking) {
-      setWalking(false);
-      setCurrent(null);
-    } else exit();
-  }, view !== "off");
+  useOverlayDismiss(
+    () => {
+      if (activeGap) {
+        setActiveGap(null);
+        setGapEdited(false);
+      } else if (current && !walking) setCurrent(null);
+      else if (walking) {
+        setWalking(false);
+        setCurrent(null);
+      } else exit();
+    },
+    view !== "off" || activeGap !== null
+  );
 
   /* ── 动作 ── */
-  const resolveTo = (mark: InsightMark | InsightAsk, status: "linked" | "dismissed") => {
+  const resolveTo = (mark: InsightMark | InsightAsk, status: InsightStatus) => {
     if (focus) {
-      focus.onResolved(status);
+      if (status === "linked" || status === "dismissed") focus.onResolved(status);
       exit();
       return;
     }
@@ -297,6 +330,49 @@ export function useInsightsView({
     } else setCurrent(null);
   };
 
+  const refreshGap = useCallback(() => {
+    if (!activeGap || activeGapRef.current !== activeGap) return;
+    const editor = getEditor();
+    if (!editor || ReactEditor.isComposing(editor)) return;
+    const path = activeGap.path.current;
+    setGapEdited(
+      Boolean(
+        path &&
+        SlateNode.has(editor, path) &&
+        hasGapAddition(activeGap.snapshot, SlateNode.string(SlateNode.get(editor, path)))
+      )
+    );
+  }, [activeGap, getEditor]);
+  useEffect(() => {
+    if (!activeGap) return;
+    const editor = getEditor();
+    if (!editor) return;
+    refreshGap();
+    const unsubscribe = subscribeEditorChanges(editor, refreshGap);
+    return () => {
+      unsubscribe();
+      if (activeGapRef.current !== activeGap || !frameEl?.isConnected) activeGap.path.unref();
+    };
+  }, [activeGap, getEditor, frameEl, refreshGap]);
+
+  const focusBlockEnd = (blockIndex: number) => {
+    const editor = getEditor();
+    if (!editor || !editor.children[blockIndex]) return false;
+    requestAnimationFrame(() => {
+      try {
+        const node = editor.children[blockIndex];
+        if (!node) return;
+        Transforms.select(editor, SlateEditor.end(editor, [blockIndex]));
+        ReactEditor.focus(editor);
+        const dom = ReactEditor.toDOMNode(editor, node);
+        dom.scrollIntoView({ block: "center", behavior: "smooth" });
+      } catch {
+        // 块已不在：留在原处
+      }
+    });
+    return true;
+  };
+
   const connect = (mark: InsightMark) => {
     const editor = getEditor();
     if (!editor || !connectInsightMark(editor, mark)) {
@@ -308,23 +384,41 @@ export function useInsightsView({
     resolveTo(mark, "linked");
   };
 
-  /** 可以展开：收起洞见，光标放到那一块末尾，接着写 */
+  /** 文档级双向关联（不改原句措辞，支持单步撤销） */
+  const docLink = (mark: InsightMark) => {
+    if (!mark.target) return;
+    const target = mark.target;
+    void linkEntitiesWithUndo(
+      { ref, title: context?.self.title || actionText("currentDocument") },
+      { ref: target.ref, title: target.title },
+      {
+        onApplied: () => {
+          setFreshLink(mark.id);
+          resolveTo(mark, "linked");
+        },
+        onReverted: () => setStatus.mutate({ itemId: mark.id, status: "open" }),
+      }
+    ).catch(error =>
+      toast.error(error instanceof Error ? error.message : actionText("linkFailed"))
+    );
+  };
+
+  /** 可以展开：保持文内常驻补写参考条，光标定位到该段末尾；未产生真实输入不误标完成 */
   const write = (mark: InsightMark) => {
     const editor = getEditor();
     if (!editor || !editor.children[mark.block]) {
       toast.warning(insightsFeedback("insights.blockMissing"));
       return;
     }
-    resolveTo(mark, "linked");
-    exit();
-    requestAnimationFrame(() => {
-      try {
-        Transforms.select(editor, SlateEditor.end(editor, [mark.block]));
-        ReactEditor.focus(editor);
-      } catch {
-        // 块已不在（正文刚改过）：留在原处
-      }
+    setActiveGap({
+      mark,
+      snapshot: SlateNode.string(editor.children[mark.block]),
+      path: SlateEditor.pathRef(editor, [mark.block]),
+      onResolved: focus?.onResolved,
     });
+    setGapEdited(false);
+    exit();
+    focusBlockEnd(mark.block);
   };
 
   /** 矛盾与「可以继续想」：带着这篇（和对方）开一个对话，用户发出后标为已处理 */
@@ -350,18 +444,63 @@ export function useInsightsView({
       mark.target ? [mark.target] : []
     );
 
-  const runPrimary = (mark: InsightMark) => {
-    const action = primaryActionOf(mark);
-    if (action === "connect") connect(mark);
-    else if (action === "write") write(mark);
-    else discussMark(mark);
+  const mergeDup = (mark: InsightMark) =>
+    discuss(
+      mark,
+      [
+        `这两处内容高度重复：${mark.why}`,
+        mark.delta?.onlyHere ? `本篇独有增量：${mark.delta.onlyHere}` : "",
+        mark.delta?.onlyThere ? `对方独有增量：${mark.delta.onlyThere}` : "",
+        "请综合双边独有细节，帮我起草一段可直接替换本篇段落的合并改写建议。",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      mark.target ? [mark.target] : []
+    );
+
+  const deferMark = (mark: InsightMark) => {
+    const notes = [
+      { contentId, title: context?.self.title || undefined, type: ref.kind },
+      ...(mark.target
+        ? [
+            {
+              contentId: mark.target.contentId,
+              title: mark.target.title,
+              type: mark.target.ref.kind,
+            },
+          ]
+        : []),
+    ];
+    void deferInsightWithUndo({
+      identity: { source: "content", id: contentId, key: contentMarkKey(mark) },
+      title: mark.kind === "gap" ? mark.text || mark.why : mark.why || mark.anchor,
+      description: [mark.why, mark.angles?.join("；")].filter(Boolean).join("\n"),
+      notes,
+    }).catch(error =>
+      toast.error(error instanceof Error ? error.message : actionText("addTodoFailed"))
+    );
   };
 
+  /** 点击目标笔记优先在右栏 ContentDock 并排打开编辑，不离开当前文档 */
   const openTarget = (mark: InsightMark) => {
     if (!mark.target) return;
+    if (isDockContentKind(mark.target.ref.kind)) {
+      openContentInDock(mark.target.ref, { at: { block: mark.target.block } }).catch(error =>
+        toast.error(insightsFailure("insights.openFailed", error))
+      );
+      return;
+    }
     openEntity(mark.target.ref, { at: { block: mark.target.block } }).catch(error =>
       toast.error(insightsFailure("insights.openFailed", error))
     );
+  };
+
+  const runPrimary = (mark: InsightMark) => {
+    const action = primaryActionOf(mark);
+    if (action === "connect") connect(mark);
+    else if (action === "compare") openTarget(mark);
+    else if (action === "write") write(mark);
+    else discussMark(mark);
   };
 
   /* ── 逐条看 ── */
@@ -531,10 +670,11 @@ export function useInsightsView({
           setCurrent(id === current ? null : id);
           return;
         }
-        if (target.closest("[data-insight-popover]")) return;
+        if (target.closest("[data-insight-popover], [data-gap-writing-strip]")) return;
         // 点正文即回到编辑
         exit();
       }}
+      onCompositionEndCapture={() => queueMicrotask(refreshGap)}
       onKeyDownCapture={event => {
         // Alt+方向键让位导航、输入法组合键不算「开始输入」
         if (
@@ -548,6 +688,56 @@ export function useInsightsView({
           exit();
       }}
     >
+      {activeGap && (
+        <GapWritingStrip
+          mark={activeGap.mark}
+          hasEdited={gapEdited}
+          onLocate={() => {
+            if (!focusBlockEnd(activeGap.path.current?.[0] ?? -1)) {
+              toast.warning(insightsFeedback("insights.blockMissing"));
+            }
+          }}
+          onDiscuss={() => {
+            const gap = activeGap.mark;
+            const self: InsightNote = { ref, contentId, title: context?.self.title ?? "" };
+            void discussInsight(
+              [
+                `请帮我为这篇笔记的补写空白起一个自然衔接的开头：${gap.text || gap.why}`,
+                gap.why ? `补充理由：${gap.why}` : "",
+                gap.angles?.length ? `参考切口：${gap.angles.join("；")}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n"),
+              [self]
+            );
+          }}
+          onComplete={() => {
+            const doneMark = activeGap.mark;
+            if (!gapEdited) return;
+            if (activeGap.onResolved) activeGap.onResolved("linked");
+            else resolveTo(doneMark, "linked");
+            setActiveGap(null);
+            setGapEdited(false);
+            toast.success(actionText("gapCompleted"), {
+              duration: 4500,
+              action: {
+                label: actionText("undo"),
+                onClick: () => setStatus.mutate({ itemId: doneMark.id, status: "open" }),
+              },
+            });
+          }}
+          onDefer={() => {
+            const gap = activeGap.mark;
+            setActiveGap(null);
+            setGapEdited(false);
+            deferMark(gap);
+          }}
+          onClose={() => {
+            setActiveGap(null);
+            setGapEdited(false);
+          }}
+        />
+      )}
       <InsightCurrentContext.Provider value={current}>{children}</InsightCurrentContext.Provider>
       {gaps.map(gap => {
         const at = gapPositions[gap.id];
@@ -574,6 +764,10 @@ export function useInsightsView({
           anchor={anchorEl}
           walking={walking}
           onPrimary={runPrimary}
+          onDocLink={docLink}
+          onMerge={mergeDup}
+          onDiscuss={discussMark}
+          onDefer={deferMark}
           onDismiss={mark => resolveTo(mark, "dismissed")}
           onOpenTarget={openTarget}
           targetAction={targetAction}

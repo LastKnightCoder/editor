@@ -1,3 +1,5 @@
+import { insightActionText as actionText } from "@/services/insight-actions.i18n";
+import { knowledgeMarkKey } from "@/types/insight-actions";
 import { useHomeI18n } from "../i18n";
 import { pastDateText } from "../format";
 /**
@@ -21,9 +23,19 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
-import { Button, Panel, PanelNote, PanelTitle, cn } from "@tau/ui";
+import { Button, Panel, PanelNote, PanelTitle, cn, toast } from "@tau/ui";
+import { isDockContentKind, openContentInDock } from "@/features/content-dock/openInDock";
+import { markSummary } from "@/features/knowledge-map/insights/model";
 import { usePage } from "@/page/PageProvider";
+import {
+  deferInsightWithUndo,
+  linkEntitiesWithUndo,
+  notesOfKnowledgeMark,
+} from "@/services/insight-actions";
+import { startComposeFromInsight } from "@/services/insight-compose";
 import { openEntity } from "@/services/open-content";
+import { startPatternCard } from "@/services/pattern-card";
+import type { InsightStatus } from "@/types/content-insights";
 import type { KnowledgeEndpoint } from "@/types/knowledge-insights";
 import { useTodayInsights } from "../insightQueries";
 import type { TodayInsight, TodayInsightKind } from "../insightItems";
@@ -76,7 +88,7 @@ const shortDay = (time: number, locale: string) =>
 export function InsightCard() {
   const { t, locale } = useHomeI18n();
   const number = new Intl.NumberFormat(locale);
-  const { items, dismiss } = useTodayInsights();
+  const { items, dismiss, setStatus } = useTodayInsights();
   const [expanded, setExpanded] = useState(false);
   if (!items.length) return null;
   const shown = expanded ? items : items.slice(0, VISIBLE_COUNT);
@@ -93,7 +105,12 @@ export function InsightCard() {
       </PanelTitle>
       <ul className="-mx-2 flex flex-col gap-2">
         {shown.map(item => (
-          <InsightRow key={item.key} item={item} onDismiss={() => dismiss(item)} />
+          <InsightRow
+            key={item.key}
+            item={item}
+            onDismiss={() => dismiss(item)}
+            onSetStatus={setStatus}
+          />
         ))}
       </ul>
       {hidden > 0 && (
@@ -113,7 +130,15 @@ export function InsightCard() {
   );
 }
 
-function InsightRow({ item, onDismiss }: { item: TodayInsight; onDismiss(): void }) {
+function InsightRow({
+  item,
+  onDismiss,
+  onSetStatus,
+}: {
+  item: TodayInsight;
+  onDismiss(): void;
+  onSetStatus(nodeId: number, itemId: string, status: InsightStatus): void;
+}) {
   const { t, locale } = useHomeI18n();
   const { navigator } = usePage();
   const tone = TONE[item.kind];
@@ -125,8 +150,53 @@ function InsightRow({ item, onDismiss }: { item: TodayInsight; onDismiss(): void
       navigator.push("project-detail", { id: item.open.projectId, review: "1" });
     }
   };
-  const openEnd = (end: KnowledgeEndpoint) =>
+  const openEnd = (end: KnowledgeEndpoint) => {
+    if (isDockContentKind(end.ref.kind)) {
+      void openContentInDock(end.ref, { at: { block: end.block } }).catch(
+        () => void openEntity(end.ref, { at: { block: end.block } }).catch(() => undefined)
+      );
+      return;
+    }
     void openEntity(end.ref, { at: { block: end.block } }).catch(() => undefined);
+  };
+  const source = item.source;
+  const handleDirectLink = () => {
+    if (!source || source.mark.ends.length < 2) return;
+    const [a, b] = source.mark.ends;
+    void linkEntitiesWithUndo(
+      { ref: a.ref, title: a.title },
+      { ref: b.ref, title: b.title },
+      {
+        onApplied: () => onSetStatus(source.nodeId, source.mark.id, "linked"),
+        onReverted: () => onSetStatus(source.nodeId, source.mark.id, "open"),
+      }
+    ).catch(error =>
+      toast.error(error instanceof Error ? error.message : actionText("linkFailed"))
+    );
+  };
+  const handleWriteCard = () => {
+    if (!source) return;
+    void startPatternCard(source.nodeId, source.mark).catch(error =>
+      toast.error(error instanceof Error ? error.message : actionText("createCardFailed"))
+    );
+  };
+  const handleCompose = () => {
+    if (!source) return;
+    void startComposeFromInsight(source.nodeId, source.mark).catch(error =>
+      toast.error(error instanceof Error ? error.message : actionText("openComposeFailed"))
+    );
+  };
+  const handleDefer = () => {
+    if (!source) return;
+    void deferInsightWithUndo({
+      identity: { source: "knowledge", id: source.nodeId, key: knowledgeMarkKey(source.mark) },
+      title: markSummary(source.mark),
+      description: source.mark.why,
+      notes: notesOfKnowledgeMark(source.mark),
+    }).catch(error =>
+      toast.error(error instanceof Error ? error.message : actionText("addTodoFailed"))
+    );
+  };
   const evidence = item.evidence;
   const claims = evidence.type === "ends" ? evidence.claims : undefined;
 
@@ -216,23 +286,69 @@ function InsightRow({ item, onDismiss }: { item: TodayInsight; onDismiss(): void
           </div>
         )}
 
-        <div className="mt-2 flex gap-1.5">
-          <Button
-            size="sm"
-            variant="soft"
-            icon={item.open.page === "knowledge-map" ? MapIcon : FolderOpen}
-            onClick={go}
-          >
-            {item.action}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            title={item.kind === "review" ? undefined : t("insight.dismissHint")}
-            onClick={onDismiss}
-          >
-            {item.kind === "review" ? t("insight.acknowledge") : t("insight.dismiss")}
-          </Button>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {source ? (
+            <>
+              {source.mark.kind === "bridge" && (
+                <Button size="sm" variant="soft" icon={Link2} onClick={handleDirectLink}>
+                  {actionText("link")}
+                </Button>
+              )}
+              {source.mark.kind === "asked" && (
+                <>
+                  <Button size="sm" variant="soft" onClick={handleWriteCard}>
+                    {actionText("writeConversation")}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={handleCompose}>
+                    {actionText("compose")}
+                  </Button>
+                </>
+              )}
+              {(source.mark.kind === "pattern" || source.mark.kind === "chain") && (
+                <>
+                  <Button size="sm" variant="soft" onClick={handleWriteCard}>
+                    {actionText("writeMaterials")}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={handleCompose}>
+                    {actionText("compose")}
+                  </Button>
+                </>
+              )}
+              {source.mark.kind === "gap" && (
+                <>
+                  <Button size="sm" variant="soft" onClick={handleCompose}>
+                    {actionText("compose")}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={handleWriteCard}>
+                    {actionText("writeMaterials")}
+                  </Button>
+                </>
+              )}
+              <Button size="sm" variant="ghost" onClick={handleDefer}>
+                {actionText("addTodo")}
+              </Button>
+              <Button size="sm" variant="ghost" icon={MapIcon} onClick={go}>
+                {item.action}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                title={t("insight.dismissHint")}
+                onClick={onDismiss}
+              >
+                {t("insight.dismiss")}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button size="sm" variant="soft" icon={FolderOpen} onClick={go}>
+                {item.action}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={onDismiss}>
+                {t("insight.acknowledge")}
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </li>

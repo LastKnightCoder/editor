@@ -1,24 +1,29 @@
+import { insightActionText as actionText } from "@/services/insight-actions.i18n";
 /**
- * 点一处标记后的气泡：一句理由，对方是谁和一小段原文（重复与矛盾并排两段），最多两个按钮。
- * 主按钮按类型（KL-069 思路）：可连接 / 重复 → 连接；可以展开 → 去补写；矛盾 → 聊一聊。
- * 逐条看时附一行快捷键提示。
+ * 单篇内容洞见标记气泡：展示理由、涉及笔记（重复展示 delta 差异、矛盾展示双方主张）及清晰行动出口。
+ * - link：正文插入引用 / 仅建立文档关联
+ * - dup：右栏并排对比（可编辑）/ AI 合并建议 / 仅保留关联
+ * - conflict：右栏并排对比（可编辑）/ 按演化保留并关联 / 聊一聊
+ * - gap：去补写（打开文内常驻参考条，不丢提示不误标完成）
+ * 全部类型均提供「加入待办」暂缓与「忽略」。
  */
 
 import type { ReactNode } from "react";
 import {
+  Columns2,
   FileText,
   FolderKanban,
   Layers,
   Link2,
   MessageCircle,
   PenLine,
-  X,
   Puzzle,
+  Sparkles,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import { AnchoredPanel, Button, IconButton } from "@tau/ui";
 import type { InsightMark } from "@/types/content-insights";
-
 import { useInsightsI18n } from "../i18n";
 
 const TARGET_ICON = {
@@ -33,23 +38,29 @@ export interface InsightPopoverProps {
   mark: InsightMark;
   anchor: HTMLElement | null;
   walking: boolean;
-  /** 执行主按钮（连接 / 去补写 / 聊一聊，见 primaryActionOf） */
   onPrimary(mark: InsightMark): void;
+  onDocLink?(mark: InsightMark): void;
+  onMerge?(mark: InsightMark): void;
+  onDiscuss?(mark: InsightMark): void;
+  onDefer?(mark: InsightMark): void;
   onDismiss(mark: InsightMark): void;
   onOpenTarget(mark: InsightMark): void;
-  /** 对方标题旁的宿主动作（创作模式：放到白板） */
   targetAction?(mark: InsightMark): ReactNode;
-  /** 关闭气泡（逐条看时一并结束），与 Esc 第一层相同 */
   onClose(): void;
 }
 
-export type InsightPrimaryAction = "connect" | "write" | "discuss";
+export type InsightPrimaryAction = "connect" | "compare" | "write" | "discuss";
 
 export const primaryActionOf = (mark: InsightMark): InsightPrimaryAction =>
-  mark.kind === "gap" ? "write" : mark.kind === "conflict" ? "discuss" : "connect";
+  mark.kind === "gap"
+    ? "write"
+    : mark.kind === "dup" || mark.kind === "conflict"
+      ? "compare"
+      : "connect";
 
-const PRIMARY: Record<InsightPrimaryAction, LucideIcon> = {
+const PRIMARY_ICON: Record<InsightPrimaryAction, LucideIcon> = {
   connect: Link2,
+  compare: Columns2,
   write: PenLine,
   discuss: MessageCircle,
 };
@@ -59,6 +70,10 @@ export function InsightPopover({
   anchor,
   walking,
   onPrimary,
+  onDocLink,
+  onMerge,
+  onDiscuss,
+  onDefer,
   onDismiss,
   onOpenTarget,
   targetAction,
@@ -69,19 +84,21 @@ export function InsightPopover({
   const Icon = target ? TARGET_ICON[target.ref.kind] : Layers;
   const targetName = target ? `${target.title}${target.heading ? ` › ${target.heading}` : ""}` : "";
   const action = primaryActionOf(mark);
-  const label = t(
-    action === "connect"
-      ? "insights.connect"
-      : action === "write"
-        ? "insights.write"
-        : "insights.discuss"
-  );
-  const IconPrimary = PRIMARY[action];
+  const label =
+    action === "compare"
+      ? actionText("compare")
+      : action === "connect"
+        ? actionText("inlineReference")
+        : action === "write"
+          ? t("insights.write")
+          : t("insights.discuss");
+  const IconPrimary = PRIMARY_ICON[action];
+
   return (
-    <AnchoredPanel anchor={anchor} placement="bottom-start" className="w-[360px] max-w-[360px]">
+    <AnchoredPanel anchor={anchor} placement="bottom-start" className="w-[380px] max-w-[380px]">
       <div
         data-insight-popover
-        className="text-tau-body text-ink-1 relative px-3.5 pt-3 pb-2.5 leading-[1.7]"
+        className="text-tau-body text-ink-1 relative px-3.5 pt-3 pb-2.5 leading-[1.65]"
         onMouseDown={event => event.stopPropagation()}
       >
         <IconButton
@@ -92,22 +109,50 @@ export function InsightPopover({
         >
           <X className="size-3.5" strokeWidth={1.75} />
         </IconButton>
-        <p className="pr-5">{mark.kind === "gap" ? mark.text : mark.why}</p>
-        {mark.kind === "gap" && mark.why && (
+
+        <p className="pr-5 font-medium">{mark.kind === "gap" ? mark.text : mark.why}</p>
+        {mark.kind === "gap" && mark.why && mark.why !== mark.text && (
           <p className="text-ink-2 text-tau-meta mt-1">{mark.why}</p>
         )}
+
+        {mark.kind === "gap" && Boolean(mark.angles?.length) && (
+          <ul className="text-ink-2 text-tau-meta mt-1.5 list-disc space-y-0.5 pl-4">
+            {mark.angles?.map((angle, index) => (
+              <li key={index}>{angle}</li>
+            ))}
+          </ul>
+        )}
+
+        {mark.kind === "dup" && mark.delta && (
+          <div className="border-line-1 text-ink-2 text-tau-meta mt-2 space-y-1 border-l-2 pl-2.5">
+            {mark.delta.onlyHere && (
+              <div>
+                <span className="text-ink-1 font-medium">{actionText("onlyHere")}</span>
+                {mark.delta.onlyHere}
+              </div>
+            )}
+            {mark.delta.onlyThere && (
+              <div>
+                <span className="text-ink-1 font-medium">{actionText("onlyThere")}</span>
+                {mark.delta.onlyThere}
+              </div>
+            )}
+          </div>
+        )}
+
         {target && (mark.mine || mark.theirs) ? (
           <div className="mt-2 grid grid-cols-2 gap-2">
-            <div className="bg-surface-hover rounded-tau-sm text-ink-2 text-tau-meta px-2.5 py-2 leading-[1.65]">
-              <span className="text-ink-3 block text-[11.5px]">{t("insights.here")}</span>
+            <div className="bg-surface-hover rounded-tau-sm text-ink-2 text-tau-meta px-2.5 py-2 leading-[1.6]">
+              <span className="text-ink-3 block text-[11px]">{t("insights.here")}</span>
               {mark.mine || mark.anchor}
             </div>
             <button
               type="button"
+              title={actionText("openEditable")}
               onClick={() => onOpenTarget(mark)}
-              className="bg-surface-hover rounded-tau-sm text-ink-2 text-tau-meta hover:bg-hover px-2.5 py-2 text-left leading-[1.65]"
+              className="bg-surface-hover rounded-tau-sm text-ink-2 text-tau-meta hover:bg-hover px-2.5 py-2 text-left leading-[1.6]"
             >
-              <span className="text-ink-3 block truncate text-[11.5px]">《{targetName}》</span>
+              <span className="text-ink-3 block truncate text-[11px]">《{targetName}》</span>
               {mark.theirs || target.excerpt}
             </button>
           </div>
@@ -115,6 +160,7 @@ export function InsightPopover({
           target && (
             <button
               type="button"
+              title={actionText("openEditable")}
               onClick={() => onOpenTarget(mark)}
               className="bg-surface-hover rounded-tau-sm hover:bg-hover mt-2 block w-full px-2.5 py-2 text-left"
             >
@@ -124,20 +170,56 @@ export function InsightPopover({
                 {targetAction?.(mark)}
               </span>
               {target.excerpt && (
-                <span className="text-ink-2 text-tau-meta mt-0.5 line-clamp-3 block leading-[1.65]">
+                <span className="text-ink-2 text-tau-meta mt-0.5 line-clamp-3 block leading-[1.6]">
                   {target.excerpt}
                 </span>
               )}
             </button>
           )
         )}
-        <div className="mt-2.5 flex items-center gap-1.5">
+
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <Button size="sm" variant="primary" icon={IconPrimary} onClick={() => onPrimary(mark)}>
             {label}
           </Button>
+
+          {mark.kind === "link" && target && onDocLink && (
+            <Button size="sm" variant="secondary" onClick={() => onDocLink(mark)}>
+              {actionText("docLink")}
+            </Button>
+          )}
+
+          {mark.kind === "dup" && onMerge && (
+            <Button size="sm" variant="secondary" icon={Sparkles} onClick={() => onMerge(mark)}>
+              {actionText("mergeAdvice")}
+            </Button>
+          )}
+          {mark.kind === "dup" && target && onDocLink && (
+            <Button size="sm" variant="ghost" onClick={() => onDocLink(mark)}>
+              {actionText("keepLink")}
+            </Button>
+          )}
+
+          {mark.kind === "conflict" && target && onDocLink && (
+            <Button size="sm" variant="secondary" onClick={() => onDocLink(mark)}>
+              {actionText("keepEvolution")}
+            </Button>
+          )}
+          {mark.kind === "conflict" && onDiscuss && (
+            <Button size="sm" variant="ghost" onClick={() => onDiscuss(mark)}>
+              {t("insights.discuss")}
+            </Button>
+          )}
+
+          {onDefer && (
+            <Button size="sm" variant="ghost" onClick={() => onDefer(mark)}>
+              {actionText("addTodo")}
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={() => onDismiss(mark)}>
             {t("insights.dismiss")}
           </Button>
+
           {walking && (
             <span className="text-ink-3 ml-auto text-[11px]">
               {t("insights.walkPrimary", { action: label })}

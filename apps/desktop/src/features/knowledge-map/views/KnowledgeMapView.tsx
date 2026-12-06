@@ -19,6 +19,7 @@ import { normalizeEntityRefKind } from "@/entity/ref";
 import type { KnowledgeMapItem, KnowledgeMapNode, KnowledgeMapTopic } from "@/knowledge-map/types";
 import type { KnowledgeEndpoint } from "@/types/knowledge-insights";
 import { usePageParams } from "@/page/PageProvider";
+import { openContentInDock, isDockContentKind } from "@/features/content-dock/openInDock";
 import { openEntity } from "@/services/open-content";
 import useSettingStore from "@/stores/useSettingStore";
 import { graphMoment, milestoneOf, useGraphMilestoneStore } from "../milestones";
@@ -35,7 +36,7 @@ import { useMapInsights } from "../insights/useMapInsights";
 import { useKnowledgeMap } from "../queries";
 import { MapItemDrawer, type MapPreview } from "./MapItemDrawer";
 
-import { useKnowledgeMapI18n, knowledgeMapTranslator, mapKindLabel, mapPlaceLabel } from "../i18n";
+import { useKnowledgeMapI18n, knowledgeMapTranslator, mapKindLabel } from "../i18n";
 
 /** 等地图画出第一帧再自动播：刚挂载时画布尺寸与相机还没就绪 */
 const AUTOPLAY_DELAY = 400;
@@ -146,10 +147,6 @@ export function KnowledgeMapView() {
     params.insight,
     {
       preview: previewEndpoint,
-      placeOf: end => {
-        const item = items.find(entry => entry.key === `${end.ref.kind}:${end.ref.id}`);
-        return item ? mapPlaceLabel(item, t) : null;
-      },
     },
     query.data?.map?.nodes ?? EMPTY_NODES
   );
@@ -244,7 +241,20 @@ export function KnowledgeMapView() {
                   focusId={focusIndex}
                   currentCardIds={currentIds}
                   filterCardIds={hits}
-                  onClickItem={item => setPreview(previewOf(items, item.key))}
+                  enableHoverPreview={insights.view === "off"}
+                  onClickItem={graphItem => {
+                    const matched = previewOf(items, graphItem.key);
+                    if (insights.view !== "off" && matched) {
+                      const kind = normalizeEntityRefKind(matched.item.kind);
+                      if (kind && isDockContentKind(kind)) {
+                        void openContentInDock({ kind, id: matched.item.id }).catch(() =>
+                          setPreview(matched)
+                        );
+                        return;
+                      }
+                    }
+                    setPreview(matched);
+                  }}
                   caption
                   captionHint={captionHint}
                   playbackRef={playbackRef}

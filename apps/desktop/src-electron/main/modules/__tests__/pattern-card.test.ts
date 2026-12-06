@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import schema from "@tau/db-schema/schema/main.sql?raw";
 import type { EntityRef } from "@/entity/ref";
 import type { KnowledgeMark } from "@/types/knowledge-insights";
+import { completeInsightOutput } from "../insight-actions";
 import { createPatternCard, discardPatternCard } from "../pattern-card";
 import CardTable from "../tables/card";
 import EntityLineageTable from "../tables/entity-lineage";
@@ -86,7 +87,7 @@ const statusOf = (nodeId: number) =>
 const card$ = (id: number) => ({ kind: "card", id }) as const;
 
 describe("同一思路写成卡片", () => {
-  it("新建空卡片：卡片端互相链接，长文端记谱系，标记记为已连接", () => {
+  it("新建空卡片建立材料关系，保留待处理且重复请求复用草稿", () => {
     const a = card();
     const b = card();
     const nodeId = savePattern([card$(a), card$(b), { kind: "article", id: 7 }]);
@@ -104,10 +105,8 @@ describe("同一思路写成卡片", () => {
     expect(EntityLineageTable.sourcesOf(db, [card$(created.id)])).toMatchObject([
       { node: { kind: "article", id: 7 }, relation: "distilled_from" },
     ]);
-    expect(statusOf(nodeId)).toBe("linked");
-
-    // 已处理过的不能再建一张
-    expect(() => createPatternCard(db, nodeId, "p1")).toThrow();
+    expect(statusOf(nodeId)).toBe("open");
+    expect(createPatternCard(db, nodeId, "p1").card.id).toBe(created.id);
   });
 
   it("连接类与矛盾不建卡片", () => {
@@ -126,7 +125,7 @@ describe("同一思路写成卡片", () => {
     const asked = savePattern([], { kind: "asked", text: "组播地址怎么分配" });
     const alone = createPatternCard(db, asked, "p1");
     expect(alone.linked).toBe(false);
-    expect(KnowledgeAiInsightsTable.get(db, asked)?.result.marks[0].status).toBe("linked");
+    expect(KnowledgeAiInsightsTable.get(db, asked)?.result.marks[0].status).toBe("open");
   });
 
   it("撤回空卡片后保留正文与连接，移除卡片和谱系并重开标记", () => {
@@ -161,7 +160,7 @@ describe("同一思路写成卡片", () => {
     expect(before.body).toMatchObject({ ref_count: 1 });
     expect(before.connections).toEqual(new Set([created.contentId]));
     expect(before.lineage).toHaveLength(1);
-    expect(before.status).toBe("linked");
+    expect(before.status).toBe("open");
 
     db.exec(`CREATE TEMP TRIGGER reject_pattern_reopen BEFORE UPDATE OF result ON knowledge_ai_insights
       WHEN NEW.id = ${nodeId} AND json_extract(NEW.result, '$.marks[0].status') = 'open'
@@ -192,6 +191,7 @@ describe("同一思路写成卡片", () => {
       created.contentId
     );
 
+    expect(completeInsightOutput(db, created.contentId)).toBe(true);
     expect(discardPatternCard(db, nodeId, "p1", created.id)).toBeNull();
     expect(CardTable.getCardById(db, created.id)).toBeTruthy();
     expect(linkedContentsOf(a)).toEqual(new Set([created.contentId]));

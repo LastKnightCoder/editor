@@ -6,6 +6,7 @@
  */
 
 import type Database from "better-sqlite3";
+import { contentMarkKey as markKey } from "@/types/insight-actions";
 import type {
   ContentInsightsResult,
   InsightAsk,
@@ -36,7 +37,7 @@ interface RawRow {
 }
 
 const EMPTY: ContentInsightsResult = { lead: "", marks: [], asks: [], candidates: 0 };
-const STATUSES: ReadonlySet<string> = new Set(["open", "linked", "dismissed"]);
+const STATUSES: ReadonlySet<string> = new Set(["open", "linked", "deferred", "dismissed"]);
 
 function parseResult(raw: string): ContentInsightsResult {
   try {
@@ -63,8 +64,6 @@ const toRow = (row: RawRow): ContentAiInsightsRow => ({
 });
 
 /** 同一条洞见在两次分析之间的身份：类型 + 对方正文 + 原文片段 */
-const markKey = (mark: InsightMark) =>
-  `${mark.kind}\u0000${mark.target?.contentId ?? ""}\u0000${mark.anchor}`;
 
 /** 新结果继承旧结果里已处理的状态；旧结果里处理过、新结果没有的不再出现，也不需要保留 */
 export function mergeStatuses(
@@ -72,11 +71,22 @@ export function mergeStatuses(
   next: ContentInsightsResult
 ): ContentInsightsResult {
   if (!previous) return next;
-  const marks = new Map(previous.marks.map(mark => [markKey(mark), mark.status]));
+  const marks = new Map(previous.marks.map(mark => [markKey(mark), mark]));
   const asks = new Map(previous.asks.map(ask => [ask.text, ask.status]));
   return {
     ...next,
-    marks: next.marks.map(mark => ({ ...mark, status: marks.get(markKey(mark)) ?? mark.status })),
+    marks: next.marks
+      .map(mark => {
+        const old = marks.get(markKey(mark));
+        return old ? { ...mark, status: old.status, todoId: old.todoId } : mark;
+      })
+      .concat(
+        previous.marks
+          .filter(
+            mark => mark.todoId && !next.marks.some(nextMark => markKey(nextMark) === markKey(mark))
+          )
+          .map(mark => ({ ...mark, id: `retained-${encodeURIComponent(markKey(mark))}` }))
+      ),
     asks: next.asks.map(ask => ({ ...ask, status: asks.get(ask.text) ?? ask.status })),
   };
 }

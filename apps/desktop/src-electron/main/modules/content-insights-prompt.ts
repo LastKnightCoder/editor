@@ -56,9 +56,9 @@ export const CONTENT_INSIGHTS_SYSTEM_PROMPT = `你是用户个人知识库的阅
 
 标记类型：
 - "link"：本文某处说的事，候选里有一篇在讲同一个具体对象、机制或例子，读到这里时翻过去确实有帮助。只是「主题相近」「都属于某一类」不算；说不出具体关联就不要给。anchor 取本文里最能代表这件事的几个字（2–20 字）。
-- "dup"：本文某一句和某个候选说的是同一件事（是重复，不只是相关）。anchor 取本文那一句（不超过 40 字）。
+- "dup"：本文某一句和某个候选说的是同一件事（是重复，不只是相关）。anchor 取本文那一句（不超过 40 字）；可用 onlyHere / onlyThere 分别用一句话点出「本篇独有的增量」和「对方独有的增量」。
 - "conflict"：本文的某个说法和某个候选的主张互相冲突，或者一处说「总是」、另一处给了例外。只是侧重点不同不算。anchor 取本文那句话；mine、theirs 各用一句话概括双方的说法。
-- "gap"：本文提到了、却没有展开、最值得补写的概念或问题；可以用你自己的知识说明。不需要候选，anchor 留空，text 写「可以展开什么」（不超过 30 字）。最多 ${INSIGHT_MAX_GAPS} 条，只挑最重要的。
+- "gap"：本文提到了、却没有展开、最值得补写的概念或问题；可以用你自己的知识说明。不需要候选，anchor 留空，text 写「可以展开什么」（不超过 30 字），angles 给 2–3 条具体补写切口（每条不超过 35 字）。最多 ${INSIGHT_MAX_GAPS} 条，只挑最重要的。
 
 规则：
 - 宁缺毋滥：只给用户会觉得「这个提醒有用」的，没有就少给，最多 ${INSIGHT_MAX_MARKS} 条。优先给 conflict、dup、link，gap 放最后。
@@ -70,7 +70,7 @@ export const CONTENT_INSIGHTS_SYSTEM_PROMPT = `你是用户个人知识库的阅
 - 用笔记本身的语言输出。
 
 输出格式：
-{"lead":"…","marks":[{"type":"link","section":1,"anchor":"…","candidate":1,"text":"","why":"…","mine":"","theirs":""}],"asks":["…"]}`;
+{"lead":"…","marks":[{"type":"link","section":1,"anchor":"…","candidate":1,"text":"","why":"…","mine":"","theirs":"","onlyHere":"","onlyThere":"","angles":[]}],"asks":["…"]}`;
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
@@ -170,6 +170,9 @@ interface RawMark {
   why?: unknown;
   mine?: unknown;
   theirs?: unknown;
+  onlyHere?: unknown;
+  onlyThere?: unknown;
+  angles?: unknown;
 }
 
 export interface ParsedInsights {
@@ -215,7 +218,19 @@ export function parseInsightsOutput(
     if (kind === "gap") {
       const note = str(raw.text, 40) || why;
       if (!note || marks.filter(mark => mark.kind === "gap").length >= INSIGHT_MAX_GAPS) continue;
-      marks.push({ kind, block: section.blockEnd, anchor: "", text: note, why, candidate: null });
+      const angles = (Array.isArray(raw.angles) ? raw.angles : [])
+        .map(item => str(item, 48))
+        .filter(Boolean)
+        .slice(0, 3);
+      marks.push({
+        kind,
+        block: section.blockEnd,
+        anchor: "",
+        text: note,
+        why,
+        candidate: null,
+        ...(angles.length ? { angles } : {}),
+      });
       continue;
     }
     const anchor = typeof raw.anchor === "string" ? raw.anchor.trim() : "";
@@ -226,6 +241,12 @@ export function parseInsightsOutput(
     const key = `${anchor}\u0000${candidate}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const onlyHere = kind === "dup" ? str(raw.onlyHere, WHY_MAX_CHARS) : "";
+    const onlyThere = kind === "dup" ? str(raw.onlyThere, WHY_MAX_CHARS) : "";
+    const delta =
+      onlyHere || onlyThere
+        ? { ...(onlyHere ? { onlyHere } : {}), ...(onlyThere ? { onlyThere } : {}) }
+        : undefined;
     marks.push({
       kind,
       block,
@@ -236,6 +257,7 @@ export function parseInsightsOutput(
       ...(kind === "conflict" || kind === "dup"
         ? { mine: str(raw.mine, WHY_MAX_CHARS), theirs: str(raw.theirs, WHY_MAX_CHARS) }
         : {}),
+      ...(delta ? { delta } : {}),
     });
   }
   const asks = (Array.isArray(value.asks) ? value.asks : [])

@@ -3,11 +3,10 @@
  * 不碰 React 与 DOM，单测直接喂数据。
  */
 
-import type { InsightMark } from "@/types/content-insights";
 import {
-  WRITE_CARD_KINDS,
-  type KnowledgeEndpoint,
+  isMapMacroKind,
   type KnowledgeInsightNode,
+  type KnowledgeEndpoint,
   type KnowledgeInsightsPayload,
   type KnowledgeMark,
   type KnowledgeMarkKind,
@@ -25,16 +24,57 @@ export const MARK_META: Record<KnowledgeMarkKind, { dot: string; stroke: string 
   thin: { dot: "bg-ink-3", stroke: "var(--tau-ink-3)" },
 };
 
-/** 报告卡里数量签的顺序 */
-export const KIND_ORDER: KnowledgeMarkKind[] = [
-  "bridge",
-  "asked",
-  "conflict",
-  "dup",
-  "chain",
-  "pattern",
-  "gap",
-];
+/** 报告与清单里宏观洞见的排序（dup / conflict 已收敛到单篇内容洞见） */
+export const KIND_ORDER: KnowledgeMarkKind[] = ["bridge", "asked", "pattern", "chain", "gap"];
+
+/** 知识地图右侧清单的一条展开项（聚合全局与全部主题，无需两级下钻） */
+export interface MapFinding {
+  /** 跨节点唯一键（全局与主题各自的 mark.id 可能重名） */
+  key: string;
+  nodeId: number;
+  /** 全局层为 null；主题层为地图主题 id */
+  topicId: number | null;
+  topicLabel: string;
+  mark: KnowledgeMark;
+}
+
+export const findingKey = (nodeId: number, markId: string) => `${nodeId}:${markId}`;
+
+/** 汇总全局与所有主题的宏观洞见（已过滤 dup / conflict 与 dismissed） */
+export function allMapFindings(data: KnowledgeInsightsPayload | null): MapFinding[] {
+  if (!data) return [];
+  const items: MapFinding[] = [];
+  if (data.global) {
+    for (const mark of data.global.result.marks) {
+      if (!isMapMacroKind(mark.kind) || mark.status === "dismissed") continue;
+      items.push({
+        key: findingKey(data.global.id, mark.id),
+        nodeId: data.global.id,
+        topicId: null,
+        topicLabel: mark.topicLabel || "跨主题",
+        mark,
+      });
+    }
+  }
+  for (const topic of data.topics) {
+    if (topic.topicId === null) continue;
+    for (const mark of topic.result.marks) {
+      if (!isMapMacroKind(mark.kind) || mark.status === "dismissed") continue;
+      items.push({
+        key: findingKey(topic.id, mark.id),
+        nodeId: topic.id,
+        topicId: topic.topicId,
+        topicLabel: topic.label,
+        mark,
+      });
+    }
+  }
+  const rank = (kind: KnowledgeMarkKind) => {
+    const idx = KIND_ORDER.indexOf(kind);
+    return idx < 0 ? KIND_ORDER.length : idx;
+  };
+  return items.sort((a, b) => rank(a.mark.kind) - rank(b.mark.kind));
+}
 
 /** 洞见视图当前在哪一层：全局，或某个主题（地图主题 id） */
 export type MapLevel = { kind: "global" } | { kind: "topic"; topicId: number };
@@ -60,22 +100,8 @@ export const insightParam = (level: MapLevel, markId?: string) =>
     ? `global:${markId ?? ""}`
     : `topic:${level.topicId}${markId ? `:${markId}` : ""}`;
 
-/** 这一层对应的结果；主题层取不到（主题已不在地图上）时为 null */
-export function nodeOfLevel(
-  data: KnowledgeInsightsPayload | null,
-  level: MapLevel
-): KnowledgeInsightNode | null {
-  if (!data) return null;
-  if (level.kind === "global") return data.global;
-  return data.topics.find(topic => topic.topicId === level.topicId) ?? null;
-}
-
-/** 画在地图上的：还没处理的，加上已连接的（以已连接的样子留着） */
-export const visibleMarks = (node: KnowledgeInsightNode | null) =>
-  (node?.result.marks ?? []).filter(mark => mark.status === "open" || mark.status === "linked");
-
 export const openMarks = (node: KnowledgeInsightNode | null) =>
-  (node?.result.marks ?? []).filter(mark => mark.status === "open");
+  (node?.result.marks ?? []).filter(mark => isMapMacroKind(mark.kind) && mark.status === "open");
 
 /** 有还没处理发现的主题（全局层主题名后的小点、数量签「有发现的主题」） */
 export function topicsWithFindings(data: KnowledgeInsightsPayload | null) {
@@ -105,58 +131,6 @@ export function hasUnseen(data: KnowledgeInsightsPayload | null) {
   return Boolean(
     (data?.global && openMarks(data.global).length) || topicsWithFindings(data).length
   );
-}
-
-/** 两端都是卡片时可以在地图上直接连；有一端是长文时要去那篇里连 */
-export const bothCards = (mark: KnowledgeMark) =>
-  mark.ends.length === 2 && mark.ends.every(end => end.ref.kind === "card");
-
-/**
- * 气泡的主动作（KL-069 思路）：呼应与重复是连接；同一思路、缺一环、问了没写、还缺要自己写出来，
- * 写成一张卡片（WRITE_CARD_KINDS）；矛盾要想清楚哪边对，聊一聊。
- */
-export type MarkAction = "connect" | "write" | "discuss";
-export const primaryAction = (mark: KnowledgeMark): MarkAction =>
-  mark.kind === "bridge" || mark.kind === "dup"
-    ? "connect"
-    : WRITE_CARD_KINDS.has(mark.kind)
-      ? "write"
-      : "discuss";
-
-/** 去连接时打开哪一端：有原文片段的长文优先 */
-export function connectTarget(mark: KnowledgeMark): KnowledgeEndpoint | null {
-  return (
-    mark.ends.find(end => end.ref.kind !== "card" && end.anchor) ??
-    mark.ends.find(end => end.ref.kind !== "card") ??
-    null
-  );
-}
-
-/**
- * 去连接时交给那篇文档洞见视图的一处：画在长文那一端的原文片段上，对方是另一端；
- * 没有逐字核对过的片段时返回 null（只能打开看看）。
- */
-export function focusMarkOf(mark: KnowledgeMark, here: KnowledgeEndpoint): InsightMark | null {
-  const other = mark.ends.find(end => end !== here);
-  if (!here.anchor || !other) return null;
-  return {
-    id: `map-${mark.id}`,
-    kind: mark.kind === "dup" ? "dup" : "link",
-    block: here.block,
-    anchor: here.anchor,
-    text: "",
-    why: mark.kind === "bridge" && mark.text ? `${mark.text}。${mark.why}` : mark.why,
-    target: {
-      ref: other.ref,
-      contentId: other.contentId,
-      title: other.title,
-      heading: other.heading,
-      block: other.block,
-      excerpt: other.excerpt,
-    },
-    ...(mark.kind === "dup" ? { mine: here.excerpt, theirs: other.excerpt } : {}),
-    status: "open",
-  };
 }
 
 export const stripGapPrefix = (text: string) => text.replace(/^(还缺|这里还薄)[:：]\s*/, "");
@@ -290,6 +264,7 @@ export function markGeometry(
     topicId: number | null;
     topicByLabel: (label: string) => number | null;
     gapIndex: number;
+    askedIndex?: number;
   }
 ): MarkGeometry | null {
   const points = mark.ends.map(end => projector.project(endpointKey(end)));
@@ -335,13 +310,14 @@ export function markGeometry(
       };
     }
     case "asked": {
-      // 画在它最接近的那个主题岛的右上沿；对不上主题时不画（逐条看与数量签仍能打开它）
+      // 画在最接近主题岛的外缘，多条同主题问了没写按角度扇形排开避免重叠
       const topicId = mark.topicLabel ? context.topicByLabel(mark.topicLabel) : null;
       const shape = topicId === null ? null : projector.topicShape(topicId);
       if (!shape) return null;
+      const angle = -Math.PI / 4 + (context.askedIndex ?? 0) * 0.45;
       const at = {
-        x: shape.x + shape.radius * 0.72,
-        y: shape.y - shape.radius * 0.72,
+        x: shape.x + shape.radius * Math.cos(angle),
+        y: shape.y + shape.radius * Math.sin(angle),
       };
       return { kind: "pin", at, anchor: at };
     }
@@ -355,16 +331,4 @@ export function markGeometry(
     default:
       return null;
   }
-}
-
-/** 逐条看的顺序：按类型的显示顺序，同类按结果里的顺序 */
-export function walkOrder(marks: KnowledgeMark[]): KnowledgeMark[] {
-  const rank = (kind: KnowledgeMarkKind) => {
-    const index = KIND_ORDER.indexOf(kind);
-    return index < 0 ? KIND_ORDER.length : index;
-  };
-  return marks
-    .map((mark, index) => ({ mark, index }))
-    .sort((a, b) => rank(a.mark.kind) - rank(b.mark.kind) || a.index - b.index)
-    .map(item => item.mark);
 }

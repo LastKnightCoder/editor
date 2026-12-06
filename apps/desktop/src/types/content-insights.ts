@@ -3,13 +3,14 @@
  * 用户点「AI 洞见」时一次生成，标记画在正文的原文片段上，处理状态随库同步。
  */
 
+import type { InsightActionData } from "./insight-actions";
 import type { EntityRef } from "@/entity/ref";
 
 /** 可连接 / 重复 / 矛盾 / 可以展开（空白） */
 export type InsightKind = "link" | "dup" | "conflict" | "gap";
 
-/** 未处理 / 已处理（连接、写成卡片、去补写、聊过）/ 不相关 */
-export type InsightStatus = "open" | "linked" | "dismissed";
+/** 未处理 / 已处理（连接、写成卡片、去补写、聊过）/ 已暂缓（加入待办）/ 不相关 */
+export type InsightStatus = "open" | "linked" | "deferred" | "dismissed";
 
 export interface InsightTarget {
   ref: EntityRef;
@@ -23,7 +24,7 @@ export interface InsightTarget {
   excerpt: string;
 }
 
-export interface InsightMark {
+export interface InsightMark extends InsightActionData {
   /** 结果内唯一，状态更新用 */
   id: string;
   kind: InsightKind;
@@ -39,6 +40,10 @@ export interface InsightMark {
   /** 重复与矛盾：双方各一句，并排显示 */
   mine?: string;
   theirs?: string;
+  /** 重复：双方各自的增量差异 */
+  delta?: { onlyHere?: string; onlyThere?: string };
+  /** 可以展开：2-3 个具体补写切口 */
+  angles?: string[];
   /** 对方来自调用方指定的候选（创作模式白板上的资料） */
   seeded?: boolean;
   status: InsightStatus;

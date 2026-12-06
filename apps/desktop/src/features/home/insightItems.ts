@@ -5,13 +5,14 @@
 
 import type { TranslationValues } from "@tau/i18n";
 import type { HomeMessageKey } from "./i18n";
-import type {
-  AskedPrompt,
-  KnowledgeEndpoint,
-  KnowledgeInsightNode,
-  KnowledgeInsightsPayload,
-  KnowledgeMark,
-  KnowledgeMarkKind,
+import {
+  isMapMacroKind,
+  type AskedPrompt,
+  type KnowledgeEndpoint,
+  type KnowledgeInsightNode,
+  type KnowledgeInsightsPayload,
+  type KnowledgeMark,
+  type KnowledgeMarkKind,
 } from "@/types/knowledge-insights";
 
 interface InsightLocale {
@@ -50,6 +51,8 @@ export interface TodayInsight {
   open: { page: "knowledge-map"; insight: string } | { page: "project-detail"; projectId: number };
   /** 「不相关」 / 「知道了」 */
   dismiss: { type: "status"; nodeId: number; itemId: string } | { type: "seen"; nodeId: number };
+  /** 地图洞见原始标记（首页就地关联 / 带着材料写 / 创作模式起草 / 加入待办用） */
+  source?: { nodeId: number; mark: KnowledgeMark };
   action: string;
 }
 
@@ -77,7 +80,7 @@ const endsEvidence = (mark: KnowledgeMark): TodayInsightEvidence => ({
 });
 
 const openMarks = (node: KnowledgeInsightNode | null) =>
-  (node?.result.marks ?? []).filter(mark => mark.status === "open");
+  (node?.result.marks ?? []).filter(mark => isMapMacroKind(mark.kind) && mark.status === "open");
 
 /** 回顾还没看过：从没看过，或看过之后又重新写了 */
 export const reviewUnseen = (node: KnowledgeInsightNode) =>
@@ -168,6 +171,7 @@ export function todayInsights(
         evidence: endsEvidence(mark),
         open: { page: "knowledge-map", insight: `global:${mark.id}` },
         dismiss: { type: "status", nodeId, itemId: mark.id },
+        source: { nodeId, mark },
         action: t("insight.openMap"),
       });
     }
@@ -187,6 +191,7 @@ export function todayInsights(
         evidence: { type: "prompts", prompts: (mark.prompts ?? []).slice(0, TODAY_EVIDENCE_LIMIT) },
         open: { page: "knowledge-map", insight: `global:${mark.id}` },
         dismiss: { type: "status", nodeId, itemId: mark.id },
+        source: { nodeId, mark },
         action: t("insight.openMap"),
       });
     }
@@ -212,6 +217,7 @@ export function todayInsights(
       evidence: endsEvidence(first),
       open: { page: "knowledge-map", insight: `topic:${node.topicId}:${first.id}` },
       dismiss: { type: "status", nodeId: node.id, itemId: first.id },
+      source: { nodeId: node.id, mark: first },
       action: t("insight.openMap"),
     });
   }

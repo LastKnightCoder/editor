@@ -24,13 +24,12 @@ const note = (no: number) => ({
 });
 
 describe("topic-insights 提示词", () => {
-  it("子主题提示词带笔记、笔记对与长文节原文；增量时带上一次的概述", () => {
+  it("子主题提示词带笔记；增量时带上一次的概述", () => {
     const prompt = buildSubtopicPrompt({
       topic: "JavaScript",
       subtopic: "事件循环",
       total: 40,
       notes: [note(1), note(2)],
-      pairs: [{ no: 1, left: 1, right: 2, sections: { 2: { heading: "微任务", text: "原文" } } }],
       previous: {
         overview: "旧概述",
         shift: "",
@@ -40,13 +39,11 @@ describe("topic-insights 提示词", () => {
     });
     expect(prompt).toContain("JavaScript › 事件循环（共 40 份笔记）");
     expect(prompt).toContain("[1] 卡片《卡 1》 2026-09｜要点：要点 1｜主张：await 之后同步执行");
-    expect(prompt).toContain("P1：[1] 与 [2]");
-    expect(prompt).toContain("[2] 的那一节（微任务）：原文");
     expect(prompt).toContain("上一次的概述：旧概述");
     expect(prompt).toContain("《被删的》");
   });
 
-  it("子主题输出：只认给出的编号，矛盾带双方主张，片段按编号收", () => {
+  it("子主题输出：只认给出的编号，不产出重复/矛盾 pairs（已收敛至单篇正文洞见）", () => {
     const parsed = must(
       parseSubtopicOutput(
         JSON.stringify({
@@ -62,13 +59,9 @@ describe("topic-insights 提示词", () => {
               claims: ["甲", "乙"],
               anchors: { "2": "原文片段" },
             },
-            { pair: "P1", type: "dup", why: "重复项" },
-            { pair: "P9", type: "dup", why: "不存在" },
-            { pair: "P2", type: "related", why: "类型不对" },
           ],
         }),
-        new Set([1, 2, 3]),
-        new Set([1, 2])
+        new Set([1, 2, 3])
       ),
       "parseSubtopicOutput"
     );
@@ -78,17 +71,13 @@ describe("topic-insights 提示词", () => {
       missingBefore: 2,
       missingText: "渲染时机",
     });
-    expect(parsed.pairs).toEqual([
-      { pair: 1, type: "conflict", why: "相反", claims: ["甲", "乙"], anchors: { 2: "原文片段" } },
-    ]);
-    expect(parseSubtopicOutput("不是 JSON", new Set(), new Set())).toBeNull();
+    expect(parseSubtopicOutput("不是 JSON", new Set())).toBeNull();
     // 缺口不在链上、链太短都不要
     expect(
       must(
         parseSubtopicOutput(
           JSON.stringify({ chain: { notes: [1, 2], missing: { before: 3, text: "x" } } }),
-          new Set([1, 2, 3]),
-          new Set()
+          new Set([1, 2, 3])
         ),
         "parseSubtopicOutput"
       ).chain

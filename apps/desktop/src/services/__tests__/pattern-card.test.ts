@@ -19,7 +19,10 @@ vi.mock("@/utils/event-bus/card-event-bus", () => ({
 }));
 vi.mock("@tau/ui", () => ({ toast: { error: mocks.error } }));
 vi.mock("@/stores/useSettingStore", () => ({
-  default: { getState: () => ({ setting: { database: { active: mocks.active } } }) },
+  default: {
+    subscribe: () => () => {},
+    getState: () => ({ setting: { database: { active: mocks.active } } }),
+  },
 }));
 
 import {

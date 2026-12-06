@@ -15,6 +15,7 @@ import { on } from "@/electron";
 import useDatabaseConnected from "@/hooks/useDatabaseConnected";
 import { queryClient as appQueryClient } from "@/queryClient";
 import useSettingStore from "@/stores/useSettingStore";
+import type { InsightStatus } from "@/types/content-insights";
 import { todayInsights, type TodayInsight } from "./insightItems";
 
 const ROOT = "knowledge-insights";
@@ -50,5 +51,10 @@ export function useTodayInsights() {
       .catch(() => undefined)
       .finally(() => void queryClient.invalidateQueries({ queryKey: key }));
   };
-  return { items, dismiss };
+  const setStatus = (nodeId: number, itemId: string, status: InsightStatus) => {
+    void setKnowledgeInsightStatus(nodeId, itemId, status)
+      .catch(() => undefined)
+      .finally(() => void queryClient.invalidateQueries({ queryKey: key }));
+  };
+  return { items, dismiss, setStatus };
 }

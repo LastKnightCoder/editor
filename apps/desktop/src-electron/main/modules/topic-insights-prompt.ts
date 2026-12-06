@@ -7,7 +7,6 @@
  * 模型只能引用给它的编号；长文一端的原文片段由调用方逐字核对，对不上的丢弃。
  */
 
-export const SUBTOPIC_MAX_PAIRS = 3;
 export const TOPIC_MAX_MARKS = 6;
 export const TOPIC_MAX_GAPS = 2;
 export const TOPIC_MAX_ASKS = 2;
@@ -175,19 +174,18 @@ const COMMON_RULES = `- 宁缺毋滥：只给用户会觉得「这个提醒有�
 
 // ───────────────────────── 子主题 ─────────────────────────
 
-export const SUBTOPIC_SYSTEM_PROMPT = `你是用户个人知识库的阅读助手。给你用户知识地图里一个子主题下的笔记（每份是事先提炼的要点、主张、概念，按写作时间排列）和一些语义相近的笔记对，读完后输出：
+export const SUBTOPIC_SYSTEM_PROMPT = `你是用户个人知识库的阅读助手。给你用户知识地图里一个子主题下的笔记（每份是事先提炼的要点、主张、概念，按写作时间排列），读完后输出：
 
 - overview：这个子主题在讲什么、写到了什么程度（不超过 150 字），给上一层阅读用。
 - shift：用户关注点随时间的变化（不超过 60 字），例如「早期写语法细节，最近转向运行时机制」；看不出变化给空串。
 - pattern：用户在几份不同的笔记里反复使用同一种思路或分析办法（是「同一种办法」，不是「同一个话题」）。{"text":"这种思路的名字","notes":[3–5 个笔记编号],"why":"…"}，没有给 null。
 - chain：几份笔记构成一条论证或学习线（后一份依赖前一份才能看懂），中间明显缺了一环，读起来是跳着的；缺的那一环要说得出具体是什么知识点，说不出就给 null。{"notes":[按顺序 3–5 个编号],"missing":{"before":缺口后面那份的编号,"text":"缺的是什么（不超过 20 字）"},"why":"…"}，没有给 null。
-- pairs：从给出的笔记对里挑出真正「重复」（说的是同一件事）或「矛盾」的，最多 ${SUBTOPIC_MAX_PAIRS} 对。矛盾必须是在同一个条件、同一个对象上说法相反，或一处说「总是 / 一定」、另一处在同样条件下给了反例；两处讲的条件、场景、对象不同（比如两数之和与三数之和、Windows 与 Linux 的命令、不同版本的说明）只是各说各的，不算矛盾。{"pair":"P1","type":"dup"|"conflict","why":"…","claims":["一方一句","另一方一句"],"anchors":{"笔记编号":"原文片段"}}。只是相关不算。
 
 规则：
 ${COMMON_RULES}
 
 输出格式：
-{"overview":"…","shift":"…","pattern":null,"chain":null,"pairs":[]}`;
+{"overview":"…","shift":"…","pattern":null,"chain":null}`;
 
 export interface SubtopicPromptInput {
   topic: string;
@@ -195,7 +193,6 @@ export interface SubtopicPromptInput {
   /** 成员总数（给模型的可能只是一部分） */
   total: number;
   notes: PromptNote[];
-  pairs: PromptPair[];
   /** 增量改写：上一次的概述与还开着的发现，以及这次变了哪些成员 */
   previous?: {
     overview: string;
@@ -206,10 +203,6 @@ export interface SubtopicPromptInput {
 }
 
 export function buildSubtopicPrompt(input: SubtopicPromptInput): string {
-  const pairs = input.pairs.flatMap(pair => [
-    `P${pair.no}：[${pair.left}] 与 [${pair.right}]`,
-    ...sectionLines(pair.sections),
-  ]);
   const previous = input.previous
     ? [
         `上一次的概述：${input.previous.overview || "（无）"}`,
@@ -229,7 +222,6 @@ export function buildSubtopicPrompt(input: SubtopicPromptInput): string {
     `主题：${input.topic} › ${input.subtopic}（共 ${input.total} 份笔记）`,
     previous,
     `笔记：\n${input.notes.map(noteLine).join("\n")}`,
-    pairs.length ? `相近的笔记对：\n${pairs.join("\n")}` : "相近的笔记对：无",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -240,19 +232,11 @@ export interface ParsedSubtopic {
   shift: string;
   pattern: { text: string; notes: number[]; why: string } | null;
   chain: { notes: number[]; missingBefore: number; missingText: string; why: string } | null;
-  pairs: Array<{
-    pair: number;
-    type: "dup" | "conflict";
-    why: string;
-    claims: [string, string] | null;
-    anchors: Record<number, string>;
-  }>;
 }
 
 export function parseSubtopicOutput(
   text: string,
-  noteNos: ReadonlySet<number>,
-  pairNos: ReadonlySet<number>
+  noteNos: ReadonlySet<number>
 ): ParsedSubtopic | null {
   const value = parseJsonObject(text);
   if (!value) return null;
@@ -286,33 +270,12 @@ export function parseSubtopicOutput(
           why: str(rawChain.why, WHY_MAX_CHARS),
         }
       : null;
-  const seen = new Set<number>();
-  const pairs: ParsedSubtopic["pairs"] = [];
-  for (const raw of (Array.isArray(value.pairs) ? value.pairs : []) as Array<
-    Record<string, unknown>
-  >) {
-    if (pairs.length >= SUBTOPIC_MAX_PAIRS) break;
-    const pair = refNo(raw?.pair);
-    const type = raw?.type === "dup" || raw?.type === "conflict" ? raw.type : null;
-    if (!type || !pairNos.has(pair) || seen.has(pair)) continue;
-    seen.add(pair);
-    const claims = Array.isArray(raw.claims)
-      ? (raw.claims.map(claim => str(claim, WHY_MAX_CHARS)) as string[])
-      : [];
-    pairs.push({
-      pair,
-      type,
-      why: str(raw.why, WHY_MAX_CHARS),
-      claims: type === "conflict" && claims[0] && claims[1] ? [claims[0], claims[1]] : null,
-      anchors: anchorsOf(raw.anchors),
-    });
-  }
+  // 重复 / 矛盾收敛至单篇正文洞见，知识地图子主题不再产出 pairs
   return {
     overview: str(value.overview, OVERVIEW_MAX_CHARS),
     shift: str(value.shift, SHIFT_MAX_CHARS),
     pattern,
     chain,
-    pairs,
   };
 }
 

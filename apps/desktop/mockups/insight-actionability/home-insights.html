@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>场景 5 · 首页「今日 · 洞见」就地行动 — 交互设计稿</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .home-wrap {
+      flex: 1;
+      min-height: 0;
+      overflow: hidden auto;
+      padding: 28px 44px 48px;
+    }
+    .home-inner {
+      max-width: 780px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+    .home-greet {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+    .home-greet h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--ink-1);
+    }
+    .home-greet span {
+      font-size: 12.5px;
+      color: var(--ink-3);
+    }
+    .home-section-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--line-2);
+    }
+    .home-section-head h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-1);
+    }
+    .home-insight-list {
+      display: flex;
+      flex-direction: column;
+    }
+    .hi-item {
+      padding: 14px 4px;
+      border-bottom: 1px solid var(--line-2);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      transition: opacity var(--fast);
+    }
+    .hi-item.done {
+      opacity: 0.62;
+    }
+    .hi-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .hi-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-1);
+      line-height: 1.45;
+    }
+    .hi-reason {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.65;
+    }
+    .hi-actions {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+    .recent-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 4px;
+      border-bottom: 1px solid var(--line-2);
+      font-size: 13px;
+      color: var(--ink-2);
+    }
+    .recent-row b {
+      color: var(--ink-1);
+      font-weight: 500;
+    }
+  </style>
+</head>
+<body>
+  <div id="mock-bar" class="mock-bar"></div>
+
+  <div class="mock-note">
+    <h3>场景 5 · 首页「今日 · 洞见」（把 3 次跳转压成 1 步就地行动）</h3>
+    <ul>
+      <li><span class="pro">零跳页直接闭环</span>：<code>bridge</code> 洞见在首页一步「建立关联」+ 可撤销 Toast，不必再走「首页 → 图谱 → 浮层 → 进文档」。</li>
+      <li><span class="pro">直达伴写与创作</span>：「带着对话写卡片」直接打开场景 2 带出原对话；「在创作模式起草文章」直接打开场景 3 预摆好白板；「图谱中查看」退居次要入口。</li>
+      <li><span class="pro">克制排版</span>：无瓷砖卡片堆砌，纸面列表式展开呈现结论、依据与涉及笔记，仅首条未处理项使用唯一实底主按钮。</li>
+    </ul>
+  </div>
+
+  <div class="stage">
+    <div class="win wide">
+      <aside class="sb" id="app-sidebar"></aside>
+
+      <section class="col">
+        <header class="tb">
+          <div class="crumb"><b>首页</b></div>
+          <span class="sp"></span>
+          <a class="btn btn-sm" href="index.html">进入知识图谱</a>
+        </header>
+
+        <div class="main-body">
+          <div class="pane">
+            <div class="home-wrap">
+              <div class="home-inner">
+                <div class="home-greet">
+                  <h1>早安，开始今天的工作</h1>
+                  <span>12 月 6 日 · 3 条可行动 AI 洞见</span>
+                </div>
+
+                <section>
+                  <div class="home-section-head">
+                    <h2>今日 · 洞见</h2>
+                    <span class="status-pill" id="home-open-stat">4 条待处理</span>
+                    <span class="sp"></span>
+                    <a href="index.html" style="font-size:12px;color:var(--ink-3);text-decoration:none">查看全部图谱洞见 →</a>
+                  </div>
+                  <div class="home-insight-list" id="home-insight-list"></div>
+                </section>
+
+                <section>
+                  <div class="home-section-head">
+                    <h2>最近编辑</h2>
+                  </div>
+                  <div class="recent-row">
+                    <span class="status-pill">文章</span>
+                    <a href="content-insights.html" style="color:inherit;text-decoration:none"><b>好工具的阻力设计：把高频动作降到一步</b></a>
+                    <span class="sp"></span>
+                    <span class="dock-sub">10 分钟前 · 4 条单篇洞见</span>
+                  </div>
+                  <div class="recent-row">
+                    <span class="status-pill">卡片</span>
+                    <b>并排对照比摘要更能触发思考</b>
+                    <span class="sp"></span>
+                    <span class="dock-sub">昨天</span>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="shell.js"></script>
+  <script src="home-insights.js"></script>
+</body>
+</html>

@@ -7,6 +7,7 @@
  */
 
 import type Database from "better-sqlite3";
+import { knowledgeMarkKey as markKey } from "@/types/insight-actions";
 import ContentLinkTable from "./content-link";
 import type { InsightAsk, InsightStatus } from "@/types/content-insights";
 import type {
@@ -61,7 +62,7 @@ interface RawRow {
   update_time: number;
 }
 
-const STATUSES: ReadonlySet<string> = new Set(["open", "linked", "dismissed"]);
+const STATUSES: ReadonlySet<string> = new Set(["open", "linked", "deferred", "dismissed"]);
 
 export const emptyResult = (): KnowledgeInsightResult => ({
   lead: "",
@@ -137,11 +138,7 @@ const toRow = (row: RawRow): KnowledgeAiInsightsRow => ({
  * 同一条标记在两次生成之间的身份：类型 + 涉及的正文（排序后）；
  * 不涉及笔记的（问了没写、还缺、还薄）用文字，项目回顾带上落在哪一支。
  */
-export function markKey(mark: Pick<KnowledgeMark, "kind" | "ends" | "text" | "under">): string {
-  const contents = mark.ends.map(end => end.contentId).sort((a, b) => a - b);
-  const tail = contents.length ? contents.join(",") : (mark.text ?? "").trim();
-  return `${mark.kind}\u0000${mark.under ?? ""}\u0000${tail}`;
-}
+export { knowledgeMarkKey as markKey } from "@/types/insight-actions";
 
 /**
  * 新结果继承旧结果里已处理的状态；不相关过的从新结果里拿掉，并把身份带下去，
@@ -152,18 +149,41 @@ export function mergeResults(
   next: KnowledgeInsightResult
 ): KnowledgeInsightResult {
   const dismissed = new Set([...(previous?.dismissed ?? []), ...next.dismissed]);
-  const statuses = new Map<string, InsightStatus>();
+  const statuses = new Map<string, KnowledgeMark>();
   for (const mark of previous?.marks ?? []) {
     const key = markKey(mark);
     if (mark.status === "dismissed") dismissed.add(key);
-    else statuses.set(key, mark.status);
+    else statuses.set(key, mark);
   }
   const askStatuses = new Map((previous?.asks ?? []).map(ask => [ask.text, ask.status]));
   return {
     ...next,
     marks: next.marks
       .filter(mark => !dismissed.has(markKey(mark)))
-      .map(mark => ({ ...mark, status: statuses.get(markKey(mark)) ?? mark.status })),
+      .map(mark => {
+        const old = statuses.get(markKey(mark));
+        return old
+          ? {
+              ...mark,
+              status: old.status,
+              todoId: old.todoId,
+              output: old.output,
+              composition: old.composition,
+              draftCardId: old.draftCardId,
+              draftStatus: old.draftStatus,
+            }
+          : mark;
+      })
+      .concat(
+        [...(previous?.marks ?? [])]
+          .filter(
+            mark =>
+              !dismissed.has(markKey(mark)) &&
+              (mark.todoId || mark.output || mark.composition || mark.draftCardId) &&
+              !next.marks.some(nextMark => markKey(nextMark) === markKey(mark))
+          )
+          .map(mark => ({ ...mark, id: `retained-${encodeURIComponent(markKey(mark))}` }))
+      ),
     asks: next.asks.map(ask => ({ ...ask, status: askStatuses.get(ask.text) ?? ask.status })),
     dismissed: [...dismissed],
   };
@@ -328,6 +348,7 @@ export default class KnowledgeAiInsightsTable {
         if (mark.id !== itemId) return mark;
         found = true;
         if (status === "dismissed") dismissed.add(markKey(mark));
+        else dismissed.delete(markKey(mark));
         return { ...mark, status };
       });
       const asks = row.result.asks.map((ask: InsightAsk) => {

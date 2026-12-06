@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>场景 3 · 创作模式起草文章（Compose 承接） — 交互设计稿</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .compose-split {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: minmax(380px, 46%) minmax(420px, 54%);
+      gap: 8px;
+      padding: 0 10px 10px 2px;
+    }
+    .board-pane {
+      display: flex;
+      flex-direction: column;
+      background: var(--page);
+      border: 1px solid var(--line-2);
+      border-radius: var(--r-md);
+      overflow: hidden;
+      min-height: 0;
+    }
+    .board-head {
+      height: var(--pane-head-h);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line-2);
+      flex: none;
+    }
+    .board-canvas {
+      flex: 1;
+      min-height: 0;
+      overflow: hidden auto;
+      padding: 16px;
+      background-image: radial-gradient(var(--line-1) 1.2px, transparent 1.2px);
+      background-size: 18px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .board-brief {
+      padding: 12px 14px;
+      border-radius: var(--r-sm);
+      background: var(--surface);
+      border-left: 3px solid var(--accent);
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .board-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .board-card {
+      padding: 11px 12px;
+      border-radius: var(--r-sm);
+      background: var(--surface);
+      border: 1px solid var(--line-2);
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color var(--fast);
+    }
+    .board-card.cited {
+      border-color: var(--ok);
+    }
+    .board-card-full {
+      font-size: 12px;
+      color: var(--ink-2);
+      line-height: 1.65;
+      margin: 2px 0 0;
+      padding-top: 6px;
+      border-top: 1px solid var(--line-2);
+    }
+    .angle-list {
+      margin: 2px 0 0;
+      padding-left: 16px;
+      font-size: 12px;
+      color: var(--ink-2);
+      line-height: 1.65;
+    }
+  </style>
+</head>
+<body>
+  <div id="mock-bar" class="mock-bar"></div>
+
+  <div class="mock-note">
+    <h3>场景 3 · 创作模式起草文章（Compose 左侧预摆白板 + 右侧成文）</h3>
+    <ul>
+      <li><span class="pro">自动摆板承接</span>：从图谱或首页对多笔记洞见（<code>gap</code> / <code>pattern</code> / <code>chain</code>）点击「在创作模式起草文章」，自动建文并将涉及笔记分好组摆上左侧 <code>ComposeBoard</code>（演示切换位于顶部控制条）。</li>
+      <li><span class="pro">复用原生引用闭环</span>：点击白板卡片上的「+ 引用」直接写入右侧文章光标处并标记 <code>✓ 已引用</code>。</li>
+    </ul>
+  </div>
+
+  <div class="stage">
+    <div class="win wide">
+      <aside class="sb" id="app-sidebar"></aside>
+
+      <section class="col">
+        <header class="tb">
+          <div class="crumb">
+            <a href="index.html" style="color:var(--ink-2);text-decoration:none">知识图谱</a>
+            <span>/</span>
+            <b>创作模式</b>
+          </div>
+          <span class="sp"></span>
+          <span class="dock-sub" id="compose-status">空草稿 · 写入后闭环洞见</span>
+          <button class="btn btn-sm btn-primary" id="btn-finish-compose" disabled>完成起草并闭环</button>
+        </header>
+
+        <div class="compose-split">
+          <section class="board-pane">
+            <div class="board-head">
+              <span class="dock-title">创作白板</span>
+              <span class="sp"></span>
+              <span class="dock-sub" id="board-cited-stat">已引用 0 / 4</span>
+            </div>
+            <div class="board-canvas" id="board-canvas"></div>
+          </section>
+
+          <section class="pane">
+            <div class="paper-wrap" style="padding:28px 36px 44px">
+              <div class="paper-inner">
+                <input id="art-title" class="doc-title-input" placeholder="文章标题…" />
+                <div class="doc-meta">
+                  <span>文章草稿</span>
+                  <span>·</span>
+                  <span id="art-kind-label"></span>
+                </div>
+                <div
+                  id="art-editor"
+                  class="doc-editor"
+                  contenteditable="true"
+                  data-placeholder="点左侧白板素材卡的「+ 引用」或「插入大纲」，边对照边起草长文…"
+                ></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="shell.js"></script>
+  <script src="compose-handoff.js"></script>
+</body>
+</html>

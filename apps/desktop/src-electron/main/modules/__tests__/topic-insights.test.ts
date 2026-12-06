@@ -60,7 +60,6 @@ describe("topic-insights 分层阅读", () => {
   const keys: Record<string, string> = {};
   const contentIds: Record<string, number> = {};
   let calls: Array<{ system: string; prompt: string }> = [];
-  let anchorReply = "词法环境";
 
   const addContent = (blocks: unknown[]) =>
     Number(
@@ -162,22 +161,13 @@ describe("topic-insights 分层阅读", () => {
       calls.push({ system: request.system ?? "", prompt });
       const reply = (value: unknown) => ({ ok: true, text: JSON.stringify(value) });
       if (request.system === SUBTOPIC_SYSTEM_PROMPT) {
-        const articleNo = prompt.match(/\[(\d+)\] 文章/)?.[1];
         return reply({
           overview: "子主题概述",
           shift: "",
-          pattern: null,
+          pattern: prompt.includes("[2]")
+            ? { text: "用画图拆解", notes: [1, 2], why: "两篇都在画时序图" }
+            : null,
           chain: null,
-          pairs: prompt.includes("P1：")
-            ? [
-                {
-                  pair: "P1",
-                  type: "dup",
-                  why: "说的是同一件事",
-                  anchors: articleNo ? { [articleNo]: anchorReply } : {},
-                },
-              ]
-            : [],
         });
       }
       if (request.system === TOPIC_SYSTEM_PROMPT) {
@@ -212,7 +202,6 @@ describe("topic-insights 分层阅读", () => {
 
   beforeEach(() => {
     now = 1_790_000_000_000;
-    anchorReply = "词法环境";
     main = new Database(":memory:");
     main.exec(mainSchema);
     index = new Database(":memory:");
@@ -292,18 +281,8 @@ describe("topic-insights 分层阅读", () => {
         .sort()
     ).toEqual(["事件循环", "闭包"]);
     expect(js.result.lead).toBe("主题两三句");
-    expect(js.result.marks.map(mark => mark.kind)).toEqual(["dup", "gap"]);
+    expect(js.result.marks.map(mark => mark.kind)).toEqual(["pattern", "gap"]);
     expect(js.result.growth).toHaveLength(12);
-
-    const closure = must(
-      subtopics.find(row => row.label === "闭包"),
-      "subtopics.find(row => row.label === '闭包')"
-    );
-    const article = must(
-      closure.result.marks[0].ends.find(end => end.ref.kind === "article"),
-      "closure.result.marks[0].ends.find(end => end...."
-    );
-    expect(article).toMatchObject({ anchor: "词法环境", block: 1 });
 
     const global = KnowledgeAiInsightsTable.list(main, "global")[0];
     expect(global.result.lead).toBe("版图两三句");
@@ -319,18 +298,36 @@ describe("topic-insights 分层阅读", () => {
     ).toContain("候选呼应");
   });
 
-  it("长文片段对不上原文就丢掉，标记照留", async () => {
-    anchorReply = "原文里没有这句";
+  it("图谱读取过滤历史残留的重复/矛盾标记，仅保留宏观信号", async () => {
     await run();
-    const closure = must(
-      KnowledgeAiInsightsTable.list(main, "subtopic").find(row => row.label === "闭包"),
-      "闭包 subtopic"
+    const js = must(
+      KnowledgeAiInsightsTable.list(main, "topic").find(row => row.label === "JavaScript"),
+      "JavaScript topic"
     );
-    const article = must(
-      closure.result.marks[0].ends.find(end => end.ref.kind === "article"),
-      "closure.result.marks[0].ends.find(end => end...."
+    // 模拟旧库缓存中残留一条 dup 标记
+    const polluted = {
+      ...js.result,
+      marks: [
+        { id: "old-dup", kind: "dup" as const, why: "旧重复", ends: [], status: "open" as const },
+        ...js.result.marks,
+      ],
+    };
+    main
+      .prepare(`UPDATE knowledge_ai_insights SET result = ? WHERE id = ?`)
+      .run(JSON.stringify(polluted), js.id);
+    const ctx = buildContext(
+      main,
+      index,
+      must(KnowledgeMapTable.load(index), "KnowledgeMapTable.load(index)")
     );
-    expect(article.anchor).toBeUndefined();
+    const payload = readKnowledgeInsights(ctx, main, { configured: true, running: false });
+    const readJs = must(
+      payload.topics.find(topic => topic.label === "JavaScript"),
+      "read JavaScript topic"
+    );
+    expect(readJs.result.marks.some(mark => mark.kind === "dup" || mark.kind === "conflict")).toBe(
+      false
+    );
   });
 
   it("没变化不调用；改了 1/4 增量改写，后台不重写全局，点按钮重写", async () => {
@@ -382,16 +379,22 @@ describe("topic-insights 分层阅读", () => {
         KnowledgeAiInsightsTable.list(main, "topic").find(row => row.label === "JavaScript"),
         "KnowledgeAiInsightsTable.list(main, 'topic')...."
       );
-    const dup = must(
-      js().result.marks.find(mark => mark.kind === "dup"),
-      "js().result.marks.find(mark => mark.kind === ..."
+    const pattern = must(
+      js().result.marks.find(mark => mark.kind === "pattern"),
+      "js().result.marks.find(mark => mark.kind === 'pattern')"
     );
-    KnowledgeAiInsightsTable.setStatus(main, js().id, dup.id, "dismissed");
+    KnowledgeAiInsightsTable.setStatus(main, js().id, pattern.id, "dismissed");
     now += HOUR;
     setMeta("c1", "改过的要点");
     await run();
     expect(calls.some(call => call.system === TOPIC_SYSTEM_PROMPT)).toBe(true);
-    expect(js().result.marks.map(mark => mark.kind)).toEqual(["gap"]);
+    // 忽略只针对同一组笔记，其他子主题的同类发现仍可出现。
+    const muted = pattern.ends.map(end => end.contentId).sort((a, b) => a - b);
+    expect(
+      js()
+        .result.marks.filter(mark => mark.kind === pattern.kind)
+        .map(mark => mark.ends.map(end => end.contentId).sort((a, b) => a - b))
+    ).not.toContainEqual(muted);
   });
 
   it("地图重算主题换号：按成员对回原行，不重新调用；读结果带当前主题 id", async () => {

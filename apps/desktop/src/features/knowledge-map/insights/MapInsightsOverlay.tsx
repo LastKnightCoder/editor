@@ -28,21 +28,24 @@ export interface OverlayTopic {
   label: string;
 }
 
+export interface OverlayMarkEntry {
+  key: string;
+  topicId: number | null;
+  mark: KnowledgeMark;
+}
+
 export interface MapInsightsOverlayProps {
   api: GraphOverlayApi;
-  marks: KnowledgeMark[];
-  /** 主题层时为主题 id，全局层为 null */
-  topicId: number | null;
+  /** 要在画布上画出的标记列表（支持全局 + 多主题平铺展示，key 唯一） */
+  entries: OverlayMarkEntry[];
   topicByLabel: (label: string) => number | null;
-  /** 全局层：有发现的主题（名字后一个小点，点了飞进去） */
+  /** 有发现的主题（点击可过滤右侧清单） */
   topics: OverlayTopic[];
   current: string | null;
-  /** 变了就重新播放画出的动画（进入视图、换一层） */
+  /** 变了就重新播放画出的动画 */
   revealKey: number;
-  onPick(markId: string): void;
+  onPick(key: string): void;
   onPickTopic(topicId: number): void;
-  /** 当前一处的气泡锚点（零尺寸元素，跟着地图走） */
-  onAnchor(element: HTMLElement | null): void;
 }
 
 /** 订阅地图重绘：一帧里多次回调只渲染一次 */
@@ -75,32 +78,43 @@ const delay = (index: number): CSSProperties => ({
 
 export function MapInsightsOverlay({
   api,
-  marks,
-  topicId,
+  entries,
   topicByLabel,
   topics,
   current,
   revealKey,
   onPick,
   onPickTopic,
-  onAnchor,
 }: MapInsightsOverlayProps) {
   const { t } = useMapInsightsI18n();
   useFrame(api);
-  const [anchorEl, setAnchorEl] = useState<HTMLDivElement | null>(null);
-  useEffect(() => onAnchor(anchorEl), [anchorEl, onAnchor]);
-
-  let gapIndex = 0;
-  const shapes = marks.map(mark => ({
-    mark,
-    shape: markGeometry(mark, api, {
-      topicId,
-      topicByLabel,
-      gapIndex: mark.kind === "gap" ? gapIndex++ : 0,
-    }),
-  }));
-  const currentMark = shapes.find(item => item.mark.id === current);
-  const currentAnchor: Point | null = currentMark?.shape?.anchor ?? null;
+  const gapCountByTopic = new Map<number, number>();
+  const askedCountByTopic = new Map<string, number>();
+  const shapes = entries.map(entry => {
+    const { mark, topicId } = entry;
+    let gapIndex = 0;
+    if (mark.kind === "gap" && topicId !== null) {
+      gapIndex = gapCountByTopic.get(topicId) ?? 0;
+      gapCountByTopic.set(topicId, gapIndex + 1);
+    }
+    let askedIndex = 0;
+    if (mark.kind === "asked") {
+      const key = mark.topicLabel ?? "";
+      askedIndex = askedCountByTopic.get(key) ?? 0;
+      askedCountByTopic.set(key, askedIndex + 1);
+    }
+    return {
+      entry,
+      mark,
+      shape: markGeometry(mark, api, {
+        topicId,
+        topicByLabel,
+        gapIndex,
+        askedIndex,
+      }),
+    };
+  });
+  const currentMark = shapes.find(item => item.entry.key === current);
   const graphShowsTitles = api.scale() >= api.nodeLabelScale;
   const involved = (currentMark?.mark.ends ?? []).flatMap(end => {
     const at = api.project(endpointKey(end));
@@ -110,18 +124,18 @@ export function MapInsightsOverlay({
   return (
     <div className="absolute inset-0" data-map-insights>
       <svg key={revealKey} className="absolute inset-0 h-full w-full overflow-visible">
-        {shapes.map(({ mark, shape }, index) => {
+        {shapes.map(({ entry, mark, shape }, index) => {
           if (!shape) return null;
           const meta = MARK_META[mark.kind];
           const linked = mark.status === "linked";
-          const dim = current !== null && current !== mark.id;
-          const active = current === mark.id;
+          const dim = current !== null && current !== entry.key;
+          const active = current === entry.key;
           const common = cn(
             "pointer-events-auto cursor-pointer transition-opacity duration-200",
             dim && "opacity-20"
           );
-          const pick = () => onPick(mark.id);
-          const strokeColor = linked ? "var(--tau-ink-3)" : meta.stroke;
+          const pick = () => onPick(entry.key);
+          const strokeColor = linked ? "var(--tau-ok)" : meta.stroke;
           const glow = active
             ? { filter: "drop-shadow(0 0 3px var(--tau-accent-soft))" }
             : undefined;
@@ -130,17 +144,21 @@ export function MapInsightsOverlay({
             case "line":
             case "wave":
               return (
-                <g key={mark.id} className={common} onClick={pick} data-map-mark={mark.id}>
+                <g key={entry.key} className={common} onClick={pick} data-map-mark={mark.id}>
                   {/* 宽的透明描边当点击区 */}
                   <path d={shape.d} fill="none" stroke="transparent" strokeWidth={14} />
                   <path
                     d={shape.d}
                     fill="none"
                     stroke={strokeColor}
-                    strokeWidth={shape.kind === "line" ? 2 : shape.kind === "wave" ? 1.4 : 1.8}
+                    strokeWidth={
+                      active ? 2.4 : shape.kind === "line" ? 2 : shape.kind === "wave" ? 1.4 : 1.8
+                    }
                     strokeLinecap="round"
                     pathLength={1}
-                    strokeDasharray={shape.kind === "line" ? "0.012 0.02" : "1"}
+                    strokeDasharray={
+                      linked ? undefined : shape.kind === "line" ? "0.012 0.02" : "1"
+                    }
                     className={shape.kind === "line" ? "animate-fadeIn" : "animate-insight-stroke"}
                     style={{ ...delay(index), ...glow }}
                   />
@@ -150,7 +168,7 @@ export function MapInsightsOverlay({
                       cx={point.x}
                       cy={point.y}
                       r={dotRadius(point, shape.kind === "curve" ? 4.5 : 3)}
-                      fill={linked ? "var(--tau-ink-3)" : strokeColor}
+                      fill={strokeColor}
                       className="animate-fadeIn"
                       style={delay(index)}
                     />
@@ -159,13 +177,13 @@ export function MapInsightsOverlay({
               );
             case "chain":
               return (
-                <g key={mark.id} className={common} onClick={pick} data-map-mark={mark.id}>
+                <g key={entry.key} className={common} onClick={pick} data-map-mark={mark.id}>
                   <path d={shape.d} fill="none" stroke="transparent" strokeWidth={14} />
                   <path
                     d={shape.d}
                     fill="none"
-                    stroke={meta.stroke}
-                    strokeWidth={1.4}
+                    stroke={strokeColor}
+                    strokeWidth={active ? 2 : 1.4}
                     pathLength={1}
                     strokeDasharray="1"
                     className="animate-insight-stroke"
@@ -195,7 +213,7 @@ export function MapInsightsOverlay({
               );
             case "rings":
               return (
-                <g key={mark.id} className={common} onClick={pick} data-map-mark={mark.id}>
+                <g key={entry.key} className={common} onClick={pick} data-map-mark={mark.id}>
                   {shape.rings.map((point, i) => (
                     <g key={i}>
                       <circle
@@ -209,8 +227,8 @@ export function MapInsightsOverlay({
                         cy={point.y}
                         r={ringRadius(point, 10)}
                         fill="none"
-                        stroke={meta.stroke}
-                        strokeWidth={1.5}
+                        stroke={strokeColor}
+                        strokeWidth={active ? 2.2 : 1.5}
                         className="animate-insight-ring origin-center [transform-box:fill-box]"
                         style={{
                           animationDelay: `${DRAW_LEAD_MS + index * DRAW_STAGGER_MS + i * 150}ms`,
@@ -223,16 +241,16 @@ export function MapInsightsOverlay({
               );
             case "pin":
               return (
-                <g key={mark.id} className={common} onClick={pick} data-map-mark={mark.id}>
+                <g key={entry.key} className={common} onClick={pick} data-map-mark={mark.id}>
                   <g className="animate-fadeIn" style={delay(index)}>
                     <circle
                       cx={shape.at.x}
                       cy={shape.at.y}
-                      r={14}
+                      r={active ? 15 : 13}
                       fill="var(--tau-bg-surface)"
-                      stroke={meta.stroke}
-                      strokeWidth={1.5}
-                      strokeDasharray="4 3"
+                      stroke={strokeColor}
+                      strokeWidth={active ? 2 : 1.5}
+                      strokeDasharray={linked ? undefined : "4 3"}
                       className="animate-insight-breathe origin-center [transform-box:fill-box]"
                       style={glow}
                     />
@@ -240,18 +258,18 @@ export function MapInsightsOverlay({
                       x={shape.at.x}
                       y={shape.at.y + 5}
                       textAnchor="middle"
-                      fontSize={14}
+                      fontSize={13}
                       fontWeight={600}
-                      fill={meta.stroke}
+                      fill={strokeColor}
                     >
-                      ?
+                      {linked ? "✓" : "?"}
                     </text>
                   </g>
                 </g>
               );
             case "note":
               return (
-                <g key={mark.id} className={common} onClick={pick} data-map-mark={mark.id}>
+                <g key={entry.key} className={common} onClick={pick} data-map-mark={mark.id}>
                   <text
                     x={shape.at.x}
                     y={shape.at.y}
@@ -315,14 +333,6 @@ export function MapInsightsOverlay({
           </button>
         );
       })}
-
-      {currentAnchor && (
-        <div
-          ref={setAnchorEl}
-          className="absolute h-0 w-0"
-          style={{ left: currentAnchor.x, top: currentAnchor.y + 10 }}
-        />
-      )}
     </div>
   );
 }

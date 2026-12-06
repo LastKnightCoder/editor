@@ -1,3 +1,20 @@
+import * as Y from "yjs";
+import { WhiteboardModel } from "@tau/collaboration";
+import {
+  createWhiteboardBinding,
+  prepareBuiltinWhiteboardTypes,
+} from "@tau/whiteboard/collaboration";
+vi.mock("@/commands/whiteboard-document", () => ({
+  referenceWhiteboardEntity: vi.fn(async (_database: string, kind: "article", id: number) => ({
+    sourceId: "fixture",
+    kind,
+    entityId: String(id),
+  })),
+  resolveWhiteboardEntity: vi.fn(async (_database: string, ref: { entityId: string }) =>
+    Number(ref.entityId)
+  ),
+}));
+vi.mock("@/commands/insight-actions", () => ({ insightAction: vi.fn(async () => null) }));
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -6,7 +23,7 @@ import { createEditor, Transforms } from "slate";
 import { withHistory } from "slate-history";
 import { withReact } from "slate-react";
 import { I18nRuntimeProvider } from "@tau/i18n/react";
-import type { Board, BoardElement } from "@tau/whiteboard";
+import type { Board } from "@tau/whiteboard";
 import { ToastHost, toast } from "@tau/ui";
 import { desktopI18n, desktopLocaleSource } from "@/app/i18n/runtime";
 import type { GatherPhase, GatherResult } from "@/types/compose";
@@ -23,7 +40,19 @@ const io = vi.hoisted(() => ({
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
   instances: [] as Board[],
-  initial: [] as unknown[],
+  binding: undefined as
+    | ReturnType<typeof import("@tau/whiteboard/collaboration").createWhiteboardBinding>
+    | undefined,
+  initial: [] as Array<{
+    id: string;
+    type: "document";
+    entityRef: { kind: "article"; id: number };
+    title: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }>,
 }));
 vi.mock("@/commands/compose", () => ({
   getComposeBoard: io.get,
@@ -62,7 +91,8 @@ vi.mock("@/features/whiteboards/components/BoardCanvas", async () => {
     }: {
       extensions: readonly import("@tau/whiteboard").WhiteboardExtension[];
     }) => {
-      const initial = React.useRef(io.initial as BoardElement[]).current;
+      if (!io.binding) throw new Error("文档夹具未就绪");
+      const binding = React.useRef(io.binding).current;
       const all = React.useMemo(
         () => [
           createFrameExtension(),
@@ -80,7 +110,8 @@ vi.mock("@/features/whiteboards/components/BoardCanvas", async () => {
       );
       return (
         <Whiteboard
-          initData={initial}
+          document={binding}
+          initData={[]}
           initViewPort={{ minX: 0, minY: 0, width: 800, height: 600, zoom: 1 }}
           extensions={all}
           showSidebar={false}
@@ -142,6 +173,38 @@ function action(key: Parameters<typeof tr.t>[0]) {
   return button;
 }
 async function mount(session: ComposeSession, extra?: React.ReactNode) {
+  const yDocument = new Y.Doc();
+  const model = new WhiteboardModel(yDocument);
+  const builtins = await prepareBuiltinWhiteboardTypes();
+  await model.installContracts(
+    Object.fromEntries(builtins.prepared.map(entry => [entry.id, entry.contract]))
+  );
+  const pageId = model.submit([{ type: "create_page", title: "素材" }], null).createdIds[0];
+  for (const node of io.initial)
+    model.submit(
+      [
+        {
+          type: "create",
+          id: node.id,
+          contractId: builtins.types.document.contractId,
+          parent: { kind: "page", id: pageId },
+          data: { title: node.title },
+          geometry: { x: node.x, y: node.y, width: node.width, height: node.height, rotation: 0 },
+          entity: {
+            sourceId: "fixture",
+            kind: node.entityRef.kind,
+            entityId: String(node.entityRef.id),
+          },
+        },
+      ],
+      null
+    );
+  io.binding = createWhiteboardBinding(model, {
+    pageId,
+    types: builtins.types,
+    preparedContracts: builtins.prepared,
+    resolveEntity: async ref => Number(ref.entityId),
+  });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -170,6 +233,8 @@ async function mount(session: ComposeSession, extra?: React.ReactNode) {
         root.unmount();
         host.remove();
         query.clear();
+        model.dispose();
+        yDocument.destroy();
       });
     },
   };
@@ -317,12 +382,14 @@ it("引用提示换语保留原文与原目标，取消后同Toast/原编辑器�
     expect(cited).toContain("来源原名41");
     expect(cited).toContain('"refId":41');
     const undoStack = editor.history.undos.length;
+    const sourceRequests = io.article.mock.calls.length;
+    expect(sourceRequests).toBeGreaterThan(0);
     for (const locale of ["en-US", "zh-TW"]) {
       await act(async () => desktopLocaleSource.setLocale(locale));
       expect(JSON.stringify(editor.children)).toBe(cited);
       expect(editor.history.undos.length).toBe(undoStack);
       expect(session.getState().getEditor()).toBe(editor);
-      expect(io.article).toHaveBeenCalledExactlyOnceWith(41);
+      expect(io.article).toHaveBeenCalledTimes(sourceRequests);
     }
     const uncite = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button =>
       button.textContent?.includes(tr.t("board.uncite"))

@@ -149,7 +149,7 @@ describe("今日洞见卡的内容", () => {
     });
   });
 
-  it("矛盾附两边说法；证据最多 3 处；问句结尾不再接逗号", () => {
+  it("图谱重复/矛盾不再出现在首页；证据最多 3 处；问句结尾不再接逗号", () => {
     const data = payload();
     data.topics = [
       node(
@@ -172,12 +172,11 @@ describe("今日洞见卡的内容", () => {
     ];
     data.global!.result.marks = [mark("a2", "asked", { text: "为什么会这样？", prompts: [] })];
     data.projects = [];
-    const [asked, conflict, pattern] = todayInsights(data);
+    const items = todayInsights(data);
+    expect(items).toHaveLength(2);
+    const [asked, pattern] = items;
     expect(asked.after).toBe(" 笔记里还没写");
-    expect(conflict).toMatchObject({
-      label: "矛盾",
-      evidence: { type: "ends", claims: ["总在绘制之后", "有时在绘制之前"] },
-    });
+    expect(pattern.source?.mark.id).toBe("p1");
     expect(pattern.evidence.type === "ends" && pattern.evidence.ends).toHaveLength(3);
   });
 

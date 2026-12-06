@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>场景 2 · 带着材料写卡片（右栏洞见材料） — 交互设计稿</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .qa-time {
+      font-size: 11px;
+      color: var(--ink-3);
+    }
+    .qa-q {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-1);
+      line-height: 1.55;
+    }
+    .qa-a {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.65;
+      padding-left: 10px;
+      border-left: 2px solid var(--line-1);
+    }
+    .outline-sec {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line-2);
+      background: var(--surface-hover);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .outline-sec ol {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12.5px;
+      color: var(--ink-1);
+      line-height: 1.7;
+    }
+    .flat-item.static {
+      cursor: default;
+    }
+    .flat-item.static:hover {
+      background: transparent;
+    }
+  </style>
+</head>
+<body>
+  <div id="mock-bar" class="mock-bar"></div>
+
+  <div class="mock-note">
+    <h3>场景 2 · 带着材料写卡片（左右对称平铺纸面，无多余顶部横幅、无套娃卡片）</h3>
+    <ul>
+      <li><span class="pro">左侧纯净纸面</span>：删掉多余的“来自 AI 洞见”横幅与冗余说明，左侧直接从标题和正文开始写；草稿状态收敛在标题下轻字元信息里。</li>
+      <li><span class="pro">右侧同源平铺</span>：右栏「洞见材料」去掉所有嵌套边框卡片，改用留白与细底线分隔结论、原对话与涉及笔记摘录；演示数据切换移至窗口外顶部控制条。</li>
+      <li><span class="pro">右栏历史栈对称</span>：点「打开全文」推入可编辑 <code>ContentDock</code>，左右呈现完全对称的两张纸。</li>
+    </ul>
+  </div>
+
+  <div class="stage">
+    <div class="win wide">
+      <aside class="sb" id="app-sidebar"></aside>
+
+      <section class="col">
+        <header class="tb">
+          <div class="crumb">
+            <a href="index.html" style="color:var(--ink-2);text-decoration:none">知识图谱</a>
+            <span>/</span>
+            <b>新建卡片</b>
+          </div>
+          <span class="sp"></span>
+          <a class="btn btn-sm btn-ghost" id="btn-to-compose" href="compose-handoff.html">转入创作模式</a>
+        </header>
+
+        <div class="main-body">
+          <div class="pane">
+            <div class="paper-wrap">
+              <div class="paper-inner">
+                <input
+                  id="card-title"
+                  class="doc-title-input"
+                  placeholder="输入卡片标题…"
+                />
+                <div class="doc-meta">
+                  <span id="draft-status-text">空草稿（离开不消耗洞见）</span>
+                  <span>·</span>
+                  <span id="cite-counter">已引用 0 篇</span>
+                </div>
+                <div
+                  id="card-editor"
+                  class="doc-editor"
+                  contenteditable="true"
+                  data-placeholder="开始写下你的想法…"
+                ></div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="dock" id="materials-dock"></aside>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="shell.js"></script>
+  <script src="card-materials.js"></script>
+</body>
+</html>

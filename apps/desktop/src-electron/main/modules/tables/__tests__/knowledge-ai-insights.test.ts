@@ -252,3 +252,16 @@ describe("KnowledgeAiInsightsTable", () => {
     expect(KnowledgeAiInsightsTable.markSeen(db, 404)).toBe(false);
   });
 });
+
+it("忽略后撤销，再次生成仍保留为待处理", () => {
+  const row = KnowledgeAiInsightsTable.save(db, input([mark("m1", [1, 2], { kind: "pattern" })]));
+  KnowledgeAiInsightsTable.setStatus(db, row.id, "m1", "dismissed");
+  KnowledgeAiInsightsTable.setStatus(db, row.id, "m1", "open");
+  const next = KnowledgeAiInsightsTable.save(
+    db,
+    input([mark("m2", [2, 1], { kind: "pattern" })]),
+    row.id
+  );
+  expect(next.result.marks.map(mark => mark.status)).toEqual(["open"]);
+  expect(next.result.dismissed).toEqual([]);
+});

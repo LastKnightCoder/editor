@@ -24,7 +24,7 @@ vi.mock("../queries", () => ({
   useContentInsights: () => ({
     enabled: true,
     insights: mocks.insights,
-    analyze: { mutate: mocks.analyze },
+    analyze: { mutate: mocks.analyze, mutateAsync: mocks.analyze },
     setStatus: {
       mutate: (input: { itemId: string; status: string }) => {
         mocks.setStatus(input);
@@ -211,11 +211,14 @@ afterEach(async () => {
 
 describe("洞见视图", () => {
   it("没分析过：点按钮进入「读」，分析完点亮：报告、两处画线、一条段尾淡注", async () => {
-    mocks.analyze.mockImplementation((_: unknown, options: { onSuccess(): void }) => {
+    mocks.analyze.mockImplementation(async () => {
       mocks.insights = fixture();
-      options.onSuccess();
+      return mocks.insights;
     });
-    click(byText("AI 洞见"));
+    await act(async () => {
+      click(byText("AI 洞见"));
+    });
+    await rerender();
     await act(async () => {
       vi.advanceTimersByTime(20);
     });
@@ -261,7 +264,7 @@ describe("洞见视图", () => {
       vi.advanceTimersByTime(20);
     });
     expect(document.body.textContent).toContain("那张卡是真实案例");
-    click(inPopover("连接"));
+    click(inPopover("正文插入引用"));
     const link = (editor.children[0] as SlateElement).children.find(child =>
       SlateElement.isElement(child)
     ) as unknown as {
@@ -298,7 +301,7 @@ describe("洞见视图", () => {
     expect(document.querySelector("[data-insight-mark]")).toBeNull();
   });
 
-  it("可以展开「去补写」收起洞见并标为已处理", async () => {
+  it("可以展开「去补写」展示常驻补写参考条；未改动前不误标完成，有真实输入后才完成", async () => {
     mocks.insights = fixture();
     await rerender();
     click(byText("AI 洞见"));
@@ -311,8 +314,55 @@ describe("洞见视图", () => {
       vi.advanceTimersByTime(20);
     });
     click(inPopover("去补写"));
+    // 点完「去补写」不误标完成，且文内常驻补写条出现
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    const strip = document.querySelector("[data-gap-writing-strip]");
+    expect(strip).not.toBeNull();
+    const doneBtn = [...(strip?.querySelectorAll("button") ?? [])].find(b =>
+      b.textContent?.includes("完成补写")
+    ) as HTMLButtonElement | undefined;
+    expect(doneBtn?.disabled).toBe(true);
+
+    // 真实模型变更不依赖 DOM keyup；撤销回原文必须撤掉完成资格。
+    const addition = "补写一段关于合成层的说明";
+    await act(async () => {
+      Transforms.insertText(editor, addition, { at: { path: [1, 0], offset: 0 } });
+    });
+    expect(doneBtn?.disabled).toBe(false);
+    await act(async () => {
+      Transforms.delete(editor, {
+        at: {
+          anchor: { path: [1, 0], offset: 0 },
+          focus: { path: [1, 0], offset: addition.length },
+        },
+      });
+    });
+    expect(doneBtn?.disabled).toBe(true);
+    await act(async () => {
+      mocks.dismiss?.();
+    });
+    expect(document.querySelector("[data-gap-writing-strip]")).toBeNull();
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    // 再次开始并完成。
+    click(byText("AI 洞见"));
+    await act(async () => {
+      vi.advanceTimersByTime(20);
+    });
+    click(document.querySelector('[data-insight-gap="m3"]'));
+    down(document.querySelector('[data-insight-gap="m3"]'));
+    await act(async () => {
+      vi.advanceTimersByTime(20);
+    });
+    click(inPopover("去补写"));
+    await act(async () => {
+      Transforms.insertText(editor, addition, { at: { path: [1, 0], offset: 0 } });
+    });
+    const readyButton = [...document.querySelectorAll("[data-gap-writing-strip] button")].find(
+      button => button.textContent?.includes("完成补写")
+    );
+    click(readyButton);
     expect(mocks.setStatus).toHaveBeenCalledWith({ itemId: "m3", status: "linked" });
-    expect(document.querySelector("[data-insight-gap]")).toBeNull();
+    expect(document.querySelector("[data-gap-writing-strip]")).toBeNull();
   });
 
   it("逐条看：按正文顺序，⌫ 不相关后跳到下一处；Esc 先结束逐条看再退出", async () => {
@@ -352,7 +402,7 @@ describe("洞见视图", () => {
     expect(document.querySelectorAll('[data-insight-mark="map-t1"]').length).toBeGreaterThan(0);
     expect(document.querySelector('[data-insight-mark="m2"]')).toBeNull();
     expect(document.body.textContent).toContain("地图上的重复");
-    click(inPopover("连接"));
+    click(inPopover("正文插入引用"));
     expect(onResolved).toHaveBeenCalledWith("linked");
     expect(mocks.setStatus).not.toHaveBeenCalled();
     expect(byText("AI 洞见")).toBeTruthy();
@@ -363,9 +413,15 @@ it("已有宿主copy getter与进行中的阶段换语只刷新UI，不重分析
   mocks.copy = COMPOSE_INSIGHTS_COPY;
   mocks.phase = { contentId: 1, phase: "candidates", notes: 12345, candidates: 2 };
   let complete: (() => void) | undefined;
-  mocks.analyze.mockImplementation((_input: unknown, options: { onSuccess(): void }) => {
-    complete = options.onSuccess;
-  });
+  mocks.analyze.mockImplementation(
+    () =>
+      new Promise<ContentInsights>(resolve => {
+        complete = () => {
+          mocks.insights = fixture();
+          resolve(mocks.insights);
+        };
+      })
+  );
   await rerender();
   const trigger = byText(COMPOSE_INSIGHTS_COPY.label);
   if (!trigger) throw new Error("Host copy button missing");
@@ -398,9 +454,9 @@ it("已有宿主copy getter与进行中的阶段换语只刷新UI，不重分析
   if (!complete) throw new Error("Pending analysis callback missing");
   const finish = complete;
   await act(async () => {
-    mocks.insights = fixture();
     finish();
   });
+  await rerender();
   expect(observedView?.view).toBe("on");
   expect(mocks.analyze).toHaveBeenCalledTimes(1);
 });

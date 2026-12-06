@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>场景 1 · 知识图谱 AI 洞见 — 交互设计稿</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    .map-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .map-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      user-select: none;
+    }
+    .map-status-bar {
+      position: absolute;
+      left: 12px;
+      top: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--line-2);
+      font-size: 11.5px;
+      color: var(--ink-3);
+    }
+    .map-controls {
+      position: absolute;
+      left: 12px;
+      bottom: 12px;
+      display: flex;
+      gap: 6px;
+    }
+    .map-controls .btn {
+      background: var(--surface);
+    }
+    .island {
+      cursor: pointer;
+      transition: opacity 220ms var(--ease);
+    }
+    .island-bg {
+      fill: var(--surface);
+      stroke: var(--line-1);
+      stroke-width: 1.5;
+      transition: stroke 180ms;
+    }
+    .island:hover .island-bg,
+    .island.filtered .island-bg {
+      stroke: var(--accent);
+    }
+    .island-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      fill: var(--ink-2);
+    }
+    .node-g {
+      cursor: pointer;
+      transition: opacity 220ms var(--ease);
+    }
+    .node-dot {
+      fill: var(--surface);
+      stroke: var(--ink-3);
+      stroke-width: 1.6;
+    }
+    .node-g.active .node-dot {
+      fill: var(--accent);
+      stroke: var(--accent);
+    }
+    .node-label {
+      font-size: 11.5px;
+      fill: var(--ink-1);
+      pointer-events: none;
+    }
+    .dimmed {
+      opacity: 0.22;
+    }
+    .filter-bar {
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--line-2);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex: none;
+    }
+    .tab-row {
+      display: flex;
+      gap: 4px;
+    }
+    .tab-btn {
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      color: var(--ink-3);
+    }
+    .tab-btn:hover {
+      color: var(--ink-1);
+    }
+    .tab-btn.on {
+      background: var(--hover);
+      color: var(--ink-1);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div id="mock-bar" class="mock-bar"></div>
+
+  <div class="mock-note">
+    <h3>场景 1 · 知识图谱 AI 洞见（右侧平铺清单 + 画布聚光灯）</h3>
+    <ul>
+      <li><span class="pro">去卡片套卡片</span>：右侧清单改为平铺排版 + 细底分隔线，选中项仅左侧细色条提示，与纸面正文保持同一克制视觉语言。</li>
+      <li><span class="pro">范围收敛与零阻挡</span>：仅保留 5 类宏观信号（移除 <code>dup</code>/<code>conflict</code>），取消中点浮层与洞见态 Hover 预览；点击笔记芯片在右栏平铺编辑。</li>
+    </ul>
+  </div>
+
+  <div class="stage">
+    <div class="win wide">
+      <aside class="sb" id="app-sidebar"></aside>
+
+      <section class="col">
+        <header class="tb">
+          <div class="crumb">
+            <span>知识图谱</span>
+            <span>/</span>
+            <b>AI 洞见</b>
+          </div>
+          <span class="sp"></span>
+          <span class="dock-sub" id="tb-open-count">5 条待处理</span>
+          <button class="btn btn-sm btn-ghost" id="btn-reset-view">重置视角</button>
+        </header>
+
+        <div class="main-body">
+          <div class="pane">
+            <div class="map-stage">
+              <div class="map-status-bar">
+                <span>洞见聚焦态 · Hover 预览已暂停</span>
+              </div>
+              <svg class="map-svg" id="map-svg" viewBox="0 0 840 640" aria-label="知识图谱画布"></svg>
+              <div class="map-controls">
+                <button class="btn btn-sm" id="btn-fit-all">全局视图</button>
+                <button class="btn btn-sm" id="btn-focus-sel">聚焦当前</button>
+              </div>
+            </div>
+          </div>
+
+          <aside class="dock" id="right-dock"></aside>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="shell.js"></script>
+  <script src="map.js"></script>
+</body>
+</html>

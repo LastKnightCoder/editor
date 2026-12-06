@@ -5,6 +5,7 @@
  * 标记画在知识地图或项目树上，产出是连接、写成卡片、去补写或聊一聊；处理状态随库同步。
  */
 
+import type { InsightActionData } from "./insight-actions";
 import type { EntityRef } from "@/entity/ref";
 import type { InsightAsk, InsightStatus } from "./content-insights";
 
@@ -33,6 +34,17 @@ export const WRITE_CARD_KINDS: ReadonlySet<KnowledgeMarkKind> = new Set([
   "gap",
 ]);
 
+/** 知识地图保留的宏观信号（重复 / 矛盾收敛到单篇正文洞见） */
+export const MAP_MACRO_KINDS: ReadonlySet<KnowledgeMarkKind> = new Set([
+  "bridge",
+  "asked",
+  "pattern",
+  "chain",
+  "gap",
+]);
+
+export const isMapMacroKind = (kind: KnowledgeMarkKind): boolean => MAP_MACRO_KINDS.has(kind);
+
 /** 标记涉及的一份笔记 */
 export interface KnowledgeEndpoint {
   ref: EntityRef;
@@ -58,7 +70,18 @@ export interface AskedPrompt {
   time: number;
 }
 
-export interface KnowledgeMark {
+/** 问了但没写：从主对话转录读取的真实问答摘录 */
+export interface PromptExchange {
+  sessionId: string;
+  messageId: string;
+  time: number;
+  question: string;
+  answer: string;
+  /** 原会话文件不存在或消息已被清理时为 false，降级仅展示提问文本 */
+  available: boolean;
+}
+
+export interface KnowledgeMark extends InsightActionData {
   /** 结果内唯一，状态更新用 */
   id: string;
   kind: KnowledgeMarkKind;

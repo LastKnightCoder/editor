@@ -1,15 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { KnowledgeEndpoint, KnowledgeMark } from "@/types/knowledge-insights";
 import {
-  bothCards,
-  connectTarget,
   curvePath,
   markGeometry,
   markSummary,
-  primaryAction,
   discussPrompt,
   topicLabelPoint,
-  walkOrder,
   type Projector,
 } from "../insights/model";
 
@@ -82,7 +78,7 @@ describe("地图洞见的模型", () => {
     expect(chain).toMatchObject({ kind: "chain", ghost: { x: 50, y: 0 } });
     expect(markGeometry(mark("asked", { topicLabel: "JS" }), projector(), context)).toMatchObject({
       kind: "pin",
-      at: { x: 50 + 40 * 0.72, y: 50 - 40 * 0.72 },
+      at: { x: 50 + 40 * Math.cos(-Math.PI / 4), y: 50 + 40 * Math.sin(-Math.PI / 4) },
     });
     expect(markGeometry(mark("asked", { topicLabel: "别的" }), projector(), context)).toBeNull();
     // 还缺：远景在主题名下，进入子主题层后主题名挪到岛的上沿，淡注跟着走、多条往下排
@@ -91,15 +87,6 @@ describe("地图洞见的模型", () => {
       at: { x: 50, y: 50 + 22 + 20 },
     });
     expect(topicLabelPoint(projector(2), 7)).toEqual({ x: 50, y: 50 - 40 * 0.72 });
-  });
-
-  it("连接：两端都是卡片才直接连，否则去有原文片段的长文那一端", () => {
-    const cards = mark("bridge", { ends: [end("card", 1), end("card", 2)] });
-    const mixed = mark("dup", { ends: [end("card", 1), end("article", 3, { anchor: "原文" })] });
-    expect(bothCards(cards)).toBe(true);
-    expect(bothCards(mixed)).toBe(false);
-    expect(connectTarget(mixed)?.ref).toEqual({ kind: "article", id: 3 });
-    expect(connectTarget(cards)).toBeNull();
   });
 
   it("矛盾聊一聊：预填一句说明、两端各自的主张与理由", () => {
@@ -117,14 +104,6 @@ describe("地图洞见的模型", () => {
       "说法相反",
       "帮我想想哪个对，或者各自成立的条件。",
     ]);
-  });
-
-  it("主动作：呼应与重复连接，矛盾聊一聊，其余写成卡片", () => {
-    expect(primaryAction(mark("bridge"))).toBe("connect");
-    expect(primaryAction(mark("dup"))).toBe("connect");
-    expect(primaryAction(mark("conflict"))).toBe("discuss");
-    for (const kind of ["pattern", "chain", "asked", "gap"] as const)
-      expect(primaryAction(mark(kind))).toBe("write");
   });
 
   it("气泡开头一句直白说出是什么、涉及谁", () => {
@@ -152,15 +131,5 @@ describe("地图洞见的模型", () => {
         })
       )
     ).toBe("你问过 1 次「组播地址怎么分配」，还没写成笔记");
-  });
-
-  it("逐条看的顺序按类型，同类按原顺序", () => {
-    const marks = [
-      mark("gap", { id: "g" }),
-      mark("dup", { id: "d1" }),
-      mark("conflict", { id: "c" }),
-      mark("dup", { id: "d2" }),
-    ];
-    expect(walkOrder(marks).map(item => item.id)).toEqual(["c", "d1", "d2", "g"]);
   });
 });

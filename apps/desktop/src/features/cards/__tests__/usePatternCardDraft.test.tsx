@@ -49,7 +49,7 @@ describe("usePatternCardDraft", () => {
       );
     render(true);
     expect(container.textContent).toContain("这个思路");
-    expect(mocks.watch).toHaveBeenCalledWith(7, expect.any(Function));
+    expect(mocks.watch).toHaveBeenCalledWith(7, expect.any(Function), expect.any(Function));
     // 编辑器还没就绪时按空读
     expect(mocks.watch.mock.calls[0][1]()).toBe(true);
 

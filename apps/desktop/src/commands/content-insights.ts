@@ -5,6 +5,7 @@ import type {
   ContentInsightsPhase,
   InsightStatus,
 } from "@/types/content-insights";
+import { captureInsightScope } from "@/services/insight-scope";
 import { withModule } from "./module-init";
 
 /** 已有的 AI 洞见；没分析过为 null */
@@ -26,9 +27,11 @@ export function cancelContentInsights(ref: EntityRef) {
 }
 
 export function setContentInsightStatus(contentId: number, itemId: string, status: InsightStatus) {
-  return withModule("content-insights", () =>
-    invoke<boolean>("content-insights:set-status", { contentId, itemId, status })
-  );
+  const scope = captureInsightScope();
+  return withModule("content-insights", () => {
+    scope.assertCurrent();
+    return invoke<boolean>("content-insights:set-status", { contentId, itemId, status });
+  });
 }
 
 /** 分析过程的阶段（本地候选数、模型判断中）；返回取消订阅 */
