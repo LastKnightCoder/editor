@@ -83,6 +83,7 @@ it("观看中换语保留真实视频元素、播放数值与原字幕轨，不�
       loading: false,
       error: null,
       useLocalVideo: false,
+      streaming: false,
       loader: null,
       cached: true,
       needsDownload: false,

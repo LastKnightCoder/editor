@@ -6,13 +6,21 @@
 
 import { useCallback } from "react";
 import { editVideoNoteTranscriptSegment, updateVideoNoteTranscript } from "@/commands";
-import { ensureOnlineVideo } from "@/commands/online-video-cache";
+import {
+  ensureOnlineVideoMedia,
+  extractRemoteVideoAudio,
+  releaseOnlineVideoMedia,
+} from "@/commands/online-video-cache";
 import {
   downloadRemoteVideoWithProgress,
   getRemoteVideoCacheStatus,
 } from "@/commands/remote-video-cache";
+import useSettingStore from "@/stores/useSettingStore";
 import { isLocalVideoMeta, isRemoteVideoMeta, type VideoNote } from "@/types";
 import { onlineVideoRef } from "@/types/online-video";
+import type { OnlineVideoMediaResult } from "../../../shared/video-renderer";
+import type { LocalMediaSource } from "@/components/MediaNote/localMedia";
+import { isHlsVideoUrl } from "@/utils/video";
 import {
   useMediaNoteTranscription,
   type TranscriptPatch,
@@ -29,25 +37,62 @@ export type {
 } from "@/components/MediaNote/useMediaNoteTranscription";
 
 const isRemoteHttpUrl = (value: string) =>
-  /^https?:\/\//i.test(value) && !/^https?:\/\/localhost/i.test(value);
+  /^https?:\/\//i.test(value) && !/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::|\/|$)/i.test(value);
 
-/** 视频的本机文件：本地直接用，远程 / 在线视频先缓存（转录与说话人区分共用） */
+/** 视频的本机媒体：本地直接用；远程 / 在线视频按来源缓存或按需仅抽音频（转录与说话人区分共用） */
 export const getVideoLocalPath = async (
   videoNote: VideoNote | null,
   signal: AbortSignal,
   setProgress: (progress: VideoTranscriptionProgress) => void
-): Promise<string | null> => {
+): Promise<LocalMediaSource | null> => {
   if (!videoNote) return null;
   const commands = bindDatabaseCommands(
-    { getRemoteVideoCacheStatus, downloadRemoteVideoWithProgress, ensureOnlineVideo },
+    {
+      getRemoteVideoCacheStatus,
+      downloadRemoteVideoWithProgress,
+      ensureOnlineVideoMedia,
+      extractRemoteVideoAudio,
+    },
     currentCommandScope()
   );
   const { metaInfo } = videoNote;
+  const autoCacheRemoteVideo = useSettingStore.getState().setting.misc.video.autoCacheRemote;
+
+  const retainMedia = async (media: OnlineVideoMediaResult): Promise<LocalMediaSource> => {
+    if (signal.aborted) {
+      await releaseOnlineVideoMedia(media);
+      signal.throwIfAborted();
+    }
+    return media.temporary
+      ? {
+          localPath: media.localPath,
+          mediaKind: media.mediaKind,
+          release: () => releaseOnlineVideoMedia(media),
+        }
+      : media.localPath;
+  };
 
   const getRemoteVideoLocalPath = async (remoteUrl: string) => {
     const status = await commands.getRemoteVideoCacheStatus(remoteUrl);
     signal.throwIfAborted();
     if (status?.localPath) return status.localPath;
+
+    if (isHlsVideoUrl(remoteUrl) || !autoCacheRemoteVideo) {
+      setProgress({ kind: "extracting" });
+      const extracted = await commands.extractRemoteVideoAudio(remoteUrl, {
+        signal,
+        onProgress: p => {
+          if (signal.aborted) return;
+          setProgress({
+            kind: "service",
+            progress: p,
+            download: true,
+            downloadPercent: typeof p.percent === "number" ? p.percent : undefined,
+          });
+        },
+      });
+      return retainMedia(extracted);
+    }
 
     setProgress({ kind: "downloading" });
     const result = await commands.downloadRemoteVideoWithProgress({ url: remoteUrl }, p => {
@@ -68,7 +113,7 @@ export const getVideoLocalPath = async (
       ? getRemoteVideoLocalPath(metaInfo.filePath)
       : metaInfo.filePath;
   if (isRemoteVideoMeta(metaInfo)) return getRemoteVideoLocalPath(metaInfo.url);
-  const result = await commands.ensureOnlineVideo(
+  const result = await commands.ensureOnlineVideoMedia(
     { providerId: metaInfo.type, ref: onlineVideoRef(metaInfo), title: metaInfo.title },
     {
       signal,
@@ -83,8 +128,7 @@ export const getVideoLocalPath = async (
       },
     }
   );
-  signal.throwIfAborted();
-  return result.localPath;
+  return retainMedia(result);
 };
 
 interface UseVideoNoteTranscriptionOptions {

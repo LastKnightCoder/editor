@@ -7,6 +7,7 @@ import ProgressBar from "./ProgressBar";
 import { formatTime } from "./formatTime";
 import { useMediaController } from "./useMediaController";
 import { useFramePreview } from "./useFramePreview";
+import { isHlsSource, isStreamingMediaUrl, useHlsSource } from "./useHlsSource";
 import { usePlaybackResume } from "./usePlaybackResume";
 import { useMediaKeyDown, useOsd, useToggleMute } from "./useMediaKeyboard";
 import { useCoarsePointer } from "./useCoarsePointer";
@@ -105,6 +106,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
     const { t } = useMediaPlayerI18n();
     const containerRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement | null>(null);
+    const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
     const coarse = useCoarsePointer();
     const pointerTypeRef = useRef<string>("mouse");
     const tapTimerRef = useRef<number | undefined>(undefined);
@@ -113,6 +115,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
     const setVideoRefs = useCallback(
       (element: HTMLVideoElement | null) => {
         videoRef.current = element;
+        setVideoElement(element);
         if (typeof ref === "function") {
           ref(element);
         } else if (ref) {
@@ -121,6 +124,9 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
       },
       [ref]
     );
+
+    const isHls = isHlsSource(src);
+    useHlsSource(videoElement, src, isHls);
 
     const {
       playing,
@@ -362,7 +368,8 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
     const progress = duration > 0 ? displayTime / duration : 0;
     const buffered = duration > 0 ? bufferedEnd / duration : undefined;
 
-    const showPreview = framePreview && hasPicture && duration > 0;
+    // 流式源（HLS / 本机流式代理）关闭离屏悬停帧预览，避免拖动时高频请求上游
+    const showPreview = framePreview && !isStreamingMediaUrl(src) && hasPicture && duration > 0;
     const preview = useFramePreview(showPreview ? src : undefined, rest.crossOrigin);
 
     // ---- 章节与刻度 ----
@@ -574,7 +581,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
           >
             <video
               ref={setVideoRefs}
-              src={src}
+              src={isHls ? undefined : src}
               playsInline
               preload="metadata"
               className="block h-full w-full object-contain"

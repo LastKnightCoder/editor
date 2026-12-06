@@ -10,13 +10,19 @@ import { usePreviewSource } from "../usePreviewSource";
 
 const wire = vi.hoisted(() => ({
   online: vi.fn(),
+  close: vi.fn(async () => undefined),
+  remoteStream: vi.fn(),
   providers: { ready: true, providers: [] as { id: string; name: string }[] },
 }));
 vi.mock("@tau/shared", async () => {
   const remote = await import("@tau/shared/src/hooks/useRemoteVideo");
   return { useRemoteVideoWithContext: remote.useRemoteVideoWithContext };
 });
-vi.mock("@/commands/online-video-cache", () => ({ ensureOnlineVideo: wire.online }));
+vi.mock("@/commands/online-video-cache", () => ({
+  openOnlineVideoPlayback: wire.online,
+  closeOnlineVideoStream: wire.close,
+  openRemoteVideoStream: wire.remoteStream,
+}));
 vi.mock("@/commands", () => ({ convertFileSrc: async (value: string) => value }));
 vi.mock("@/hooks/useVideoProviders", () => ({ useVideoProviders: () => wire.providers }));
 vi.mock("@/components/OnlineVideoLoader", () => ({ default: () => null }));
@@ -68,6 +74,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   status.mockResolvedValue(null);
   cache.mockResolvedValue({ localUrl: "local.mp4", fileSize: 42, cached: false });
+  wire.remoteStream.mockImplementation(async (url: string) => ({
+    mode: /\.m3u8(?:$|[?#])/i.test(url) ? "hls" : "stream",
+    url: `http://127.0.0.1:24678/video-stream/mock/${encodeURIComponent(url)}`,
+    sessionId: `session:${url}`,
+  }));
   wire.providers = { ready: true, providers: [] };
   host = document.createElement("div");
   document.body.append(host);
@@ -116,8 +127,12 @@ it("旧下载完成后不污染新来源，在线播放也不启动缓存任务"
   await render(remote("b"));
   await act(async () => latest.choose("stream"));
   await act(async () => download.resolve({ localUrl: "old.mp4", fileSize: 1, cached: false }));
-  expect(latest.src).toBe("https://example.test/b");
+  expect(latest.src).toBe(
+    `http://127.0.0.1:24678/video-stream/mock/${encodeURIComponent("https://example.test/b")}`
+  );
   expect(latest.useLocalVideo).toBe(false);
+  expect(latest.streaming).toBe(true);
+  expect(wire.remoteStream).toHaveBeenCalledWith("https://example.test/b");
   expect(cache.mock.calls.map(([input]) => input.url)).toEqual(["https://example.test/a"]);
 });
 
@@ -145,7 +160,12 @@ it("本地来源不做网络取源，插件启用后自动取源且失败可以�
   wire.online.mockRejectedValueOnce(new Error("provider unavailable"));
   await render(meta);
   expect(latest.error).toContain("provider unavailable");
-  wire.online.mockResolvedValue({ localPath: "plugin.mp4" });
+  wire.online.mockResolvedValue({
+    mode: "local",
+    localPath: "plugin.mp4",
+    fileSize: 10,
+    cached: false,
+  });
   await act(async () => latest.retry?.());
   expect(latest.src).toBe("plugin.mp4");
   expect(latest.error).toBeNull();
@@ -170,7 +190,9 @@ it.skipIf(process.env.TAU_VIDEO_NOTE_STRESS !== "1")(
     expect(cache).not.toHaveBeenCalled();
     expect(latest.needsDownload).toBe(true);
     await act(async () => latest.choose("stream"));
-    expect(latest.src).toBe("https://example.test/999");
+    expect(latest.src).toBe(
+      `http://127.0.0.1:24678/video-stream/mock/${encodeURIComponent("https://example.test/999")}`
+    );
     console.info("[video preview stress] sources=1000, unauthorizedDownloads=0");
   },
   60_000

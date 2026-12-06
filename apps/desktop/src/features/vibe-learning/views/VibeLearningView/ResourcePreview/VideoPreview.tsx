@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
+import { VideoPlayer } from "@tau/shared";
 import { useMediaCitation } from "./useMediaCitation";
 import LocalVideo from "@/components/LocalVideo";
-import { getOnlineVideoCacheStatus } from "@/commands/online-video-cache";
+import OnlineVideoLoader from "@/components/OnlineVideoLoader";
 import TranscriptPanel from "@/components/MediaTranscript/TranscriptPanel";
 import { useTranscriptSync } from "@/components/MediaTranscript/useTranscriptSync";
+import { useOnlineVideo } from "@/hooks/useOnlineVideo";
+import { useVideoNoteSource } from "@/components/VideoNotePanel/useVideoNoteSource";
 import { isOnlineVideoSourceType, type VLResource } from "@/types/vibe-learning";
-import { onlineVideoRef } from "@/types/online-video";
+import { isDirectMediaUrl } from "@/utils/localMediaPath";
 import type { CitationJumpRequest } from "../stage/MarkdownReader";
 
 interface VideoPreviewProps {
@@ -15,36 +18,27 @@ interface VideoPreviewProps {
 
 const VideoPreview: React.FC<VideoPreviewProps> = ({ resource, jumpTarget }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [videoSrc, setVideoSrc] = useState<string | null>(null);
-
   const segments = resource.transcriptSegments;
   const { sourceType, sourceMetaInfo, originalPath } = resource;
 
-  useEffect(() => {
-    let cancelled = false;
-    setVideoSrc(null);
-    const load = async () => {
-      try {
-        const result =
-          sourceType && isOnlineVideoSourceType(sourceType) && sourceMetaInfo
-            ? await getOnlineVideoCacheStatus({
-                providerId: sourceType,
-                ref: onlineVideoRef(JSON.parse(sourceMetaInfo) as Record<string, unknown>),
-              })
-            : null;
-        if (!cancelled) setVideoSrc(result?.localPath ?? originalPath);
-      } catch (error) {
-        if (!cancelled) {
-          console.warn("[Notebook] 读取视频缓存失败，尝试原路径", error);
-          setVideoSrc(originalPath);
-        }
-      }
-    };
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [sourceType, sourceMetaInfo, originalPath]);
+  const onlineMeta = useMemo(() => {
+    if (!sourceType || !isOnlineVideoSourceType(sourceType) || !sourceMetaInfo) return undefined;
+    try {
+      const parsed = JSON.parse(sourceMetaInfo) as Record<string, unknown>;
+      return { ...parsed, type: sourceType } as Record<string, unknown> & {
+        type: typeof sourceType;
+      };
+    } catch {
+      return undefined;
+    }
+  }, [sourceType, sourceMetaInfo]);
+
+  const online = useOnlineVideo(onlineMeta);
+  const remoteMeta =
+    !onlineMeta && /^https?:\/\//i.test(originalPath) && !isDirectMediaUrl(originalPath)
+      ? { type: "remote" as const, url: originalPath }
+      : undefined;
+  const remote = useVideoNoteSource(remoteMeta);
 
   const {
     currentSegmentIndex,
@@ -61,13 +55,56 @@ const VideoPreview: React.FC<VideoPreviewProps> = ({ resource, jumpTarget }) => 
     segmentRefsMap,
   });
 
-  if (!videoSrc) return null;
+  const renderPlayer = () => {
+    if (onlineMeta) {
+      if (online.loading || online.error || !online.videoUrl) {
+        return (
+          <OnlineVideoLoader
+            providerId={onlineMeta.type}
+            cover={typeof onlineMeta.thumbnail === "string" ? onlineMeta.thumbnail : undefined}
+            coverKey={String(onlineMeta.title ?? originalPath)}
+            framed
+            loading={online.loading}
+            error={online.error}
+            streamProgress={online.streamProgress}
+            onRetry={online.retry}
+          />
+        );
+      }
+      if (online.mode === "stream" || online.mode === "hls") {
+        return (
+          <VideoPlayer
+            ref={setMediaRef}
+            src={online.videoUrl}
+            persistKey={originalPath}
+            crossOrigin="anonymous"
+            className="w-full"
+          />
+        );
+      }
+      return <LocalVideo ref={setMediaRef} src={online.videoUrl} className="w-full" />;
+    }
+    if (remoteMeta) {
+      if (!remote.ready || !remote.src) return remote.loader;
+      if (remote.useLocalVideo)
+        return <LocalVideo ref={setMediaRef} src={remote.src} className="w-full" />;
+      return (
+        <VideoPlayer
+          ref={setMediaRef}
+          src={remote.src}
+          persistKey={originalPath}
+          crossOrigin="anonymous"
+          className="w-full"
+        />
+      );
+    }
+    if (!originalPath) return null;
+    return <LocalVideo ref={setMediaRef} src={originalPath} className="w-full" />;
+  };
 
   return (
     <div className="flex h-full flex-col">
-      <div className="mx-auto w-full max-w-[760px] shrink-0 px-6 pb-3">
-        <LocalVideo ref={setMediaRef} src={videoSrc} className="w-full" />
-      </div>
+      <div className="mx-auto w-full max-w-[760px] shrink-0 px-6 pb-3">{renderPlayer()}</div>
       <TranscriptPanel
         segments={segments}
         currentSegmentIndex={currentSegmentIndex}

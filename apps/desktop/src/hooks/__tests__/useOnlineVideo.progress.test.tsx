@@ -9,10 +9,14 @@ import { VideoSourceLoader } from "@/components/VideoSourceLoader";
 const wire = vi.hoisted(() => ({
   available: true,
   ensure: vi.fn(),
+  close: vi.fn(async () => undefined),
   convert: vi.fn(async (src: string) => src),
 }));
 vi.mock("@/commands", () => ({ convertFileSrc: wire.convert }));
-vi.mock("@/commands/online-video-cache", () => ({ ensureOnlineVideo: wire.ensure }));
+vi.mock("@/commands/online-video-cache", () => ({
+  openOnlineVideoPlayback: wire.ensure,
+  closeOnlineVideoStream: wire.close,
+}));
 vi.mock("@/hooks/useVideoProviders", () => ({
   useVideoProviders: () => ({ ready: true, providers: wire.available ? [{ id: "bilibili" }] : [] }),
 }));
@@ -27,7 +31,12 @@ afterEach(async () => {
 });
 it("原进度元数据透传并清除后续未知消息前的旧code，换语不重新取源", async () => {
   let report!: (value: OnlineVideoCacheProgress) => void;
-  let finish!: (value: { localPath: string }) => void;
+  let finish!: (value: {
+    mode: "local";
+    localPath: string;
+    fileSize: number;
+    cached: boolean;
+  }) => void;
   let signal!: AbortSignal;
   wire.ensure.mockImplementation((_target, options) => {
     report = options.onProgress;
@@ -87,9 +96,37 @@ it("原进度元数据透传并清除后续未知消息前的旧code，换语不
   await act(async () => desktopLocaleSource.setLocale("zh-TW"));
   expect(host.textContent).toContain(unknown.message);
   expect(wire.ensure).toHaveBeenCalledTimes(1);
-  await act(async () => finish({ localPath: "/raw/video.mp4" }));
+  await act(async () =>
+    finish({ mode: "local", localPath: "/raw/video.mp4", fileSize: 10, cached: false })
+  );
   expect(source.videoUrl).toBe("/raw/video.mp4");
+  expect(source.mode).toBe("local");
   expect(wire.convert).toHaveBeenCalledTimes(1);
+});
+
+it("流式播放源直接返回本机代理地址不经 convertFileSrc，卸载时释放会话", async () => {
+  wire.ensure.mockResolvedValueOnce({
+    mode: "hls",
+    url: "http://127.0.0.1:24678/video-stream/tok/index.m3u8",
+    sessionId: "stream-session-1",
+  });
+  const meta = { type: "bilibili", bvid: "raw-stream", cid: "1" };
+  let source!: ReturnType<typeof useOnlineVideo>;
+  function View() {
+    source = useOnlineVideo(meta);
+    return null;
+  }
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root?.render(<View />));
+  expect(source.videoUrl).toBe("http://127.0.0.1:24678/video-stream/tok/index.m3u8");
+  expect(source.mode).toBe("hls");
+  expect(source.loading).toBe(false);
+  expect(wire.convert).not.toHaveBeenCalled();
+  await act(async () => root?.unmount());
+  root = undefined;
+  expect(wire.close).toHaveBeenCalledWith("stream-session-1");
 });
 
 it("缺少提供方事实随语言投影，启用后的未知同文字服务错误保原诊断且不重试", async () => {

@@ -271,21 +271,45 @@ export default class MediaUtil {
   static async extractAudioForTranscription(
     videoPath: string,
     outputPath: string,
-    onProgress?: (progress: number) => void
+    onProgress?: (progress: number) => void,
+    signal?: AbortSignal,
+    options: { hls?: boolean } = {}
   ): Promise<void> {
+    signal?.throwIfAborted();
     await FfmpegService.ensureFluentFfmpegPath();
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
-      ffmpeg(videoPath)
+      const command = ffmpeg(videoPath)
         .noVideo()
         .audioChannels(1) // 单声道
         .audioFrequency(16000) // 16kHz - Whisper 原生采样率
         .audioCodec("libmp3lame")
-        .audioBitrate("64k") // 语音识别不需要高比特率
-        .on("progress", progress => {
-          if (onProgress) onProgress(progress.percent || 0);
+        .audioBitrate("64k"); // 语音识别不需要高比特率
+      // 清单已在宿主校验并改写；代理的资源 ID 不保证带有原始扩展名。
+      if (options.hls)
+        command.inputOptions([
+          "-protocol_whitelist http,tcp,crypto",
+          "-allowed_extensions ALL",
+          "-extension_picky 0",
+        ]);
+      const cancel = () => command.kill("SIGKILL");
+      const complete = (error?: Error) => {
+        signal?.removeEventListener("abort", cancel);
+        if (signal?.aborted)
+          reject(signal.reason ?? new DOMException("音频提取已取消", "AbortError"));
+        else if (error) reject(error);
+        else resolve();
+      };
+      signal?.addEventListener("abort", cancel, { once: true });
+      command
+        .on("start", () => {
+          if (signal?.aborted) cancel();
         })
-        .on("end", () => resolve())
-        .on("error", reject)
+        .on("progress", progress => {
+          if (!signal?.aborted && onProgress) onProgress(progress.percent || 0);
+        })
+        .on("end", () => complete())
+        .on("error", complete)
         .output(outputPath)
         .run();
     });

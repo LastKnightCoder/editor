@@ -79,7 +79,8 @@ function validateResolved(value: ResolvedVideo): ResolvedVideo {
   };
 }
 
-const isStream = (value: unknown) => isRecord(value) && typeof value.url === "string";
+const isStream = (value: unknown): value is { url: string; headers?: Record<string, string> } =>
+  isRecord(value) && typeof value.url === "string";
 
 const stream = (value: { url: string; headers?: Record<string, string> }) => ({
   url: value.url,
@@ -93,6 +94,21 @@ const stream = (value: { url: string; headers?: Record<string, string> }) => ({
       }
     : {}),
 });
+
+const isHttpStream = (
+  value: unknown
+): value is { url: string; headers?: Record<string, string> } => {
+  if (!isStream(value)) return false;
+  try {
+    const { protocol } = new URL(value.url);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+const optionalExpiresAt = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 
 function validatePlayback(value: VideoPlaybackSource): VideoPlaybackSource {
   if (isRecord(value) && value.kind === "file" && isStream(value.stream))
@@ -113,6 +129,24 @@ function validatePlayback(value: VideoPlaybackSource): VideoPlaybackSource {
       ...(videoFormat ? { videoFormat } : {}),
       ...(audioFormat ? { audioFormat } : {}),
       ...(proxy ? { proxy } : {}),
+    };
+  }
+  if (isRecord(value) && value.kind === "stream" && isHttpStream(value.stream)) {
+    const mimeType = optionalText(value.mimeType);
+    const expiresAt = optionalExpiresAt(value.expiresAt);
+    return {
+      kind: "stream",
+      stream: stream(value.stream),
+      ...(mimeType ? { mimeType } : {}),
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+    };
+  }
+  if (isRecord(value) && value.kind === "hls" && isHttpStream(value.stream)) {
+    const expiresAt = optionalExpiresAt(value.expiresAt);
+    return {
+      kind: "hls",
+      stream: stream(value.stream),
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
     };
   }
   throw new VideoHostFailure("playback");

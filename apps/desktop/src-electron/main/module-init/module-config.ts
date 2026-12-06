@@ -216,7 +216,7 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
   {
     name: "online-video-cache",
     layer: InitLayer.BACKGROUND,
-    dependencies: ["logger", "resource"],
+    dependencies: ["logger", "resource", "server"],
     init: () => onlineVideoCacheModule.init(),
   },
   {

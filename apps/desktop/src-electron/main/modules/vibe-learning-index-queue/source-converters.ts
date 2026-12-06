@@ -1,4 +1,6 @@
 import { basename } from "node:path";
+import { createReadStream } from "node:fs";
+import { createHash } from "node:crypto";
 import log from "electron-log";
 import databaseModule from "../database";
 import ContentTable from "../tables/content";
@@ -6,7 +8,12 @@ import { type MaterialSourceMeta, type NoteSourceMeta } from "@/types/vibe-learn
 import { onlineVideoRef } from "@/types/online-video";
 import { getMarkdownText } from "../../services/content-conversion";
 import { buildMaterialResourceMarkdown } from "../vl-material-resource";
-import { ensureOnlineVideo, getOnlineVideoCacheStatus } from "../online-video-cache";
+import {
+  ensureOnlineVideoMedia,
+  getOnlineVideoCacheStatus,
+  onlineVideoCacheId,
+  releaseOnlineVideoMedia,
+} from "../online-video-cache";
 import type { VibeLearningIndexQueue } from "./index";
 import { libraryExecution, libraryRegistry } from "../../services/library-storage/host";
 
@@ -82,7 +89,7 @@ export async function processNoteResource(
  * 处理在线视频：经提供方插件取源并缓存到本地，然后走统一媒体处理管线
  */
 export async function processOnlineVideo(
-  manager: VibeLearningIndexQueue,
+  manager: Pick<VibeLearningIndexQueue, "processingStatus" | "emit" | "processMediaResource">,
   resourceId: number,
   providerId: string,
   sourceMetaInfo: string,
@@ -107,14 +114,30 @@ export async function processOnlineVideo(
     manager.processingStatus.set(resourceId, "downloading");
     manager.emit("status-change", resourceId, "downloading");
   }
-  const { localPath } = cached ?? (await scoped(() => ensureOnlineVideo(target)));
-  log.info(`[VibeLearningIndexQueue] Online video ready: ${localPath}`);
-  return manager.processMediaResource(
-    localPath,
-    resourceId,
-    title,
-    mainDbName,
-    `online:${providerId}:${basename(localPath)}`,
-    pageUrl
-  );
+  const media = cached
+    ? { localPath: cached.localPath, mediaKind: "video" as const, temporary: false as const }
+    : await scoped(() => ensureOnlineVideoMedia(target));
+  log.info(`[VibeLearningIndexQueue] Online video ready: ${media.localPath}`);
+  try {
+    let sourceStableId = `online:${providerId}:${basename(media.localPath)}`;
+    if (media.temporary) {
+      const identity = await scoped(() => onlineVideoCacheId(target));
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(media.localPath)) hash.update(chunk);
+      // 远程媒体身份包含内容摘要，不让临时路径和 mtime 使转录缓存失效。
+      sourceStableId = `remote:online:${identity}:${hash.digest("hex")}`;
+    }
+    return await manager.processMediaResource(
+      media.localPath,
+      resourceId,
+      title,
+      mainDbName,
+      sourceStableId,
+      pageUrl
+    );
+  } finally {
+    if (media.temporary) {
+      await releaseOnlineVideoMedia(media.temporaryId);
+    }
+  }
 }

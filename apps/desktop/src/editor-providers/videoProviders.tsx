@@ -12,7 +12,10 @@ import OnlineVideoSelectModal, {
 } from "@/components/OnlineVideoSelectModal";
 import { getVideoProviders } from "@/commands/plugin-video";
 import { useOnlineVideo } from "@/hooks/useOnlineVideo";
+import { useRemoteVideoStream } from "@/hooks/useRemoteVideoStream";
+import useSettingStore from "@/stores/useSettingStore";
 import { buildOnlineVideoMeta, isOnlineVideoType } from "@/types/online-video";
+import { isHlsVideoUrl } from "@/utils/video";
 
 import { showMediaNode } from "./mediaModalHost";
 
@@ -25,7 +28,10 @@ import { showMediaNode } from "./mediaModalHost";
 
 const OnlineContent: VideoContentProvider["Content"] = ({ element, renderPlayback }) => {
   const providerId = String(element.metaInfo?.type);
-  const { videoUrl, loading, error, streamProgress, retry } = useOnlineVideo(element.metaInfo);
+  const { videoUrl, mode, loading, error, streamProgress, retry } = useOnlineVideo(
+    element.metaInfo
+  );
+  const isStreaming = mode === "stream" || mode === "hls";
   return (
     <>
       <OnlineVideoLoader
@@ -40,15 +46,24 @@ const OnlineContent: VideoContentProvider["Content"] = ({ element, renderPlaybac
         streamProgress={streamProgress}
         onRetry={retry}
       />
-      {videoUrl && !loading && !error ? renderPlayback(videoUrl) : null}
+      {videoUrl && !loading && !error ? renderPlayback(videoUrl, !isStreaming) : null}
     </>
   );
 };
 
 const RemoteContent: VideoContentProvider["Content"] = ({ element, renderPlayback }) => {
-  const { videoUrl, loading, error, streamProgress, retry } = useRemoteVideoWithContext(
-    element.src
+  const autoCacheRemoteVideo = useSettingStore(state => state.setting.misc.video.autoCacheRemote);
+  const isHls = isHlsVideoUrl(element.src);
+  const remote = useRemoteVideoWithContext(
+    isHls ? undefined : element.src,
+    autoCacheRemoteVideo ? undefined : { autoDownload: false }
   );
+  const shouldStream = isHls || (!autoCacheRemoteVideo && remote.needsDownload);
+  const stream = useRemoteVideoStream(shouldStream ? element.src : undefined);
+  const videoUrl = shouldStream ? stream.streamUrl : remote.videoUrl;
+  const loading = shouldStream ? stream.loading : remote.loading;
+  const error = shouldStream ? stream.error : remote.error;
+  const retry = shouldStream ? stream.retry : remote.retry;
   return (
     <>
       <RemoteVideoLoader
@@ -56,7 +71,7 @@ const RemoteContent: VideoContentProvider["Content"] = ({ element, renderPlaybac
         framed
         loading={loading}
         error={error}
-        streamProgress={streamProgress}
+        streamProgress={shouldStream ? null : remote.streamProgress}
         onRetry={retry}
       />
       {videoUrl && !loading && !error ? renderPlayback(videoUrl, false) : null}

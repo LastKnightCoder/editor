@@ -61,3 +61,21 @@ export interface OnlineVideoCacheResult {
   fileSize: number;
   cached: boolean;
 }
+
+/** 播放取源结果：已缓存或下载型源返回本地路径，流式源返回本机代理地址与会话 ID。 */
+export type OnlineVideoPlaybackResult =
+  | { mode: "local"; localPath: string; fileSize: number; cached: boolean }
+  | { mode: "stream" | "hls"; url: string; sessionId: string };
+
+/** 转录/索引等需要本地媒体的结果：缓存型给视频文件，流式源按需仅提取音频文件。 */
+export type OnlineVideoMediaResult = {
+  localPath: string;
+  mediaKind: "video" | "audio";
+} & ({ temporary?: false } | { temporary: true; temporaryId: string });
+
+/** 远程公开视频直链流式会话结果。 */
+export interface RemoteVideoStreamResult {
+  mode: "stream" | "hls";
+  url: string;
+  sessionId: string;
+}

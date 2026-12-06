@@ -24,6 +24,8 @@ const wire = vi.hoisted(() => ({
   cacheStatus: vi.fn(),
   download: vi.fn(),
   ensureOnline: vi.fn(),
+  extractRemoteAudio: vi.fn(),
+  releaseMedia: vi.fn(async () => undefined),
   save: vi.fn(),
   edit: vi.fn(),
   stream: vi.fn(),
@@ -44,7 +46,11 @@ vi.mock("@/commands/remote-video-cache", () => ({
   getRemoteVideoCacheStatus: wire.cacheStatus,
   downloadRemoteVideoWithProgress: wire.download,
 }));
-vi.mock("@/commands/online-video-cache", () => ({ ensureOnlineVideo: wire.ensureOnline }));
+vi.mock("@/commands/online-video-cache", () => ({
+  ensureOnlineVideoMedia: wire.ensureOnline,
+  extractRemoteVideoAudio: wire.extractRemoteAudio,
+  releaseOnlineVideoMedia: wire.releaseMedia,
+}));
 vi.mock("@/hooks/useVideoProviders", () => ({ useVideoProviders: () => ({ providers: [] }) }));
 vi.mock("@/services/piLLM", () => ({ piStreamText: wire.stream }));
 
@@ -947,4 +953,84 @@ it("等待模型目录时切换视频仍转录原视频且不覆盖新页面", a
   expect(wire.extract).toHaveBeenCalledWith("/original.mp4");
   expect(wire.save.mock.calls[0][0]).toBe(note.id);
   expect(saved).not.toHaveBeenCalled();
+});
+
+it("流式音频在后台优化和异步说话人处理结束前保留，结束后释放且不重复提取", async () => {
+  configureOptimization();
+  const completion = deferred<PiChatResult>();
+  wire.stream.mockReturnValue({ result: completion.promise, cancel: wire.cancel });
+  const media = {
+    localPath: "/temp/tau-stream-audio-test.mp3",
+    mediaKind: "audio",
+    temporary: true,
+    temporaryId: "audio-lease",
+  };
+  wire.extractRemoteAudio.mockResolvedValueOnce(media);
+  const refined = deferred<NonNullable<VideoNote["transcriptSegments"]>>();
+  const refine = vi.fn(() => refined.promise);
+  function TemporaryView() {
+    workflow = useVideoNoteTranscription({
+      videoNote: { ...note, metaInfo: { type: "remote", url: "https://cdn.test/a.m3u8" } },
+      onTranscriptSaved: saved,
+      refineSegments: refine,
+    });
+    return null;
+  }
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <TemporaryView />
+      </QueryClientProvider>
+    )
+  );
+  await act(async () => workflow.transcribe({ ...selection, optimize: true }));
+  expect(wire.extract).not.toHaveBeenCalled();
+  expect(wire.transcribe).toHaveBeenCalledWith(
+    media.localPath,
+    expect.anything(),
+    expect.anything()
+  );
+  expect(wire.releaseMedia).not.toHaveBeenCalled();
+  await act(async () =>
+    completion.resolve({
+      ok: true,
+      aborted: false,
+      text: "00:00.000:优化句\n",
+      reasoning: "",
+      message: null,
+    })
+  );
+  expect(refine).toHaveBeenCalledWith(
+    media.localPath,
+    expect.anything(),
+    expect.anything(),
+    expect.anything()
+  );
+  expect(wire.releaseMedia).not.toHaveBeenCalled();
+  await act(async () =>
+    refined.resolve([{ text: "优化句", start: 0, end: 2000, speakerId: "S1" }])
+  );
+  expect(saved).toHaveBeenCalledWith(
+    expect.objectContaining({
+      transcriptSegments: [{ text: "优化句", start: 0, end: 2000, speakerId: "S1" }],
+    })
+  );
+  expect(wire.releaseMedia).toHaveBeenCalledExactlyOnceWith(media);
+});
+
+it("流式 ASR 失败也释放临时音频且不写入转录", async () => {
+  const media = {
+    localPath: "/temp/audio.mp3",
+    mediaKind: "audio",
+    temporary: true,
+    temporaryId: "failed-lease",
+  };
+  wire.extractRemoteAudio.mockResolvedValueOnce(media);
+  wire.transcribe.mockResolvedValueOnce({ success: false, error: "ASR failed" });
+  await render({
+    current: { ...note, metaInfo: { type: "remote", url: "https://cdn.test/a.m3u8" } },
+  });
+  await act(async () => workflow.transcribe(selection));
+  expect(wire.releaseMedia).toHaveBeenCalledExactlyOnceWith(media);
+  expect(wire.save).not.toHaveBeenCalled();
 });

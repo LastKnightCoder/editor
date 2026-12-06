@@ -1,8 +1,9 @@
 import { VideoHostFailure } from "../../../shared/video-host-failure";
 import { VideoCacheFailure, type VideoCacheResponse } from "../../../shared/video-cache-failure";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -17,11 +18,21 @@ import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
 import { containsPath, writeJsonAtomically } from "../services/library-storage/files";
 import { isMissingFile } from "../services/library-storage/error";
 import FfmpegService from "../utils/FfmpegService";
+import MediaUtil from "../utils/MediaUtil";
 import YtDlpService, { createYtDlpDownloadFailure } from "../utils/YtDlpService";
 import { pluginVideoRelay } from "../services/plugin-video";
+import {
+  isHttpVideoUrl,
+  onlineVideoStreamService,
+  type StreamRefreshFn,
+} from "../services/online-video-stream";
+import { isHlsVideoUrl } from "../services/online-video-hls";
 import type {
   OnlineVideoCacheProgress,
   OnlineVideoCacheResult,
+  OnlineVideoMediaResult,
+  OnlineVideoPlaybackResult,
+  RemoteVideoStreamResult,
 } from "../../../shared/video-renderer";
 
 const CACHE_DIR = "online-video-cache";
@@ -206,7 +217,7 @@ async function fetchSource(
     path.join(dir, name)
   );
   try {
-    if (source.kind === "file") {
+    if (source.kind === "file" || source.kind === "stream") {
       await download(source.stream, temporary[2], signal, (downloaded, total) =>
         report({
           stage: "downloading",
@@ -217,6 +228,8 @@ async function fetchSource(
         })
       );
       await fs.rename(temporary[2], output);
+    } else if (source.kind === "hls") {
+      throw new VideoHostFailure("playback");
     } else if (source.kind === "split") {
       const progress: Progress = {
         stage: "downloading",
@@ -299,15 +312,89 @@ interface Flight {
 }
 const flights = new Map<string, Flight>();
 
-/** 确保视频已缓存到本地：命中缓存不调用插件取流，同一视频并发请求共用一次下载。 */
-export async function ensureOnlineVideo(
+const isStreamingSource = (
+  source: VideoPlaybackSource
+): source is Extract<VideoPlaybackSource, { kind: "stream" | "hls" }> =>
+  source.kind === "stream" || source.kind === "hls";
+
+function createStreamRefresh(
   target: OnlineVideoTarget,
-  options: { signal?: AbortSignal; onProgress?: (progress: Progress) => void } = {}
+  expectedKind: "stream" | "hls"
+): StreamRefreshFn {
+  return async signal => {
+    const next = await pluginVideoRelay.call(
+      { kind: "playback", pluginId: target.providerId, ref: target.ref },
+      signal
+    );
+    if (next.kind !== expectedKind) return null;
+    return {
+      stream: next.stream,
+      ...(next.kind === "stream" && next.mimeType ? { mimeType: next.mimeType } : {}),
+      ...(next.expiresAt !== undefined ? { expiresAt: next.expiresAt } : {}),
+    };
+  };
+}
+
+const temporaryMedia = new Map<string, { localPath: string; ownerId?: number }>();
+const temporaryOwners = new WeakSet<WebContents>();
+
+export async function releaseOnlineVideoMedia(
+  temporaryId: string,
+  ownerId?: number
+): Promise<void> {
+  const entry = temporaryMedia.get(temporaryId);
+  if (!entry || (ownerId !== undefined && entry.ownerId !== ownerId)) return;
+  try {
+    await fs.rm(entry.localPath, { force: true });
+    temporaryMedia.delete(temporaryId);
+  } catch {
+    log.warn("[online-video-stream] 临时音频清理失败");
+  }
+}
+
+function rememberTemporaryMedia(localPath: string, owner?: WebContents): OnlineVideoMediaResult {
+  const temporaryId = randomUUID();
+  temporaryMedia.set(temporaryId, { localPath, ownerId: owner?.id });
+  if (owner && !temporaryOwners.has(owner)) {
+    temporaryOwners.add(owner);
+    const ownerId = owner.id;
+    const release = () => {
+      for (const [id, entry] of temporaryMedia)
+        if (entry.ownerId === ownerId) void releaseOnlineVideoMedia(id, ownerId);
+    };
+    owner.once("destroyed", release);
+    owner.on("did-navigate", release);
+    owner.on("render-process-gone", release);
+  }
+  return { localPath, mediaKind: "audio", temporary: true, temporaryId };
+}
+
+async function extractAudioFromStream(
+  streamUrl: string,
+  signal?: AbortSignal,
+  onPercent?: (percent: number) => void,
+  hls = false
+): Promise<string> {
+  const outputPath = path.join(os.tmpdir(), `tau-stream-audio-${randomUUID()}.mp3`);
+  try {
+    await MediaUtil.extractAudioForTranscription(streamUrl, outputPath, onPercent, signal, { hls });
+    signal?.throwIfAborted();
+    return outputPath;
+  } catch (error) {
+    await fs.rm(outputPath, { force: true }).catch(() => undefined);
+    if (signal?.aborted) throw error;
+    log.warn("[online-video-stream] 音频提取失败");
+    throw new VideoHostFailure("playback");
+  }
+}
+
+async function ensureOnlineVideoFlight(
+  directory: string,
+  id: string,
+  target: OnlineVideoTarget,
+  options: { signal?: AbortSignal; onProgress?: (progress: Progress) => void },
+  preloadedSource?: VideoPlaybackSource
 ): Promise<OnlineVideoCacheResult> {
-  const directory = appDir();
-  const id = await onlineVideoCacheId(target, options.signal);
-  const cached = await readCached(id);
-  if (cached) return cached;
   const flightKey = directory + "\0" + id;
   let flight = flights.get(flightKey);
   if (!flight) {
@@ -315,10 +402,12 @@ export async function ensureOnlineVideo(
     const listeners = new Set<(progress: Progress) => void>();
     const report = throttle(progress => listeners.forEach(listener => listener(progress)));
     const promise = (async () => {
-      const source = await pluginVideoRelay.call(
-        { kind: "playback", pluginId: target.providerId, ref: target.ref },
-        controller.signal
-      );
+      const source =
+        preloadedSource ??
+        (await pluginVideoRelay.call(
+          { kind: "playback", pluginId: target.providerId, ref: target.ref },
+          controller.signal
+        ));
       const localPath = await fetchSource(source, id, controller.signal, report);
       const { size } = await fs.stat(localPath);
       const now = new Date().toISOString();
@@ -367,6 +456,153 @@ export async function ensureOnlineVideo(
   }
 }
 
+/** 确保视频已缓存到本地：命中缓存不调用插件取流，同一视频并发请求共用一次下载。 */
+export async function ensureOnlineVideo(
+  target: OnlineVideoTarget,
+  options: { signal?: AbortSignal; onProgress?: (progress: Progress) => void } = {}
+): Promise<OnlineVideoCacheResult> {
+  const directory = appDir();
+  const id = await onlineVideoCacheId(target, options.signal);
+  const cached = await readCached(id);
+  if (cached) return cached;
+  return ensureOnlineVideoFlight(directory, id, target, options);
+}
+
+/**
+ * 打开在线视频用于播放：
+ * - 已缓存直接走本地；
+ * - 插件返回 stream / hls 时签发本机流式代理会话直接起播；
+ * - 返回 file / split / extract 时沿用既有缓存管线（不重复调用 getPlayback）。
+ */
+export async function openOnlineVideoPlayback(
+  owner: WebContents | null,
+  target: OnlineVideoTarget,
+  options: { signal?: AbortSignal; onProgress?: (progress: Progress) => void } = {}
+): Promise<OnlineVideoPlaybackResult> {
+  const directory = appDir();
+  const id = await onlineVideoCacheId(target, options.signal);
+  const cached = await readCached(id);
+  if (cached) return { mode: "local", ...cached };
+  if (flights.has(directory + "\0" + id)) {
+    const result = await ensureOnlineVideoFlight(directory, id, target, options);
+    return { mode: "local", ...result };
+  }
+  const source = await pluginVideoRelay.call(
+    { kind: "playback", pluginId: target.providerId, ref: target.ref },
+    options.signal
+  );
+  options.signal?.throwIfAborted();
+  if (isStreamingSource(source)) {
+    if (!isHttpVideoUrl(source.stream.url)) throw new VideoHostFailure("playback");
+    const opened = onlineVideoStreamService.openStream({
+      owner,
+      providerId: target.providerId,
+      kind: source.kind,
+      stream: source.stream,
+      ...(source.kind === "stream" && source.mimeType ? { mimeType: source.mimeType } : {}),
+      ...(source.expiresAt !== undefined ? { expiresAt: source.expiresAt } : {}),
+      refresh: createStreamRefresh(target, source.kind),
+    });
+    return { mode: opened.mode, url: opened.url, sessionId: opened.sessionId };
+  }
+  const result = await ensureOnlineVideoFlight(directory, id, target, options, source);
+  return { mode: "local", ...result };
+}
+
+/**
+ * 为转录 / 索引准备本地媒体：
+ * 已有缓存或下载型源返回视频文件；流式源（stream / hls）按需仅经本机代理抽取临时音频轨。
+ */
+export async function ensureOnlineVideoMedia(
+  target: OnlineVideoTarget,
+  options: {
+    signal?: AbortSignal;
+    onProgress?: (progress: Progress) => void;
+    owner?: WebContents;
+  } = {}
+): Promise<OnlineVideoMediaResult> {
+  const directory = appDir();
+  const id = await onlineVideoCacheId(target, options.signal);
+  const cached = await readCached(id);
+  if (cached) return { localPath: cached.localPath, mediaKind: "video" };
+  if (flights.has(directory + "\0" + id)) {
+    const result = await ensureOnlineVideoFlight(directory, id, target, options);
+    return { localPath: result.localPath, mediaKind: "video" };
+  }
+  const source = await pluginVideoRelay.call(
+    { kind: "playback", pluginId: target.providerId, ref: target.ref },
+    options.signal
+  );
+  options.signal?.throwIfAborted();
+  if (isStreamingSource(source)) {
+    if (!isHttpVideoUrl(source.stream.url)) throw new VideoHostFailure("playback");
+    const opened = onlineVideoStreamService.openStream({
+      owner: options.owner ?? null,
+      providerId: target.providerId,
+      kind: source.kind,
+      stream: source.stream,
+      ...(source.kind === "stream" && source.mimeType ? { mimeType: source.mimeType } : {}),
+      ...(source.expiresAt !== undefined ? { expiresAt: source.expiresAt } : {}),
+      refresh: createStreamRefresh(target, source.kind),
+    });
+    const report = options.onProgress ? throttle(options.onProgress) : undefined;
+    try {
+      const localPath = await extractAudioFromStream(
+        opened.url,
+        options.signal,
+        percent => report?.({ stage: "downloading", code: "video.downloading", percent }),
+        opened.mode === "hls"
+      );
+      return rememberTemporaryMedia(localPath, options.owner);
+    } finally {
+      onlineVideoStreamService.close(opened.sessionId);
+    }
+  }
+  const result = await ensureOnlineVideoFlight(directory, id, target, options, source);
+  return { localPath: result.localPath, mediaKind: "video" };
+}
+
+export function openRemoteVideoStream(
+  owner: WebContents | null,
+  url: string
+): RemoteVideoStreamResult {
+  if (!isHttpVideoUrl(url)) throw new VideoHostFailure("playback");
+  const opened = onlineVideoStreamService.openStream({
+    owner,
+    kind: isHlsVideoUrl(url) ? "hls" : "stream",
+    stream: { url },
+  });
+  return { mode: opened.mode, url: opened.url, sessionId: opened.sessionId };
+}
+
+export async function extractRemoteVideoAudio(
+  url: string,
+  options: {
+    signal?: AbortSignal;
+    onProgress?: (progress: Progress) => void;
+    owner?: WebContents;
+  } = {}
+): Promise<OnlineVideoMediaResult> {
+  if (!isHttpVideoUrl(url)) throw new VideoHostFailure("playback");
+  const opened = onlineVideoStreamService.openStream({
+    owner: options.owner ?? null,
+    kind: isHlsVideoUrl(url) ? "hls" : "stream",
+    stream: { url },
+  });
+  const report = options.onProgress ? throttle(options.onProgress) : undefined;
+  try {
+    const localPath = await extractAudioFromStream(
+      opened.url,
+      options.signal,
+      percent => report?.({ stage: "downloading", code: "video.downloading", percent }),
+      opened.mode === "hls"
+    );
+    return rememberTemporaryMedia(localPath, options.owner);
+  } finally {
+    onlineVideoStreamService.close(opened.sessionId);
+  }
+}
+
 export interface OnlineVideoCacheEntry extends CacheEntry {
   id: string;
 }
@@ -401,39 +637,117 @@ function send(sender: WebContents, progress: OnlineVideoCacheProgress) {
   if (!sender.isDestroyed()) sender.send("online-video-cache:progress", progress);
 }
 
+let knownProviders = new Set<string>();
+let unsubscribeProviders: (() => void) | null = null;
+
+async function runCancellableRequest<Result>(
+  event: { sender: WebContents },
+  requestId: string,
+  execute: (signal: AbortSignal, onProgress: (progress: Progress) => void) => Promise<Result>
+): Promise<VideoCacheResponse<Result>> {
+  const key = requestKey(event.sender.id, requestId);
+  try {
+    if (requests.has(key)) throw new VideoCacheFailure("duplicate");
+    const controller = new AbortController();
+    requests.set(key, { owner: event.sender.id, controller });
+    const release = () => controller.abort();
+    event.sender.once("destroyed", release);
+    event.sender.once("did-navigate", release);
+    event.sender.once("render-process-gone", release);
+    try {
+      return {
+        ok: true,
+        value: await execute(controller.signal, progress =>
+          send(event.sender, { ...progress, requestId })
+        ),
+      };
+    } finally {
+      requests.delete(key);
+      event.sender.off("destroyed", release);
+      event.sender.off("did-navigate", release);
+      event.sender.off("render-process-gone", release);
+    }
+  } catch (error) {
+    if (error instanceof VideoCacheFailure || error instanceof VideoHostFailure)
+      return { ok: false, failure: error.toData() };
+    throw error;
+  }
+}
+
 export async function init() {
+  unsubscribeProviders?.();
+  knownProviders = new Set(pluginVideoRelay.providers().providers.map(provider => provider.id));
+  unsubscribeProviders = pluginVideoRelay.subscribeProviders(state => {
+    const active = new Set(state.providers.map(provider => provider.id));
+    for (const previous of knownProviders) {
+      if (!active.has(previous)) onlineVideoStreamService.closeProvider(previous);
+    }
+    knownProviders = active;
+  });
+
   registerLibraryHandler(
     "online-video-cache:ensure",
     async (
       event,
       requestId: string,
       target: OnlineVideoTarget
-    ): Promise<VideoCacheResponse<OnlineVideoCacheResult>> => {
-      const key = requestKey(event.sender.id, requestId);
+    ): Promise<VideoCacheResponse<OnlineVideoCacheResult>> =>
+      runCancellableRequest(event, requestId, (signal, onProgress) =>
+        ensureOnlineVideo(target, { signal, onProgress })
+      )
+  );
+  registerLibraryHandler(
+    "online-video-cache:open",
+    async (
+      event,
+      requestId: string,
+      target: OnlineVideoTarget
+    ): Promise<VideoCacheResponse<OnlineVideoPlaybackResult>> =>
+      runCancellableRequest(event, requestId, (signal, onProgress) =>
+        openOnlineVideoPlayback(event.sender, target, { signal, onProgress })
+      )
+  );
+  registerLibraryHandler(
+    "online-video-cache:ensure-media",
+    async (
+      event,
+      requestId: string,
+      target: OnlineVideoTarget
+    ): Promise<VideoCacheResponse<OnlineVideoMediaResult>> =>
+      runCancellableRequest(event, requestId, (signal, onProgress) =>
+        ensureOnlineVideoMedia(target, { signal, onProgress, owner: event.sender })
+      )
+  );
+  ipcMain.handle("online-video-stream:release-media", (event, temporaryId: string) => {
+    if (typeof temporaryId === "string")
+      return releaseOnlineVideoMedia(temporaryId, event.sender.id);
+  });
+  ipcMain.handle("online-video-stream:close", (event, sessionId: string) => {
+    if (typeof sessionId === "string" && sessionId)
+      onlineVideoStreamService.close(sessionId, event.sender.id);
+  });
+  ipcMain.handle(
+    "remote-video-stream:open",
+    (event, url: string): VideoCacheResponse<RemoteVideoStreamResult> => {
       try {
-        if (requests.has(key)) throw new VideoCacheFailure("duplicate");
-        const controller = new AbortController();
-        requests.set(key, { owner: event.sender.id, controller });
-        const release = () => controller.abort();
-        event.sender.once("destroyed", release);
-        try {
-          return {
-            ok: true,
-            value: await ensureOnlineVideo(target, {
-              signal: controller.signal,
-              onProgress: progress => send(event.sender, { ...progress, requestId }),
-            }),
-          };
-        } finally {
-          requests.delete(key);
-          event.sender.off("destroyed", release);
-        }
+        return { ok: true, value: openRemoteVideoStream(event.sender, url) };
       } catch (error) {
         if (error instanceof VideoCacheFailure || error instanceof VideoHostFailure)
           return { ok: false, failure: error.toData() };
         throw error;
       }
     }
+  );
+  registerLibraryHandler(
+    "remote-video-stream:extract-audio",
+    async (
+      event,
+      requestId: string,
+      url: string
+    ): Promise<VideoCacheResponse<OnlineVideoMediaResult>> =>
+      runCancellableRequest(event, requestId, (signal, onProgress) =>
+        extractRemoteVideoAudio(url, { signal, onProgress, owner: event.sender })
+      )
   );
   registerLibraryHandler("online-video-cache:cancel", (event, requestId: string) => {
     const request = requests.get(requestKey(event.sender.id, requestId));

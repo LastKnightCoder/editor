@@ -3,6 +3,7 @@
  * 结果写回转录段的 speakerId，改过的名字存在条目自己的 speakers 里。只分出 1 位时不写说话人。
  */
 
+import { localMediaPath, releaseLocalMedia, type LocalMediaSource } from "./localMedia";
 import {
   useCallback,
   useEffect,
@@ -55,7 +56,7 @@ interface UseMediaNoteSpeakersOptions<T extends SpeakerRecord> {
   getLocalPath: (
     signal: AbortSignal,
     onProgress: (percent?: number) => void
-  ) => Promise<string | null>;
+  ) => Promise<LocalMediaSource | null>;
   /** 写回转录段（文字不变，只改 speakerId） */
   saveSegments: (
     record: T,
@@ -235,6 +236,7 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
     )
       return setConfirm({ kind: "rerun" });
     await runSpeakerTask(key, t("speakers.preparing"), async (signal, report) => {
+      let localSource: LocalMediaSource | null = null;
       try {
         if (!status.installed)
           await installDiarization((received, total) =>
@@ -246,7 +248,7 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
           );
         signal.throwIfAborted();
         report(t("speakers.preparing"));
-        const localPath = await commands.getLocalPath(signal, percent =>
+        localSource = await commands.getLocalPath(signal, percent =>
           report(
             typeof percent === "number"
               ? t("speakers.preparingPercent", { percent: formatNumber(Math.floor(percent)) })
@@ -254,9 +256,12 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
           )
         );
         signal.throwIfAborted();
-        if (!localPath) throw new Error("media file unavailable");
+        if (!localSource) throw new Error("media file unavailable");
         report(t("menu.speakersRunning"));
-        const result = applyTurns(transcribed, await runDiarization(localPath, undefined, signal));
+        const result = applyTurns(
+          transcribed,
+          await runDiarization(localMediaPath(localSource), undefined, signal)
+        );
         signal.throwIfAborted();
         const saved = await commands.saveSegments(current, result.segments, {});
         publishSpeakerSaved(key);
@@ -266,6 +271,8 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
         if (signal.aborted) return;
         console.error("Speaker diarization failed:", error);
         toast.error(t("speakers.failed"));
+      } finally {
+        await releaseLocalMedia(localSource);
       }
     });
   };

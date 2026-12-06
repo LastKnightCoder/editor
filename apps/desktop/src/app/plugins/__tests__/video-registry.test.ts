@@ -249,3 +249,46 @@ it("视频列表结构不合法时只丢弃列表，单个视频仍可添加", a
     items: [{ title: "第 1 集", url: "u1" }],
   });
 });
+
+it("校验 stream 与 hls 流式播放源，拒绝非 HTTP 地址和无效过期时间", async () => {
+  const registry = new RendererVideoRegistry(() => ({}));
+  let nextSource: unknown;
+  registry.register(
+    context("stream.video"),
+    definition("stream.video", () => instance({ getPlayback: async () => nextSource as never }))
+  );
+  const run = () =>
+    registry.execute({ kind: "playback", pluginId: "stream.video", ref: { id: "1" } });
+
+  nextSource = {
+    kind: "stream",
+    stream: {
+      url: "https://cdn.test/movie.mp4",
+      headers: { Cookie: "sid=1", Referer: "https://drive.test/" },
+    },
+    mimeType: "video/mp4",
+    expiresAt: 1_900_000_000_000,
+  };
+  expect(await run()).toEqual(nextSource);
+
+  nextSource = {
+    kind: "hls",
+    stream: { url: "https://cdn.test/master.m3u8" },
+    expiresAt: 1_900_000_000_000,
+  };
+  expect(await run()).toEqual(nextSource);
+
+  // 非 http/https 协议拒绝（防 SSRF / 本地文件泄露）
+  nextSource = { kind: "stream", stream: { url: "file:///etc/passwd" } };
+  await expect(run()).rejects.toThrow("播放源无效");
+
+  nextSource = { kind: "hls", stream: { url: "javascript:alert(1)" } };
+  await expect(run()).rejects.toThrow("播放源无效");
+
+  // 非法 expiresAt 按可选元数据省略，不阻断播放
+  nextSource = { kind: "stream", stream: { url: "https://cdn.test/v.mp4" }, expiresAt: -1 };
+  expect(await run()).toEqual({
+    kind: "stream",
+    stream: { url: "https://cdn.test/v.mp4" },
+  });
+});

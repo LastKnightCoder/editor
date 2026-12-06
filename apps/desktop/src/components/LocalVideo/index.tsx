@@ -2,8 +2,14 @@ import React, { useEffect, useRef, useState, memo, forwardRef, useCallback } fro
 import { useMemoizedFn } from "ahooks";
 import { getHomeDir } from "@/commands";
 import { remoteResourceToLocal } from "@/utils";
-import { resolveLocalMediaPath, toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
+import {
+  isDirectMediaUrl,
+  resolveLocalMediaPath,
+  toLocalMediaPreviewUrl,
+} from "@/utils/localMediaPath";
 import { resolveMediaSource } from "@/utils/mediaSource";
+import { useRemoteVideoStream } from "@/hooks/useRemoteVideoStream";
+import useSettingStore from "@/stores/useSettingStore";
 import { VideoPlayer, type VideoPlayerProps } from "@tau/shared";
 import {
   MissingSyncedResourceCard,
@@ -12,13 +18,17 @@ import {
 
 type LocalVideoProps = VideoPlayerProps & {
   src: string;
+  autoCacheRemote?: boolean;
   resolveResource?: (url: string) => Promise<string>;
   onLoadError?: (error: unknown) => void;
 };
 
 const LocalVideo = memo(
   forwardRef<HTMLVideoElement, LocalVideoProps>((props, ref) => {
-    const { src, children, resolveResource, onError, onLoadError, ...rest } = props;
+    const { src, children, autoCacheRemote, resolveResource, onError, onLoadError, ...rest } =
+      props;
+    const autoCacheSetting = useSettingStore(state => state.setting.misc.video.autoCacheRemote);
+    const autoCacheRemoteVideo = autoCacheRemote ?? autoCacheSetting;
     const loadError = useRef(onLoadError);
     loadError.current = onLoadError;
     const sourceVersion = useRef(0);
@@ -28,6 +38,12 @@ const LocalVideo = memo(
 
     const [previewUrl, setPreviewUrl] = useState<string>("");
     const [reloadNonce, setReloadNonce] = useState(0);
+    const needsProxy = /^https?:\/\//i.test(previewUrl) && !isDirectMediaUrl(previewUrl);
+    const stream = useRemoteVideoStream(needsProxy ? previewUrl : undefined);
+    const playbackUrl = needsProxy ? stream.streamUrl : previewUrl;
+    useEffect(() => {
+      if (stream.error) loadError.current?.(new Error(stream.error));
+    }, [stream.error]);
     const missing = useMissingSyncedResource(src, {
       onDownloaded: () => setReloadNonce(n => n + 1),
     });
@@ -67,7 +83,7 @@ const LocalVideo = memo(
           const resolved = await resolveMediaSource(src, {
             kind: "video",
             resolveCollaborationResource: resolveResource,
-            autoCacheRemote: true,
+            autoCacheRemote: autoCacheRemoteVideo,
             title: videoTitleRef.current,
           });
           if (version !== sourceVersion.current) return;
@@ -98,17 +114,25 @@ const LocalVideo = memo(
         }
       })();
       return cancelSource;
-    }, [src, resolveResource, getVideoElement, cancelSource, reloadNonce, missing.inspect]);
+    }, [
+      src,
+      autoCacheRemoteVideo,
+      resolveResource,
+      getVideoElement,
+      cancelSource,
+      reloadNonce,
+      missing.inspect,
+    ]);
 
     useEffect(() => {
       const videoElement = getVideoElement();
-      if (videoElement && previewUrl) {
+      if (videoElement && playbackUrl) {
         videoElement.currentTime = currentTime.current;
         if (playStatus.current) {
           void videoElement.play().catch(error => console.warn("[video] 无法恢复播放", error));
         }
       }
-    }, [previewUrl, getVideoElement]);
+    }, [playbackUrl, getVideoElement]);
 
     const handleOnError = useMemoizedFn(
       async (e: React.SyntheticEvent<HTMLVideoElement, Event>) => {
@@ -183,7 +207,7 @@ const LocalVideo = memo(
       );
     }
 
-    if (!previewUrl) {
+    if (!playbackUrl) {
       return null;
     }
 
@@ -191,7 +215,7 @@ const LocalVideo = memo(
       <VideoPlayer
         ref={setVideoRef}
         onError={handleOnError}
-        src={previewUrl}
+        src={playbackUrl}
         crossOrigin="anonymous"
         persistKey={src}
         {...rest}

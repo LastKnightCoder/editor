@@ -20,8 +20,9 @@ function useResource(url: string, { kind }: { kind: ResourceKind }): ResourceSta
     useOptionalService(IResourceService)?.remoteResourceToLocal ?? remoteResourceToLocal;
   const autoCacheImage = useSettingStore(state => state.setting.misc.image.autoCacheRemote);
   const autoCacheAudio = useSettingStore(state => state.setting.misc.audio.autoCacheRemote);
+  const autoCacheVideo = useSettingStore(state => state.setting.misc.video.autoCacheRemote);
   const autoCacheRemote =
-    kind === "image" ? autoCacheImage : kind === "audio" ? autoCacheAudio : kind === "video";
+    kind === "image" ? autoCacheImage : kind === "audio" ? autoCacheAudio : autoCacheVideo;
   const cacheKey = kind === "image" ? imagePreviewCacheKey(url, autoCacheRemote) : undefined;
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<ResolvedState>(() => {

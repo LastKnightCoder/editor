@@ -1,3 +1,4 @@
+import { localMediaPath, releaseLocalMedia, type LocalMediaSource } from "./localMedia";
 import type { TranscriptionProgress } from "../../../shared/media-progress";
 import { useVideoTranscriptionI18n } from "@/components/VideoNotePanel/video-transcription.i18n";
 import {
@@ -115,7 +116,7 @@ export interface UseMediaNoteTranscriptionOptions {
   getLocalPath: (
     signal: AbortSignal,
     report: (progress: VideoTranscriptionProgress) => void
-  ) => Promise<string | null>;
+  ) => Promise<LocalMediaSource | null>;
   /** 写库命令，按当前资料库连接绑定后调用 */
   saveTranscript: (
     id: number,
@@ -366,6 +367,7 @@ export function useMediaNoteTranscription({
       setIsTranscribing(true);
       setProgress({ kind: "preparing" });
       let assetsMissing = false;
+      let localSource: LocalMediaSource | null = null;
 
       try {
         const catalog = await getModels();
@@ -383,11 +385,11 @@ export function useMediaNoteTranscription({
           finish();
           return;
         }
-        const videoPath = await transcriptCommands.getLocalPath(controller.signal, value => {
+        localSource = await transcriptCommands.getLocalPath(controller.signal, value => {
           if (!controller.signal.aborted) setProgress(value);
         });
         if (controller.signal.aborted) return;
-        if (!videoPath) {
+        if (!localSource) {
           toast.warning(videoTranscriptionT("notice.notCached"));
           if (transcriptionTask.current === controller) transcriptionTask.current = null;
           finish();
@@ -395,7 +397,10 @@ export function useMediaNoteTranscription({
         }
 
         setProgress({ kind: "extracting" });
-        const extractResult = await extractAudioFromVideo(videoPath);
+        const extractResult =
+          typeof localSource !== "string" && localSource.mediaKind === "audio"
+            ? { success: true, audioPath: localSource.localPath }
+            : await extractAudioFromVideo(localMediaPath(localSource));
         if (controller.signal.aborted) return;
         if (!extractResult.success || !extractResult.audioPath) {
           throw extractResult.error
@@ -448,13 +453,15 @@ export function useMediaNoteTranscription({
         if (options.useLLMOptimization && wordSegments?.length) {
           if (transcriptionTask.current === controller) transcriptionTask.current = null;
           setProgress({ kind: "optimizing" });
+          const retainedSource = localSource;
+          localSource = null;
           void optimizeAndSave(
             wordSegments,
             detected || "auto",
             selection.keepWords,
             refineSegments &&
               ((segments, signal) => refineSegments(audioPath, segments, selection, signal))
-          );
+          ).finally(() => releaseLocalMedia(retainedSource));
           return;
         }
 
@@ -526,6 +533,8 @@ export function useMediaNoteTranscription({
           );
         if (transcriptionTask.current === controller) transcriptionTask.current = null;
         finish();
+      } finally {
+        await releaseLocalMedia(localSource);
       }
     }
   );

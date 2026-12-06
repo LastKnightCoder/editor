@@ -58,6 +58,14 @@ export class PluginMediaRelay<
     return this.hostFor(null)?.state ?? { ready: false, providers: [] };
   }
 
+  subscribeProviders(listener: (state: VideoProvidersState) => void): () => void {
+    const wrapped = () => listener(this.providers());
+    this.providerListeners.add(wrapped);
+    return () => {
+      this.providerListeners.delete(wrapped);
+    };
+  }
+
   waitUntilReady(signal: AbortSignal): Promise<VideoProvidersState> {
     signal.throwIfAborted();
     if (this.providers().ready) return Promise.resolve(this.providers());

@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
     misc: {
       image: { autoCacheRemote: true },
       audio: { autoCacheRemote: false },
+      video: { autoCacheRemote: true },
     },
     appearance: { image: { borderRadius: "md" } },
   },

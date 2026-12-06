@@ -1,6 +1,6 @@
 /**
- * 视频笔记取源：按 metaInfo 选视频插件 / 远程下载缓存 / 本地，
- * 给出可播放地址、加载与错误态、是否走 LocalVideo，以及对应来源的下载进度浮层。
+ * 视频笔记取源：按 metaInfo 选视频插件（本地缓存 / 在线流）/ 远程（缓存或流式）/ 本地，
+ * 给出可播放地址、加载与错误态、是否走 LocalVideo，以及对应来源的加载进度浮层。
  */
 
 import { useMemo, type ReactElement } from "react";
@@ -9,7 +9,8 @@ import useSettingStore from "@/stores/useSettingStore";
 import OnlineVideoLoader from "@/components/OnlineVideoLoader";
 import RemoteVideoLoader from "@/components/RemoteVideoLoader";
 import { useOnlineVideo } from "@/hooks/useOnlineVideo";
-import { shouldUseLocalVideoCache } from "@/utils/video";
+import { useRemoteVideoStream } from "@/hooks/useRemoteVideoStream";
+import { isHlsVideoUrl, shouldUseLocalVideoCache } from "@/utils/video";
 import { isLocalVideoMeta, isRemoteVideoMeta, type VideoMetaInfo } from "@/types";
 import type { OnlineVideoMetaInfo } from "@/types/online-video";
 
@@ -23,26 +24,70 @@ export function useVideoNoteSource(
   const onlineMeta =
     metaInfo && !local && !remoteMeta ? (metaInfo as OnlineVideoMetaInfo) : undefined;
 
-  // 两个 hook 每次都调用，不适用的来源传 undefined（内部不做事）
+  const remoteIsHls = !!remoteMeta && isHlsVideoUrl(remoteMeta.url);
+  const explicitAutoDownload = options.autoDownload;
+  const remoteCacheOptions = useMemo(() => {
+    if (explicitAutoDownload !== undefined) return { autoDownload: explicitAutoDownload };
+    return autoCacheRemoteVideo ? {} : { autoDownload: false };
+  }, [explicitAutoDownload, autoCacheRemoteVideo]);
+
   const online = useOnlineVideo(onlineMeta);
-  const remote = useRemoteVideoWithContext(remoteMeta?.url, options);
-  const active = onlineMeta ? online : remoteMeta ? remote : null;
+  const remote = useRemoteVideoWithContext(
+    remoteMeta && !remoteIsHls ? remoteMeta.url : undefined,
+    remoteCacheOptions
+  );
+  // HLS 远程链接始终流式播；关闭自动缓存且未命中缓存的普通远程链接自动改走流式代理
+  const autoStreamRemote =
+    !!remoteMeta &&
+    (remoteIsHls ||
+      (explicitAutoDownload === undefined && !autoCacheRemoteVideo && remote.needsDownload));
+  const remoteStream = useRemoteVideoStream(autoStreamRemote ? remoteMeta?.url : undefined);
 
   const src = useMemo(() => {
     if (!metaInfo) return null;
     if (local) return local.filePath;
-    return active?.videoUrl ?? null;
-  }, [metaInfo, local, active?.videoUrl]);
+    if (onlineMeta) return online.videoUrl ?? null;
+    if (remoteMeta) return autoStreamRemote ? remoteStream.streamUrl : (remote.videoUrl ?? null);
+    return null;
+  }, [
+    metaInfo,
+    local,
+    onlineMeta,
+    online.videoUrl,
+    remoteMeta,
+    autoStreamRemote,
+    remoteStream.streamUrl,
+    remote.videoUrl,
+  ]);
+
+  const streaming =
+    (!!onlineMeta && (online.mode === "stream" || online.mode === "hls")) || autoStreamRemote;
 
   const useLocalVideo = useMemo(() => {
     if (local) return true;
-    if (remoteMeta)
+    if (remoteMeta) {
+      if (autoStreamRemote) return false;
       return remote.cached || shouldUseLocalVideoCache(remoteMeta.url, autoCacheRemoteVideo);
+    }
     return false;
-  }, [local, remoteMeta, autoCacheRemoteVideo, remote.cached]);
+  }, [local, remoteMeta, autoStreamRemote, autoCacheRemoteVideo, remote.cached]);
 
-  const loading = metaInfo ? (active?.loading ?? false) : true;
-  const error = active?.error ?? null;
+  const loading = !metaInfo
+    ? true
+    : onlineMeta
+      ? online.loading
+      : remoteMeta
+        ? autoStreamRemote
+          ? remoteStream.loading
+          : remote.loading
+        : false;
+  const error = onlineMeta
+    ? online.error
+    : remoteMeta
+      ? autoStreamRemote
+        ? remoteStream.error
+        : remote.error
+      : null;
 
   const loader = onlineMeta ? (
     <OnlineVideoLoader
@@ -57,10 +102,10 @@ export function useVideoNoteSource(
   ) : remoteMeta ? (
     <RemoteVideoLoader
       coverKey={remoteMeta.url}
-      loading={remote.loading}
-      error={remote.error}
-      streamProgress={remote.streamProgress}
-      onRetry={remote.retry}
+      loading={autoStreamRemote ? remoteStream.loading : remote.loading}
+      error={autoStreamRemote ? remoteStream.error : remote.error}
+      streamProgress={autoStreamRemote ? null : remote.streamProgress}
+      onRetry={autoStreamRemote ? remoteStream.retry : remote.retry}
     />
   ) : null;
 
@@ -69,6 +114,7 @@ export function useVideoNoteSource(
     loading: boolean;
     error: string | null;
     useLocalVideo: boolean;
+    streaming: boolean;
     ready: boolean;
     loader: ReactElement | null;
     retry?: () => void;
@@ -80,15 +126,24 @@ export function useVideoNoteSource(
     loading,
     error,
     useLocalVideo,
+    streaming,
     /** 视频就绪（可渲染 video 元素） */
     ready: !loading && !error && !!src,
     /** 来源对应的下载 / 错误浮层，叠在视频容器上 */
     loader,
     /** 失败后重新取源 */
-    retry: active?.retry,
-    cached: !!local || (remoteMeta ? remote.cached : !!onlineMeta && !!src),
-    needsDownload: !!remoteMeta && remote.needsDownload,
-    checking: !!metaInfo && loading && (!remoteMeta || !remote.streamProgress),
+    retry: onlineMeta
+      ? online.retry
+      : remoteMeta
+        ? autoStreamRemote
+          ? remoteStream.retry
+          : remote.retry
+        : undefined,
+    cached:
+      !!local ||
+      (remoteMeta ? !autoStreamRemote && remote.cached : !!onlineMeta && online.mode === "local"),
+    needsDownload: !!remoteMeta && !autoStreamRemote && remote.needsDownload,
+    checking: !!metaInfo && loading && (!remoteMeta || autoStreamRemote || !remote.streamProgress),
   };
   return result;
 }

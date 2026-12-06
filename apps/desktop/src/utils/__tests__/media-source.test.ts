@@ -6,13 +6,16 @@ const mocks = vi.hoisted(() => ({
   addRemoteImageCacheEntry: vi.fn(),
   addRemoteVideoCacheEntry: vi.fn(),
   addRemoteAudioCacheEntry: vi.fn(),
-  resolveLocalMediaPath: vi.fn(async (value: string) => value),
+  resolveLocalMediaPath: vi.fn(async (value: string) =>
+    value.startsWith("~/") ? `/home/me/${value.slice(2)}` : value
+  ),
   toLocalMediaPreviewUrl: vi.fn(async (path: string) => ({
     url: `preview:${path}`,
     method: "app-protocol" as const,
   })),
 }));
 
+vi.mock("@/commands/library-storage", () => ({ readLibraryFileContext: async () => undefined }));
 vi.mock("@/commands", () => ({ getHomeDir: async () => "/home/me" }));
 vi.mock("@/utils", () => ({ remoteResourceToLocal: mocks.remoteResourceToLocal }));
 vi.mock("@/utils/resouce", () => ({ getCachedRemoteResource: mocks.getCachedRemoteResource }));
@@ -64,7 +67,7 @@ it("协作资源只经作用域解析，失败时抛出", async () => {
   });
   expect(resolve).toHaveBeenCalledWith(resource);
   expect(source?.url).toBe("preview:/shared/a.png");
-  expect(mocks.resolveLocalMediaPath).not.toHaveBeenCalled();
+  expect(mocks.resolveLocalMediaPath).toHaveBeenCalledWith("/shared/a.png", undefined);
   await expect(
     resolveMediaSource(resource, {
       kind: "image",
@@ -104,7 +107,18 @@ it("远程图片遵守缓存设置，下载失败回退原地址并标记", asyn
   });
 });
 
-it("远程视频始终缓存，只登记像视频的地址", async () => {
+it("远程视频遵守缓存设置，HLS 链接不缓存，缓存时只登记像视频的地址", async () => {
+  expect(
+    await resolveMediaSource("https://example.com/v.mp4", { kind: "video", autoCacheRemote: false })
+  ).toEqual({ url: "https://example.com/v.mp4", method: "remote" });
+  expect(
+    await resolveMediaSource("https://example.com/live/index.m3u8", {
+      kind: "video",
+      autoCacheRemote: true,
+    })
+  ).toEqual({ url: "https://example.com/live/index.m3u8", method: "remote" });
+  expect(mocks.remoteResourceToLocal).not.toHaveBeenCalled();
+
   await resolveMediaSource("https://example.com/v.mp4", { kind: "video", autoCacheRemote: true });
   expect(mocks.addRemoteVideoCacheEntry).toHaveBeenCalledWith(
     expect.objectContaining({ url: "https://example.com/v.mp4", localPath: "/cache/v.mp4" })
@@ -134,4 +148,17 @@ it("远程音频命中缓存走本地，未命中先播远程、后台缓存", a
   mocks.remoteResourceToLocal.mockRejectedValueOnce(new Error("离线"));
   const failed = await resolveMediaSource(url, { kind: "audio", autoCacheRemote: true });
   expect(await failed?.pendingLocalPath).toBeUndefined();
+});
+
+it("关闭自动缓存后仍复用已有远程视频，不重新下载", async () => {
+  mocks.getCachedRemoteResource.mockResolvedValueOnce("/cache/existing.mp4");
+  const result = await resolveMediaSource("https://cdn.test/v.mp4", {
+    kind: "video",
+    autoCacheRemote: false,
+  });
+  expect(result).toMatchObject({
+    localPath: "/cache/existing.mp4",
+    url: "preview:/cache/existing.mp4",
+  });
+  expect(mocks.remoteResourceToLocal).not.toHaveBeenCalled();
 });

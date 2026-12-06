@@ -5,11 +5,21 @@ import type { VideoPlayerProps } from "@tau/shared";
 import type { MediaSource } from "@/utils/mediaSource";
 import LocalVideo from "../index";
 
-const wire = vi.hoisted(() => ({ resolve: vi.fn(), local: vi.fn() }));
+const wire = vi.hoisted(() => ({
+  resolve: vi.fn(),
+  local: vi.fn(),
+  open: vi.fn(),
+  close: vi.fn(async () => undefined),
+}));
 vi.mock("@/utils/mediaSource", () => ({ resolveMediaSource: wire.resolve }));
 vi.mock("@/utils/localMediaPath", () => ({
   resolveLocalMediaPath: wire.local,
+  isDirectMediaUrl: (url: string) => url.startsWith("http://127.0.0.1"),
   toLocalMediaPreviewUrl: vi.fn(),
+}));
+vi.mock("@/commands/online-video-cache", () => ({
+  openRemoteVideoStream: wire.open,
+  closeOnlineVideoStream: wire.close,
 }));
 vi.mock("@/commands", () => ({ getHomeDir: async () => "D:/home" }));
 vi.mock("@/utils", () => ({ remoteResourceToLocal: vi.fn() }));
@@ -84,4 +94,24 @@ it("解析与备用取源失败均向宿主报告真实原因，能够由宿主�
   if (!video) throw new Error("缺少播放器");
   await act(async () => video.dispatchEvent(new Event("error")));
   expect(failures).toEqual([original, fallback]);
+});
+
+it("流式代理就绪前不把原始远程地址交给播放器，迟到的旧会话会关闭", async () => {
+  const pending = new Map<string, (value: object) => void>();
+  wire.resolve.mockImplementation(async (url: string) => ({ url, method: "remote" }));
+  wire.open.mockImplementation((url: string) => new Promise(resolve => pending.set(url, resolve)));
+  const first = "https://cdn.test/first.mp4";
+  const second = "https://cdn.test/second.mp4";
+  await act(async () => root.render(<LocalVideo src={first} autoCacheRemote={false} />));
+  expect(host.querySelector("video")).toBeNull();
+  await act(async () => root.render(<LocalVideo src={second} autoCacheRemote={false} />));
+  await act(async () =>
+    pending.get(first)?.({ mode: "stream", url: "http://127.0.0.1/old", sessionId: "old" })
+  );
+  expect(host.querySelector("video")).toBeNull();
+  expect(wire.close).toHaveBeenCalledWith("old");
+  await act(async () =>
+    pending.get(second)?.({ mode: "stream", url: "http://127.0.0.1/new", sessionId: "new" })
+  );
+  expect(host.querySelector("video")?.getAttribute("src")).toBe("http://127.0.0.1/new");
 });

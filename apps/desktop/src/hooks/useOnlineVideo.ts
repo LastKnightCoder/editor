@@ -3,13 +3,16 @@ import { videoSourceFailureText } from "@/services/video-surface.binding";
 import { VideoProviderMissing } from "@/services/video-source-error";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { convertFileSrc } from "@/commands";
-import { ensureOnlineVideo } from "@/commands/online-video-cache";
+import { closeOnlineVideoStream, openOnlineVideoPlayback } from "@/commands/online-video-cache";
 import { isOnlineVideoType, onlineVideoRef } from "@/types/online-video";
 import type { VideoLoaderStreamProgress } from "@/editor-providers/types";
 import { useVideoProviders } from "./useVideoProviders";
 
+export type OnlineVideoPlaybackMode = "local" | "stream" | "hls";
+
 export interface UseOnlineVideoResult {
   videoUrl: string | null;
+  mode: OnlineVideoPlaybackMode | null;
   loading: boolean;
   error: string | null;
   streamProgress: VideoLoaderStreamProgress | null;
@@ -17,7 +20,7 @@ export interface UseOnlineVideoResult {
 }
 
 /**
- * 在线视频取源：经提供方插件缓存到本地后返回可播放地址。
+ * 在线视频取源：按提供方返回的播放源类型，缓存到本地或经本机流式代理直接播放。
  * meta 不是在线视频（本地 / 远程 / 缺省）时不做任何事。
  */
 export function useOnlineVideo(meta: object | null | undefined): UseOnlineVideoResult {
@@ -26,6 +29,7 @@ export function useOnlineVideo(meta: object | null | undefined): UseOnlineVideoR
     Omit<UseOnlineVideoResult, "retry" | "error"> & { error: unknown | null }
   >({
     videoUrl: null,
+    mode: null,
     loading: false,
     error: null,
     streamProgress: null,
@@ -40,11 +44,15 @@ export function useOnlineVideo(meta: object | null | undefined): UseOnlineVideoR
   const available = !!providerId && providers.some(provider => provider.id === providerId);
 
   useEffect(() => {
-    if (!providerId) return;
+    if (!providerId) {
+      setState({ videoUrl: null, mode: null, loading: false, error: null, streamProgress: null });
+      return;
+    }
     // 插件随应用启动异步激活：就绪前等待，启用后自动重新取源。
     if (!available) {
       setState({
         videoUrl: null,
+        mode: null,
         loading: !ready,
         error: ready ? new VideoProviderMissing(providerId) : null,
         streamProgress: ready
@@ -54,8 +62,10 @@ export function useOnlineVideo(meta: object | null | undefined): UseOnlineVideoR
       return;
     }
     const controller = new AbortController();
+    let activeSessionId: string | null = null;
     setState({
       videoUrl: null,
+      mode: null,
       loading: true,
       error: null,
       streamProgress: {
@@ -64,7 +74,7 @@ export function useOnlineVideo(meta: object | null | undefined): UseOnlineVideoR
         code: "video.source.info",
       },
     });
-    ensureOnlineVideo(
+    openOnlineVideoPlayback(
       { providerId, ref: JSON.parse(refKey), title },
       {
         signal: controller.signal,
@@ -80,21 +90,49 @@ export function useOnlineVideo(meta: object | null | undefined): UseOnlineVideoR
           })),
       }
     )
-      .then(result => convertFileSrc(result.localPath))
-      .then(videoUrl => {
-        if (!controller.signal.aborted)
-          setState({ videoUrl, loading: false, error: null, streamProgress: null });
+      .then(async result => {
+        if (result.mode === "local") {
+          const videoUrl = await convertFileSrc(result.localPath);
+          if (!controller.signal.aborted)
+            setState({
+              videoUrl,
+              mode: "local",
+              loading: false,
+              error: null,
+              streamProgress: null,
+            });
+          return;
+        }
+        if (controller.signal.aborted) {
+          void closeOnlineVideoStream(result.sessionId);
+          return;
+        }
+        activeSessionId = result.sessionId;
+        setState({
+          videoUrl: result.url,
+          mode: result.mode,
+          loading: false,
+          error: null,
+          streamProgress: null,
+        });
       })
       .catch(error => {
         if (controller.signal.aborted) return;
         setState({
           videoUrl: null,
+          mode: null,
           loading: false,
           error,
           streamProgress: null,
         });
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (activeSessionId) {
+        void closeOnlineVideoStream(activeSessionId);
+        activeSessionId = null;
+      }
+    };
   }, [providerId, available, ready, refKey, title, attempt]);
 
   return {

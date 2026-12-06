@@ -3,7 +3,7 @@ import { VideoHostFailure } from "../../../../shared/video-host-failure";
 import { EventEmitter } from "node:events";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { VideoCacheFailure } from "../../../../shared/video-cache-failure";
-import { mkdtemp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,9 @@ const state = vi.hoisted(() => ({
   dir: "",
   historicalRoots: [] as string[],
   call: vi.fn(),
+  providerListeners: new Set<(state: { ready: boolean; providers: { id: string }[] }) => void>(),
+  providerIds: [] as string[],
+  extractAudio: vi.fn(),
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   listeners: new Set<(event: unknown, data: unknown) => void>(),
   sender: null as unknown,
@@ -56,11 +59,25 @@ vi.mock("../../services/library-storage/request", () => ({
   libraryRequestHandler: (handler: unknown) => handler,
 }));
 vi.mock("../../utils/FfmpegService", () => ({ default: {} }));
+vi.mock("../../utils/MediaUtil", () => ({
+  default: { extractAudioForTranscription: state.extractAudio },
+}));
 vi.mock("../../utils/YtDlpService", () => ({
   default: {},
   createYtDlpDownloadFailure: (message: string) => new Error(message),
 }));
-vi.mock("../../services/plugin-video", () => ({ pluginVideoRelay: { call: state.call } }));
+vi.mock("../../services/plugin-video", () => ({
+  pluginVideoRelay: {
+    call: state.call,
+    providers: () => ({ ready: true, providers: state.providerIds.map(id => ({ id })) }),
+    subscribeProviders: (
+      listener: (value: { ready: boolean; providers: { id: string }[] }) => void
+    ) => {
+      state.providerListeners.add(listener);
+      return () => state.providerListeners.delete(listener);
+    },
+  },
+}));
 
 const cache = await import("../online-video-cache");
 
@@ -79,7 +96,7 @@ function respond(request: { kind: string }) {
 }
 
 beforeEach(async () => {
-  state.dir = await mkdtemp(join(tmpdir(), "tau-online-video-"));
+  state.dir = await realpath(await mkdtemp(join(tmpdir(), "tau-online-video-")));
   state.readRoot = () => libraryScope.getStore() ?? state.dir;
   state.historicalRoots = [];
   state.handlers.clear();
@@ -93,6 +110,13 @@ beforeEach(async () => {
   });
   state.call.mockReset();
   state.call.mockImplementation(respond);
+  state.providerIds = [];
+  state.providerListeners.clear();
+  state.extractAudio.mockReset();
+  state.extractAudio.mockImplementation(async (_input: string, output: string) => {
+    await writeFile(output, new Uint8Array([9, 8, 7]));
+    return { success: true, audioPath: output };
+  });
 });
 afterEach(async () => {
   vi.unstubAllGlobals();
@@ -362,4 +386,113 @@ it("整库重新定位后离线命中原有视频缓存，不重新取流", asyn
   expect(cached.localPath).toBe(moved + first.localPath.slice(previous.length));
   expect(new Uint8Array(await readFile(cached.localPath))).toEqual(bytes);
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("openOnlineVideoPlayback 对 stream/hls 打开本机代理且不写缓存，对 file 仅取源一次并入库", async () => {
+  const { onlineVideoStreamService } = await import("../../services/online-video-stream");
+  state.call.mockImplementation((request: { kind: string }) => {
+    if (request.kind === "cacheKey") return Promise.resolve("stream-1");
+    if (request.kind === "playback")
+      return Promise.resolve({
+        kind: "hls",
+        stream: { url: "https://cdn.test/live/index.m3u8", headers: { Cookie: "s=1" } },
+      });
+    throw new Error(`unexpected ${request.kind}`);
+  });
+  const opened = await cache.openOnlineVideoPlayback(state.sender as never, target);
+  expect(opened.mode).toBe("hls");
+  if (opened.mode !== "hls") throw new Error("expected hls");
+  expect(opened.url).toMatch(/^http:\/\/127\.0\.0\.1:24678\/video-stream\/.+\/master\.m3u8$/);
+  expect(await cache.getOnlineVideoCacheStatus(target)).toBeNull();
+  onlineVideoStreamService.close(opened.sessionId);
+
+  // file 播放源：openOnlineVideoPlayback 只调用一次 playback，不重复取源；再次打开直接命中本地缓存
+  state.call.mockReset();
+  state.call.mockImplementation(respond);
+  const fetcher = vi.fn(async () => new Response(bytes, { headers: { "content-length": "4" } }));
+  vi.stubGlobal("fetch", fetcher);
+  const localFirst = await cache.openOnlineVideoPlayback(state.sender as never, target);
+  expect(localFirst).toMatchObject({ mode: "local", cached: false, fileSize: 4 });
+  expect(state.call.mock.calls.filter(([req]) => req.kind === "playback")).toHaveLength(1);
+
+  state.call.mockClear();
+  const localSecond = await cache.openOnlineVideoPlayback(state.sender as never, target);
+  expect(localSecond).toMatchObject({ mode: "local", cached: true, fileSize: 4 });
+  expect(state.call.mock.calls.map(([req]) => req.kind)).toEqual(["cacheKey"]);
+});
+
+it("ensureOnlineVideoMedia 对流式视频仅抽临时音频且不污染 online-video-cache.json", async () => {
+  state.call.mockImplementation((request: { kind: string }) => {
+    if (request.kind === "cacheKey") return Promise.resolve("stream-audio-1");
+    if (request.kind === "playback")
+      return Promise.resolve({
+        kind: "stream",
+        stream: { url: "https://cdn.test/movie.mp4", headers: { Cookie: "secret=1" } },
+      });
+    throw new Error(`unexpected ${request.kind}`);
+  });
+  const media = await cache.ensureOnlineVideoMedia(target);
+  try {
+    expect(media.mediaKind).toBe("audio");
+    expect(media.temporary).toBe(true);
+    expect(state.extractAudio).toHaveBeenCalledTimes(1);
+    expect(state.extractAudio.mock.calls[0][0]).toMatch(
+      /^http:\/\/127\.0\.0\.1:24678\/video-stream\/.+\/media$/
+    );
+    expect(await cache.getOnlineVideoCacheStatus(target)).toBeNull();
+    expect(existsSync(join(state.dir, "online-video-cache.json"))).toBe(false);
+  } finally {
+    if (media.temporary) await cache.releaseOnlineVideoMedia(media.temporaryId);
+  }
+});
+
+it("临时音频只能由原窗口凭句柄释放，释放命令不接受文件路径", async () => {
+  await cache.init();
+  const media = await cache.extractRemoteVideoAudio("https://cdn.test/remote.mp4", {
+    owner: state.sender as never,
+  });
+  if (!media.temporary) throw new Error("缺少临时音频句柄");
+  const release = state.handlers.get("online-video-stream:release-media");
+  if (!release) throw new Error("缺少释放入口");
+  await release({ sender: { id: 99 } }, media.temporaryId);
+  expect(existsSync(media.localPath)).toBe(true);
+  const retained = join(state.dir, "retain.mp3");
+  await writeFile(retained, bytes);
+  await release({ sender: state.sender }, retained);
+  expect(new Uint8Array(await readFile(retained))).toEqual(bytes);
+  await release({ sender: state.sender }, media.temporaryId);
+  expect(existsSync(media.localPath)).toBe(false);
+  await release({ sender: state.sender }, media.temporaryId);
+});
+
+it("提取刚完成时取消仍会删除音频并关闭代理，错误不泄露代理令牌", async () => {
+  const controller = new AbortController();
+  let extracted = "";
+  state.extractAudio.mockImplementationOnce(async (_input, output) => {
+    extracted = output;
+    await writeFile(output, bytes);
+    controller.abort();
+  });
+  await expect(
+    cache.extractRemoteVideoAudio("https://cdn.test/v.mp4", { signal: controller.signal })
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(existsSync(extracted)).toBe(false);
+  const { onlineVideoStreamService } = await import("../../services/online-video-stream");
+  expect(onlineVideoStreamService.size).toBe(0);
+  state.extractAudio.mockRejectedValueOnce(
+    new Error("http://127.0.0.1:24678/video-stream/secret/media")
+  );
+  await expect(cache.extractRemoteVideoAudio("https://cdn.test/v.mp4")).rejects.toMatchObject({
+    code: "playback",
+  });
+});
+
+it("窗口销毁会释放尚未交还的临时音频句柄", async () => {
+  const owner = Object.assign(new EventEmitter(), { id: 191 });
+  const media = await cache.extractRemoteVideoAudio("https://cdn.test/video.mp4", {
+    owner: owner as never,
+  });
+  expect(existsSync(media.localPath)).toBe(true);
+  owner.emit("destroyed");
+  await vi.waitFor(() => expect(existsSync(media.localPath)).toBe(false));
 });

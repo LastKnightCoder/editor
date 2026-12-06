@@ -5,9 +5,12 @@ import { useMemoizedFn } from "ahooks";
 import { Tooltip } from "@tau/ui";
 import { StickyNote } from "lucide-react";
 import { If } from "@tau/ui";
+import { VideoPlayer } from "@tau/shared";
 import LocalVideo from "@/components/LocalVideo";
 import OnlineVideoLoader from "@/components/OnlineVideoLoader";
 import { useOnlineVideo } from "@/hooks/useOnlineVideo";
+import { useVideoNoteSource } from "@/components/VideoNotePanel/useVideoNoteSource";
+import { isDirectMediaUrl } from "@/utils/localMediaPath";
 import { type OnlineVideoMetaInfo, isOnlineVideoType } from "@/types/online-video";
 import { ResizeCircle as ResizeCircle } from "@tau/whiteboard";
 import { ArrowConnectPointGroup as ArrowConnectPointGroup } from "@tau/whiteboard";
@@ -25,8 +28,6 @@ import {
   RESIZE_CIRCLE_RADIUS,
   SKETCH_MEDIA_FRAME,
 } from "@tau/whiteboard";
-import useSettingStore from "@/stores/useSettingStore";
-import { shouldUseLocalVideoCache } from "@/utils/video";
 import { useVideoSourceStatus } from "@/editor-extensions/video-ref/queries";
 import { isVideoSourceRef } from "@/types/video-source";
 import { isLocalVideoMeta } from "@/types";
@@ -69,15 +70,13 @@ const VideoElementComponent = memo((props: VideoElementProps) => {
   const resolved = useVideoSourceStatus(source);
   const metaInfo = resolved.status?.state === "available" ? resolved.status.metaInfo : storedMeta;
   const src = metaInfo && isLocalVideoMeta(metaInfo) ? metaInfo.filePath : storedSrc;
-  const autoCacheRemoteVideo = useSettingStore(state => state.setting.misc.video.autoCacheRemote);
-  const shouldUseLocalVideo = useMemo(
-    () => src.startsWith("tau-collab-") || shouldUseLocalVideoCache(src, autoCacheRemoteVideo),
-    [src, autoCacheRemoteVideo]
-  );
   const onlineMeta = isOnlineVideoType(metaInfo?.type)
     ? (metaInfo as OnlineVideoMetaInfo)
     : undefined;
   const online = useOnlineVideo(onlineMeta);
+  const isRemote = !onlineMeta && /^https?:\/\//i.test(src) && !isDirectMediaUrl(src);
+  const remote = useVideoNoteSource(isRemote ? { type: "remote", url: src } : undefined);
+  const shouldUseLocalVideo = !isRemote || remote.useLocalVideo;
 
   const board = useBoard();
   const { isSelected } = useSelectState(id);
@@ -176,15 +175,30 @@ const VideoElementComponent = memo((props: VideoElementProps) => {
                 onRetry={online.retry}
               />
               <If condition={!!online.videoUrl && !online.loading && !online.error}>
-                <LocalVideo ref={setVideoRef} src={online.videoUrl as string} className="h-full" />
+                {online.mode === "stream" || online.mode === "hls" ? (
+                  <VideoPlayer
+                    ref={setVideoRef}
+                    src={online.videoUrl as string}
+                    persistKey={src}
+                    crossOrigin="anonymous"
+                    className="h-full"
+                  />
+                ) : (
+                  <LocalVideo
+                    ref={setVideoRef}
+                    src={online.videoUrl as string}
+                    className="h-full"
+                  />
+                )}
               </If>
             </>
           </If>
-          <If condition={!onlineMeta}>
+          {isRemote && remote.loader}
+          <If condition={!onlineMeta && (!isRemote || remote.ready)}>
             {shouldUseLocalVideo ? (
               <LocalVideo
                 ref={setVideoRef}
-                src={src}
+                src={isRemote ? (remote.src as string) : src}
                 resolveResource={board.tryGetService(IResourceService)?.remoteResourceToLocal}
                 className="h-full"
                 onClick={(e: React.MouseEvent) => {
@@ -192,13 +206,12 @@ const VideoElementComponent = memo((props: VideoElementProps) => {
                 }}
               />
             ) : (
-              <video
+              <VideoPlayer
                 ref={setVideoRef}
-                src={src}
-                controls
-                style={{ display: "block" }}
-                width={"100%"}
-                height={"100%"}
+                src={remote.src as string}
+                persistKey={src}
+                crossOrigin="anonymous"
+                className="h-full"
                 onClick={(e: React.MouseEvent) => {
                   e.preventDefault();
                 }}

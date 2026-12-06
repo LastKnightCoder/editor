@@ -8,7 +8,7 @@ export type VideoRef = { readonly [key: string]: JsonValue };
 
 export interface VideoStream {
   url: string;
-  /** 宿主下载时附带的请求头（如 Referer、Cookie），不写入文档或缓存索引。 */
+  /** 宿主请求时附带的请求头（如 Referer、Cookie），不写入文档或缓存索引；流式会话仅发往播放源同源地址。 */
   headers?: Record<string, string>;
 }
 
@@ -23,6 +23,22 @@ export type VideoPlaybackSource =
       videoFormat?: string;
       audioFormat?: string;
       proxy?: string;
+    }
+  /** 渐进式公网 HTTP(S) Range 流：宿主经本机流式代理透传 Range 与同源请求头，直接在线播放不落盘。 */
+  | {
+      kind: "stream";
+      stream: VideoStream;
+      /** 可选容器/MIME 提示，如 "video/mp4"、"video/webm"。 */
+      mimeType?: string;
+      /** 可选签名过期时间戳（Unix 毫秒）；到期或上游鉴权失败时宿主静默刷新。 */
+      expiresAt?: number;
+    }
+  /** 公网 HTTP(S) HLS 流（.m3u8）：宿主改写清单并代理分片，同源请求注入 headers，播放器按需加载 hls.js。 */
+  | {
+      kind: "hls";
+      stream: VideoStream;
+      /** 可选签名过期时间戳（Unix 毫秒）；到期或上游鉴权失败时宿主静默刷新。 */
+      expiresAt?: number;
     };
 
 export interface VideoVariant {

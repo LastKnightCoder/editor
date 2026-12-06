@@ -4,7 +4,7 @@ import { addRemoteVideoCacheEntry } from "@/commands/remote-video-cache";
 import { addRemoteAudioCacheEntry } from "@/commands/remote-audio-cache";
 import { remoteResourceToLocal } from "@/utils";
 import { getCachedRemoteResource } from "@/utils/resouce";
-import { isLikelyVideoSource } from "@/utils/video";
+import { isHlsVideoUrl, isLikelyVideoSource } from "@/utils/video";
 import { readLibraryFileContext } from "@/commands/library-storage";
 import type { LibraryFileContext } from "@/commands/contracts/library-storage";
 import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
@@ -20,7 +20,7 @@ export type MediaSourceKind = "image" | "video" | "audio" | "file";
 export interface MediaSourceRequest {
   library?: LibraryFileContext;
   kind: MediaSourceKind;
-  /** 远程地址是否落地缓存（图片、音频取设置，视频始终缓存，文件不缓存） */
+  /** 远程地址是否落地缓存（图片、音频、视频取设置，文件不缓存） */
   autoCacheRemote: boolean;
   /** 写入远程缓存条目的标题 */
   title?: string;
@@ -102,11 +102,17 @@ async function resolveRemote(
           await cacheRemoteImage(url, request.title, request.library),
           request.library
         );
-      case "video":
+      case "video": {
+        if (isHlsVideoUrl(url)) return remote(url);
+        if (!request.autoCacheRemote) {
+          const cached = await getCachedRemoteResource(url, request.library);
+          return cached ? await fromLocalPath(cached, request.library) : remote(url);
+        }
         return await fromLocalPath(
           await cacheRemoteVideo(source, url, request.title, request.library),
           request.library
         );
+      }
       case "audio": {
         if (!request.autoCacheRemote) return remote(url);
         const cached = await getCachedRemoteResource(url, request.library);

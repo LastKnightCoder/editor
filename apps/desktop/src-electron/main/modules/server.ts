@@ -20,6 +20,7 @@ import {
   resolveCorsOrigin,
   resolveDevServerOrigin,
 } from "./server-access";
+import { onlineVideoStreamService } from "../services/online-video-stream";
 
 interface WsServer extends WebSocketServer {
   server: {
@@ -96,6 +97,9 @@ class ServerModule implements Module {
           "Content-Length, Content-Range, Accept-Ranges"
         );
       };
+
+      // 在线视频流式代理：仅放行持有内存会话 token 的路由，位于静态文件拦截之前
+      this.app.use("/video-stream", onlineVideoStreamService.createRouter(devServerOrigin));
 
       // 处理跨域预检请求（WaveSurfer 可能携带 Range 头触发 OPTIONS）
       this.app.use((req: Request, res: Response, next: NextFunction) => {

@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useMediaNoteSpeakers, type SpeakerRecord } from "../useMediaNoteSpeakers";
+import type { LocalMediaSource } from "../localMedia";
 import { invoke } from "@/electron";
 import {
   getWindowDatabaseConnection,
@@ -50,13 +51,19 @@ function rowOf(database: string) {
   if (!row) throw new Error(`Missing test database ${database}`);
   return row;
 }
-function View({ record }: { record: SpeakerRecord }) {
+function View({
+  record,
+  source = "/source.wav",
+}: {
+  record: SpeakerRecord;
+  source?: LocalMediaSource;
+}) {
   workflow = useMediaNoteSpeakers({
     media: "audio",
     record,
     onRecord: applied,
     getRecord: id => invoke("get-record", id),
-    getLocalPath: async () => "/source.wav",
+    getLocalPath: async () => source,
     saveSegments: (current, next, speakers) => invoke("save-segments", current.id, next, speakers),
   });
   return null;
@@ -226,4 +233,36 @@ it("自动分离被字幕导入中止后不再改写说话人名字", async () =
   });
   expect(rowOf("origin.db").speakers).toEqual({ S1: "原名" });
   expect(applied).not.toHaveBeenCalled();
+});
+
+it("手动说话人区分持有临时音频至原生处理结束，取消后不写回但仍释放", async () => {
+  let released = false;
+  const source = {
+    localPath: "/temporary.mp3",
+    mediaKind: "audio" as const,
+    release: async () => {
+      released = true;
+    },
+  };
+  let finish!: (turns: object[]) => void;
+  wire.run.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      })
+  );
+  await act(async () => root.render(<View record={rowOf("origin.db")} source={source} />));
+  let running!: Promise<void>;
+  await act(async () => {
+    running = workflow.identify("rerun");
+  });
+  expect(released).toBe(false);
+  expect(wire.run).toHaveBeenCalledWith(source.localPath, undefined, expect.any(AbortSignal));
+  await act(async () => {
+    cancelSpeakerTask(speakerTaskKey("audio", "origin.db", "origin-connection", 7));
+    finish([{ startMs: 0, endMs: 2000, speaker: "a" }]);
+    await running;
+  });
+  expect(released).toBe(true);
+  expect(rowOf("origin.db").transcriptSegments).toEqual(segments);
 });
