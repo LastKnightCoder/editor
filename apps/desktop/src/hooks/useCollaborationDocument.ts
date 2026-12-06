@@ -1,4 +1,5 @@
-import { startTransition, useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useInsertionEffect, useRef, useState } from "react";
+import { useCreation } from "ahooks";
 import { flushSync } from "react-dom";
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
@@ -32,7 +33,14 @@ export default function useCollaborationDocument(
   const [frozen, setFrozen] = useState(false);
   const [generation, setGeneration] = useState(0);
   const currentView = useRef<string | undefined>(undefined);
+  const lifetime = useCreation(
+    () => ({ dispose: undefined as (() => void) | undefined }),
+    [documentId, mode, generation, contentId]
+  );
+  // Activity 恢复会先重连缓存的编辑器，正文视图只能在真正卸载或换源时释放。
+  useInsertionEffect(() => () => lifetime.dispose?.(), [lifetime]);
   useEffect(() => {
+    if (lifetime.dispose) return;
     setBinding(undefined);
     setArticle(undefined);
     setError(undefined);
@@ -293,7 +301,7 @@ export default function useCollaborationDocument(
       if (pending.length) void sendUpdates().catch(() => {});
       if (pendingDrafts.size) void sendDrafts().catch(() => {});
     }, 1000);
-    return () => {
+    lifetime.dispose = () => {
       if (currentView.current === viewId) currentView.current = undefined;
       try {
         activeBinding?.flushLocal?.();
@@ -333,7 +341,7 @@ export default function useCollaborationDocument(
       };
       finish();
     };
-  }, [documentId, mode, generation, contentId]);
+  }, [documentId, mode, generation, contentId, lifetime]);
   return {
     binding:
       binding && binding.doc.guid === documentId && binding.viewId === currentView.current

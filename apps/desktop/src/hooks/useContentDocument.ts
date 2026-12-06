@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import type { Descendant } from "slate";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useInsertionEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   NodeTree,
   NODE_DOCUMENT_VERSION,
@@ -299,7 +299,7 @@ export function useTransientContentDocument(
       cancelled = true;
     };
   }, [source, contracts, kit, readonly, revision]);
-  useEffect(
+  useInsertionEffect(
     () => () => {
       for (const tree of trees.current) {
         tree.dispose();

@@ -1,9 +1,9 @@
-import { act, useState } from "react";
+import { act, Activity, useState } from "react";
 import * as Y from "yjs";
 import type { ContentCollaborationBinding } from "@tau/editor-collab";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
-import { Transforms, type Descendant, type Editor as SlateEditor } from "slate";
+import { Node, Transforms, type Descendant, type Editor as SlateEditor } from "slate";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
 import { Editor, createEditorKit, defineExtension } from "@tau/editor";
@@ -109,14 +109,18 @@ it("临时草稿按原契约渲染旧版本，输入后保持编辑实例和旧�
   const container = document.createElement("div"),
     root = createRoot(container);
   document.body.appendChild(container);
-  try {
-    await act(async () => {
+  const render = (hidden = false) =>
+    act(async () =>
       root.render(
         <DndProvider backend={HTML5Backend}>
-          <Harness />
+          <Activity mode={hidden ? "hidden" : "visible"}>
+            <Harness />
+          </Activity>
         </DndProvider>
-      );
-    });
+      )
+    );
+  try {
+    await render();
     expect(container.querySelector('[data-version="1"]')?.textContent).toContain("旧源码");
     expect(container.querySelector('[data-version="2"]')).toBeNull();
     const original = editor;
@@ -126,6 +130,16 @@ it("临时草稿按原契约渲染旧版本，输入后保持编辑实例和旧�
     expect(editor).toBe(original);
     expect(saved[1]).toMatchObject({ tauContract: old, source: "旧源码", custom: "保留" });
     expect((saved[0] as any).children[0].text).toBe("新原文");
+    // 白板切换侧栏会停驻整棵视图，恢复时仍须绑定可用文档并保留已编辑的草稿。
+    await render(true);
+    await render();
+    const resumed = editor;
+    if (!resumed) throw new Error("草稿编辑器尚未恢复");
+    await act(async () => {
+      Transforms.insertText(resumed, "再", { at: { path: [0, 0], offset: 0 } });
+    });
+    expect(Node.string(saved[0])).toBe("再新原文");
+    expect(saved[1]).toMatchObject({ tauContract: old, source: "旧源码", custom: "保留" });
   } finally {
     await act(async () => root.unmount());
     container.remove();

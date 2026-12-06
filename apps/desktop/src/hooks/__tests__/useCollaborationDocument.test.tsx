@@ -1,6 +1,11 @@
-import { act } from "react";
+import { act, Activity, createRef, memo } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { DndProvider } from "react-dnd";
+import { HTML5Backend } from "react-dnd-html5-backend";
+import { Node } from "slate";
+import { Editor, createEditorKit, type EditorRef } from "@tau/editor";
+import { IResourceService } from "@tau/shared/host-services";
 import * as Y from "yjs";
 import { createNodeDocument } from "@tau/collaboration";
 import { prepareContentContract } from "@tau/db-schema/content-contracts";
@@ -15,7 +20,8 @@ const host = vi.hoisted(() => ({
   prepareResource: vi.fn(),
   snapshot: undefined as undefined | Record<string, unknown>,
 }));
-vi.mock("@/electron", () => ({
+vi.mock("@/electron", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/electron")>()),
   on: (channel: string, listener: (event: unknown, payload: unknown) => void) =>
     host.listeners.set(channel, listener),
   off: (channel: string) => host.listeners.delete(channel),
@@ -39,6 +45,7 @@ vi.mock("@/commands/contracts/collaboration", () => {
 });
 
 import useCollaborationDocument from "../useCollaborationDocument";
+import { useBoundContentDocument } from "../useContentDocument";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -53,6 +60,103 @@ afterEach(() => {
   ])
     fn.mockReset();
 });
+
+it.each(["local", "shared"] as const)(
+  "正文视图停驻时保留文档，恢复后继续同步，换源和卸载才释放（%s）",
+  async mode => {
+    // 白板卡片随侧栏切换停驻后，旧编辑器曾在新订阅就绪前重连已销毁的节点树。
+    const documentIdentity = { documentId: "activity", baselineId: "activity", epoch: 0 };
+    const paragraph = await prepareContentContract("tau.paragraph", {
+      type: "paragraph",
+      dataVersion: 1,
+      kind: "block",
+    });
+    const source = await createNodeDocument(
+      documentIdentity,
+      {
+        title: "",
+        content: [{ type: "paragraph", tauContract: paragraph.id, children: [{ text: "原文" }] }],
+        bannerBg: "",
+        bannerPosition: "center",
+      },
+      { [paragraph.id]: paragraph.contract }
+    );
+    host.snapshot = {
+      documentIdentity,
+      state: Y.encodeStateAsUpdate(source),
+      session: { mode, role: mode === "local" ? "owner" : "editor", frozen: false },
+      user: {},
+    };
+    host.update.mockImplementation(async (_id, update) => Y.applyUpdate(source, update));
+    host.unsubscribe.mockResolvedValue(undefined);
+    const kit = createEditorKit({
+      services: [register => register(IResourceService, { upload: async () => "" })],
+    });
+    const ref = createRef<EditorRef>();
+    let current: ReturnType<typeof useCollaborationDocument> | undefined;
+    const Harness = memo(function Harness() {
+      current = useCollaborationDocument("activity", mode);
+      const bound = useBoundContentDocument(current.binding, { kit, readonly: true });
+      return bound.document ? (
+        <Editor ref={ref} kit={kit} document={bound.document} readonly />
+      ) : null;
+    });
+    const container = document.createElement("div"),
+      root = createRoot(container);
+    document.body.appendChild(container);
+    const render = (hidden = false) =>
+      act(async () =>
+        root.render(
+          <DndProvider backend={HTML5Backend}>
+            <Activity mode={hidden ? "hidden" : "visible"}>
+              <Harness />
+            </Activity>
+          </DndProvider>
+        )
+      );
+    const ready = (text: string) =>
+      vi.waitFor(async () => {
+        await act(async () => Promise.resolve());
+        expect(current?.error).toBeUndefined();
+        const editor = ref.current?.getEditor();
+        if (!editor) throw new Error("正文编辑器尚未就绪");
+        expect(Node.string(editor)).toBe(text);
+      });
+    const currentDocument = () => {
+      const doc = current?.binding?.doc;
+      if (!doc) throw new Error("正文尚未连接");
+      return doc;
+    };
+    try {
+      await render();
+      await ready("原文");
+      for (let round = 0; round < 2; round++) {
+        const previous = currentDocument();
+        await render(true);
+        expect(previous.isDestroyed).toBe(false);
+        expect(host.unsubscribe).not.toHaveBeenCalled();
+        await render();
+        await ready("原文");
+        expect(currentDocument()).toBe(previous);
+        await act(async () => currentDocument().getText("title").insert(0, "新"));
+        expect(source.getText("title").toString()).toBe("新".repeat(round + 1));
+        host.snapshot = { ...host.snapshot, state: Y.encodeStateAsUpdate(source) };
+      }
+      const previous = currentDocument();
+      await act(async () => current?.retry());
+      await ready("原文");
+      expect(currentDocument()).not.toBe(previous);
+      expect(previous.isDestroyed).toBe(true);
+      expect(currentDocument().getText("title").toString()).toBe("新新");
+    } finally {
+      const active = current?.binding?.doc;
+      await act(async () => root.unmount());
+      source.destroy();
+      container.remove();
+      if (active) expect(active.isDestroyed).toBe(true);
+    }
+  }
+);
 
 it("合并预览快照期间，连续编辑仍立即送达主进程并最终呈现最新正文", async () => {
   const identity = { documentId: "preview", baselineId: "preview", epoch: 0 };
