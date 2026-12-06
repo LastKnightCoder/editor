@@ -55,23 +55,24 @@ export async function compileTauScopedPlan(
     for (const patch of patches) {
       const operation = operationById.get(patch.operationId);
       if (!operation) throw new EditEngineError("INVALID_OPERATION", "编辑操作身份丢失");
-      const insertion =
-        operation.op === "insert" &&
-        (operation.locator.kind === "full-document" ||
-          operation.position === "before" ||
-          operation.position === "after");
-      if (insertion) {
-        let first: number;
-        if (operation.locator.kind === "full-document")
-          first = patch.start === 0 ? 0 : roots.length;
-        else {
-          const before = bounds.findIndex(bound => bound.start === patch.start);
-          const after = bounds.findIndex(bound => bound.end === patch.start);
-          first = operation.position === "before" ? before : after < 0 ? -1 : after + 1;
+      if (operation.op === "insert") {
+        // position 已由编辑引擎解析，按实际落点区分块边界与块内插入。
+        const before = bounds.findIndex(bound => bound.start === patch.start);
+        const after = bounds.findIndex(bound => bound.end === patch.start);
+        const first =
+          operation.locator.kind === "full-document"
+            ? patch.start === 0
+              ? 0
+              : roots.length
+            : before >= 0
+              ? before
+              : after >= 0
+                ? after + 1
+                : -1;
+        if (first >= 0) {
+          groups.push({ first, last: first, patches: [patch], insertion: true });
+          continue;
         }
-        if (first < 0) throw new EditEngineError("UNSUPPORTED_RANGE", "请在完整原生块边界插入");
-        groups.push({ first, last: first, patches: [patch], insertion: true });
-        continue;
       }
       const first = bounds.findIndex(
         bound => bound.start <= patch.start && patch.start < bound.end
