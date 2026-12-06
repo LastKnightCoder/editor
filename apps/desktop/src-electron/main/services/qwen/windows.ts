@@ -83,7 +83,15 @@ export async function transcribeWindows(
       : { message: "正在使用 Qwen 在本机转录…", code: "transcription.qwen", stage: "recognizing" }
   );
   try {
-    await runASRProcess(executable, args, signal, progress);
+    await runASRProcess(executable, args, signal, {
+      context: {
+        engine: "qwen",
+        stage: "recognize",
+        model: path.basename(model),
+        device: gpu ? "vulkan" : "cpu",
+      },
+      onProgress: progress,
+    });
   } catch (error) {
     if (gpu && error instanceof ASRProcessExitError)
       throw new Error(error.message + "。请检查显卡驱动及可用显存，或选择 CPU 重试。", {

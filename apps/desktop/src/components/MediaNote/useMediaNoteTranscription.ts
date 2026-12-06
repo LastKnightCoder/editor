@@ -25,6 +25,8 @@ import { isEqual } from "lodash";
 import { toast } from "@tau/ui";
 import { desktopI18n } from "@/app/i18n/runtime";
 import { useSettingsStore } from "@/app/settingsStore";
+import { useTranscriptionFailureStore } from "@/app/transcriptionFailureStore";
+import type { TranscriptionProcessDiagnostics } from "../../../shared/transcription-diagnostics";
 import {
   MAX_SUBTITLE_FILE_BYTES,
   SubtitleParseError,
@@ -256,6 +258,14 @@ export function useMediaNoteTranscription({
     setProgress(null);
   };
 
+  const failureAction = (message: string, diagnostics?: TranscriptionProcessDiagnostics) => ({
+    label: videoTranscriptionT("action.details"),
+    primary: true,
+    reveal: true,
+    onClick: () =>
+      useTranscriptionFailureStore.getState().open({ databaseName, message, diagnostics }),
+  });
+
   const saveTranscript = async (patch: TranscriptPatch, canApply = () => true) => {
     if (recordId == null) throw new Error(videoTranscriptionT("notice.saveFailed"));
     const saved = await transcriptCommands.save(
@@ -332,7 +342,7 @@ export function useMediaNoteTranscription({
         sticky: true,
         databaseName,
         isOnSurface: isOnRecordSurface,
-        actions: viewAction ? [viewAction] : undefined,
+        actions: [failureAction(message)],
       });
       if (!notified && isCurrentDatabase(databaseName)) toast.error(message);
     } finally {
@@ -367,6 +377,7 @@ export function useMediaNoteTranscription({
       setIsTranscribing(true);
       setProgress({ kind: "preparing" });
       let assetsMissing = false;
+      let diagnostics: TranscriptionProcessDiagnostics | undefined;
       let localSource: LocalMediaSource | null = null;
 
       try {
@@ -438,6 +449,7 @@ export function useMediaNoteTranscription({
         if (controller.signal.aborted) return;
 
         if (!result.success || !result.data) {
+          diagnostics = result.diagnostics;
           if (result.errorCode === "needs-assets") assetsMissing = true;
           throw result.error
             ? new Error(result.error)
@@ -524,7 +536,7 @@ export function useMediaNoteTranscription({
           sticky: true,
           databaseName,
           isOnSurface: isOnRecordSurface,
-          actions: [...(viewAction ? [viewAction] : []), ...(download ? [download] : [])],
+          actions: [failureAction(message, diagnostics), ...(download ? [download] : [])],
         });
         if (!notified && isCurrentDatabase(databaseName))
           toast.error(

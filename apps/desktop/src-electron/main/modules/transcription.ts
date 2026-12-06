@@ -6,6 +6,8 @@ import path from "path";
 import { randomUUID } from "node:crypto";
 import { ASRError, throwIfASRAborted, type ASRErrorCode } from "@tau/asr";
 import { LocalTranscriptionService } from "../services/local-transcription";
+import { asrProcessDiagnostics } from "../services/asr-process";
+import type { TranscriptionProcessDiagnostics } from "../../../shared/transcription-diagnostics";
 import { createLocalFileASR, localASRAudioFile } from "../services/asr-whisper";
 import { ASRTaskRegistry } from "../services/asr-tasks";
 import { readTranscriptionLocale } from "../services/transcription-settings";
@@ -124,6 +126,7 @@ class TranscriptionModule implements Module {
             success: false,
             error: error instanceof Error ? error.message : String(error),
             errorCode: error instanceof ASRError ? error.code : "internal",
+            diagnostics: asrProcessDiagnostics(error),
           };
         }
       }
@@ -282,6 +285,7 @@ class TranscriptionModule implements Module {
             success: false,
             error: error instanceof Error ? error.message : String(error),
             errorCode: error instanceof ASRError ? error.code : "internal",
+            diagnostics: asrProcessDiagnostics(error),
           };
         }
       }
@@ -351,6 +355,7 @@ class TranscriptionModule implements Module {
     data?: TranscriptionResult;
     error?: string;
     errorCode?: ASRErrorCode;
+    diagnostics?: TranscriptionProcessDiagnostics;
   }> {
     try {
       const result = await this.runFile(
@@ -366,6 +371,7 @@ class TranscriptionModule implements Module {
         success: false,
         error: error instanceof Error ? error.message : String(error),
         errorCode: error instanceof ASRError ? error.code : "internal",
+        diagnostics: asrProcessDiagnostics(error),
       };
     }
   }

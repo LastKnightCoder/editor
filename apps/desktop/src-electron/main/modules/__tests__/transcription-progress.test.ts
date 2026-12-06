@@ -17,6 +17,9 @@ vi.mock("electron", () => ({
   },
 }));
 vi.mock("../database", () => ({ default: { onDatabaseChange: () => undefined } }));
+vi.mock("../../services/library-storage/request", () => ({
+  libraryRequestHandler: (handler: unknown) => handler,
+}));
 vi.mock("@/commands/module-init", () => ({ ensureModule: async () => undefined }));
 vi.mock("@/electron", () => ({
   invoke: (name: string, ...args: unknown[]) =>
@@ -29,11 +32,48 @@ vi.mock("@/electron", () => ({
 import module from "../transcription";
 import { transcribeAudio } from "@/commands/transcription";
 import type { TranscriptionProgress } from "../../../../shared/media-progress";
+import { runASRProcess } from "../../services/asr-process";
 let directory = "";
 afterEach(async () => {
   bus.handlers.clear();
   bus.listeners.clear();
   if (directory) await rm(directory, { recursive: true, force: true });
+  vi.restoreAllMocks();
+});
+
+it("子进程失败诊断穿过ASR任务与IPC后仍包含失败阶段和底层原因", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  directory = await mkdtemp(path.join(os.tmpdir(), "tau-progress-failure-"));
+  const file = path.join(directory, "raw.wav");
+  await writeFile(file, "raw audio");
+  Object.assign(module, {
+    service: {
+      transcribe: async () => {
+        await runASRProcess(
+          process.execPath,
+          ["-e", "console.error('RuntimeError: CUDA out of memory'); process.exitCode = 1"],
+          new AbortController().signal,
+          { context: { engine: "whisper", stage: "recognize", model: "base", device: "cuda" } }
+        );
+      },
+    },
+  });
+  bus.sender = Object.assign(new EventEmitter(), { id: 74, isDestroyed: () => false });
+  await module.init();
+  const response = structuredClone(await transcribeAudio(file));
+  expect(response).toMatchObject({
+    success: false,
+    errorCode: "internal",
+    diagnostics: {
+      engine: "whisper",
+      stage: "recognize",
+      program: path.basename(process.execPath),
+      model: "base",
+      device: "cuda",
+      exitCode: 1,
+      summary: ["RuntimeError: CUDA out of memory"],
+    },
+  });
 });
 
 it("无message原生进度经ASR任务与IPC只交付一次，数值与opaque字段原样到命令回调", async () => {

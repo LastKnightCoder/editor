@@ -14,6 +14,9 @@ import { useVideoNoteTranscription } from "../useVideoNoteTranscription";
 import { runSpeakerTask, speakerTaskKey } from "@/components/MediaNote/speakerTasks";
 import * as notificationTransport from "@/services/notifications/notify";
 import * as notificationTargets from "@/services/notifications/aiTaskTargets";
+import { TranscriptionFailureDialog } from "@/features/notifications/TranscriptionFailureDialog";
+import { useTranscriptionFailureStore } from "@/app/transcriptionFailureStore";
+import type { TranscriptionProcessDiagnostics } from "../../../../shared/transcription-diagnostics";
 
 const wire = vi.hoisted(() => ({
   models: vi.fn(),
@@ -128,12 +131,14 @@ const render = async (
         <Activity mode={mode}>
           <View {...props} />
         </Activity>
+        <TranscriptionFailureDialog />
       </QueryClientProvider>
     )
   );
 };
 
 beforeEach(() => {
+  useTranscriptionFailureStore.getState().close();
   vi.useFakeTimers();
   vi.clearAllMocks();
   wire.models.mockResolvedValue({
@@ -206,6 +211,46 @@ it("转录完成通知可回到原笔记查看结果", async () => {
     note.id,
     useSettingStore.getState().setting.database.active
   );
+});
+
+it("转录失败通知在离开原笔记后仍可查看并复制本次诊断", async () => {
+  const notify = vi.spyOn(notificationTransport, "appNotify").mockReturnValue("transcription");
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const diagnostics: TranscriptionProcessDiagnostics = {
+    id: "failure-from-child",
+    timestamp: "2026-12-06T12:52:18.467Z",
+    engine: "whisper",
+    stage: "recognize",
+    model: "base",
+    device: "cuda",
+    program: "faster-whisper-xxl.exe",
+    platform: "win32",
+    arch: "x64",
+    exitCode: 1,
+    signal: null,
+    elapsedMs: 400,
+    summary: ["RuntimeError: CUDA out of memory"],
+  };
+  wire.transcribe.mockResolvedValueOnce({ success: false, error: "process failed", diagnostics });
+  await render();
+  await act(async () => workflow.transcribe(selection));
+  const notification = notify.mock.calls.find(([options]) => options.tone === "danger")?.[0];
+  const details = notification?.actions?.find(action => action.reveal);
+  if (!details?.onClick) throw new Error("转录失败缺少详情入口");
+  await render({ current: { ...note, id: 9 } });
+  await act(async () => details.onClick?.());
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  expect(dialog?.textContent).toContain(diagnostics.summary[0]);
+  expect(dialog?.textContent).toContain(diagnostics.program);
+  const copy = [...(dialog?.querySelectorAll("button") ?? [])].find(button =>
+    button.textContent?.includes("复制诊断")
+  );
+  if (!copy) throw new Error("诊断信息缺少复制入口");
+  await act(async () => copy.click());
+  expect(JSON.parse(writeText.mock.calls[0][0].split("\n\n")[1])).toEqual(diagnostics);
 });
 
 it("下载与分段识别中换语保持同一任务和原语言参数，原服务进度不被猜译", async () => {

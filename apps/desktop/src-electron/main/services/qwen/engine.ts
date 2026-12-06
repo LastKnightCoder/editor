@@ -96,7 +96,8 @@ export async function transcribeQwen(
         "pcm_s16le",
         input,
       ],
-      signal
+      signal,
+      { context: { engine: "qwen", stage: "prepare-audio", model: options.qwenModel ?? "1.7B" } }
     );
     let result: TranscriptionResult;
     if (process.platform === "win32") {
@@ -118,7 +119,15 @@ export async function transcribeQwen(
         qwenExecutable(),
         ["-I", "-c", worker, input, model, language, timed ? aligner : "", output],
         signal,
-        progress
+        {
+          context: {
+            engine: "qwen",
+            stage: "recognize",
+            model: options.qwenModel ?? "1.7B",
+            device: "mlx",
+          },
+          onProgress: progress,
+        }
       );
       result = (await fs.readJson(output)) as TranscriptionResult;
       throwIfASRAborted(signal);

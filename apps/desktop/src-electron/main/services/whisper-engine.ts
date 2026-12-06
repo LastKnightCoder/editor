@@ -477,7 +477,10 @@ export class TranscriptionService {
           "-y",
           input,
         ],
-        signal
+        signal,
+        {
+          context: { engine: "whisper", stage: "prepare-audio", model: size },
+        }
       );
       const args =
         process.platform === "darwin"
@@ -489,12 +492,15 @@ export class TranscriptionService {
       let subtitlesWritten = false;
       let operationFinished = false;
       let recoveredExit: ASRProcessExitError | undefined;
-      const { language: detected } = await runASRProcess(
-        program.path,
-        args,
-        signal,
+      const { language: detected } = await runASRProcess(program.path, args, signal, {
+        context: {
+          engine: "whisper",
+          stage: "recognize",
+          model: size,
+          device: settings.device ?? program.device,
+        },
         onProgress,
-        line => {
+        onOutputLine: line => {
           if (line.trim() === `Subtitles are written to '${temporary}' directory.`)
             subtitlesWritten = true;
           if (
@@ -502,8 +508,8 @@ export class TranscriptionService {
             /^Operation finished in:\s+\d+:\d{2}:\d{2}\.\d+\s*$/.test(line.trim())
           )
             operationFinished = true;
-        }
-      ).catch(error => {
+        },
+      }).catch(error => {
         throwIfASRAborted(signal);
         // XXL 的退出阶段故障只在本次字幕写出与完成标记都到达后恢复。
         if (

@@ -140,12 +140,23 @@ describe.skipIf(!["darwin", "win32"].includes(process.platform))("Whisper 文件
       if (mode === "truncated") await writeFile(output, "1\n00:00:00,000 --> 00:00:01,000\n");
       if (mode === "empty") await writeFile(output, "");
       if (mode === "missing") await rm(output);
-      args[4]?.(
+      args[3].onOutputLine?.(
         `Subtitles are written to '${mode === "wrong-directory" ? state.root : path.dirname(output)}' directory.`
       );
-      if (mode !== "written") args[4]?.("Operation finished in:  0:00:04.464");
+      if (mode !== "written") args[3].onOutputLine?.("Operation finished in:  0:00:04.464");
       if (cancel) controller.abort();
-      throw new ASRProcessExitError(Number(code), result.language);
+      throw new ASRProcessExitError(Number(code), result.language, {
+        ...args[3].context,
+        id: "fixture",
+        timestamp: new Date().toISOString(),
+        program: path.basename(args[0]),
+        platform: process.platform,
+        arch: process.arch,
+        exitCode: Number(code),
+        signal: null,
+        elapsedMs: 0,
+        summary: [],
+      });
     });
     const pending = scopedEngine().transcribe(source, {}, undefined, controller.signal);
     if (succeeds)

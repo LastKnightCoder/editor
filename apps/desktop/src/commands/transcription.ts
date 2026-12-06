@@ -1,5 +1,6 @@
 import type { TranscriptionProgress } from "../../shared/media-progress";
 import type { EngineOptions } from "../../shared/local-transcription";
+import type { TranscriptionProcessDiagnostics } from "../../shared/transcription-diagnostics";
 import { invoke, on, off } from "@/electron";
 import { ASRError, throwIfASRAborted, type ASRErrorCode } from "@tau/asr";
 import { ensureModule } from "./module-init";
@@ -41,6 +42,7 @@ export interface TranscriptionResponse {
   data?: TranscriptionResult;
   error?: string;
   errorCode: ASRErrorCode;
+  diagnostics?: TranscriptionProcessDiagnostics;
 }
 
 // ==================== 转录 API ====================
