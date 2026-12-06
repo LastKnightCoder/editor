@@ -14,6 +14,8 @@
   "type.whiteboard": "Whiteboard",
   "type.notebook": "Notebook",
   "type.pdf": "PDF",
+  "type.video-note": "Video note",
+  "type.audio-note": "Audio note",
   "type.chat-session": "Conversation",
   "type.database": "Database",
   "type.database-row": "Database row",

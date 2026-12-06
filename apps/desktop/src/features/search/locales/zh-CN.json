@@ -14,6 +14,8 @@
   "type.whiteboard": "白板",
   "type.notebook": "Notebook",
   "type.pdf": "PDF",
+  "type.video-note": "视频笔记",
+  "type.audio-note": "音频笔记",
   "type.chat-session": "对话",
   "type.database": "数据库",
   "type.database-row": "数据库记录",

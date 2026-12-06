@@ -48,6 +48,26 @@ export async function openSearchResult(
       return navigator.push("vibe-learning-detail", { id: result.id });
     case "pdf":
       return navigator.push("pdf-detail", { pdfId: result.id });
+    case "video-note":
+      return navigator.push("video-note-detail", {
+        id: result.id,
+        title:
+          result.title ||
+          searchTranslator.t("result.fallback", {
+            type: searchTranslator.t("type.video-note"),
+            id: result.id,
+          }),
+      });
+    case "audio-note":
+      return navigator.push("audio-note-detail", {
+        id: result.id,
+        title:
+          result.title ||
+          searchTranslator.t("result.fallback", {
+            type: searchTranslator.t("type.audio-note"),
+            id: result.id,
+          }),
+      });
     case "database":
       return navigator.push("database-detail", { id: result.id });
     case "flashcard":

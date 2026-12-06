@@ -1,6 +1,6 @@
 import { useMediaNoteI18n } from "@/components/MediaNote/i18n";
 import { mediaNoteT } from "@/components/MediaNote/binding";
-import type { MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -10,6 +10,7 @@ import {
   FileText,
   FolderKanban,
   Globe,
+  Image as ImageIcon,
   Info,
   Mic,
   MoreHorizontal,
@@ -19,7 +20,7 @@ import {
   Trash2,
   Video,
 } from "lucide-react";
-import { Checkbox, Menu, cn } from "@tau/ui";
+import { Button, Checkbox, Menu, cn, toast } from "@tau/ui";
 import type { MediaNoteEntry, MediaWatchStatus } from "@/types/media-note";
 import {
   formatMediaDuration,
@@ -28,6 +29,8 @@ import {
   watchStatusLabel,
 } from "../model";
 import { useMediaNoteCommands } from "@/components/MediaNote/useMediaNoteCommands";
+import { requestVideoCoverExtraction, useCoverImageUrl, useAudioCardPeaks } from "../mediaCovers";
+import type { MediaTranscribeTask } from "../transcribeQueue";
 import { MEDIA_DRAG_MIME } from "./MediaNotesNav";
 
 const STATUS_BADGE_CLASS: Record<MediaWatchStatus, string> = {
@@ -44,6 +47,101 @@ const SOURCE_ICON = {
   recording: Mic,
 } as const;
 
+function VideoCardCover({ item, hasTopOverlay }: { item: MediaNoteEntry; hasTopOverlay: boolean }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const resolvedCover = useCoverImageUrl(item.coverPath, item.coverRevision);
+  const coverUrl = !imgFailed && resolvedCover ? resolvedCover : "";
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [item.coverPath, item.coverRevision]);
+
+  useEffect(() => {
+    if (!item.coverPath && item.sourceKind === "local" && !item.sourceMissing) {
+      requestVideoCoverExtraction(item);
+    }
+  }, [item]);
+
+  if (coverUrl) {
+    return (
+      <img
+        src={coverUrl}
+        alt={item.title}
+        loading="lazy"
+        onError={() => setImgFailed(true)}
+        className="h-full w-full object-cover"
+      />
+    );
+  }
+
+  return (
+    <div
+      className="text-ink-1 flex h-full w-full flex-col justify-between p-3"
+      style={{
+        background: `linear-gradient(${(item.id * 137) % 360}deg, var(--tau-info-soft), var(--tau-accent-soft))`,
+      }}
+    >
+      <div className="truncate text-[10.5px] opacity-70">
+        {hasTopOverlay ? "" : item.venue || mediaSourceLabel(item)}
+      </div>
+      {!hasTopOverlay && (
+        <div className="line-clamp-2 pb-7 text-xs leading-snug font-semibold opacity-95">
+          {item.title}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AudioCardFace({ item, ratio }: { item: MediaNoteEntry; ratio: number }) {
+  const { ref, peaks } = useAudioCardPeaks(item);
+  return (
+    <div
+      ref={ref}
+      className="border-line-1 bg-surface flex h-full w-full flex-col justify-between border-b p-3"
+    >
+      <div className="text-ink-3 flex items-center justify-between text-[10.5px]">
+        <span className="truncate">{item.venue || mediaNoteT("library.kind.audio")}</span>
+        <span>
+          {item.speakers.length > 0
+            ? mediaNoteT("library.info.speakers", { value1: item.speakers.length })
+            : mediaNoteT("library.info.singleTrack")}
+        </span>
+      </div>
+      {peaks && peaks.length > 0 ? (
+        <svg
+          className="h-12 w-full"
+          viewBox="0 0 100 48"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {peaks.map((v, idx) => {
+            const step = 100 / peaks.length;
+            const h = Math.max(4, Math.round(v * 40));
+            const y = Math.round((48 - h) / 2);
+            const passed = ratio > 0 && idx / peaks.length <= ratio;
+            return (
+              <rect
+                key={idx}
+                x={(idx * step + step * 0.16).toFixed(2)}
+                y={y}
+                width={Math.max(0.5, step * 0.66).toFixed(2)}
+                height={h}
+                rx={1}
+                className={passed ? "fill-accent" : "fill-ink-3"}
+                opacity={passed ? 0.92 : 0.38}
+              />
+            );
+          })}
+        </svg>
+      ) : (
+        <AudioLines className="text-ink-3 mx-auto size-9" strokeWidth={1.25} />
+      )}
+      <div className="h-5" />
+    </div>
+  );
+}
+
 function ItemRowMenu({
   entry,
   onOpen,
@@ -52,6 +150,7 @@ function ItemRowMenu({
   onLinkProject,
   onStatus,
   onDelete,
+  onReextractCover,
   className,
 }: {
   entry: MediaNoteEntry;
@@ -61,6 +160,7 @@ function ItemRowMenu({
   onLinkProject: () => void;
   onStatus: (status: MediaWatchStatus | "unarchive") => void;
   onDelete: () => void;
+  onReextractCover?: () => void;
   className?: string;
 }) {
   useMediaNoteI18n();
@@ -88,6 +188,14 @@ function ItemRowMenu({
       <Menu.Item icon={<Info className="size-3.5" />} onSelect={onInfo}>
         {mediaNoteT("library.menu.info")}
       </Menu.Item>
+      {onReextractCover &&
+        entry.kind === "video" &&
+        entry.sourceKind === "local" &&
+        !entry.sourceMissing && (
+          <Menu.Item icon={<ImageIcon className="size-3.5" />} onSelect={onReextractCover}>
+            {mediaNoteT("library.cover.reextract")}
+          </Menu.Item>
+        )}
       <Menu.Item
         icon={<Tag className="size-3.5" />}
         onSelect={() => onTags(document.activeElement as HTMLElement)}
@@ -180,6 +288,8 @@ export function ContinueStrip({
 export function MediaCardGrid({
   items,
   selectedKeys,
+  transcribeTasks = {},
+  disabledPluginKeys,
   onToggleSelect,
   onOpen,
   onInfo,
@@ -187,9 +297,14 @@ export function MediaCardGrid({
   onLinkProject,
   onStatus,
   onDelete,
+  onCancelTranscribe,
+  onRetryTranscribe,
+  onOpenPlugins,
 }: {
   items: MediaNoteEntry[];
   selectedKeys: Set<string>;
+  transcribeTasks?: Record<string, MediaTranscribeTask>;
+  disabledPluginKeys?: ReadonlySet<string>;
   onToggleSelect: (key: string, shiftKey: boolean) => void;
   onOpen: (entry: MediaNoteEntry) => void;
   onInfo: (entry: MediaNoteEntry) => void;
@@ -197,6 +312,9 @@ export function MediaCardGrid({
   onLinkProject: (entry: MediaNoteEntry) => void;
   onStatus: (entry: MediaNoteEntry, status: MediaWatchStatus | "unarchive") => void;
   onDelete: (entry: MediaNoteEntry) => void;
+  onCancelTranscribe?: (key: string) => void;
+  onRetryTranscribe?: (entry: MediaNoteEntry) => void;
+  onOpenPlugins?: () => void;
 }) {
   useMediaNoteI18n();
   const selecting = selectedKeys.size > 0;
@@ -209,6 +327,8 @@ export function MediaCardGrid({
         const ratio = mediaProgressRatio(item);
         const pct = Math.round(ratio * 100);
         const SrcIcon = SOURCE_ICON[item.sourceKind];
+        const trTask = transcribeTasks[item.key];
+        const pluginDisabled = Boolean(disabledPluginKeys?.has(item.key));
 
         const handleCardClick = (e: MouseEvent) => {
           if (selecting) {
@@ -236,40 +356,74 @@ export function MediaCardGrid({
           >
             <div className="relative aspect-video overflow-hidden">
               {item.kind === "video" ? (
-                <div
-                  className="text-ink-1 flex h-full w-full flex-col justify-between p-3"
-                  style={{
-                    background: `linear-gradient(${(item.id * 137) % 360}deg, var(--tau-info-soft), var(--tau-accent-soft))`,
-                  }}
-                >
-                  <div className="truncate text-[10.5px] opacity-70">
-                    {item.venue || mediaSourceLabel(item)}
-                  </div>
-                  <div className="line-clamp-2 pb-4 text-xs leading-snug font-semibold opacity-95">
-                    {item.title}
-                  </div>
-                </div>
+                <VideoCardCover item={item} hasTopOverlay={Boolean(trTask)} />
               ) : (
-                <div className="border-line-1 bg-surface flex h-full w-full flex-col justify-between border-b p-3">
-                  <div className="text-ink-3 flex items-center justify-between text-[10.5px]">
-                    <span className="truncate">
-                      {item.venue || mediaNoteT("library.kind.audio")}
-                    </span>
-                    <span>
-                      {item.speakers.length > 0
-                        ? mediaNoteT("library.info.speakers", { value1: item.speakers.length })
-                        : mediaNoteT("library.info.singleTrack")}
-                    </span>
-                  </div>
-                  <AudioLines className="text-ink-3 mx-auto size-9" strokeWidth={1.25} />
-                  <div className="h-3" />
-                </div>
+                <AudioCardFace item={item} ratio={ratio} />
               )}
 
-              {item.sourceMissing ? (
+              {trTask ? (
+                <div
+                  onClick={e => e.stopPropagation()}
+                  className={cn(
+                    "border-line-1 bg-surface absolute top-2 right-2 left-2 z-20 flex flex-col gap-1 rounded-[7px] border px-2 py-1.5 text-[11px] shadow-sm",
+                    trTask.status === "failed" && "border-danger/50"
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        "font-medium",
+                        trTask.status === "running"
+                          ? "text-info"
+                          : trTask.status === "failed"
+                            ? "text-danger"
+                            : "text-ink-2"
+                      )}
+                    >
+                      {trTask.status === "running"
+                        ? mediaNoteT("library.transcribe.runningPct", { pct: trTask.progress })
+                        : trTask.status === "queued"
+                          ? mediaNoteT("library.transcribe.queued")
+                          : mediaNoteT("library.transcribe.failed")}
+                    </span>
+                    {trTask.status === "failed" ? (
+                      <button
+                        type="button"
+                        onClick={() => onRetryTranscribe?.(item)}
+                        className="border-line-1 bg-surface hover:bg-hover text-ink-1 cursor-pointer rounded border px-1.5 py-0.5 text-[10.5px]"
+                      >
+                        {mediaNoteT("library.transcribe.retry")}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onCancelTranscribe?.(trTask.key)}
+                        className="text-ink-3 hover:text-ink-1 cursor-pointer text-[10.5px]"
+                      >
+                        {mediaNoteT("library.transcribe.cancel")}
+                      </button>
+                    )}
+                  </div>
+                  {trTask.status === "running" && (
+                    <div className="bg-track h-[3px] overflow-hidden rounded-full">
+                      <div className="bg-info h-full" style={{ width: `${trTask.progress}%` }} />
+                    </div>
+                  )}
+                  {trTask.status === "failed" && trTask.error && (
+                    <div className="text-ink-2 truncate text-[10.5px]" title={trTask.error}>
+                      {trTask.error}
+                    </div>
+                  )}
+                </div>
+              ) : item.sourceMissing ? (
                 <span className="bg-danger-soft text-danger absolute top-2 left-2 inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-medium">
                   <AlertTriangle className="size-3" />
                   {mediaNoteT("library.info.missingBadge")}
+                </span>
+              ) : pluginDisabled ? (
+                <span className="bg-warn-soft text-warn absolute top-2 left-2 inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-medium">
+                  <Plug className="size-3" />
+                  {mediaNoteT("library.plugin.disabledBadge")}
                 </span>
               ) : item.watchStatus === "done" ? (
                 <span className="bg-ok-soft text-ok absolute top-2 left-2 rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-medium">
@@ -322,6 +476,12 @@ export function MediaCardGrid({
                   onLinkProject={() => onLinkProject(item)}
                   onStatus={st => onStatus(item, st)}
                   onDelete={() => onDelete(item)}
+                  onReextractCover={() => {
+                    requestVideoCoverExtraction(item, {
+                      force: true,
+                      onDone: () => toast.success(mediaNoteT("library.cover.updated")),
+                    });
+                  }}
                   className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                 />
               </div>
@@ -360,6 +520,30 @@ export function MediaCardGrid({
                   </span>
                 </span>
               </div>
+              {(pluginDisabled || item.sourceMissing) && (
+                <div
+                  onClick={e => e.stopPropagation()}
+                  className="border-line-1 mt-2 flex items-center justify-between gap-2 border-t pt-2"
+                >
+                  <span
+                    className={cn("text-[11px]", item.sourceMissing ? "text-danger" : "text-warn")}
+                  >
+                    {item.sourceMissing
+                      ? mediaNoteT("library.info.missingBadge")
+                      : mediaNoteT("library.plugin.disabledBadge")}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-[11px]"
+                    onClick={() => (item.sourceMissing ? onInfo(item) : onOpenPlugins?.())}
+                  >
+                    {item.sourceMissing
+                      ? mediaNoteT("library.action.relinkFile")
+                      : mediaNoteT("library.plugin.enableAction")}
+                  </Button>
+                </div>
+              )}
             </div>
           </article>
         );
@@ -371,6 +555,8 @@ export function MediaCardGrid({
 export function MediaListTable({
   items,
   selectedKeys,
+  transcribeTasks = {},
+  disabledPluginKeys,
   onToggleAll,
   onToggleSelect,
   onOpen,
@@ -379,9 +565,13 @@ export function MediaListTable({
   onLinkProject,
   onStatus,
   onDelete,
+  onRetryTranscribe,
+  onCancelTranscribe,
 }: {
   items: MediaNoteEntry[];
   selectedKeys: Set<string>;
+  transcribeTasks?: Record<string, MediaTranscribeTask>;
+  disabledPluginKeys?: ReadonlySet<string>;
   onToggleAll: () => void;
   onToggleSelect: (key: string, shiftKey: boolean) => void;
   onOpen: (entry: MediaNoteEntry) => void;
@@ -390,6 +580,8 @@ export function MediaListTable({
   onLinkProject: (entry: MediaNoteEntry) => void;
   onStatus: (entry: MediaNoteEntry, status: MediaWatchStatus | "unarchive") => void;
   onDelete: (entry: MediaNoteEntry) => void;
+  onRetryTranscribe?: (entry: MediaNoteEntry) => void;
+  onCancelTranscribe?: (key: string) => void;
 }) {
   useMediaNoteI18n();
   const allSelected = items.length > 0 && items.every(i => selectedKeys.has(i.key));
@@ -417,6 +609,8 @@ export function MediaListTable({
           {items.map(item => {
             const selected = selectedKeys.has(item.key);
             const pct = Math.round(mediaProgressRatio(item) * 100);
+            const trTask = transcribeTasks[item.key];
+            const pluginDisabled = Boolean(disabledPluginKeys?.has(item.key));
             return (
               <tr
                 key={item.key}
@@ -447,12 +641,48 @@ export function MediaListTable({
                     <div className="min-w-0">
                       <div className="text-ink-1 truncate font-medium">{item.title}</div>
                       <div className="text-ink-3 truncate text-[11px]">
-                        {item.sourceMissing ? (
+                        {trTask?.status === "running" ? (
+                          <span className="text-info font-medium">
+                            {mediaNoteT("library.transcribe.runningPct", { pct: trTask.progress })}
+                          </span>
+                        ) : trTask?.status === "queued" ? (
+                          <span className="text-ink-2">
+                            {mediaNoteT("library.transcribe.queued")}
+                          </span>
+                        ) : trTask?.status === "failed" ? (
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation();
+                              onRetryTranscribe?.(item);
+                            }}
+                            className="text-danger cursor-pointer font-medium underline"
+                          >
+                            {mediaNoteT("library.transcribe.failed")} ·{" "}
+                            {mediaNoteT("library.transcribe.retry")}
+                          </button>
+                        ) : item.sourceMissing ? (
                           <span className="text-danger font-medium">
                             {mediaNoteT("library.info.missingBadge")}
                           </span>
+                        ) : pluginDisabled ? (
+                          <span className="text-warn font-medium">
+                            {mediaNoteT("library.plugin.disabledBadge")}
+                          </span>
                         ) : (
                           item.author || item.venue || "—"
+                        )}
+                        {trTask && trTask.status !== "failed" && (
+                          <button
+                            type="button"
+                            onClick={event => {
+                              event.stopPropagation();
+                              onCancelTranscribe?.(trTask.key);
+                            }}
+                            className="text-ink-3 hover:text-ink-1 ml-2 cursor-pointer"
+                          >
+                            {mediaNoteT("library.transcribe.cancel")}
+                          </button>
                         )}
                         {item.linkedProjects.length > 0 &&
                           mediaNoteT("library.link.projectCount", {

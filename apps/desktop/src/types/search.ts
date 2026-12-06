@@ -11,6 +11,8 @@ export const CATALOG_SEARCH_TYPES = [
   "whiteboard",
   "notebook",
   "pdf",
+  "video-note",
+  "audio-note",
   "chat-session",
   "database",
   "flashcard",

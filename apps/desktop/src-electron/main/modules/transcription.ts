@@ -1,7 +1,7 @@
 import { libraryRequestHandler } from "../services/library-storage/request";
 import { modelStorage } from "../services/model-storage";
 import type { TranscriptionProgress } from "../../../shared/media-progress";
-import { ipcMain, app } from "electron";
+import { ipcMain, app, type WebContents } from "electron";
 import path from "path";
 import { randomUUID } from "node:crypto";
 import { ASRError, throwIfASRAborted, type ASRErrorCode } from "@tau/asr";
@@ -37,6 +37,41 @@ class TranscriptionModule implements Module {
   private service: TranscriptionService;
   private queueManager: TranscriptionQueueManager;
   private tasks = new ASRTaskRegistry();
+  private extractedAudioOwners = new Map<string, { owner: number; valid: boolean }>();
+  private observedAudioOwners = new WeakSet<WebContents>();
+
+  private async releaseExtractedAudio(path: string, owner: number) {
+    const lease = this.extractedAudioOwners.get(path);
+    if (!lease || lease.owner !== owner) return;
+    lease.valid = false;
+    await fs.remove(path);
+    if (this.extractedAudioOwners.get(path) === lease) this.extractedAudioOwners.delete(path);
+  }
+
+  private ownExtractedAudio(path: string, sender: WebContents) {
+    const ownerId = sender.id;
+    this.extractedAudioOwners.set(path, { owner: ownerId, valid: true });
+    if (this.observedAudioOwners.has(sender)) return;
+    this.observedAudioOwners.add(sender);
+    const release = () => {
+      for (const [file, lease] of this.extractedAudioOwners) {
+        if (lease.owner === ownerId)
+          void this.releaseExtractedAudio(file, ownerId).catch(error =>
+            console.warn("临时音频清理失败", error)
+          );
+      }
+    };
+    const navigate = (_event: unknown, _url: string, _inPlace: boolean, mainFrame: boolean) => {
+      if (mainFrame) release();
+    };
+    sender.on("render-process-gone", release);
+    sender.on("did-start-navigation", navigate);
+    sender.once("destroyed", () => {
+      release();
+      sender.removeListener("render-process-gone", release);
+      sender.removeListener("did-start-navigation", navigate);
+    });
+  }
 
   constructor() {
     this.name = "transcription";
@@ -46,7 +81,21 @@ class TranscriptionModule implements Module {
 
   async init() {
     database.onDatabaseChange(() => this.tasks.cancelAll());
-    app.on("quit", () => this.tasks.cancelAll());
+    app.on("quit", () => {
+      this.tasks.cancelAll();
+      for (const file of this.extractedAudioOwners.keys()) {
+        try {
+          fs.removeSync(file);
+        } catch (error) {
+          console.warn("临时音频清理失败", error);
+        }
+      }
+      this.extractedAudioOwners.clear();
+    });
+    // 临时音轨由窗口持有，释放不能依赖已经失效的资料库连接。
+    ipcMain.handle("transcription-release-extracted-audio", async (event, path: unknown) => {
+      if (typeof path === "string") await this.releaseExtractedAudio(path, event.sender.id);
+    });
     registerLibraryHandler("transcription-cancel", (event, id: string) =>
       this.tasks.cancel(event.sender.id, id)
     );
@@ -113,6 +162,8 @@ class TranscriptionModule implements Module {
     registerLibraryHandler(
       "transcription-extract-audio-from-video",
       async (event, videoPath: string) => {
+        const outputPath = path.join(app.getPath("temp"), `audio-${randomUUID()}.mp3`);
+        const ownerId = event.sender.id;
         try {
           // 验证视频文件存在
           if (!(await fs.pathExists(videoPath))) {
@@ -123,17 +174,32 @@ class TranscriptionModule implements Module {
           }
 
           // 生成临时音频文件路径
-          const outputPath = path.join(app.getPath("temp"), `audio-${Date.now()}.mp3`);
 
           // 提取音频
+          if (event.sender.isDestroyed()) return { success: false, error: "窗口已关闭" };
+          this.ownExtractedAudio(outputPath, event.sender);
           await MediaUtil.extractAudioFromVideo(videoPath, outputPath, progress => {
-            event.sender.send("transcription-extract-audio-progress", {
-              progress,
-            });
+            if (!event.sender.isDestroyed())
+              event.sender.send("transcription-extract-audio-progress", {
+                progress,
+              });
           });
+
+          if (event.sender.isDestroyed() || !this.extractedAudioOwners.get(outputPath)?.valid) {
+            await fs.remove(outputPath);
+            await this.releaseExtractedAudio(outputPath, ownerId);
+            return { success: false, error: "窗口已关闭" };
+          }
 
           return { success: true, audioPath: outputPath };
         } catch (error) {
+          try {
+            // 窗口释放租约后，提取进程仍可能创建部分产物。
+            await fs.remove(outputPath);
+            await this.releaseExtractedAudio(outputPath, ownerId);
+          } catch (cleanupError) {
+            console.warn("临时音频清理失败", cleanupError);
+          }
           console.error("[Transcription] Extract audio error:", error);
           return {
             success: false,

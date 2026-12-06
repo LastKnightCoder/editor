@@ -14,6 +14,8 @@
   "type.whiteboard": "白板",
   "type.notebook": "Notebook",
   "type.pdf": "PDF",
+  "type.video-note": "影片筆記",
+  "type.audio-note": "音訊筆記",
   "type.chat-session": "對話",
   "type.database": "資料庫",
   "type.database-row": "資料庫記錄",

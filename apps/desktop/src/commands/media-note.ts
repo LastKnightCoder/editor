@@ -2,6 +2,8 @@ import { invoke } from "@/electron";
 import type {
   MediaCreatePayload,
   MediaCreateResult,
+  MediaCoverSave,
+  MediaTranscriptSave,
   MediaFolderScanResult,
   MediaFolderScanEntry,
   MediaNoteBatchUpdate,
@@ -71,10 +73,15 @@ export const deleteMediaNoteBatch = async (refs: MediaNoteRef[]): Promise<{ dele
 
 export const linkMediaNotesToProject = async (
   refs: MediaNoteRef[],
-  projectId: number
+  projectId: number,
+  parentItemId?: number
 ): Promise<{ linked: number; skipped: number }> => {
-  return await invoke("media-note:link-to-project", { refs, projectId });
+  return await invoke("media-note:link-to-project", { refs, projectId, parentItemId });
 };
+
+export const saveMediaNoteTranscriptIfEmpty = (
+  payload: MediaTranscriptSave
+): Promise<MediaNoteEntry | null> => invoke("media-note:save-transcript-if-empty", payload);
 
 export const relinkMediaNoteLocal = async (
   ref: MediaNoteRef,
@@ -103,6 +110,12 @@ export const importMediaNoteFolderItems = async (
   extraTags?: string[]
 ): Promise<{ imported: number; skipped: number }> => {
   return await invoke("media-note:import-folder-items", { items, mapSubdirs, extraTags });
+};
+
+export const saveMediaNoteCover = async (
+  payload: MediaCoverSave
+): Promise<{ coverPath: string }> => {
+  return await invoke("media-note:save-cover", payload);
 };
 
 export const cancelMediaNoteFolderScan = async (cursor: string): Promise<void> => {

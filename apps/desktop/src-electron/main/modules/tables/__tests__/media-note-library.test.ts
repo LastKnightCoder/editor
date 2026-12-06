@@ -8,6 +8,8 @@ import {
   writeFileSync,
   unlinkSync,
   existsSync,
+  readFileSync,
+  readdirSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +31,9 @@ import ContentTable from "../content";
 import * as mediaFiles from "../../media-note-files";
 import videoQueue, { audioNoteIndexQueue as audioQueue } from "../../video-note-index-queue";
 import { EProjectItemType } from "@/types";
+import sharp from "sharp";
+import { executeDatabaseCommand } from "../../database-command";
+import { mediaSourceFingerprint } from "@/utils/mediaNoteSource";
 
 vi.mock("electron");
 vi.mock("../../video-note-index-queue");
@@ -770,5 +775,283 @@ describe("音视频笔记库核心契约", () => {
     const rejected = expect(pending).rejects.toThrow("abort");
     await MediaNoteLibraryTable.getListenEvents()["media-note:cancel-folder-scan"](db, "new-scan");
     await rejected;
+  });
+
+  it("封面补齐时长不改变转写并发哨兵，重抽不覆盖有效时长，失败与回滚保留原缓存", async () => {
+    tempDir = mkdtempSync(join(tmpdir(), "tau-media-cover-"));
+    const fileDb = new Database(join(tempDir, "library.db"));
+    const source = join(tempDir, "source.mp4");
+    writeFileSync(source, "video");
+    const image = await sharp({ create: { width: 4, height: 4, channels: 3, background: "red" } })
+      .webp()
+      .toBuffer();
+    try {
+      fileDb.exec(schema);
+      const entry = await MediaNoteLibraryTable.createItem(fileDb, {
+        kind: "video",
+        metaInfo: { type: "local", filePath: source },
+      });
+      const payload = {
+        id: entry.id,
+        image,
+        expectedSourcePath: source,
+        expectedContentHash: entry.contentHash,
+        durationMs: 123456,
+      };
+      const saved = await MediaNoteLibraryTable.saveCover(fileDb, payload);
+      expect((await sharp(saved.coverPath).metadata()).format).toBe("webp");
+      await MediaNoteLibraryTable.saveCover(fileDb, { ...payload, durationMs: 999999 });
+      expect(MediaNoteLibraryTable.getOne(fileDb, entry)).toMatchObject({
+        durationMs: 123456,
+        updateTime: entry.updateTime,
+      });
+      const previous = readFileSync(saved.coverPath);
+      fileDb.exec(
+        "CREATE TRIGGER reject_cover BEFORE UPDATE ON video_notes BEGIN SELECT RAISE(ABORT,'cover update failed'); END"
+      );
+      await expect(MediaNoteLibraryTable.saveCover(fileDb, payload)).rejects.toThrow(
+        "cover update failed"
+      );
+      expect(readFileSync(saved.coverPath)).toEqual(previous);
+      expect(readdirSync(join(tempDir, "media-covers", "library"))).toEqual([`${entry.id}.webp`]);
+      fileDb.exec("DROP TRIGGER reject_cover");
+      expect(() =>
+        fileDb.transaction(() => MediaNoteLibraryTable.deleteBatch(fileDb, [entry]))()
+      ).toThrow();
+      expect(MediaNoteLibraryTable.getOne(fileDb, entry)).not.toBeNull();
+      expect(readFileSync(saved.coverPath)).toEqual(previous);
+      const second = await MediaNoteLibraryTable.createItem(fileDb, {
+        kind: "video",
+        metaInfo: { type: "remote", url: "https://example.com/second" },
+      });
+      fileDb.exec(`CREATE TRIGGER reject_delete BEFORE DELETE ON video_notes WHEN OLD.id=${second.id}
+        BEGIN SELECT RAISE(ABORT,'delete failed'); END`);
+      expect(() => MediaNoteLibraryTable.deleteBatch(fileDb, [entry, second])).toThrow(
+        "delete failed"
+      );
+      expect(MediaNoteLibraryTable.getOne(fileDb, entry)).not.toBeNull();
+      expect(readFileSync(saved.coverPath)).toEqual(previous);
+      fileDb.exec("DROP TRIGGER reject_delete");
+      await executeDatabaseCommand(
+        fileDb,
+        MediaNoteLibraryTable.getListenEvents()["media-note:delete-batch"],
+        fileDb,
+        [entry],
+        {
+          broadcastAll: () => undefined,
+          broadcastOthers: () => undefined,
+        }
+      );
+      expect(existsSync(saved.coverPath)).toBe(false);
+      expect(MediaNoteLibraryTable.getOne(fileDb, entry)).toBeNull();
+    } finally {
+      fileDb.close();
+    }
+  });
+
+  it("无效图像与过期来源不能创建封面文件", async () => {
+    tempDir = mkdtempSync(join(tmpdir(), "tau-media-cover-input-"));
+    const fileDb = new Database(join(tempDir, "library.db"));
+    try {
+      fileDb.exec(schema);
+      const note = VideoNoteTable.createEmptyVideoNote(fileDb, {
+        type: "local",
+        filePath: "/old.mp4",
+      });
+      const base = { id: note.id, expectedSourcePath: "/old.mp4", expectedContentHash: "" };
+      for (const image of [
+        new Uint8Array(),
+        new Uint8Array([1, 2, 3]),
+        new Uint8Array(2 * 1024 * 1024 + 1),
+        Buffer.from("RIFF0000WEBPbroken"),
+      ]) {
+        await expect(MediaNoteLibraryTable.saveCover(fileDb, { ...base, image })).rejects.toThrow();
+      }
+      const image = await sharp({
+        create: { width: 2, height: 2, channels: 3, background: "blue" },
+      })
+        .webp()
+        .toBuffer();
+      const pending = MediaNoteLibraryTable.saveCover(fileDb, { ...base, image });
+      VideoNoteTable.updateVideoNote(fileDb, {
+        id: note.id,
+        metaInfo: { type: "local", filePath: "/new.mp4" },
+      });
+      await expect(pending).rejects.toThrow();
+      expect(existsSync(MediaNoteLibraryTable.getCoverFilePath(fileDb, note.id))).toBe(false);
+    } finally {
+      fileDb.close();
+    }
+  });
+
+  it.each(["video", "audio"] as const)(
+    "%s 批量转写只提交一次，拒绝覆盖并发字幕与换源后的记录",
+    async kind => {
+      const entry = await MediaNoteLibraryTable.createItem(db, {
+        kind,
+        metaInfo: { type: "remote", url: "https://example.com/original" },
+      });
+      const payload = {
+        kind,
+        id: entry.id,
+        expectedUpdateTime: entry.updateTime,
+        expectedSource: mediaSourceFingerprint(kind, entry.metaInfo),
+        expectedContentHash: entry.contentHash,
+        transcript: "识别结果",
+        transcriptSegments: [{ start: 1000, end: 2000, text: "识别结果" }],
+        transcriptWordSegments: [{ start: 1000, end: 2000, text: "识别结果" }],
+      };
+      const table = kind === "video" ? "video_notes" : "audio_note_sources";
+      db.prepare(`UPDATE ${table} SET transcript='用户导入的字幕' WHERE id=?`).run(entry.id);
+      expect(MediaNoteLibraryTable.saveTranscriptIfEmpty(db, payload)).toBeNull();
+      expect(db.prepare(`SELECT transcript FROM ${table} WHERE id=?`).get(entry.id)).toEqual({
+        transcript: "用户导入的字幕",
+      });
+      db.prepare(`UPDATE ${table} SET transcript='', meta_info=? WHERE id=?`).run(
+        '{"type":"remote","url":"https://example.com/replaced"}',
+        entry.id
+      );
+      expect(MediaNoteLibraryTable.saveTranscriptIfEmpty(db, payload)).toBeNull();
+      db.prepare(`UPDATE ${table} SET meta_info=?, update_time=? WHERE id=?`).run(
+        JSON.stringify(entry.metaInfo),
+        entry.updateTime + 1,
+        entry.id
+      );
+      expect(MediaNoteLibraryTable.saveTranscriptIfEmpty(db, payload)).toBeNull();
+      db.prepare(`UPDATE ${table} SET update_time=? WHERE id=?`).run(entry.updateTime, entry.id);
+      db.prepare(`UPDATE ${table} SET content_hash='changed' WHERE id=?`).run(entry.id);
+      expect(MediaNoteLibraryTable.saveTranscriptIfEmpty(db, payload)).toBeNull();
+      db.prepare(`UPDATE ${table} SET content_hash=? WHERE id=?`).run(entry.contentHash, entry.id);
+      expect(MediaNoteLibraryTable.saveTranscriptIfEmpty(db, payload)?.transcriptStatus).toBe(
+        "ready"
+      );
+      expect(MediaNoteLibraryTable.saveTranscriptIfEmpty(db, payload)).toBeNull();
+      const saved =
+        kind === "video"
+          ? VideoNoteTable.getVideoNoteById(db, entry.id)
+          : AudioNoteTable.getById(db, entry.id);
+      expect(saved.transcriptSegments).toEqual(payload.transcriptSegments);
+      expect(saved.transcriptWordSegments).toEqual(payload.transcriptWordSegments);
+      expect(kind === "video" ? videoQueue.enqueueTask : audioQueue.enqueueTask).toHaveBeenCalled();
+    }
+  );
+
+  it.each(["video", "audio"] as const)(
+    "%s 在线来源原子去重忽略展示元数据与嵌套键顺序，保留不同分集",
+    async kind => {
+      const first = {
+        type: "provider",
+        episode: { series: "s", id: "one" },
+        title: "old",
+        thumbnail: "old.jpg",
+        cover: "old.jpg",
+      };
+      if (kind === "video") delete (first as Partial<typeof first>).cover;
+      else delete (first as Partial<typeof first>).thumbnail;
+      const next = {
+        ...first,
+        episode: { id: "one", series: "s" },
+        title: "new",
+        [kind === "video" ? "thumbnail" : "cover"]: "new.jpg",
+      };
+      const [a, b] = await Promise.all(
+        [first, next].map(metaInfo => MediaNoteLibraryTable.createItem(db, { kind, metaInfo }))
+      );
+      expect(a.id).toBe(b.id);
+      expect([a.created, b.created]).toEqual([true, false]);
+      const different = await MediaNoteLibraryTable.createItem(db, {
+        kind,
+        metaInfo: { ...next, episode: { id: "two", series: "s" } },
+      });
+      expect(different.id).not.toBe(a.id);
+      if (kind === "video") expect(a.coverPath).toBe("old.jpg");
+    }
+  );
+
+  it("项目子节点关联在事务内去重，重复提交与多项目关联保留正确归属", async () => {
+    const makeProject = () =>
+      ProjectTable.createProject(db, {
+        title: "项目",
+        desc: [],
+        children: [],
+        archived: false,
+        pinned: false,
+      });
+    const first = makeProject(),
+      second = makeProject();
+    const [withParent, parent] = ProjectTable.addRootProjectItem(db, first.id, {
+      title: "父节点",
+      content: [],
+      children: [],
+      refType: "",
+      refId: 0,
+      projectItemType: EProjectItemType.Document,
+      count: 0,
+      whiteboardContentId: 0,
+    });
+    if (!parent) throw new Error("parent missing");
+    expect(withParent.children).toContain(parent.id);
+    const entry = await MediaNoteLibraryTable.createItem(db, {
+      kind: "audio",
+      metaInfo: { type: "remote", url: "https://example.com/a" },
+    });
+    const request = { refs: [entry, entry], projectId: first.id, parentItemId: parent.id };
+    expect(MediaNoteLibraryTable.linkToProject(db, request)).toEqual({ linked: 1, skipped: 1 });
+    expect(MediaNoteLibraryTable.linkToProject(db, request)).toEqual({ linked: 0, skipped: 2 });
+    expect(ProjectTable.getProjectItem(db, parent.id)?.children).toHaveLength(1);
+    expect(() =>
+      MediaNoteLibraryTable.linkToProject(db, { ...request, projectId: second.id })
+    ).toThrow();
+    expect(
+      MediaNoteLibraryTable.linkToProject(db, { refs: [entry], projectId: second.id })
+    ).toEqual({ linked: 1, skipped: 0 });
+    expect(
+      MediaNoteLibraryTable.getOne(db, entry)
+        ?.linkedProjects.map(project => project.id)
+        .sort()
+    ).toEqual([first.id, second.id].sort());
+  });
+
+  it("项目批量关联中途失败时整批回滚，修复后重试不产生重复引用", async () => {
+    const project = ProjectTable.createProject(db, {
+      title: "项目",
+      desc: [],
+      children: [],
+      archived: false,
+      pinned: false,
+    });
+    const first = await MediaNoteLibraryTable.createItem(db, {
+      kind: "video",
+      metaInfo: { type: "remote", url: "https://example.com/one" },
+    });
+    const second = await MediaNoteLibraryTable.createItem(db, {
+      kind: "video",
+      metaInfo: { type: "remote", url: "https://example.com/two" },
+    });
+    db.exec(`CREATE TRIGGER reject_link BEFORE INSERT ON project_item WHEN NEW.ref_id=${second.id}
+      BEGIN SELECT RAISE(ABORT,'link failed'); END`);
+    const request = { refs: [first, second], projectId: project.id };
+    expect(() => MediaNoteLibraryTable.linkToProject(db, request)).toThrow("link failed");
+    expect(ProjectTable.getProject(db, project.id).children).toEqual([]);
+    expect(MediaNoteLibraryTable.getOne(db, first)?.linkedProjects).toEqual([]);
+    db.exec("DROP TRIGGER reject_link");
+    expect(MediaNoteLibraryTable.linkToProject(db, request)).toEqual({ linked: 2, skipped: 0 });
+    expect(MediaNoteLibraryTable.linkToProject(db, request)).toEqual({ linked: 0, skipped: 2 });
+    expect(ProjectTable.getProject(db, project.id).children).toHaveLength(2);
+  });
+
+  it("在线批量导入部分失败后重送，已落库条目跳过且失败条目可以重新写入", async () => {
+    const first = { kind: "video" as const, metaInfo: { type: "provider", episode: "one" } };
+    const second = { kind: "video" as const, metaInfo: { type: "provider", episode: "two" } };
+    await MediaNoteLibraryTable.createItem(db, first);
+    db.exec(`CREATE TRIGGER reject_online BEFORE INSERT ON video_notes
+      WHEN json_extract(NEW.meta_info,'$.episode')='two' BEGIN SELECT RAISE(ABORT,'import failed'); END`);
+    await expect(MediaNoteLibraryTable.createItem(db, second)).rejects.toThrow("import failed");
+    db.exec("DROP TRIGGER reject_online");
+    expect((await MediaNoteLibraryTable.createItem(db, first)).created).toBe(false);
+    expect((await MediaNoteLibraryTable.createItem(db, second)).created).toBe(true);
+    expect(MediaNoteLibraryTable.list(db).items.map(item => item.metaInfo)).toEqual(
+      expect.arrayContaining([first.metaInfo, second.metaInfo])
+    );
   });
 });

@@ -9,13 +9,23 @@
 import type Database from "better-sqlite3";
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
 import { asynchronousDatabaseCommand } from "../database-command";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import sharp from "sharp";
+import log from "electron-log";
 import { mediaFileHash, scanMediaFolder, cancelMediaFolderScan } from "../media-note-files";
-import { basename, extname } from "node:path";
-import { EProjectItemType, type AudioMetaInfo, type VideoMetaInfo } from "@/types";
+import { basename, dirname, extname, join } from "node:path";
+import {
+  EProjectItemType,
+  type AudioMetaInfo,
+  type VideoMetaInfo,
+  type CreateProjectItem,
+} from "@/types";
 import type {
   MediaCreatePayload,
   MediaCreateResult,
+  MediaCoverSave,
+  MediaTranscriptSave,
   MediaFolderScanResult,
   MediaFolderScanEntry,
   MediaLinkedProject,
@@ -32,6 +42,7 @@ import type {
   MediaWatchStatus,
 } from "@/types/media-note";
 import { normalizeTags, removeTagFromList, renameTagInList, sameTags } from "@/utils/tags";
+import { mediaSourceFingerprint, mediaSourceTitle } from "@/utils/mediaNoteSource";
 import { ContentIdentityTable } from "./content-identity";
 import EntitySearchTable from "./entity-search";
 import Operation from "./operation";
@@ -126,12 +137,6 @@ const safePrevStatus = (raw: string | null): Exclude<MediaWatchStatus, "archived
 const safeStatus = (raw: string | null): MediaWatchStatus =>
   raw && WATCH_STATUSES.includes(raw as MediaWatchStatus) ? (raw as MediaWatchStatus) : "unwatched";
 
-const fileNameFrom = (value: string) => {
-  const clean = value.split(/[?#]/)[0];
-  const base = basename(clean);
-  return base || value;
-};
-
 function classifySource(
   meta: VideoMetaInfo | AudioMetaInfo,
   kind: MediaNoteKind
@@ -203,13 +208,8 @@ function resolveTitle(
   if (own) return own;
   const fromItem = projectItemTitle?.trim();
   if (fromItem) return fromItem;
-  const rec = meta as Record<string, unknown>;
-  const metaTitle = typeof rec.title === "string" ? rec.title.trim() : "";
-  if (metaTitle) return metaTitle;
-  const filePath = typeof rec.filePath === "string" ? rec.filePath.trim() : "";
-  if (filePath) return fileNameFrom(filePath).replace(/\.[^.]+$/, "");
-  const url = typeof rec.url === "string" ? rec.url.trim() : "";
-  if (url) return fileNameFrom(url);
+  const sourceTitle = mediaSourceTitle(meta);
+  if (sourceTitle) return sourceTitle;
   if (linkedProjects.length > 0 && linkedProjects[0].title) {
     return `${linkedProjects[0].title} · ${kind === "video" ? "视频" : "音频"}`;
   }
@@ -338,6 +338,24 @@ function buildEntry(
   const hasTranscript =
     Boolean(row.transcript && row.transcript.trim().length > 0) ||
     Boolean(row.transcript_segments && row.transcript_segments.trim().length > 2);
+  const storedCover = kind === "video" ? (row.cover_path ?? "").trim() : "";
+  let validStoredCover = /^https?:\/\//i.test(storedCover) ? storedCover : "";
+  let coverRevision: string | undefined;
+  if (storedCover && !validStoredCover) {
+    try {
+      const stat = statSync(storedCover);
+      if (stat.isFile()) {
+        validStoredCover = storedCover;
+        coverRevision = String(stat.mtimeMs);
+      }
+    } catch {
+      // 缓存缺失时允许重新抽帧。
+    }
+  }
+  const coverField = (metaInfo as Record<string, unknown>)[
+    kind === "video" ? "thumbnail" : "cover"
+  ];
+  const metaCover = typeof coverField === "string" ? coverField.trim() : "";
   return {
     key: `${kind}:${row.id}`,
     kind,
@@ -358,7 +376,8 @@ function buildEntry(
     sourceLabel: source.sourceLabel,
     sourcePath: source.sourcePath,
     sourceMissing: source.sourceMissing,
-    coverPath: kind === "video" ? (row.cover_path ?? "") : "",
+    coverPath: validStoredCover || metaCover,
+    coverRevision,
     contentHash: (row.content_hash ?? "").trim(),
     transcriptStatus: hasTranscript ? "ready" : "none",
     noteCount,
@@ -373,6 +392,7 @@ export default class MediaNoteLibraryTable {
     return {
       "media-note:list": this.list.bind(this),
       "media-note:get": this.getOne.bind(this),
+      "media-note:save-transcript-if-empty": this.saveTranscriptIfEmpty.bind(this),
       "media-note:patch-meta": this.patchMeta.bind(this),
       "media-note:batch-update": this.batchUpdate.bind(this),
       "media-note:record-open": this.recordOpen.bind(this),
@@ -394,7 +414,112 @@ export default class MediaNoteLibraryTable {
       "media-note:import-folder-items": asynchronousDatabaseCommand(
         this.importFolderItems.bind(this)
       ),
+      "media-note:save-cover": asynchronousDatabaseCommand(this.saveCover.bind(this)),
     };
+  }
+
+  static getCoverFilePath(db: Database.Database, id: number): string {
+    const dbName = basename(db.name).replace(/\.db$/, "");
+    return join(dirname(db.name), "media-covers", dbName, `${id}.webp`);
+  }
+
+  /** 保存视频抽取的关键帧封面并顺带补齐时长（不动 update_time） */
+  static async saveCover(
+    db: Database.Database,
+    payload: MediaCoverSave
+  ): Promise<{ coverPath: string }> {
+    if (db.inTransaction) throw new Error("封面保存必须在独立事务中执行");
+    if (
+      !Number.isSafeInteger(payload.id) ||
+      payload.id <= 0 ||
+      typeof payload.expectedSourcePath !== "string" ||
+      !payload.expectedSourcePath ||
+      !(payload.image instanceof Uint8Array) ||
+      !payload.image.length ||
+      payload.image.byteLength > 2 * 1024 * 1024
+    )
+      throw new Error("无效的视频封面");
+    const input = Buffer.from(payload.image);
+    if (input.toString("ascii", 0, 4) !== "RIFF" || input.toString("ascii", 8, 12) !== "WEBP")
+      throw new Error("封面必须是 WebP 图片");
+    const image = await sharp(input, { limitInputPixels: 4096 * 4096 })
+      .resize(480, 270, { fit: "cover" })
+      .webp({ quality: 82 })
+      .toBuffer();
+    if (!db.open) throw new Error("资料库连接已关闭");
+    if (db.inTransaction) throw new Error("封面保存必须在独立事务中执行");
+    const row = db
+      .prepare("SELECT meta_info, content_hash FROM video_notes WHERE id = ?")
+      .get(payload.id) as { meta_info: string; content_hash: string | null } | undefined;
+    if (!row) throw new Error("视频条目不存在");
+    const meta = parseMeta(row.meta_info, "video");
+    if (
+      meta.type !== "local" ||
+      meta.filePath !== payload.expectedSourcePath ||
+      (row.content_hash ?? "") !== payload.expectedContentHash
+    )
+      throw new Error("音视频来源已变更");
+    if (!db.name || db.name === ":memory:") return { coverPath: "" };
+    const coverPath = this.getCoverFilePath(db, payload.id);
+    const temporary = `${coverPath}.${randomUUID()}.tmp`;
+    const backup = `${temporary}.backup`;
+    mkdirSync(dirname(coverPath), { recursive: true });
+    const duration = Math.round(Number(payload.durationMs));
+    const dur = Number.isSafeInteger(duration) && duration > 0 ? duration : null;
+    let published = false;
+    let committed = false;
+    try {
+      writeFileSync(temporary, image, { flag: "wx" });
+      db.transaction(() => {
+        db.prepare(`UPDATE video_notes SET cover_path = ?,
+          duration_ms = CASE WHEN duration_ms > 0 THEN duration_ms ELSE ? END WHERE id = ?`).run(
+          coverPath,
+          dur,
+          payload.id
+        );
+        if (existsSync(coverPath)) renameSync(coverPath, backup);
+        renameSync(temporary, coverPath);
+        published = true;
+      })();
+      committed = true;
+    } catch (error) {
+      if (existsSync(backup)) renameSync(backup, coverPath);
+      else if (published) rmSync(coverPath, { force: true });
+      throw error;
+    } finally {
+      for (const path of committed ? [temporary, backup] : [temporary]) {
+        try {
+          rmSync(path, { force: true });
+        } catch (error) {
+          log.warn("[media-note] 封面临时文件清理失败", error);
+        }
+      }
+    }
+    return { coverPath };
+  }
+
+  static saveTranscriptIfEmpty(
+    db: Database.Database,
+    payload: MediaTranscriptSave
+  ): MediaNoteEntry | null {
+    return db.transaction(() => {
+      const row = db
+        .prepare(`SELECT * FROM ${tableName(payload.kind)} WHERE id = ?`)
+        .get(payload.id) as RawMediaRow | undefined;
+      if (
+        !row ||
+        row.update_time !== payload.expectedUpdateTime ||
+        (row.content_hash ?? "") !== payload.expectedContentHash ||
+        Boolean(row.transcript?.trim()) ||
+        Boolean(row.transcript_segments && row.transcript_segments.trim().length > 2) ||
+        mediaSourceFingerprint(payload.kind, parseMeta(row.meta_info, payload.kind)) !==
+          payload.expectedSource
+      )
+        return null;
+      if (payload.kind === "video") VideoNoteTable.updateTranscript(db, payload);
+      else AudioNoteTable.updateTranscript(db, payload);
+      return this.getOne(db, payload);
+    })();
   }
 
   static list(db: Database.Database): MediaNoteListResponse {
@@ -831,6 +956,7 @@ export default class MediaNoteLibraryTable {
     refs: MediaNoteRef[],
     ctx: CommandContext = fallbackCommandContext
   ): { deleted: number } {
+    if (db.inTransaction) throw new Error("音视频删除必须在独立事务中执行");
     const effects: Array<() => void> = [];
     const afterCommit = (effect: () => void) => {
       effects.push(effect);
@@ -850,10 +976,21 @@ export default class MediaNoteLibraryTable {
           )
           .all(type, type, ref.id) as Array<{ id: number }>;
         for (const item of items) ProjectTable.removeMediaNoteItem(db, item.id, deferred);
-        count +=
+        const removed =
           ref.kind === "video"
             ? VideoNoteTable.deleteVideoNote(db, ref.id, ctx, afterCommit)
             : AudioNoteTable.remove(db, ref.id, ctx, afterCommit);
+        count += removed;
+        if (ref.kind === "video" && removed > 0 && db.name && db.name !== ":memory:") {
+          const coverFile = this.getCoverFilePath(db, ref.id);
+          afterCommit(() => {
+            try {
+              rmSync(coverFile, { force: true });
+            } catch {
+              // 忽略封面缓存清理失败
+            }
+          });
+        }
       }
       return count;
     })();
@@ -864,11 +1001,16 @@ export default class MediaNoteLibraryTable {
   /** 将音视频作为引用关联到指定项目 */
   static linkToProject(
     db: Database.Database,
-    request: { refs: MediaNoteRef[]; projectId: number }
+    request: { refs: MediaNoteRef[]; projectId: number; parentItemId?: number }
   ): { linked: number; skipped: number } {
     let linked = 0;
     let skipped = 0;
     db.transaction(() => {
+      if (!ProjectTable.getProject(db, request.projectId)) throw new Error("项目不存在");
+      if (request.parentItemId) {
+        const parent = ProjectTable.getProjectItem(db, request.parentItemId);
+        if (!parent?.projects.includes(request.projectId)) throw new Error("项目目标已变更");
+      }
       for (const ref of request.refs) {
         const entry = this.getOne(db, ref);
         if (!entry) {
@@ -881,7 +1023,7 @@ export default class MediaNoteLibraryTable {
         }
         const itemType =
           ref.kind === "video" ? EProjectItemType.VideoNote : EProjectItemType.AudioNote;
-        ProjectTable.addRootProjectItem(db, request.projectId, {
+        const input: CreateProjectItem = {
           title: entry.title,
           content: [{ type: "paragraph", children: [{ type: "formatted", text: "" }] }],
           children: [],
@@ -890,7 +1032,9 @@ export default class MediaNoteLibraryTable {
           projectItemType: itemType,
           count: 0,
           whiteboardContentId: 0,
-        });
+        };
+        if (request.parentItemId) ProjectTable.addChildProjectItem(db, request.parentItemId, input);
+        else ProjectTable.addRootProjectItem(db, request.projectId, input);
         linked += 1;
       }
     })();
@@ -991,6 +1135,21 @@ export default class MediaNoteLibraryTable {
       if (entry) return { ...entry, created: false };
     }
     return db.transaction(() => {
+      if (!["local", "remote", "recording"].includes(meta.type)) {
+        const fingerprint = mediaSourceFingerprint(payload.kind, meta);
+        const existing = (
+          db.prepare(`SELECT id, meta_info FROM ${tableName(payload.kind)}`).all() as Array<{
+            id: number;
+            meta_info: string;
+          }>
+        ).find(
+          row =>
+            mediaSourceFingerprint(payload.kind, parseMeta(row.meta_info, payload.kind)) ===
+            fingerprint
+        );
+        const entry = existing ? this.getOne(db, { kind: payload.kind, id: existing.id }) : null;
+        if (entry) return { ...entry, created: false };
+      }
       if (contentHash) {
         for (const kind of ["video", "audio"] as const) {
           const row = db

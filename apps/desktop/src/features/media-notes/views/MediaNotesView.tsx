@@ -2,11 +2,14 @@ import { useMediaNoteI18n } from "@/components/MediaNote/i18n";
 import { mediaNoteT } from "@/components/MediaNote/binding";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocalStorageState } from "ahooks";
-import { Clapperboard, LayoutGrid, List, Mic, Plus, Search } from "lucide-react";
-import { Button, Input, Loading, Select, cn, toast } from "@tau/ui";
+import { Clapperboard, LayoutGrid, List, Mic, Plus, Search, Sparkles } from "lucide-react";
+import { Button, Input, Loading, Popover, Select, cn, toast } from "@tau/ui";
 import { usePageParams } from "@/page/PageProvider";
 import { openPage } from "@/services/page-navigation";
+import { useVideoProviders } from "@/hooks/useVideoProviders";
+import { useAudioProviders } from "@/hooks/useAudioProviders";
 import useSettingStore from "@/stores/useSettingStore";
+import { useDatabaseConnectionId } from "@/hooks/useDatabaseCommands";
 import { recordingKey, useRecordingSession } from "@/components/MediaNote/recordingSession";
 import type { MediaNoteEntry, MediaWatchStatus } from "@/types/media-note";
 import {
@@ -25,11 +28,13 @@ import {
 import { useMediaNoteLibrary, useMediaNoteMutations, useMediaNoteTagTree } from "../queries";
 import { MediaAddDialog } from "../components/MediaAddDialog";
 import { MediaBatchBar } from "../components/MediaBatchBar";
+import { MediaBatchTranscribeDialog } from "../components/MediaBatchTranscribeDialog";
 import { MediaDeleteDialog } from "../components/MediaDeleteDialog";
 import { MediaInfoDialog } from "../components/MediaInfoDialog";
 import { ContinueStrip, MediaCardGrid, MediaListTable } from "../components/MediaItems";
 import { MediaTagPicker } from "../components/MediaTagPicker";
 import { LinkToProjectDialog } from "../components/LinkToProjectDialog";
+import { useMediaTranscribeQueue } from "../transcribeQueue";
 
 const KIND_TABS = (): Array<{ key: MediaKindFilter; label: string }> => [
   { key: "all", label: mediaNoteT("library.filter.all") },
@@ -57,9 +62,49 @@ export function MediaNotesView() {
   const params = usePageParams<{ id?: string }>();
   const activeTag = params.id ?? "";
   const activeDb = useSettingStore(s => s.setting.database.active);
+  const connectionId = useDatabaseConnectionId(activeDb);
   const { items, projects, isLoading } = useMediaNoteLibrary();
   const { tree } = useMediaNoteTagTree();
   const mutations = useMediaNoteMutations();
+  const videoProviders = useVideoProviders();
+  const audioProviders = useAudioProviders();
+  const allTranscribeTasks = useMediaTranscribeQueue(s => s.tasks);
+  const cancelTranscribe = useMediaTranscribeQueue(s => s.cancel);
+  const retryTranscribe = useMediaTranscribeQueue(s => s.retry);
+
+  const transcribeTasks = useMemo(() => {
+    const scoped: typeof allTranscribeTasks = {};
+    for (const task of Object.values(allTranscribeTasks)) {
+      if (task.databaseName === activeDb && task.connectionId === connectionId)
+        scoped[task.entry.key] = task;
+    }
+    return scoped;
+  }, [allTranscribeTasks, activeDb, connectionId]);
+
+  const queueStats = useMemo(() => {
+    const list = Object.values(transcribeTasks);
+    return {
+      list,
+      running: list.filter(t => t.status === "running").length,
+      waiting: list.filter(t => t.status === "queued").length,
+      failed: list.filter(t => t.status === "failed").length,
+    };
+  }, [transcribeTasks]);
+
+  const disabledPluginKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (!videoProviders.ready || !audioProviders.ready) return keys;
+    const enabledVideo = new Set(videoProviders.providers.map(p => p.id));
+    const enabledAudio = new Set(audioProviders.providers.map(p => p.id));
+    for (const item of items) {
+      if (item.sourceKind !== "plugin") continue;
+      const type = String((item.metaInfo as { type?: unknown }).type ?? "");
+      if (item.kind === "video" ? !enabledVideo.has(type) : !enabledAudio.has(type)) {
+        keys.add(item.key);
+      }
+    }
+    return keys;
+  }, [items, videoProviders, audioProviders]);
 
   const [viewMode = "grid", setViewMode] = useLocalStorageState<MediaViewMode>(
     "media-notes-view-mode",
@@ -81,6 +126,11 @@ export function MediaNotesView() {
   const [infoTarget, setInfoTarget] = useState<MediaNoteEntry | null>(null);
   const [deleteTargets, setDeleteTargets] = useState<MediaNoteEntry[]>([]);
   const [linkTargets, setLinkTargets] = useState<MediaNoteEntry[]>([]);
+  const [transcribeTargets, setTranscribeTargets] = useState<MediaNoteEntry[]>([]);
+  useEffect(() => {
+    setTranscribeTargets([]);
+    setSelectedKeys(new Set());
+  }, [activeDb, connectionId]);
   const [singleTagTarget, setSingleTagTarget] = useState<{
     entry: MediaNoteEntry;
     anchor: HTMLElement | null;
@@ -288,6 +338,70 @@ export function MediaNotesView() {
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {queueStats.list.length > 0 && (
+            <Popover
+              placement="bottom-end"
+              arrow={false}
+              className="w-[270px]"
+              trigger={
+                <button
+                  type="button"
+                  className="border-line-1 bg-info-soft text-info inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium"
+                >
+                  <Sparkles className="size-3.5" />
+                  <span>
+                    {mediaNoteT("library.transcribe.queueRunning", { running: queueStats.running })}
+                    {queueStats.waiting > 0
+                      ? ` · ${mediaNoteT("library.transcribe.queueWaiting", { waiting: queueStats.waiting })}`
+                      : ""}
+                    {queueStats.failed > 0
+                      ? ` · ${mediaNoteT("library.transcribe.queueFailed", { failed: queueStats.failed })}`
+                      : ""}
+                  </span>
+                </button>
+              }
+            >
+              <div className="p-2 text-xs">
+                <div className="text-ink-3 px-1.5 pb-1.5 text-[11px] font-semibold">
+                  {mediaNoteT("library.transcribe.queueTitle")}
+                </div>
+                <div className="max-h-[220px] space-y-1 overflow-y-auto">
+                  {queueStats.list.map(task => (
+                    <div
+                      key={task.key}
+                      className="rounded-tau-sm hover:bg-hover flex items-center justify-between gap-2 px-1.5 py-1"
+                    >
+                      <span className="text-ink-1 min-w-0 flex-1 truncate">{task.entry.title}</span>
+                      {task.status === "failed" ? (
+                        <button
+                          type="button"
+                          onClick={() => retryTranscribe(task.entry)}
+                          className="text-accent-text shrink-0 cursor-pointer text-[11px] font-medium"
+                        >
+                          {mediaNoteT("library.transcribe.retry")}
+                        </button>
+                      ) : (
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="text-ink-3 text-[11px] tabular-nums">
+                            {task.status === "running"
+                              ? `${task.progress}%`
+                              : mediaNoteT("library.transcribe.queued")}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => cancelTranscribe(task.key)}
+                            className="text-ink-3 hover:text-ink-1 cursor-pointer text-[11px]"
+                          >
+                            {mediaNoteT("library.transcribe.cancel")}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </Popover>
+          )}
           <Button size="sm" onClick={() => void handleStartRecording()}>
             <Mic className="size-3.5" />
             {mediaNoteT("library.recording.immediate")}
@@ -326,6 +440,7 @@ export function MediaNotesView() {
                 );
             }}
             onChangeStatus={st => void handleStatusChange(selectedEntries, st)}
+            onTranscribe={() => setTranscribeTargets(selectedEntries)}
             onLinkProject={() => setLinkTargets(selectedEntries)}
             onDelete={() => setDeleteTargets(selectedEntries)}
           />
@@ -504,6 +619,8 @@ export function MediaNotesView() {
               <MediaCardGrid
                 items={visibleItems}
                 selectedKeys={selectedKeys}
+                transcribeTasks={transcribeTasks}
+                disabledPluginKeys={disabledPluginKeys}
                 onToggleSelect={handleToggleSelect}
                 onOpen={openEntryDetail}
                 onInfo={setInfoTarget}
@@ -511,11 +628,16 @@ export function MediaNotesView() {
                 onLinkProject={entry => setLinkTargets([entry])}
                 onStatus={(entry, st) => void handleStatusChange([entry], st)}
                 onDelete={entry => setDeleteTargets([entry])}
+                onCancelTranscribe={cancelTranscribe}
+                onRetryTranscribe={retryTranscribe}
+                onOpenPlugins={() => void openPage("plugins")}
               />
             ) : (
               <MediaListTable
                 items={visibleItems}
                 selectedKeys={selectedKeys}
+                transcribeTasks={transcribeTasks}
+                disabledPluginKeys={disabledPluginKeys}
                 onToggleAll={handleToggleAll}
                 onToggleSelect={handleToggleSelect}
                 onOpen={openEntryDetail}
@@ -524,6 +646,8 @@ export function MediaNotesView() {
                 onLinkProject={entry => setLinkTargets([entry])}
                 onStatus={(entry, st) => void handleStatusChange([entry], st)}
                 onDelete={entry => setDeleteTargets([entry])}
+                onRetryTranscribe={retryTranscribe}
+                onCancelTranscribe={cancelTranscribe}
               />
             )}
           </>
@@ -560,6 +684,13 @@ export function MediaNotesView() {
         open={linkTargets.length > 0}
         onOpenChange={open => !open && setLinkTargets([])}
         onLinked={() => setSelectedKeys(new Set())}
+      />
+
+      <MediaBatchTranscribeDialog
+        entries={transcribeTargets}
+        open={transcribeTargets.length > 0}
+        onOpenChange={open => !open && setTranscribeTargets([])}
+        onStarted={() => setSelectedKeys(new Set())}
       />
 
       {singleTagTarget && (

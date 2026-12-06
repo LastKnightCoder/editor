@@ -14,11 +14,15 @@ import {
   createDataTable,
   updateWebLink,
   moveProjectTreeItem,
+  linkMediaNotesToProject,
+  getProjectItemById,
 } from "@/commands";
 import { DEFAULT_COLUMNS, DEFAULT_ROWS } from "@/constants";
 import useProjectWebLinkMeta from "@/hooks/useProjectWebLinkMeta";
 import SelectWhiteboardModal from "@/components/SelectWhiteboardModal";
 import { SelectPdfDialog } from "@/features/pdfs/components/SelectPdfDialog";
+import { SelectMediaNoteDialog } from "@/features/media-notes/components/SelectMediaNoteDialog";
+import type { MediaNoteEntry } from "@/types/media-note";
 import { useCreatePdfRecord } from "@/features/pdfs/queries";
 import { WHITEBOARD_DOCUMENT_VERSION } from "@tau/whiteboard";
 import { useDraggingStore } from "@/stores/useDraggingStore";
@@ -91,6 +95,7 @@ import { toast, Tooltip, Menu } from "@tau/ui";
 import { useTransferStore } from "@/app/transferStore";
 
 const metadataCommands = { updateProjectItemMetadata };
+const mediaLinkCommands = { linkMediaNotesToProject, getProjectItemById };
 const NO_CHILDREN: number[] = [];
 
 const TOP_DROP_INDICATOR_CLASS = [
@@ -193,6 +198,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
 
   const { t } = useProjectsI18n();
   const { commands, connectionId } = useDatabaseCommands(metadataCommands, databaseName);
+  const mediaLink = useDatabaseCommands(mediaLinkCommands, databaseName);
   const hoverClass = "hover:bg-hover";
   const activeClass = "bg-accent-soft text-accent-text";
   const borderClass = "border-line-1";
@@ -318,6 +324,31 @@ const ProjectItem = memo((props: IProjectItemProps) => {
           parentProjectItem as ProjectItem
         );
       }
+    }
+  });
+
+  const handleSelectMediaNoteConfirm = useMemoizedFn(async (entries: MediaNoteEntry[]) => {
+    const current = () =>
+      useSettingStore.getState().setting.database.active === databaseName &&
+      getDatabaseConnection(databaseName)?.connectionId === mediaLink.connectionId;
+    try {
+      const result = await mediaLink.commands.linkMediaNotesToProject(
+        entries,
+        projectId,
+        projectItemId
+      );
+      if (!current()) return;
+      const updated = await mediaLink.commands.getProjectItemById(projectItemId);
+      if (!current()) return;
+      if (updated) {
+        setProjectItem(updated);
+        projectItemEventBus.publishProjectItemEvent("project-item:updated", updated);
+      }
+      closeModal(ModalKey.SelectMediaNote);
+      toast.success(t("mediaNote.linked", { count: result.linked }));
+    } catch (error) {
+      console.error("关联音视频失败:", error);
+      if (current()) toast.error(t("mediaNote.linkFailed"));
     }
   });
 
@@ -652,6 +683,8 @@ const ProjectItem = memo((props: IProjectItemProps) => {
       openModal(ModalKey.RemotePdf);
     } else if (key === "link-pdf-project-item") {
       openSelectPdfModal();
+    } else if (key === "link-media-note-project-item") {
+      openModal(ModalKey.SelectMediaNote);
     } else if (key === LINK_DOCUMENT_MENU_KEY) {
       onLinkDocument?.(projectItem.id);
     } else if (key === "link-white-board-project-item") {
@@ -906,6 +939,14 @@ const ProjectItem = memo((props: IProjectItemProps) => {
           onConfirm={onSelectPdfConfirm}
           onCancel={onSelectPdfCancel}
           excludeIds={excludePdfIds}
+        />
+      </ProjectItemDialog>
+      <ProjectItemDialog open={modalStates[ModalKey.SelectMediaNote]}>
+        <SelectMediaNoteDialog
+          open={modalStates[ModalKey.SelectMediaNote]}
+          projectId={projectId}
+          onConfirm={handleSelectMediaNoteConfirm}
+          onCancel={() => closeModal(ModalKey.SelectMediaNote)}
         />
       </ProjectItemDialog>
       <ProjectItemDialog open={modalStates.webVideo}>

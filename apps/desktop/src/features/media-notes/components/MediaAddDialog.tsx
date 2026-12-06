@@ -1,15 +1,20 @@
 import { useMediaNoteI18n } from "@/components/MediaNote/i18n";
 import { mediaNoteT } from "@/components/MediaNote/binding";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FileAudio, FileVideo, FolderOpen, Globe, Mic } from "lucide-react";
+import { FileAudio, FileVideo, FolderOpen, Globe, Mic, Plug } from "lucide-react";
 import { Button, Checkbox, Dialog, DialogBody, Input, Loading, Select, cn, toast } from "@tau/ui";
 import { selectFile } from "@/commands";
 import OnlineVideoSelectModal, {
   type OnlineVideoBatchTarget,
   type OnlineVideoSelection,
 } from "@/components/OnlineVideoSelectModal";
+import OnlineAudioSelectModal, {
+  type OnlineAudioSelection,
+} from "@/components/OnlineAudioSelectModal";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
+import { useAudioProviders } from "@/hooks/useAudioProviders";
 import { buildOnlineVideoMeta } from "@/types/online-video";
+import { buildOnlineAudioMeta } from "@/types/online-audio";
 import type { MediaFolderScanEntry, MediaNoteEntry, MediaNoteKind } from "@/types/media-note";
 import { normalizeTags } from "@/utils/tags";
 import { useMediaNoteMutations } from "../queries";
@@ -36,6 +41,11 @@ export function MediaAddDialog({
 }) {
   useMediaNoteI18n();
   const mutations = useMediaNoteMutations();
+  const onlineGeneration = useRef(0);
+  const handleOpenChange = (next: boolean) => {
+    if (!next) onlineGeneration.current++;
+    onOpenChange(next);
+  };
   const [tab, setTab] = useState<AddTab>(initialTab);
   const [busy, setBusy] = useState(false);
 
@@ -57,13 +67,19 @@ export function MediaAddDialog({
   const [remoteTag, setRemoteTag] = useState(defaultTag);
 
   const { providers } = useVideoProviders();
+  const { providers: audioProviders } = useAudioProviders();
   const [providerId, setProviderId] = useState("");
   const [pluginOpen, setPluginOpen] = useState(false);
+  const [audioProviderId, setAudioProviderId] = useState("");
+  const [audioPluginOpen, setAudioPluginOpen] = useState(false);
   useEffect(() => {
     if (!providers.some(provider => provider.id === providerId))
       setProviderId(providers[0]?.id ?? "");
   }, [providers, providerId]);
-
+  useEffect(() => {
+    if (!audioProviders.some(provider => provider.id === audioProviderId))
+      setAudioProviderId(audioProviders[0]?.id ?? "");
+  }, [audioProviders, audioProviderId]);
   // 实时录音态
   const [recTitle, setRecTitle] = useState("");
   const [recTag, setRecTag] = useState(defaultTag);
@@ -77,6 +93,7 @@ export function MediaAddDialog({
     }
     wasOpen.current = open;
     if (!open) {
+      onlineGeneration.current++;
       scanGeneration.current++;
       const cursor = cursorRef.current;
       cursorRef.current = undefined;
@@ -86,6 +103,7 @@ export function MediaAddDialog({
   }, [open, defaultTag, mutations.commands]);
   useEffect(
     () => () => {
+      onlineGeneration.current++;
       scanGeneration.current++;
       if (cursorRef.current)
         void mutations.commands.cancelMediaNoteFolderScan(cursorRef.current).catch(() => undefined);
@@ -135,7 +153,7 @@ export function MediaAddDialog({
       toast.success(
         mediaNoteT("library.import.filesAdded", { value1: added, value2: picked.length - added })
       );
-      onOpenChange(false);
+      handleOpenChange(false);
       if (picked.length === 1 && last && mutations.isCurrent()) onCreated?.(last);
     } catch {
       toast.error(mediaNoteT("library.import.filesFailed"));
@@ -197,7 +215,7 @@ export function MediaAddDialog({
       );
       setScanList([]);
       setFolderPath("");
-      onOpenChange(false);
+      handleOpenChange(false);
     } catch {
       toast.error(mediaNoteT("library.import.folderFailed"));
     } finally {
@@ -219,7 +237,7 @@ export function MediaAddDialog({
       toast.success(mediaNoteT("library.add.done", { value1: entry.title }));
       setRemoteUrl("");
       setRemoteTitle("");
-      onOpenChange(false);
+      handleOpenChange(false);
       if (mutations.isCurrent()) onCreated?.(entry);
     } catch {
       toast.error(mediaNoteT("library.add.linkFailed"));
@@ -228,8 +246,9 @@ export function MediaAddDialog({
     }
   };
 
-  const createOnline = async (selection: OnlineVideoSelection) =>
-    mutations.createItem({
+  const createOnline = async (selection: OnlineVideoSelection) => {
+    const generation = ++onlineGeneration.current;
+    const result = await mutations.createItem({
       kind: "video",
       metaInfo: buildOnlineVideoMeta(
         selection.providerId,
@@ -240,13 +259,45 @@ export function MediaAddDialog({
       title: selection.title,
       tags: parseTagInput(remoteTag),
     });
-  const onlineBatch = useMemo<OnlineVideoBatchTarget>(
-    () => ({
+    if (generation !== onlineGeneration.current || !mutations.isCurrent()) return null;
+    if (!result.created) {
+      toast.info(mediaNoteT("library.plugin.duplicateSkipped"));
+      return null;
+    }
+    return result;
+  };
+  const createOnlineAudio = async (selection: OnlineAudioSelection) => {
+    const generation = ++onlineGeneration.current;
+    const result = await mutations.createItem({
+      kind: "audio",
+      metaInfo: buildOnlineAudioMeta(
+        selection.providerId,
+        selection.ref,
+        selection.title,
+        selection.cover
+      ),
+      title: selection.title,
+      tags: parseTagInput(remoteTag),
+    });
+    if (generation !== onlineGeneration.current || !mutations.isCurrent()) return null;
+    if (!result.created) {
+      toast.info(mediaNoteT("library.plugin.duplicateSkipped"));
+      return null;
+    }
+    return result;
+  };
+  const onlineBatch = useMemo<OnlineVideoBatchTarget>(() => {
+    let generation = 0;
+    let added = 0;
+    const current = () => generation === onlineGeneration.current && mutations.isCurrent();
+    return {
       start: async () => {
+        generation = ++onlineGeneration.current;
+        added = 0;
         const tags = parseTagInput(remoteTag);
         return async selection => {
-          if (!mutations.isCurrent()) throw new Error(mediaNoteT("library.databaseChanged"));
-          await mutations.createItem({
+          if (!current()) throw new Error(mediaNoteT("library.databaseChanged"));
+          const result = await mutations.createItem({
             kind: "video",
             title: selection.title,
             tags,
@@ -257,23 +308,24 @@ export function MediaAddDialog({
               selection.cover
             ),
           });
+          if (result.created) added++;
+          if (!current()) throw new Error(mediaNoteT("library.databaseChanged"));
         };
       },
-      finish: added => {
+      finish: () => {
+        if (!current()) return;
         setPluginOpen(false);
-        if (!mutations.isCurrent()) return;
         toast.success(mediaNoteT("library.add.onlineDone", { value1: added }));
-        onOpenChange(false);
+        handleOpenChange(false);
       },
-    }),
-    [mutations, remoteTag, onOpenChange]
-  );
+    };
+  }, [mutations, remoteTag, onOpenChange]);
 
   const handleStartRec = async () => {
     setBusy(true);
     try {
       await onStartRecording(recTitle.trim(), parseTagInput(recTag));
-      onOpenChange(false);
+      handleOpenChange(false);
     } finally {
       setBusy(false);
     }
@@ -292,7 +344,7 @@ export function MediaAddDialog({
     <>
       <Dialog
         open={open}
-        onOpenChange={onOpenChange}
+        onOpenChange={handleOpenChange}
         title={mediaNoteT("library.add.title")}
         width={580}
         footer={
@@ -301,7 +353,7 @@ export function MediaAddDialog({
               {mediaNoteT("library.add.initialStatus")}
             </span>
             <div className="flex gap-2">
-              <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+              <Button variant="ghost" size="sm" onClick={() => handleOpenChange(false)}>
                 {mediaNoteT("library.cancel")}
               </Button>
               {tab === "local" && scanList.length > 0 && (
@@ -502,21 +554,43 @@ export function MediaAddDialog({
 
           {tab === "remote" && (
             <div className="space-y-3">
-              {providers.length > 0 && (
-                <div className="flex items-center gap-2">
-                  <Select<string>
-                    size="sm"
-                    aria-label={mediaNoteT("library.add.provider")}
-                    value={providerId}
-                    options={providers.map(provider => ({
-                      value: provider.id,
-                      label: provider.name,
-                    }))}
-                    onValueChange={setProviderId}
-                  />
-                  <Button size="sm" onClick={() => setPluginOpen(true)}>
-                    {mediaNoteT("library.add.plugin")}
-                  </Button>
+              {(providers.length > 0 || audioProviders.length > 0) && (
+                <div className="space-y-1.5">
+                  <span className="text-ink-2 block font-medium">
+                    {mediaNoteT("library.plugin.section")}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {providers.map(definition => {
+                      return (
+                        <Button
+                          key={`v:${definition.id}`}
+                          size="sm"
+                          onClick={() => {
+                            setProviderId(definition.id);
+                            setPluginOpen(true);
+                          }}
+                        >
+                          <Plug className="size-3.5" />
+                          {definition.name}
+                        </Button>
+                      );
+                    })}
+                    {audioProviders.map(definition => {
+                      return (
+                        <Button
+                          key={`a:${definition.id}`}
+                          size="sm"
+                          onClick={() => {
+                            setAudioProviderId(definition.id);
+                            setAudioPluginOpen(true);
+                          }}
+                        >
+                          <Plug className="size-3.5" />
+                          {definition.name}
+                        </Button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
               <label className="block space-y-1">
@@ -608,17 +682,52 @@ export function MediaAddDialog({
           providerId={providerId}
           open={pluginOpen && open}
           initialUrl={remoteUrl}
-          onCancel={() => setPluginOpen(false)}
+          onCancel={() => {
+            onlineGeneration.current++;
+            setPluginOpen(false);
+          }}
           batch={onlineBatch}
           onConfirm={selection => {
-            void createOnline(selection)
-              .then(entry => {
+            const pending = createOnline(selection);
+            const generation = onlineGeneration.current;
+            void pending
+              .then(result => {
+                if (generation !== onlineGeneration.current || !mutations.isCurrent()) return;
                 setPluginOpen(false);
-                if (!mutations.isCurrent()) return;
-                onOpenChange(false);
-                onCreated?.(entry);
+                if (!result) return;
+                handleOpenChange(false);
+                onCreated?.(result);
               })
-              .catch(() => toast.error(mediaNoteT("library.add.linkFailed")));
+              .catch(() => {
+                if (generation === onlineGeneration.current && mutations.isCurrent())
+                  toast.error(mediaNoteT("library.add.linkFailed"));
+              });
+          }}
+        />
+      )}
+      {audioProviderId && (
+        <OnlineAudioSelectModal
+          providerId={audioProviderId}
+          open={audioPluginOpen && open}
+          onCancel={() => {
+            onlineGeneration.current++;
+            setAudioPluginOpen(false);
+          }}
+          onConfirm={selection => {
+            const pending = createOnlineAudio(selection);
+            const generation = onlineGeneration.current;
+            void pending
+              .then(result => {
+                if (generation !== onlineGeneration.current || !mutations.isCurrent()) return;
+                setAudioPluginOpen(false);
+                if (!result) return;
+                handleOpenChange(false);
+                onCreated?.(result);
+              })
+              .catch(() => {
+                if (generation === onlineGeneration.current && mutations.isCurrent())
+                  toast.error(mediaNoteT("library.add.linkFailed"));
+              });
           }}
         />
       )}

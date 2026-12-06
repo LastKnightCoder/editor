@@ -8,6 +8,7 @@ import {
 } from "@/types/search";
 import type { EntityKind, FlashcardData } from "@/types";
 import EntitySearchTable from "./entity-search";
+import { mediaSourceTitle } from "@/utils/mediaNoteSource";
 
 interface SearchParams {
   types: CatalogSearchType[];
@@ -63,6 +64,8 @@ export default class CatalogSearchTable {
         results.push(...this.searchChats(db, keyword, limit));
       } else if (type === "flashcard") {
         results.push(...this.searchFlashcards(db, keyword, limit));
+      } else if (type === "video-note" || type === "audio-note") {
+        results.push(...this.searchMediaNotes(db, type, keyword, limit));
       }
     }
     return results.sort((a, b) => b.updateTime - a.updateTime).slice(0, limit);
@@ -149,6 +152,78 @@ export default class CatalogSearchTable {
         ),
         meta: row.name,
         updateTime: row.update_time,
+      };
+    });
+  }
+
+  private static searchMediaNotes(
+    db: Database.Database,
+    type: "video-note" | "audio-note",
+    keyword: string,
+    limit: number
+  ): CatalogSearchResult[] {
+    const table = type === "video-note" ? "video_notes" : "audio_note_sources";
+    const rows = db
+      .prepare(
+        `SELECT m.id, m.title, m.author, m.venue, m.memo, m.tags, m.meta_info,
+                COALESCE(m.last_open_time, m.update_time) AS sort_time,
+                (SELECT pi.title FROM project_item pi
+                 WHERE pi.ref_id = m.id AND (pi.project_item_type = @type OR pi.ref_type = @type)
+                 ORDER BY pi.update_time DESC LIMIT 1) AS project_item_title
+         FROM ${table} m
+         WHERE instr(lower(m.title), lower(@keyword)) > 0
+            OR instr(lower(m.author), lower(@keyword)) > 0
+            OR instr(lower(m.venue), lower(@keyword)) > 0
+            OR instr(lower(m.memo), lower(@keyword)) > 0
+            OR instr(lower(m.tags), lower(@keyword)) > 0
+            OR instr(lower(CASE WHEN json_valid(m.meta_info) THEN json_extract(m.meta_info, '$.title') END), lower(@keyword)) > 0
+            OR instr(lower(CASE WHEN json_valid(m.meta_info) THEN json_extract(m.meta_info, '$.filePath') END), lower(@keyword)) > 0
+            OR EXISTS (
+              SELECT 1 FROM project_item pi
+              WHERE pi.ref_id = m.id
+                AND (pi.project_item_type = @type OR pi.ref_type = @type)
+                AND instr(lower(pi.title), lower(@keyword)) > 0
+            )
+         ORDER BY sort_time DESC LIMIT @limit`
+      )
+      .all({ type, keyword, limit }) as Array<{
+      id: number;
+      title: string;
+      author: string;
+      venue: string;
+      memo: string;
+      tags: string;
+      meta_info: string;
+      sort_time: number;
+      project_item_title: string | null;
+    }>;
+
+    return rows.map(row => {
+      let metaTitle = "";
+      try {
+        const parsed = JSON.parse(row.meta_info) as { title?: unknown };
+        if (parsed && typeof parsed === "object") metaTitle = mediaSourceTitle(parsed);
+      } catch {
+        // 忽略损坏 JSON
+      }
+      const title = row.title.trim() || row.project_item_title?.trim() || metaTitle;
+      let tagsText = "";
+      try {
+        const parsedTags = JSON.parse(row.tags || "[]");
+        if (Array.isArray(parsedTags) && parsedTags.length > 0) {
+          tagsText = parsedTags.slice(0, 3).join(" / ");
+        }
+      } catch {
+        // 忽略标签解析异常
+      }
+      const meta = [row.author.trim(), row.venue.trim(), tagsText].filter(Boolean).join(" · ");
+      return {
+        type,
+        id: row.id,
+        title: clampText(title, 100),
+        snippet: clampText(row.memo.trim(), 160),
+        meta,
+        updateTime: row.sort_time,
       };
     });
   }

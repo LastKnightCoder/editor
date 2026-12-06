@@ -481,7 +481,11 @@ export function SearchPalette() {
       return {
         key: `entity:${r.type}:${"sessionId" in r ? (r.sessionId ?? r.id) : r.id}`,
         icon: meta.icon,
-        title: r.title,
+        title:
+          r.title ||
+          (r.type === "video-note" || r.type === "audio-note"
+            ? t("result.fallback", { type: meta.label, id: r.id })
+            : r.title),
         sub: [
           r.type === "document-task"
             ? r.completed

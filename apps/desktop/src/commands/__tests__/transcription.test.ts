@@ -13,6 +13,11 @@ vi.mock("@/electron", () => ({
 }));
 vi.mock("../module-init", () => ({ ensureModule: mocks.ensure }));
 import { transcribeAudio } from "../transcription";
+import {
+  bindDatabaseCommands,
+  invokingCommandScope,
+  rememberDatabaseConnection,
+} from "@/services/command-context";
 beforeEach(() => {
   mocks.invoke.mockReset();
   mocks.listeners.clear();
@@ -80,5 +85,41 @@ describe("转录命令作用域", () => {
     ready();
     await expect(result).rejects.toMatchObject({ code: "cancelled" });
     expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+  it("模块准备期间切库仍把识别与取消绑定到发起连接", async () => {
+    let ready!: () => void;
+    mocks.ensure.mockReturnValue(
+      new Promise<void>(resolve => {
+        ready = resolve;
+      })
+    );
+    const scopes: unknown[] = [];
+    let complete!: (value: { success: boolean }) => void;
+    const pending = new Promise<{ success: boolean }>(resolve => {
+      complete = resolve;
+    });
+    mocks.invoke.mockImplementation((channel: string) => {
+      scopes.push({ ...invokingCommandScope() });
+      if (channel === "transcription-cancel") {
+        complete({ success: true });
+        return Promise.resolve();
+      }
+      return pending;
+    });
+    const commands = bindDatabaseCommands(
+      { transcribeAudio },
+      { databaseName: "origin", connectionId: "origin-1" }
+    );
+    const controller = new AbortController();
+    const result = commands.transcribeAudio("source.wav", {}, { signal: controller.signal });
+    rememberDatabaseConnection({ databaseName: "new", connectionId: "new-1" });
+    ready();
+    await vi.waitFor(() => expect(scopes).toHaveLength(1));
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ code: "cancelled" });
+    expect(scopes).toEqual([
+      { databaseName: "origin", connectionId: "origin-1" },
+      { databaseName: "origin", connectionId: "origin-1", signal: undefined },
+    ]);
   });
 });

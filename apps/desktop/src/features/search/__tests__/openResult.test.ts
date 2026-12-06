@@ -126,3 +126,31 @@ it("打开独立数据库行时意图按目标归属隔离，不被当前页同 
     unsub();
   }
 });
+
+it("打开视频和音频笔记检索结果时直达对应的独立详情页", async () => {
+  await openSearchResult(
+    {
+      type: "video-note",
+      id: 17,
+      title: "Raft 精讲",
+      snippet: "",
+      meta: "周明远",
+      updateTime: 1,
+    },
+    navigator
+  );
+  expect(navigator.push).toHaveBeenCalledWith("video-note-detail", { id: 17, title: "Raft 精讲" });
+
+  await openSearchResult(
+    {
+      type: "audio-note",
+      id: 23,
+      title: "评审录音",
+      snippet: "",
+      meta: "桌面端组",
+      updateTime: 2,
+    },
+    navigator
+  );
+  expect(navigator.push).toHaveBeenCalledWith("audio-note-detail", { id: 23, title: "评审录音" });
+});

@@ -53,6 +53,7 @@ export interface MediaNoteEntry {
   sourcePath: string;
   sourceMissing: boolean;
   coverPath: string;
+  coverRevision?: string;
   contentHash: string;
   transcriptStatus: MediaTranscriptStatus;
   noteCount: number;
@@ -122,6 +123,23 @@ export interface MediaCreatePayload {
 
 export interface MediaCreateResult extends MediaNoteEntry {
   created: boolean;
+}
+
+export interface MediaTranscriptSave extends MediaNoteRef {
+  expectedUpdateTime: number;
+  expectedSource: string;
+  expectedContentHash: string;
+  transcript: string;
+  transcriptSegments: TranscriptSegment[];
+  transcriptWordSegments?: TranscriptSegment[];
+}
+
+export interface MediaCoverSave {
+  id: number;
+  image: Uint8Array;
+  expectedSourcePath: string;
+  expectedContentHash: string;
+  durationMs?: number | null;
 }
 
 export interface MediaFolderScanResult {

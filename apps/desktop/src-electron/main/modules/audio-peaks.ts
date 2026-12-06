@@ -85,7 +85,7 @@ function decode(ffmpeg: string, filePath: string): Promise<AudioPeaks> {
         "s16le",
         "-",
       ],
-      { windowsHide: true }
+      { windowsHide: true, timeout: 180_000 }
     );
     let stderr = "";
     child.stdout.on("data", (chunk: Buffer) => accumulator.push(chunk));
@@ -102,6 +102,25 @@ function decode(ffmpeg: string, filePath: string): Promise<AudioPeaks> {
 }
 
 const inFlight = new Map<string, Promise<AudioPeaks | null>>();
+const waitingDecodes: Array<() => void> = [];
+let activeDecodes = 0;
+
+async function decodeWithLimit(filePath: string) {
+  await new Promise<void>(resolve => {
+    const start = () => {
+      activeDecodes++;
+      resolve();
+    };
+    if (activeDecodes < 2) start();
+    else waitingDecodes.push(start);
+  });
+  try {
+    return await decode(await FfmpegService.ensureBinary(), filePath);
+  } finally {
+    activeDecodes--;
+    waitingDecodes.shift()?.();
+  }
+}
 
 /** 取不到（文件不存在、ffmpeg 不可用、解码失败）时返回 null，界面退成普通进度条 */
 export async function getAudioPeaks(filePath: string): Promise<AudioPeaks | null> {
@@ -121,7 +140,7 @@ export async function getAudioPeaks(filePath: string): Promise<AudioPeaks | null
   if (running) return running;
   const task = (async () => {
     try {
-      const result = await decode(await FfmpegService.ensureBinary(), filePath);
+      const result = await decodeWithLimit(filePath);
       await fs.mkdir(cacheDir(), { recursive: true });
       await fs.writeFile(cached, JSON.stringify(result));
       return result;

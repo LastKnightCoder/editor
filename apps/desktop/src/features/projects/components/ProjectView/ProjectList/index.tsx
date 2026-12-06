@@ -42,6 +42,7 @@ import {
   addChildProjectItem,
   createDataTable,
   getProjectItemById,
+  linkMediaNotesToProject,
 } from "@/commands";
 import {
   useProjectDetail,
@@ -55,6 +56,10 @@ import RemoteVideoSelectModal from "@/components/RemoteVideoSelectModal";
 import RemotePdfSelectModal from "@/components/RemotePdfSelectModal";
 import WebViewSelectModal, { type WebViewSelectResult } from "@/components/WebViewSelectModal";
 import { SelectPdfDialog } from "@/features/pdfs/components/SelectPdfDialog";
+import { SelectMediaNoteDialog } from "@/features/media-notes/components/SelectMediaNoteDialog";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { getDatabaseConnection } from "@/services/command-context";
+import type { MediaNoteEntry } from "@/types/media-note";
 import { useCreatePdfRecord } from "@/features/pdfs/queries";
 import ProjectMindMapView from "./ProjectMindMapView";
 import { useProjectTreeData } from "./useProjectTreeData";
@@ -65,6 +70,8 @@ import { selectTreeCollapsed, useProjectTreeStore } from "@/features/projects/pr
 import { toast, Tooltip, Menu } from "@tau/ui";
 import { useTransferStore } from "@/app/transferStore";
 
+const mediaLinkCommands = { linkMediaNotesToProject, getProjectById };
+
 const Project = () => {
   const uploadResource = useUploadResource();
   const { t } = useProjectsI18n();
@@ -73,6 +80,7 @@ const Project = () => {
   const { navigator } = usePage();
   const { setting } = useSettingStore(state => ({ setting: state.setting }));
   const databaseName = setting.database.active;
+  const mediaLink = useDatabaseCommands(mediaLinkCommands, databaseName);
   // 收起/展开入口在标题栏面包屑（ProjectDetailView），此处只读
   const hideSidebar = useProjectTreeStore(selectTreeCollapsed);
   const [sidebarWidth, setSidebarWidth] = useLocalStorageState("project-list-sidebar-width", {
@@ -339,6 +347,31 @@ const Project = () => {
     }
   });
 
+  const handleSelectMediaNoteConfirm = useMemoizedFn(async (entries: MediaNoteEntry[]) => {
+    if (!project) return;
+    const current = () =>
+      useSettingStore.getState().setting.database.active === databaseName &&
+      getDatabaseConnection(databaseName)?.connectionId === mediaLink.connectionId;
+    try {
+      const result = await mediaLink.commands.linkMediaNotesToProject(
+        entries,
+        project.id,
+        addingParentProjectItemId
+      );
+      if (!current()) return;
+      const updated = await mediaLink.commands.getProjectById(project.id);
+      if (!current()) return;
+      applyProject(updated);
+      reloadProjectTree();
+      setAddingParentProjectItemId(undefined);
+      closeModal(ModalKey.SelectMediaNote);
+      toast.success(t("mediaNote.linked", { count: result.linked }));
+    } catch (error) {
+      console.error("关联音视频失败:", error);
+      if (current()) toast.error(t("mediaNote.linkFailed"));
+    }
+  });
+
   const {
     selectPdfModalOpen,
     openSelectPdfModal,
@@ -528,6 +561,9 @@ const Project = () => {
     } else if (key === "link-pdf-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectPdfModal();
+    } else if (key === "link-media-note-project-item") {
+      setAddingParentProjectItemId(parentProjectItemId);
+      openModal(ModalKey.SelectMediaNote);
     } else if (key === LINK_DOCUMENT_MENU_KEY) {
       setLinkDialogParentId(parentProjectItemId ?? 0);
     } else if (key === "link-white-board-project-item") {
@@ -743,6 +779,13 @@ const Project = () => {
             onConfirm={onSelectPdfConfirm}
             onCancel={onSelectPdfCancel}
             excludeIds={excludePdfIds}
+          />
+
+          <SelectMediaNoteDialog
+            open={modalStates[ModalKey.SelectMediaNote]}
+            projectId={project?.id}
+            onConfirm={handleSelectMediaNoteConfirm}
+            onCancel={() => closeModal(ModalKey.SelectMediaNote)}
           />
         </div>
       </ResizeableAndHideableSidebar>

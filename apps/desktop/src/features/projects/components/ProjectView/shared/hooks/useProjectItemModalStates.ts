@@ -8,6 +8,7 @@ export const useProjectItemModalStates = () => {
     [ModalKey.OnlineVideo]: false,
     [ModalKey.RemotePdf]: false,
     [ModalKey.SelectPdf]: false,
+    [ModalKey.SelectMediaNote]: false,
   });
 
   const openModal = useCallback((key: ModalKey) => {

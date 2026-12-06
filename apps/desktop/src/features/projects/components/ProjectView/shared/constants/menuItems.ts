@@ -73,6 +73,10 @@ export function buildAddMenuItems(
       label: t("link.board"),
     },
     {
+      key: "link-media-note-project-item",
+      label: t("link.mediaNote"),
+    },
+    {
       key: "import-markdown",
       label: t("import.markdown"),
     },

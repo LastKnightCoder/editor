@@ -3,7 +3,7 @@ import type { EngineOptions } from "../../shared/local-transcription";
 import { invoke, on, off } from "@/electron";
 import { ASRError, throwIfASRAborted, type ASRErrorCode } from "@tau/asr";
 import { ensureModule } from "./module-init";
-import { currentCommandScope } from "@/services/command-context";
+import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
 
 // ==================== 类型定义 ====================
 
@@ -59,8 +59,11 @@ async function runTranscription(
   options: TranscriptionOptions,
   run: TranscriptionRunOptions
 ) {
-  const signals = [run.signal, currentCommandScope()?.signal].filter(
-    (value): value is AbortSignal => Boolean(value)
+  const scope = currentCommandScope();
+  const command = bindDatabaseCommands({ invoke }, scope);
+  const cancelCommand = bindDatabaseCommands({ invoke }, scope && { ...scope, signal: undefined });
+  const signals = [run.signal, scope?.signal].filter((value): value is AbortSignal =>
+    Boolean(value)
   );
   const signal = signals.length ? AbortSignal.any(signals) : new AbortController().signal;
   throwIfASRAborted(signal);
@@ -75,12 +78,17 @@ async function runTranscription(
     }
   };
   const cancel = () => {
-    void window.electron.invoke("transcription-cancel", taskId).catch(() => undefined);
+    void cancelCommand.invoke("transcription-cancel", taskId).catch(() => undefined);
   };
   on("transcription-progress", progress);
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    const response = await invoke<TranscriptionResponse>(channel, audioPath, options, taskId);
+    const response = await command.invoke<TranscriptionResponse>(
+      channel,
+      audioPath,
+      options,
+      taskId
+    );
     throwIfASRAborted(signal);
     if (response.errorCode === "cancelled")
       throw new ASRError("cancelled", response.error || "识别已取消");
@@ -114,6 +122,9 @@ export async function extractAudioFromVideo(
 ): Promise<{ success: boolean; audioPath?: string; error?: string }> {
   return invoke("transcription-extract-audio-from-video", videoPath);
 }
+
+export const releaseExtractedAudio = (audioPath: string): Promise<void> =>
+  invoke("transcription-release-extracted-audio", audioPath);
 
 /**
  * 检查是否需要分段转录

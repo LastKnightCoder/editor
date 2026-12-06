@@ -24,6 +24,8 @@ import {
   Presentation,
   FlaskConical,
   BookOpen,
+  Video,
+  AudioLines,
   Table,
   Repeat,
   FileDown,
@@ -171,6 +173,22 @@ export const CONTENT_TYPES: Record<
     tag: "bg-tag-1-soft text-tag-1",
     icon: BookOpen,
   },
+  "video-note": {
+    get label() {
+      return searchTranslator.t("type.video-note");
+    },
+    navKey: "media-notes",
+    tag: "bg-tag-2-soft text-tag-2",
+    icon: Video,
+  },
+  "audio-note": {
+    get label() {
+      return searchTranslator.t("type.audio-note");
+    },
+    navKey: "media-notes",
+    tag: "bg-tag-3-soft text-tag-3",
+    icon: AudioLines,
+  },
   "chat-session": {
     get label() {
       return searchTranslator.t("type.chat-session");
@@ -215,7 +233,10 @@ export const SCOPE_GROUPS: { key: ScopeGroupKey; scopes: PaletteScope[] }[] = [
   { key: "notes", scopes: ["card", "article", "diary-moment", "material", "flashcard"] },
   { key: "projects", scopes: ["project", "project-item"] },
   { key: "plans", scopes: ["todo", "calendar-event"] },
-  { key: "files", scopes: ["whiteboard", "notebook", "pdf", "database"] },
+  {
+    key: "files",
+    scopes: ["whiteboard", "notebook", "pdf", "video-note", "audio-note", "database"],
+  },
   { key: "other", scopes: ["chat-session", "cmd"] },
 ];
 

@@ -7,6 +7,7 @@ import {
   Clock,
   FolderKanban,
   Minus,
+  Sparkles,
   Tag,
   Trash2,
 } from "lucide-react";
@@ -23,6 +24,7 @@ export function MediaBatchBar({
   onSelectAll,
   onToggleTag,
   onChangeStatus,
+  onTranscribe,
   onLinkProject,
   onDelete,
 }: {
@@ -33,11 +35,13 @@ export function MediaBatchBar({
   onSelectAll: () => void;
   onToggleTag: (tag: string, add: boolean) => void;
   onChangeStatus: (status: MediaWatchStatus | "unarchive") => void;
+  onTranscribe?: () => void;
   onLinkProject: () => void;
   onDelete: () => void;
 }) {
-  useMediaNoteI18n();
+  const { t } = useMediaNoteI18n();
   const allArchived = selectedEntries.every(e => e.watchStatus === "archived");
+  const untranscribedCount = selectedEntries.filter(e => e.transcriptStatus !== "ready").length;
 
   return (
     <div className="bg-accent-soft border-accent/25 rounded-tau-md flex w-full flex-wrap items-center justify-between gap-2 border px-3 py-1.5">
@@ -110,6 +114,14 @@ export function MediaBatchBar({
               : mediaNoteT("library.status.archived")}
           </Menu.Item>
         </Menu>
+
+        {onTranscribe && (
+          <Button size="sm" disabled={untranscribedCount === 0} onClick={onTranscribe}>
+            <Sparkles className="size-3.5" />
+            {t("library.transcribe.batchBtn")}
+            {untranscribedCount > 0 ? ` (${untranscribedCount})` : ""}
+          </Button>
+        )}
 
         <Button size="sm" onClick={onLinkProject}>
           <FolderKanban className="size-3.5" />

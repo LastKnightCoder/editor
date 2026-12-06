@@ -1,10 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+
+const io = vi.hoisted(() => ({ spawn: vi.fn() }));
+vi.mock("node:child_process", () => ({ spawn: io.spawn, default: { spawn: io.spawn } }));
+vi.mock("node:fs/promises", () => ({
+  default: {
+    stat: async () => ({ size: 10, mtimeMs: 1 }),
+    readFile: async () => {
+      throw new Error("uncached");
+    },
+    mkdir: async () => undefined,
+    writeFile: async () => undefined,
+  },
+}));
+vi.mock("../../utils/PathUtil", () => ({ default: { getAppDir: () => "/test-audio-cache" } }));
 
 vi.mock("electron", () => ({ ipcMain: { handle: vi.fn() } }));
 vi.mock("electron-log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../utils/FfmpegService", () => ({ default: { ensureBinary: vi.fn() } }));
 
-import { createPeakAccumulator } from "../audio-peaks";
+import { createPeakAccumulator, getAudioPeaks } from "../audio-peaks";
 
 const pcm = (...samples: number[]) => {
   const buffer = Buffer.alloc(samples.length * 2);
@@ -33,4 +48,27 @@ describe("createPeakAccumulator", () => {
     accumulator.push(pcm(0, 0, 0));
     expect(accumulator.finish(3).peaks).toEqual([0, 0]);
   });
+});
+
+it("不同音频解码受共享并发上限约束，解码失败仍释放名额", async () => {
+  const children: Array<EventEmitter & { stdout: EventEmitter; stderr: EventEmitter }> = [];
+  io.spawn.mockImplementation(() => {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+    });
+    children.push(child);
+    return child;
+  });
+  const requests = ["/one.wav", "/two.wav", "/three.wav"].map(getAudioPeaks);
+  await vi.waitFor(() => expect(children).toHaveLength(2));
+  children[0].emit("close", 1);
+  await vi.waitFor(() => expect(children).toHaveLength(3));
+  for (const child of children.slice(1)) {
+    child.stdout.emit("data", pcm(100, -400));
+    child.emit("close", 0);
+  }
+  const results = await Promise.all(requests);
+  expect(results[0]).toBeNull();
+  expect(results.slice(1).map(result => result?.peaks)).toEqual([[1], [1]]);
 });
