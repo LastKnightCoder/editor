@@ -115,3 +115,6 @@
 [submodule "plugins/tau-plugin-quark-drive"]
 	path = plugins/tau-plugin-quark-drive
 	url = https://github.com/LastKnightCoder/tau-plugin-quark-drive.git
+[submodule "plugins/tau-plugin-openlist"]
+	path = plugins/tau-plugin-openlist
+	url = https://github.com/LastKnightCoder/tau-plugin-openlist.git
