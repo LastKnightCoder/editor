@@ -395,20 +395,23 @@ export const projectDocumentToolsProvider: MCPProviderDefinition = {
     ),
     writeTool(
       "move_project_document",
-      "移动项目文档",
-      "在同一知识库内移动或重排指定挂载，可跨项目。projectId/parentId 是被移动文档当前的源位置，不能填写目标位置。placement=before/after 表示放到目标条目上方/下方，与目标同级；inside 表示放入目标内部末尾。要求同级时必须用 before/after，不能用 inside。目标父目录和顺序由程序计算，无需计算序号。共享父文档的子列表同步变化。目录和挂载可用 sql_query 核对。",
+      "移动项目条目",
+      "在同一知识库内移动或重排指定挂载，可跨项目，支持项目文档、视频/音频笔记、白板、PDF、网页、表格等所有项目条目。projectId/parentId 是被移动条目当前的源位置，不能填写目标位置。placement=before/after 表示放到目标条目上方/下方，与目标同级；inside 表示放入目标内部末尾。要求同级时必须用 before/after，不能用 inside。目标父目录和顺序由程序计算，无需计算序号。共享父条目的子列表同步变化。目录和挂载可用 sql_query 核对。",
       {
-        projectId: { ...positiveId, description: "被移动文档当前所在的源项目 ID。" },
+        projectId: { ...positiveId, description: "被移动条目当前所在的源项目 ID。" },
         parentId: {
           ...parentId,
           description:
-            "被移动文档当前的直接父文档 ID，源挂载在项目根目录时填 0。必须按移动前目录填写，与目标的父目录无关。",
+            "被移动条目当前的直接父条目 ID，源挂载在项目根目录时填 0。必须按移动前目录填写，与目标的父目录无关。",
         },
-        documentId: { ...positiveId, description: "要移动的文档实体 ID。" },
+        documentId: {
+          ...positiveId,
+          description: "要移动的项目条目 ID（含文档、视频/音频笔记等）。",
+        },
         documentTitle: {
           type: "string",
           description:
-            "用户要求移动的文档的当前完整标题，与 documentId 一起核验，避免误选父文档或子文档的 ID。按目录原文填写，空标题填空字符串。",
+            "用户要求移动的条目的当前完整标题，与 documentId 一起核验，避免误选父条目或子条目的 ID。按目录原文填写，空标题填空字符串。",
         },
         targetProjectId: { ...positiveId, description: "移动后所在的目标项目 ID。" },
         targetDocumentId: {
@@ -425,7 +428,7 @@ export const projectDocumentToolsProvider: MCPProviderDefinition = {
         targetParentId: {
           ...parentId,
           description:
-            "仅 before/after 可用。目标在同一项目有多处挂载时，用其父文档 ID 指定位置，根挂载填 0；目标位置唯一时可省略。不是要移入的目录。",
+            "仅 before/after 可用。目标在同一项目有多处挂载时，用其父条目 ID 指定位置，根挂载填 0；目标位置唯一时可省略。不是要移入的目录。",
         },
       },
       [
@@ -437,7 +440,7 @@ export const projectDocumentToolsProvider: MCPProviderDefinition = {
         "targetDocumentId",
         "placement",
       ],
-      ["projects"],
+      ["projects", "media-notes"],
       async (args, commands) => {
         const { placement } = args;
         if (placement !== "before" && placement !== "after" && placement !== "inside")

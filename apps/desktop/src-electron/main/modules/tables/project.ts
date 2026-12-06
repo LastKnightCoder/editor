@@ -1085,10 +1085,10 @@ export default class ProjectTable {
       const sourceIndex = source.indexOf(documentId);
       const item = this.getProjectItem(db, documentId);
       if (sourceIndex < 0 || !item) throw new Error("文档已不在指定位置，请重新读取目录");
-      if (item.projectItemType !== EProjectItemType.Document)
-        throw new Error("指定条目不是项目文档");
-      const { contentId } = item;
+      const contentId = item.contentId ?? 0;
       if (request.action === "remove") {
+        if (item.projectItemType !== EProjectItemType.Document)
+          throw new Error("指定条目不是项目文档");
         if (position.parentId === 0) this.removeRootProjectItem(db, position.projectId, documentId);
         else this.removeChildProjectItem(db, position.projectId, position.parentId, documentId);
         return {

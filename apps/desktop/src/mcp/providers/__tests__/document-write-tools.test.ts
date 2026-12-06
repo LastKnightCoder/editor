@@ -464,6 +464,84 @@ it("目标有多处挂载时要求明确父目录，缺失、过期、自身和�
   expect(ProjectTable.getProjectItem(db, source)?.children).toEqual([leaf]);
 });
 
+it("支持移动 video-note 等非文档项目条目，但删除工具仍仅限项目文档", async () => {
+  // 反馈回归：项目树允许将 video-note 拖进另一集下方，但 move_project_document 此前因按文档类型拦截导致无法移回。
+  const projectId = project("课程");
+  const targetProjectId = project("归档");
+  const [, ep3] = ProjectTable.addRootProjectItem(db, projectId, {
+    title: "03 第三集",
+    content: [],
+    count: 0,
+    children: [],
+    refType: "video-note",
+    refId: 301,
+    projectItemType: EProjectItemType.VideoNote,
+    whiteboardContentId: 0,
+  });
+  const ep3Id = must(ep3).id;
+  const [, ep4] = must(
+    ProjectTable.addChildProjectItem(db, ep3Id, {
+      title: "04 第四集",
+      content: [],
+      count: 0,
+      children: [],
+      refType: "video-note",
+      refId: 401,
+      projectItemType: EProjectItemType.VideoNote,
+      whiteboardContentId: 0,
+    })
+  );
+  const ep4Id = must(ep4).id;
+  const noteUnderEp4 = (await create(projectId, ep4Id)).documentId;
+
+  expect(
+    await run("move_project_document", {
+      projectId,
+      parentId: ep3Id,
+      documentId: ep4Id,
+      documentTitle: "04 第四集",
+      targetProjectId: projectId,
+      targetDocumentId: ep3Id,
+      placement: "after",
+    })
+  ).toMatchObject({
+    projectId,
+    parentId: 0,
+    documentId: ep4Id,
+    contentId: 0,
+    index: 1,
+    stillMounted: true,
+  });
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([ep3Id, ep4Id]);
+  expect(ProjectTable.getProjectItem(db, ep3Id)?.children).toEqual([]);
+  expect(ProjectTable.getProjectItem(db, ep4Id)).toMatchObject({
+    parents: [],
+    projects: [projectId],
+    children: [noteUnderEp4],
+    projectItemType: EProjectItemType.VideoNote,
+    refType: "video-note",
+    refId: 401,
+  });
+
+  await run("move_project_document", {
+    projectId,
+    parentId: 0,
+    documentId: ep4Id,
+    documentTitle: "04 第四集",
+    targetProjectId,
+    targetDocumentId: 0,
+    placement: "inside",
+  });
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([ep3Id]);
+  expect(ProjectTable.getProject(db, targetProjectId).children).toEqual([ep4Id]);
+  expect(ProjectTable.getProjectItem(db, ep4Id)?.projects).toEqual([targetProjectId]);
+  expect(ProjectTable.getProjectItem(db, noteUnderEp4)?.projects).toEqual([targetProjectId]);
+
+  const beforeDelete = storedState();
+  await expect(remove(ep4Id, targetProjectId, 0)).rejects.toThrow("指定条目不是项目文档");
+  expect(storedState()).toEqual(beforeDelete);
+});
+
 it("同一正文的卡片和文章分别关联，同目录重试保留各自的位置", async () => {
   const target = project("共享正文");
   const card = await run("create_card", { markdown: "共同正文" });
