@@ -1,0 +1,1698 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>在线视频选片插件协议 · 交互设计稿</title>
+  <style>
+    :root {
+      --bg-canvas: #F3EFE6;
+      --bg-paper: #FBF9F5;
+      --bg-subtle: #F4EFE6;
+      --bg-hover: #EFE9DD;
+      --bg-active: #EAE2D3;
+      --bg-input: #FBF9F5;
+      --ink-1: #1E1B18;
+      --ink-2: #57514A;
+      --ink-3: #8C857B;
+      --border: rgba(30, 27, 24, 0.10);
+      --border-strong: rgba(30, 27, 24, 0.18);
+      --accent: #B45309;
+      --accent-hover: #9A4407;
+      --accent-soft: rgba(180, 83, 9, 0.09);
+      --accent-border: rgba(180, 83, 9, 0.28);
+      --ok: #2F6F4E;
+      --ok-soft: rgba(47, 111, 78, 0.10);
+      --danger: #B42318;
+      --danger-soft: rgba(180, 35, 24, 0.08);
+      --shadow-dialog: 0 22px 48px rgba(30, 27, 24, 0.14), 0 2px 8px rgba(30, 27, 24, 0.06);
+      --shadow-menu: 0 12px 28px rgba(30, 27, 24, 0.12), 0 1px 4px rgba(30, 27, 24, 0.06);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 7px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg-canvas);
+      color: var(--ink-1);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 顶栏：仅用于切换预览场景 */
+    .stage-bar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 24px;
+      background: rgba(251, 249, 245, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stage-title {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .stage-title h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-1);
+    }
+
+    .stage-title span {
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+
+    .scene-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+    }
+
+    .scene-tab {
+      border: none;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .scene-tab:hover {
+      color: var(--ink-1);
+      background: rgba(30, 27, 24, 0.04);
+    }
+
+    .scene-tab.active {
+      background: var(--bg-paper);
+      color: var(--ink-1);
+      box-shadow: 0 1px 2px rgba(30, 27, 24, 0.08);
+    }
+
+    .stage-options {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+
+    .toggle-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-paper);
+      cursor: pointer;
+      user-select: none;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+
+    .toggle-pill input {
+      accent-color: var(--accent);
+      margin: 0;
+    }
+
+    /* 主舞台 */
+    .canvas {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 36px 24px 64px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+    }
+
+    /* 通用按钮与表单控件（对齐 @tau/ui 暖纸风格） */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-paper);
+      color: var(--ink-1);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FFFDF9;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--ink-2);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--ink-1);
+    }
+
+    .btn-sm {
+      height: 28px;
+      padding: 0 10px;
+      font-size: 12px;
+    }
+
+    .input, .select {
+      width: 100%;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-input);
+      color: var(--ink-1);
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+
+    .input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    /* @tau/ui Select（暖纸数据驱动单选，浮层定位，不用原生系统 select） */
+    .tau-select {
+      position: relative;
+      display: inline-flex;
+      width: 100%;
+    }
+
+    .tau-select-inline {
+      width: auto;
+      min-width: 154px;
+    }
+
+    .tau-select-trigger {
+      width: 100%;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-paper);
+      color: var(--ink-1);
+      font-size: 13px;
+      font-family: inherit;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      outline: none;
+      transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.12s ease;
+    }
+
+    .tau-select-sm .tau-select-trigger {
+      height: 28px;
+      padding: 0 9px;
+      font-size: 12px;
+    }
+
+    .tau-select-trigger:hover {
+      background: var(--bg-hover);
+    }
+
+    .tau-select-trigger[aria-expanded="true"],
+    .tau-select-trigger:focus-visible {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+      background: var(--bg-paper);
+    }
+
+    .tau-select-label {
+      min-width: 0;
+      flex: 1;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tau-select-chevron {
+      color: var(--ink-3);
+      flex-shrink: 0;
+      display: inline-flex;
+      transition: transform 0.15s ease;
+    }
+
+    .tau-select-trigger[aria-expanded="true"] .tau-select-chevron {
+      transform: rotate(180deg);
+    }
+
+    .tau-select-popover {
+      position: fixed;
+      z-index: 250;
+      padding: 5px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg-paper);
+      box-shadow: 0 14px 32px rgba(30, 27, 24, 0.14), 0 2px 6px rgba(30, 27, 24, 0.06);
+      max-height: 292px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .tau-select-option {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      border: none;
+      background: transparent;
+      color: var(--ink-1);
+      font-size: 13px;
+      font-family: inherit;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.1s ease;
+    }
+
+    .tau-select-popover[data-size="sm"] .tau-select-option {
+      height: 30px;
+      font-size: 12.5px;
+    }
+
+    .tau-select-option:hover,
+    .tau-select-option[data-hl="true"] {
+      background: var(--bg-hover);
+    }
+
+    .tau-select-option[aria-selected="true"] {
+      background: var(--accent-soft);
+      font-weight: 550;
+    }
+
+    .tau-select-option-text {
+      min-width: 0;
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tau-select-check {
+      color: var(--accent);
+      flex-shrink: 0;
+      display: inline-flex;
+      opacity: 0;
+      transform: scale(0.8);
+      transition: opacity 0.13s ease, transform 0.13s ease;
+    }
+
+    .tau-select-option[aria-selected="true"] .tau-select-check {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-2);
+    }
+
+    /* 宿主标准弹窗壳 */
+    .dialog {
+      width: 100%;
+      background: var(--bg-paper);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-dialog);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .dialog-md { max-width: 500px; }
+    .dialog-lg { max-width: 680px; }
+
+    .dialog-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 20px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .dialog-header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .dialog-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: var(--bg-subtle);
+      color: var(--ink-1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .dialog-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink-1);
+      line-height: 1.3;
+    }
+
+    .dialog-sub {
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      border: none;
+      background: transparent;
+      border-radius: 6px;
+      color: var(--ink-3);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .icon-btn:hover {
+      background: var(--bg-hover);
+      color: var(--ink-1);
+    }
+
+    .dialog-body {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .dialog-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 20px;
+      border-top: 1px solid var(--border);
+      background: rgba(244, 239, 230, 0.45);
+    }
+
+    .dialog-footer-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+
+    /* 预览卡 */
+    .preview-card {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+    }
+
+    .thumb {
+      width: 104px;
+      height: 58px;
+      border-radius: 6px;
+      flex-shrink: 0;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 4px 5px;
+      color: #FFFDF9;
+      font-size: 10.5px;
+      font-family: var(--font-mono);
+    }
+
+    .thumb-bili { background: linear-gradient(135deg, #2D3648 0%, #5B4B49 55%, #B45309 100%); }
+    .thumb-yt { background: linear-gradient(135deg, #22272E 0%, #3E332C 55%, #8F3E28 100%); }
+    .thumb-quark { background: linear-gradient(135deg, #26333A 0%, #445B63 60%, #7C6248 100%); }
+
+    .thumb-badge {
+      background: rgba(20, 18, 16, 0.72);
+      padding: 1px 5px;
+      border-radius: 4px;
+      line-height: 1.4;
+    }
+
+    .preview-meta {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .preview-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink-1);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .preview-sub {
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+
+    /* 合集提示条 */
+    .list-hint {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      font-size: 12.5px;
+      color: var(--ink-1);
+    }
+
+    /* 列表行（合集分 P / 网盘目录） */
+    .list-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: var(--bg-paper);
+    }
+
+    .list-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-subtle);
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+
+    .list-rows {
+      max-height: 280px;
+      overflow-y: auto;
+    }
+
+    .list-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-bottom: 1px solid rgba(30, 27, 24, 0.06);
+      cursor: pointer;
+      transition: background 0.1s ease;
+    }
+
+    .list-row:last-child { border-bottom: none; }
+    .list-row:hover { background: var(--bg-subtle); }
+    .list-row.selected { background: var(--accent-soft); }
+
+    .list-row input[type="checkbox"],
+    .list-row input[type="radio"] {
+      accent-color: var(--accent);
+      margin: 0;
+      cursor: pointer;
+    }
+
+    .row-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      color: var(--ink-2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .row-main {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .row-title {
+      font-size: 13px;
+      color: var(--ink-1);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row-meta {
+      font-size: 11.5px;
+      color: var(--ink-3);
+      font-family: var(--font-mono);
+      flex-shrink: 0;
+    }
+
+    /* 分段页签 */
+    .seg-tabs {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+    }
+
+    .seg-tab {
+      border: none;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .seg-tab.active {
+      background: var(--bg-paper);
+      color: var(--ink-1);
+      box-shadow: 0 1px 2px rgba(30, 27, 24, 0.07);
+    }
+
+    /* 面包屑 + 搜索 */
+    .browser-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .crumbs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+
+    .crumb-btn {
+      border: none;
+      background: transparent;
+      padding: 3px 6px;
+      border-radius: 5px;
+      color: var(--ink-2);
+      cursor: pointer;
+      font-size: 12.5px;
+    }
+
+    .crumb-btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+    .crumb-btn.current { color: var(--ink-1); font-weight: 600; cursor: default; }
+    .crumb-btn.current:hover { background: transparent; }
+
+    .search-wrap {
+      width: 210px;
+    }
+
+    .search-wrap .input {
+      height: 30px;
+      font-size: 12px;
+    }
+
+    /* 错误条 */
+    .error-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--danger-soft);
+      border: 1px solid rgba(180, 35, 24, 0.22);
+      color: var(--danger);
+      font-size: 12.5px;
+    }
+
+    /* 未登录扫码 */
+    .qr-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      padding: 20px 12px;
+      text-align: center;
+    }
+
+    .qr-box {
+      width: 148px;
+      height: 148px;
+      padding: 12px;
+      border-radius: 12px;
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 3px;
+    }
+
+    .qr-cell {
+      border-radius: 1.5px;
+      background: transparent;
+    }
+
+    .qr-cell.on { background: var(--ink-1); }
+
+    /* 入口总览布局 */
+    .entries-grid {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+
+    @media (max-width: 820px) {
+      .entries-grid { grid-template-columns: 1fr; }
+    }
+
+    .menu-card {
+      background: var(--bg-paper);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      box-shadow: var(--shadow-menu);
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .menu-group-title {
+      padding: 6px 10px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-3);
+    }
+
+    .menu-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border: none;
+      background: transparent;
+      border-radius: 7px;
+      color: var(--ink-1);
+      font-size: 13px;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .menu-item:hover { background: var(--bg-hover); }
+
+    .menu-item-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .menu-sep {
+      height: 1px;
+      background: var(--border);
+      margin: 4px 6px;
+    }
+
+    /* Notebook 添加资料原位页签 */
+    .nb-tabs {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-paper);
+    }
+
+    .nb-tab {
+      border: none;
+      background: transparent;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-3);
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+    }
+
+    .nb-tab.active {
+      color: var(--ink-1);
+      border-bottom-color: var(--accent);
+    }
+
+    .provider-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .provider-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-paper);
+      color: var(--ink-2);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .provider-chip:hover { background: var(--bg-hover); color: var(--ink-1); }
+    .provider-chip.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      opacity: 0;
+      pointer-events: none;
+      padding: 9px 16px;
+      border-radius: 999px;
+      background: var(--ink-1);
+      color: #FFFDF9;
+      font-size: 12.5px;
+      box-shadow: 0 10px 26px rgba(30, 27, 24, 0.22);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      z-index: 50;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .progress-track {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--bg-active);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.2s ease;
+    }
+  </style>
+</head>
+<body>
+  <header class="stage-bar">
+    <div class="stage-title">
+      <h1>在线视频选片 · 交互设计稿</h1>
+      <span>同一套入口与外框，内部选片由各来源插件自主决定</span>
+    </div>
+
+    <nav class="scene-tabs" aria-label="切换预览场景">
+      <button class="scene-tab active" data-scene="entries">入口与 Notebook</button>
+      <button class="scene-tab" data-scene="bilibili">Bilibili</button>
+      <button class="scene-tab" data-scene="youtube">YouTube</button>
+      <button class="scene-tab" data-scene="quark">夸克网盘</button>
+    </nav>
+
+    <div class="stage-options">
+      <label class="toggle-pill" title="模拟白板单选与项目树/编辑器/Notebook多选的差异">
+        <input type="checkbox" id="toggle-multiple" checked />
+        <span>允许多选（项目树 / Notebook）</span>
+      </label>
+    </div>
+  </header>
+
+  <main class="canvas" id="stage"></main>
+  <div id="select-portal"></div>
+  <div class="toast" id="toast" role="status"></div>
+
+  <script>
+    const state = {
+      scene: "entries",
+      multiple: true,
+      nbProvider: "quark",
+      openSelect: null, // { id, rect, size }
+      openSelectHl: -1,
+      // Bilibili 状态
+      biliUrl: "https://www.bilibili.com/video/BV1xx411c7mD",
+      biliStep: "parsed", // input | parsed | list | progress
+      biliQuality: "80",
+      biliSelected: new Set([0, 1, 2]),
+      biliProgress: 0,
+      // YouTube 状态
+      ytUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      ytStep: "parsed", // input | parsed | error
+      ytQuality: "1080p60",
+      // 夸克网盘状态
+      quarkLoggedIn: true,
+      quarkTab: "browse", // browse | share
+      quarkPath: ["全部文件", "电影与纪录片"],
+      quarkSearch: "",
+      quarkSelected: new Set(["f1"]),
+      quarkShareUrl: "",
+      quarkQuality: "hls-1080p",
+    };
+
+    const SELECT_OPTIONS = {
+      "bili-quality": [
+        { value: "112", label: "1080P+ 高码率 · 大会员" },
+        { value: "80", label: "1080P 高清 · 需登录" },
+        { value: "64", label: "720P 高清" },
+        { value: "32", label: "480P 清晰" },
+      ],
+      "yt-quality": [
+        { value: "2160p", label: "2160p · WEBM" },
+        { value: "1080p60", label: "1080p60 · MP4" },
+        { value: "720p", label: "720p · MP4" },
+      ],
+      "quark-quality": [
+        { value: "hls-1080p", label: "1080P · 流畅转码" },
+        { value: "hls-720p", label: "720P · 省流" },
+        { value: "raw", label: "原画" },
+      ],
+    };
+
+    const BILI_EPISODES = [
+      { title: "P1 · 开篇与整体结构导览", duration: "14:22" },
+      { title: "P2 · 核心概念拆解与示例", duration: "22:08" },
+      { title: "P3 · 常见误区与对比实验", duration: "18:45" },
+      { title: "P4 · 完整案例演练（上）", duration: "26:10" },
+      { title: "P5 · 完整案例演练（下）", duration: "24:31" },
+    ];
+
+    const QUARK_FS = {
+      "全部文件": [
+        { id: "dir-movies", kind: "folder", title: "电影与纪录片", meta: "18 项" },
+        { id: "dir-courses", kind: "folder", title: "公开课与讲座", meta: "9 项" },
+        { id: "f0", kind: "video", title: "2026 年度演讲完整录像.mp4", meta: "1:12:40 · 1.4 GB" },
+      ],
+      "电影与纪录片": [
+        { id: "dir-scifi", kind: "folder", title: "科幻合集", meta: "6 项" },
+        { id: "f1", kind: "video", title: "星际穿越.2014.4K.mkv", meta: "2:49:00 · 14.2 GB" },
+        { id: "f2", kind: "video", title: "地球脉动.S03E01.海岸线.mp4", meta: "58:12 · 2.1 GB" },
+        { id: "f3", kind: "video", title: "海街日记.2015.1080p.mp4", meta: "2:07:33 · 3.8 GB" },
+      ],
+      "科幻合集": [
+        { id: "f4", kind: "video", title: "降临.2016.1080p.mkv", meta: "1:56:15 · 6.4 GB" },
+        { id: "f5", kind: "video", title: "银翼杀手2049.mkv", meta: "2:43:48 · 11.8 GB" },
+      ],
+      "公开课与讲座": [
+        { id: "f6", kind: "video", title: "MIT 6.824 Lec 01 Introduction.mp4", meta: "1:18:20 · 640 MB" },
+        { id: "f7", kind: "video", title: "MIT 6.824 Lec 02 RPC and Threads.mp4", meta: "1:21:05 · 710 MB" },
+      ],
+    };
+
+    const ICONS = {
+      video: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3Z"/></svg>`,
+      folder: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`,
+      cloud: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`,
+      link: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
+      upload: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+      close: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+      chevron: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
+      chevronDown: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+      check: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+    };
+
+    function getSelectValue(id) {
+      if (id === "bili-quality") return state.biliQuality;
+      if (id === "yt-quality") return state.ytQuality;
+      if (id === "quark-quality") return state.quarkQuality;
+      return "";
+    }
+
+    function setSelectValue(id, value) {
+      if (id === "bili-quality") state.biliQuality = value;
+      if (id === "yt-quality") state.ytQuality = value;
+      if (id === "quark-quality") state.quarkQuality = value;
+    }
+
+    function renderTauSelect(id, { size = "md", inline = false } = {}) {
+      const options = SELECT_OPTIONS[id] || [];
+      const current = getSelectValue(id);
+      const selected = options.find(opt => opt.value === current) || options[0];
+      const isOpen = state.openSelect?.id === id;
+      const classes = ["tau-select"];
+      if (size === "sm") classes.push("tau-select-sm");
+      if (inline) classes.push("tau-select-inline");
+      return `
+        <div class="${classes.join(" ")}">
+          <button
+            type="button"
+            class="tau-select-trigger"
+            role="combobox"
+            aria-haspopup="listbox"
+            aria-expanded="${isOpen}"
+            data-select-trigger="${id}"
+            data-select-size="${size}"
+          >
+            <span class="tau-select-label">${esc(selected ? selected.label : "")}</span>
+            <span class="tau-select-chevron">${ICONS.chevronDown}</span>
+          </button>
+        </div>
+      `;
+    }
+
+    function renderSelectPortal() {
+      const portal = document.getElementById("select-portal");
+      if (!state.openSelect) {
+        portal.innerHTML = "";
+        return;
+      }
+      const { id, rect, size } = state.openSelect;
+      const options = SELECT_OPTIONS[id] || [];
+      const current = getSelectValue(id);
+      const estimatedHeight = options.length * (size === "sm" ? 32 : 34) + 12;
+      const spaceBelow = window.innerHeight - rect.bottom - 8;
+      const flipUp = spaceBelow < estimatedHeight && rect.top > estimatedHeight + 8;
+      const top = flipUp ? Math.max(8, rect.top - estimatedHeight - 4) : rect.bottom + 4;
+      const width = Math.max(rect.width, 168);
+      const left = Math.min(rect.left, window.innerWidth - width - 8);
+
+      portal.innerHTML = `
+        <div
+          class="tau-select-popover"
+          role="listbox"
+          data-size="${size}"
+          data-dir="${flipUp ? "up" : "down"}"
+          style="top:${Math.round(top)}px;left:${Math.round(left)}px;min-width:${Math.round(width)}px;"
+        >
+          ${options.map((opt, idx) => {
+            const isSelected = opt.value === current;
+            const isHl = idx === state.openSelectHl;
+            return `
+              <button
+                type="button"
+                role="option"
+                class="tau-select-option"
+                aria-selected="${isSelected}"
+                data-hl="${isHl}"
+                data-select-option="${esc(opt.value)}"
+                data-select-id="${id}"
+                data-select-index="${idx}"
+              >
+                <span class="tau-select-option-text">${esc(opt.label)}</span>
+                <span class="tau-select-check">${ICONS.check}</span>
+              </button>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
+    function closeSelect() {
+      if (!state.openSelect) return;
+      state.openSelect = null;
+      state.openSelectHl = -1;
+      render();
+    }
+
+    let toastTimer = null;
+    function showToast(text) {
+      const el = document.getElementById("toast");
+      el.textContent = text;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+    }
+
+    function esc(str) {
+      return String(str).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function renderQrMatrix() {
+      const pattern = [
+        1,1,1,0,1,1,1,
+        1,0,1,1,1,0,1,
+        1,1,1,0,1,1,1,
+        0,1,0,1,0,1,0,
+        1,0,1,1,0,1,1,
+        1,1,0,0,1,0,1,
+        1,0,1,1,1,1,0,
+      ];
+      return `<div class="qr-box">${pattern.map(v => `<span class="qr-cell ${v ? "on" : ""}"></span>`).join("")}</div>`;
+    }
+
+    /* -------- Bilibili 插件内部选片视图 -------- */
+    function renderBilibiliInner(embedded) {
+      let body = "";
+      let footerLeft = "";
+      let footerRight = "";
+
+      if (state.biliStep === "input") {
+        body = `
+          <div class="field">
+            <label class="field-label">Bilibili 视频或合集链接</label>
+            <input class="input" id="bili-url" value="${esc(state.biliUrl)}" placeholder="https://www.bilibili.com/video/BV..." />
+          </div>
+        `;
+        footerRight = `
+          ${embedded ? "" : `<button class="btn" data-act="cancel">取消</button>`}
+          <button class="btn btn-primary" data-act="bili-parse">解析视频</button>
+        `;
+      } else if (state.biliStep === "parsed") {
+        body = `
+          <div class="preview-card">
+            <div class="thumb thumb-bili"><span class="thumb-badge">14:22</span></div>
+            <div class="preview-meta">
+              <div class="preview-title">深入理解分布式共识算法与实战演示</div>
+              <div class="preview-sub">Bilibili · BV1xx411c7mD</div>
+            </div>
+            <button class="btn btn-ghost btn-sm" data-act="bili-reset">换一个</button>
+          </div>
+          <div class="field">
+            <label class="field-label">清晰度</label>
+            ${renderTauSelect("bili-quality", { size: "md" })}
+          </div>
+          ${state.multiple ? `
+            <div class="list-hint">
+              <span>属于分 P「分布式系统专题」，共 ${BILI_EPISODES.length} 集</span>
+              <button class="btn btn-sm" data-act="bili-open-list">选择多个</button>
+            </div>
+          ` : ""}
+        `;
+        footerRight = `
+          ${embedded ? "" : `<button class="btn" data-act="cancel">取消</button>`}
+          <button class="btn btn-primary" data-act="bili-confirm-one">添加视频</button>
+        `;
+      } else if (state.biliStep === "list") {
+        const count = state.biliSelected.size;
+        body = `
+          <div class="list-box">
+            <div class="list-toolbar">
+              <span>分 P · 分布式系统专题</span>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span>已选 ${count} / ${BILI_EPISODES.length}</span>
+                <button class="btn btn-ghost btn-sm" data-act="bili-toggle-all">${count === BILI_EPISODES.length ? "取消全选" : "全选"}</button>
+              </div>
+            </div>
+            <div class="list-rows">
+              ${BILI_EPISODES.map((ep, idx) => {
+                const checked = state.biliSelected.has(idx);
+                return `
+                  <label class="list-row ${checked ? "selected" : ""}">
+                    <input type="checkbox" data-bili-ep="${idx}" ${checked ? "checked" : ""} />
+                    <div class="row-main"><div class="row-title">${esc(ep.title)}</div></div>
+                    <span class="row-meta">${ep.duration}</span>
+                  </label>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        `;
+        footerLeft = `<button class="btn btn-ghost" data-act="bili-back">返回单个视频</button>`;
+        footerRight = `
+          ${embedded ? "" : `<button class="btn" data-act="cancel">取消</button>`}
+          <button class="btn btn-primary" data-act="bili-confirm-many" ${count === 0 ? "disabled" : ""}>添加已选 (${count})</button>
+        `;
+      } else if (state.biliStep === "progress") {
+        const total = state.biliSelected.size || 1;
+        const pct = Math.min(100, Math.round((state.biliProgress / total) * 100));
+        body = `
+          <div style="display:flex;flex-direction:column;gap:10px;padding:14px 4px;">
+            <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--ink-2);">
+              <span>正在准备已选分 P…</span>
+              <span style="font-family:var(--font-mono);">${state.biliProgress} / ${total}</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+          </div>
+        `;
+        footerRight = `<button class="btn" data-act="bili-back">停止</button>`;
+      }
+
+      return { body, footerLeft, footerRight };
+    }
+
+    /* -------- YouTube 插件内部选片视图 -------- */
+    function renderYoutubeInner(embedded) {
+      let body = "";
+      let footerLeft = "";
+      let footerRight = "";
+
+      if (state.ytStep === "input") {
+        body = `
+          <div class="field">
+            <label class="field-label">YouTube 视频链接</label>
+            <input class="input" id="yt-url" value="${esc(state.ytUrl)}" placeholder="https://www.youtube.com/watch?v=..." />
+          </div>
+        `;
+        footerLeft = `<button class="btn btn-ghost btn-sm" data-act="yt-sim-error">模拟网络超时</button>`;
+        footerRight = `
+          ${embedded ? "" : `<button class="btn" data-act="cancel">取消</button>`}
+          <button class="btn btn-primary" data-act="yt-parse">解析视频</button>
+        `;
+      } else if (state.ytStep === "error") {
+        body = `
+          <div class="field">
+            <label class="field-label">YouTube 视频链接</label>
+            <input class="input" id="yt-url" value="${esc(state.ytUrl)}" />
+          </div>
+          <div class="error-box">
+            <span>连接 YouTube 超时，请检查代理设置后重试。</span>
+            <button class="btn btn-sm" data-act="open-settings">前往代理设置</button>
+          </div>
+        `;
+        footerRight = `
+          ${embedded ? "" : `<button class="btn" data-act="cancel">取消</button>`}
+          <button class="btn btn-primary" data-act="yt-parse">重试解析</button>
+        `;
+      } else {
+        body = `
+          <div class="preview-card">
+            <div class="thumb thumb-yt"><span class="thumb-badge">42:18</span></div>
+            <div class="preview-meta">
+              <div class="preview-title">Designing Local-First Software That Lasts</div>
+              <div class="preview-sub">YouTube · dQw4w9WgXcQ</div>
+            </div>
+            <button class="btn btn-ghost btn-sm" data-act="yt-reset">换一个</button>
+          </div>
+          <div class="field">
+            <label class="field-label">清晰度</label>
+            ${renderTauSelect("yt-quality", { size: "md" })}
+          </div>
+        `;
+        footerRight = `
+          ${embedded ? "" : `<button class="btn" data-act="cancel">取消</button>`}
+          <button class="btn btn-primary" data-act="yt-confirm">添加视频</button>
+        `;
+      }
+
+      return { body, footerLeft, footerRight };
+    }
+
+    /* -------- 夸克网盘插件内部选片视图 -------- */
+    function renderQuarkInner(embedded) {
+      if (!state.quarkLoggedIn) {
+        return {
+          body: `
+            <div class="qr-panel">
+              ${renderQrMatrix()}
+              <div style="font-size:13.5px;font-weight:600;color:var(--ink-1);">扫码登录夸克网盘</div>
+              <div style="font-size:12px;color:var(--ink-3);max-width:34ch;">打开夸克 App 扫描二维码，登录后即可直接浏览网盘目录并选择视频。</div>
+              <div style="display:flex;gap:8px;margin-top:4px;">
+                <button class="btn btn-primary btn-sm" data-act="quark-login">模拟扫码成功</button>
+                <button class="btn btn-sm" data-act="open-settings">改用 Cookie 登录</button>
+              </div>
+            </div>
+          `,
+          footerLeft: "",
+          footerRight: embedded ? "" : `<button class="btn" data-act="cancel">取消</button>`,
+        };
+      }
+
+      const currentFolder = state.quarkPath[state.quarkPath.length - 1];
+      const allEntries = QUARK_FS[currentFolder] || [];
+      const q = state.quarkSearch.trim().toLowerCase();
+      const visible = q
+        ? Object.values(QUARK_FS).flat().filter(item => item.kind === "video" && item.title.toLowerCase().includes(q))
+        : allEntries;
+
+      const selectedCount = state.quarkSelected.size;
+      const body = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div class="seg-tabs">
+            <button class="seg-tab ${state.quarkTab === "browse" ? "active" : ""}" data-act="quark-tab" data-val="browse">浏览网盘</button>
+            <button class="seg-tab ${state.quarkTab === "share" ? "active" : ""}" data-act="quark-tab" data-val="share">分享链接</button>
+          </div>
+          <button class="btn btn-ghost btn-sm" data-act="quark-logout">模拟未登录态</button>
+        </div>
+
+        ${state.quarkTab === "browse" ? `
+          <div class="browser-top">
+            <div class="crumbs">
+              ${state.quarkPath.map((seg, i) => `
+                ${i > 0 ? ICONS.chevron : ""}
+                <button class="crumb-btn ${i === state.quarkPath.length - 1 ? "current" : ""}" data-crumb="${i}">${esc(seg)}</button>
+              `).join("")}
+            </div>
+            <div class="search-wrap">
+              <input class="input" id="quark-search" value="${esc(state.quarkSearch)}" placeholder="搜索视频名…" />
+            </div>
+          </div>
+
+          <div class="list-box">
+            <div class="list-rows">
+              ${visible.length === 0 ? `<div style="padding:28px;text-align:center;color:var(--ink-3);">未找到匹配的视频</div>` : visible.map(item => {
+                if (item.kind === "folder") {
+                  return `
+                    <div class="list-row" data-folder="${esc(item.title)}">
+                      <div class="row-icon">${ICONS.folder}</div>
+                      <div class="row-main"><div class="row-title">${esc(item.title)}</div></div>
+                      <span class="row-meta">${item.meta}</span>
+                      ${ICONS.chevron}
+                    </div>
+                  `;
+                }
+                const checked = state.quarkSelected.has(item.id);
+                return `
+                  <label class="list-row ${checked ? "selected" : ""}">
+                    <input type="${state.multiple ? "checkbox" : "radio"}" name="quark-video" data-quark-vid="${item.id}" ${checked ? "checked" : ""} />
+                    <div class="row-icon">${ICONS.video}</div>
+                    <div class="row-main"><div class="row-title">${esc(item.title)}</div></div>
+                    <span class="row-meta">${item.meta}</span>
+                  </label>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        ` : `
+          <div class="field">
+            <label class="field-label">夸克网盘分享链接</label>
+            <input class="input" id="quark-share" value="${esc(state.quarkShareUrl)}" placeholder="https://pan.quark.cn/s/..." />
+          </div>
+        `}
+      `;
+
+      const footerLeft = state.quarkTab === "browse" ? `
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="font-size:12px;color:var(--ink-3);">画质</span>
+          ${renderTauSelect("quark-quality", { size: "sm", inline: true })}
+        </div>
+      ` : "";
+
+      const footerRight = `
+        ${embedded ? "" : `<button class="btn" data-act="cancel">取消</button>`}
+        <button class="btn btn-primary" data-act="quark-confirm" ${state.quarkTab === "browse" && selectedCount === 0 ? "disabled" : ""}>
+          ${state.quarkTab === "browse" ? (selectedCount > 1 ? `添加已选 (${selectedCount})` : "添加视频") : "解析分享"}
+        </button>
+      `;
+
+      return { body, footerLeft, footerRight };
+    }
+
+    function renderDialogShell({ title, subtitle, icon, size, inner }) {
+      return `
+        <section class="dialog dialog-${size}">
+          <div class="dialog-header">
+            <div class="dialog-header-left">
+              <div class="dialog-icon">${icon}</div>
+              <div>
+                <div class="dialog-title">${esc(title)}</div>
+                ${subtitle ? `<div class="dialog-sub">${esc(subtitle)}</div>` : ""}
+              </div>
+            </div>
+            <button class="icon-btn" data-act="cancel" aria-label="关闭">${ICONS.close}</button>
+          </div>
+          <div class="dialog-body">${inner.body}</div>
+          <div class="dialog-footer">
+            <div>${inner.footerLeft || ""}</div>
+            <div class="dialog-footer-right">${inner.footerRight || ""}</div>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderEntriesScene() {
+      const nbInner =
+        state.nbProvider === "bilibili"
+          ? renderBilibiliInner(true)
+          : state.nbProvider === "youtube"
+            ? renderYoutubeInner(true)
+            : renderQuarkInner(true);
+
+      return `
+        <div class="entries-grid">
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div class="menu-card">
+              <div class="menu-group-title">添加视频（项目树 / 编辑器 / 白板）</div>
+              <button class="menu-item" data-act="toast" data-msg="打开本地文件选择框">
+                <span class="menu-item-left">${ICONS.upload}<span>本地视频</span></span>
+              </button>
+              <button class="menu-item" data-act="toast" data-msg="打开远程视频直链输入弹窗">
+                <span class="menu-item-left">${ICONS.link}<span>远程链接</span></span>
+              </button>
+              <div class="menu-sep"></div>
+              <div class="menu-group-title">在线来源</div>
+              <button class="menu-item" data-jump="bilibili">
+                <span class="menu-item-left">${ICONS.video}<span>Bilibili</span></span>
+                ${ICONS.chevron}
+              </button>
+              <button class="menu-item" data-jump="youtube">
+                <span class="menu-item-left">${ICONS.video}<span>YouTube</span></span>
+                ${ICONS.chevron}
+              </button>
+              <button class="menu-item" data-jump="quark">
+                <span class="menu-item-left">${ICONS.cloud}<span>夸克网盘</span></span>
+                ${ICONS.chevron}
+              </button>
+            </div>
+          </div>
+
+          <section class="dialog dialog-lg" style="max-width:none;">
+            <div class="dialog-header">
+              <div class="dialog-header-left">
+                <div class="dialog-title">添加学习资料</div>
+              </div>
+              <button class="icon-btn" data-act="cancel" aria-label="关闭">${ICONS.close}</button>
+            </div>
+            <div class="nb-tabs">
+              <button class="nb-tab" data-act="toast" data-msg="切换到本地文件上传">本地文件</button>
+              <button class="nb-tab" data-act="toast" data-msg="切换到网页剪藏">网页剪藏</button>
+              <button class="nb-tab active">在线视频</button>
+              <button class="nb-tab" data-act="toast" data-msg="打开 PDF 库选择器">PDF 库</button>
+              <button class="nb-tab" data-act="toast" data-msg="打开笔记选择器">笔记</button>
+            </div>
+            <div class="dialog-body">
+              <div class="provider-strip">
+                <button class="provider-chip ${state.nbProvider === "bilibili" ? "active" : ""}" data-nb-src="bilibili">${ICONS.video}<span>Bilibili</span></button>
+                <button class="provider-chip ${state.nbProvider === "youtube" ? "active" : ""}" data-nb-src="youtube">${ICONS.video}<span>YouTube</span></button>
+                <button class="provider-chip ${state.nbProvider === "quark" ? "active" : ""}" data-nb-src="quark">${ICONS.cloud}<span>夸克网盘</span></button>
+              </div>
+              ${nbInner.body}
+            </div>
+            <div class="dialog-footer">
+              <div>${nbInner.footerLeft || ""}</div>
+              <div class="dialog-footer-right">${nbInner.footerRight || ""}</div>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    function render() {
+      document.querySelectorAll(".scene-tab").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.scene === state.scene);
+      });
+      document.getElementById("toggle-multiple").checked = state.multiple;
+
+      const stage = document.getElementById("stage");
+      if (state.scene === "entries") {
+        stage.innerHTML = renderEntriesScene();
+      } else if (state.scene === "bilibili") {
+        stage.innerHTML = renderDialogShell({
+          title: "Bilibili",
+          subtitle: state.multiple ? "支持单个或合集分 P 批量添加" : "白板单选模式",
+          icon: ICONS.video,
+          size: state.biliStep === "list" ? "lg" : "md",
+          inner: renderBilibiliInner(false),
+        });
+      } else if (state.scene === "youtube") {
+        stage.innerHTML = renderDialogShell({
+          title: "YouTube",
+          icon: ICONS.video,
+          size: "md",
+          inner: renderYoutubeInner(false),
+        });
+      } else if (state.scene === "quark") {
+        stage.innerHTML = renderDialogShell({
+          title: "夸克网盘",
+          subtitle: state.multiple ? "" : "白板单选模式",
+          icon: ICONS.cloud,
+          size: "lg",
+          inner: renderQuarkInner(false),
+        });
+      }
+      renderSelectPortal();
+    }
+
+    document.addEventListener("click", e => {
+      const optionBtn = e.target.closest("[data-select-option]");
+      if (optionBtn) {
+        const id = optionBtn.dataset.selectId;
+        const val = optionBtn.dataset.selectOption;
+        setSelectValue(id, val);
+        state.openSelect = null;
+        state.openSelectHl = -1;
+        render();
+        return;
+      }
+
+      const trigger = e.target.closest("[data-select-trigger]");
+      if (trigger) {
+        const id = trigger.dataset.selectTrigger;
+        const size = trigger.dataset.selectSize || "md";
+        if (state.openSelect?.id === id) {
+          closeSelect();
+        } else {
+          const opts = SELECT_OPTIONS[id] || [];
+          const cur = getSelectValue(id);
+          state.openSelect = { id, size, rect: trigger.getBoundingClientRect() };
+          state.openSelectHl = Math.max(0, opts.findIndex(o => o.value === cur));
+          render();
+        }
+        return;
+      }
+
+      if (state.openSelect && !e.target.closest(".tau-select-popover")) {
+        state.openSelect = null;
+        state.openSelectHl = -1;
+        render();
+      }
+
+      const tab = e.target.closest(".scene-tab");
+      if (tab) {
+        state.scene = tab.dataset.scene;
+        render();
+        return;
+      }
+
+      const jump = e.target.closest("[data-jump]");
+      if (jump) {
+        state.scene = jump.dataset.jump;
+        render();
+        return;
+      }
+
+      const nbSrc = e.target.closest("[data-nb-src]");
+      if (nbSrc) {
+        state.nbProvider = nbSrc.dataset.nbSrc;
+        render();
+        return;
+      }
+
+      const folder = e.target.closest("[data-folder]");
+      if (folder) {
+        state.quarkPath.push(folder.dataset.folder);
+        state.quarkSearch = "";
+        state.quarkSelected.clear();
+        render();
+        return;
+      }
+
+      const crumb = e.target.closest("[data-crumb]");
+      if (crumb) {
+        const idx = Number(crumb.dataset.crumb);
+        state.quarkPath = state.quarkPath.slice(0, idx + 1);
+        state.quarkSelected.clear();
+        render();
+        return;
+      }
+
+      const act = e.target.closest("[data-act]");
+      if (!act) return;
+      const name = act.dataset.act;
+      if (name === "toast") showToast(act.dataset.msg);
+      if (name === "cancel") showToast("已关闭选片弹窗");
+      if (name === "open-settings") showToast("已跳转到该插件设置页");
+
+      // Bilibili
+      if (name === "bili-parse") { state.biliStep = "parsed"; render(); }
+      if (name === "bili-reset") { state.biliStep = "input"; render(); }
+      if (name === "bili-open-list") { state.biliStep = "list"; render(); }
+      if (name === "bili-back") { state.biliStep = "parsed"; render(); }
+      if (name === "bili-toggle-all") {
+        if (state.biliSelected.size === BILI_EPISODES.length) state.biliSelected.clear();
+        else BILI_EPISODES.forEach((_, i) => state.biliSelected.add(i));
+        render();
+      }
+      if (name === "bili-confirm-one") showToast("已添加 1 个 Bilibili 视频");
+      if (name === "bili-confirm-many") {
+        state.biliStep = "progress";
+        state.biliProgress = 0;
+        const total = state.biliSelected.size;
+        render();
+        const step = () => {
+          if (state.biliStep !== "progress") return;
+          state.biliProgress += 1;
+          render();
+          if (state.biliProgress < total) setTimeout(step, 350);
+          else {
+            setTimeout(() => {
+              state.biliStep = "parsed";
+              render();
+              showToast(`已批量添加 ${total} 集视频（分组：分布式系统专题）`);
+            }, 300);
+          }
+        };
+        setTimeout(step, 350);
+      }
+
+      // YouTube
+      if (name === "yt-parse") { state.ytStep = "parsed"; render(); }
+      if (name === "yt-reset") { state.ytStep = "input"; render(); }
+      if (name === "yt-sim-error") { state.ytStep = "error"; render(); }
+      if (name === "yt-confirm") showToast(`已添加 YouTube 视频（${state.ytQuality}）`);
+
+      // Quark
+      if (name === "quark-login") { state.quarkLoggedIn = true; render(); showToast("夸克网盘已登录"); }
+      if (name === "quark-logout") { state.quarkLoggedIn = false; render(); }
+      if (name === "quark-tab") { state.quarkTab = act.dataset.val; render(); }
+      if (name === "quark-confirm") {
+        if (state.quarkTab === "share") {
+          showToast("已解析分享链接并加入视频");
+        } else {
+          const n = state.quarkSelected.size;
+          showToast(`已从夸克网盘添加 ${n} 个视频`);
+        }
+      }
+    });
+
+    document.addEventListener("change", e => {
+      if (e.target.id === "toggle-multiple") {
+        state.multiple = e.target.checked;
+        if (!state.multiple && state.biliStep === "list") state.biliStep = "parsed";
+        if (!state.multiple && state.quarkSelected.size > 1) {
+          const first = [...state.quarkSelected][0];
+          state.quarkSelected = new Set(first ? [first] : []);
+        }
+        render();
+      }
+
+      if (e.target.dataset.biliEp !== undefined) {
+        const idx = Number(e.target.dataset.biliEp);
+        if (e.target.checked) state.biliSelected.add(idx);
+        else state.biliSelected.delete(idx);
+        render();
+      }
+      if (e.target.dataset.quarkVid !== undefined) {
+        const id = e.target.dataset.quarkVid;
+        if (state.multiple) {
+          if (e.target.checked) state.quarkSelected.add(id);
+          else state.quarkSelected.delete(id);
+        } else {
+          state.quarkSelected = new Set([id]);
+        }
+        render();
+      }
+    });
+
+    document.addEventListener("input", e => {
+      if (e.target.id === "bili-url") state.biliUrl = e.target.value;
+      if (e.target.id === "yt-url") state.ytUrl = e.target.value;
+      if (e.target.id === "quark-share") state.quarkShareUrl = e.target.value;
+      if (e.target.id === "quark-search") {
+        state.quarkSearch = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const input = document.getElementById("quark-search");
+        if (input) {
+          input.focus();
+          input.setSelectionRange(pos, pos);
+        }
+      }
+    });
+
+    document.addEventListener("keydown", e => {
+      if (!state.openSelect) return;
+      const opts = SELECT_OPTIONS[state.openSelect.id] || [];
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeSelect();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        state.openSelectHl = (state.openSelectHl + 1) % opts.length;
+        renderSelectPortal();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        state.openSelectHl = (state.openSelectHl - 1 + opts.length) % opts.length;
+        renderSelectPortal();
+      } else if (e.key === "Enter" && opts[state.openSelectHl]) {
+        e.preventDefault();
+        setSelectValue(state.openSelect.id, opts[state.openSelectHl].value);
+        closeSelect();
+      }
+    });
+
+    window.addEventListener("resize", () => state.openSelect && closeSelect());
+    window.addEventListener("scroll", () => state.openSelect && closeSelect(), true);
+
+    render();
+  </script>
+</body>
+</html>

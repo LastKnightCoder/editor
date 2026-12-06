@@ -1,0 +1,864 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>宿主能力 · 在线视频流式播放 — 交互设计稿</title>
+<style>
+/* Tau 暖纸主题令牌：与 packages/themes/src/tokens.css 的 paper (light / dark) 一致 */
+:root,
+[data-theme="paper"] {
+  color-scheme: light;
+  --canvas: #ebe4d6;
+  --page: #f3eee2;
+  --subtle: #f8f4ea;
+  --surface: #fffdf9;
+  --track: #e0d6c3;
+  --hover: rgba(67, 57, 44, 0.05);
+  --selected: rgba(217, 119, 87, 0.12);
+  --ink-1: #43392c;
+  --ink-2: #6a5c49;
+  --ink-3: #a89a85;
+  --ink-inv: #fff8ef;
+  --line-1: #e9e1d2;
+  --line-2: rgba(233, 225, 210, 0.58);
+  --accent: hsl(22 58% 42%);
+  --accent-hover: hsl(22 58% 35%);
+  --accent-soft: hsla(22, 58%, 42%, 0.12);
+  --accent-text: #a05236;
+  --ok: #61795f;
+  --ok-soft: #e5ede2;
+  --warn: #a38c4d;
+  --warn-soft: #f6efd6;
+  --danger: #b0564d;
+  --danger-soft: #f6e3e0;
+  --info: #5c7d99;
+  --shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+  --shadow-lift: 0 1px 2px rgba(120, 100, 70, 0.06), 0 6px 16px -10px rgba(120, 100, 70, 0.22);
+  --shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.36), 0 0 0 1px rgba(120, 100, 70, 0.08);
+  --toast-bg: #3b3227;
+  --toast-ink: #f8f1e4;
+  --video-bg: #262019;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+  --serif: "Songti SC", "Noto Serif SC", Georgia, serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+}
+
+[data-theme="cocoa"] {
+  color-scheme: dark;
+  --canvas: #17130e;
+  --page: #221d16;
+  --subtle: #28221a;
+  --surface: #2e2820;
+  --track: #463d31;
+  --hover: rgba(236, 226, 208, 0.06);
+  --selected: hsla(22, 62%, 65%, 0.2);
+  --ink-1: #ece2d0;
+  --ink-2: #a89a85;
+  --ink-3: #857768;
+  --ink-inv: #241a10;
+  --line-1: #3a3227;
+  --line-2: rgba(58, 50, 39, 0.58);
+  --accent: hsl(22 62% 65%);
+  --accent-hover: hsl(22 62% 72%);
+  --accent-soft: hsla(22, 62%, 65%, 0.16);
+  --accent-text: hsl(22 66% 70%);
+  --ok: #8cab87;
+  --ok-soft: #243023;
+  --warn: #c4a458;
+  --warn-soft: #302917;
+  --danger: #d97e66;
+  --danger-soft: #34201a;
+  --info: #83aecf;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+  --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.26), 0 6px 16px -10px rgba(0, 0, 0, 0.52);
+  --shadow-float: 0 18px 44px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(236, 226, 208, 0.08);
+  --toast-bg: #f0e6d5;
+  --toast-ink: #262019;
+  --video-bg: #15120e;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { min-height: 100%; }
+body {
+  font: 13px/1.6 var(--font);
+  color: var(--ink-1);
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; background: none; border: 0; outline: 0; cursor: pointer; }
+svg.i {
+  width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.75;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); }
+
+/* ── 顶部设计稿切换条（不属于产品界面） ── */
+.head {
+  position: sticky; top: 0; z-index: 80;
+  background: var(--surface); border-bottom: 1px solid var(--line-1);
+  padding: 10px 24px;
+}
+.head-inner {
+  max-width: 1120px; margin: 0 auto;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.head-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.head-row h1 { font-size: 14px; font-weight: 600; }
+.head-row .sp { flex: 1; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tab {
+  height: 28px; padding: 0 11px; border-radius: 7px;
+  font-size: 12.5px; color: var(--ink-2);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.tab:hover { background: var(--hover); color: var(--ink-1); }
+.tab[aria-pressed="true"] { background: var(--selected); color: var(--accent-text); font-weight: 500; }
+
+/* ── 公共按钮与分段器 ── */
+.btn {
+  height: 28px; padding: 0 11px; border-radius: 7px;
+  font-size: 12px; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.btn.pri { background: var(--accent); color: var(--ink-inv); }
+.btn.pri:hover { background: var(--accent-hover); }
+.btn.sec { border: 1px solid var(--line-1); background: var(--surface); color: var(--ink-1); }
+.btn.sec:hover { background: var(--hover); }
+.btn.ghost { color: var(--ink-2); }
+.btn.ghost:hover { background: var(--hover); color: var(--ink-1); }
+
+.icon-btn {
+  width: 28px; height: 28px; border-radius: 7px;
+  display: inline-grid; place-items: center; color: var(--ink-2);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.icon-btn:hover { background: var(--hover); color: var(--ink-1); }
+
+.seg {
+  display: inline-flex; padding: 2px; border-radius: 8px;
+  background: var(--page); border: 1px solid var(--line-1);
+}
+.seg button {
+  height: 24px; padding: 0 10px; border-radius: 6px;
+  font-size: 12px; color: var(--ink-2);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.seg button:hover { color: var(--ink-1); }
+.seg button[aria-pressed="true"] {
+  background: var(--surface); color: var(--ink-1); font-weight: 500;
+  box-shadow: 0 1px 2px rgba(67, 57, 44, 0.08);
+}
+
+.spin {
+  width: 14px; height: 14px; border-radius: 50%; flex: none;
+  border: 2px solid var(--track); border-top-color: var(--accent);
+  animation: rot 0.8s linear infinite;
+}
+@keyframes rot { to { transform: rotate(360deg); } }
+
+/* ── 主舞台 ── */
+.wrap { max-width: 1120px; margin: 0 auto; padding: 22px 24px 64px; }
+.bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 14px; margin-bottom: 20px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--line-1);
+}
+.bar .right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* ── 播放器（Tau 暖纸：16:9 画面 + 下方纸色底栏） ── */
+.player-stage { display: flex; flex-direction: column; align-items: center; }
+.player-shell {
+  width: 100%; max-width: var(--pw, 520px);
+  background: var(--page); border-radius: 14px; padding: 16px;
+  border: 1px solid var(--line-1);
+  transition: max-width 220ms var(--ease);
+}
+.player-shell .col-title {
+  font-size: 14px; font-weight: 600; margin-bottom: 10px;
+}
+
+.vp {
+  border-radius: 12px; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--line-1);
+  box-shadow: var(--shadow-card); position: relative;
+}
+.vp.fs {
+  position: fixed; inset: 24px; z-index: 200;
+  display: flex; flex-direction: column; border-radius: 14px;
+  background: var(--video-bg); border-color: rgba(255, 255, 255, 0.12);
+}
+.vp.fs .vf { flex: 1; aspect-ratio: auto; }
+.vp.fs .vbar {
+  position: absolute; left: 20px; right: 20px; bottom: 18px;
+  border-radius: 12px; background: #221d16; color: #ece2d0;
+  border: 1px solid rgba(236, 226, 208, 0.16);
+}
+.vp.fs .vbar .vtime,
+.vp.fs .vbar .vsrc { color: #b9aa93; }
+
+.vf {
+  position: relative; aspect-ratio: 16 / 9; width: 100%;
+  background: var(--video-bg); overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; user-select: none;
+}
+.vf-art {
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse 68% 54% at 62% 38%, rgba(217, 134, 78, 0.34), transparent 64%),
+    radial-gradient(ellipse 56% 50% at 26% 74%, rgba(114, 145, 168, 0.22), transparent 60%),
+    linear-gradient(158deg, #2d241b 0%, #1d1813 56%, #2c2017 100%);
+}
+.vf-cover {
+  position: absolute; inset: 0;
+  background: linear-gradient(135deg, #c79a72 0%, #8e6145 55%, #5b483d 100%);
+}
+.vf-cover::after {
+  content: ""; position: absolute; inset: 0;
+  background: color-mix(in srgb, var(--surface) 30%, transparent);
+}
+.vf-playbtn {
+  position: relative; z-index: 2;
+  width: 48px; height: 48px; border-radius: 50%;
+  background: #2b241c; color: #fff8ef;
+  border: 1px solid rgba(255, 248, 239, 0.22);
+  display: grid; place-items: center;
+  box-shadow: var(--shadow-lift);
+}
+.vf-playbtn svg.i { width: 20px; height: 20px; }
+
+.vf-chip {
+  position: absolute; top: 12px; left: 12px; z-index: 3;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 10px; border-radius: 999px;
+  background: var(--surface); color: var(--ink-1);
+  border: 1px solid var(--line-1); box-shadow: var(--shadow-lift);
+  font-size: 11.5px;
+}
+
+/* 纸色底栏 */
+.vbar {
+  padding: 9px 12px 10px; background: var(--surface);
+  border-top: 1px solid var(--line-2);
+  display: flex; flex-direction: column; gap: 7px;
+}
+.vbar-connect {
+  padding: 11px 14px; background: var(--surface);
+  border-top: 1px solid var(--line-2);
+  display: flex; align-items: center; gap: 10px;
+}
+.vbar-connect .t1 { font-size: 13px; font-weight: 500; color: var(--ink-1); flex: 1; }
+.vbar-dl {
+  padding: 10px 14px 12px; background: var(--surface);
+  border-top: 1px solid var(--line-2);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.pbar { height: 4px; border-radius: 4px; background: var(--track); overflow: hidden; }
+.pbar > div { height: 100%; border-radius: 4px; background: var(--accent); transition: width 220ms var(--ease); }
+
+.scrub {
+  position: relative; height: 14px; display: flex; align-items: center; cursor: pointer;
+}
+.scrub-track {
+  position: relative; width: 100%; height: 4px; border-radius: 4px; background: var(--track);
+}
+.scrub-buf {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px;
+  background: color-mix(in srgb, var(--ink-3) 48%, transparent);
+  transition: width 200ms var(--ease);
+}
+.scrub-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px;
+  background: var(--accent);
+}
+.scrub-dot {
+  position: absolute; top: 50%; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--accent); transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.scrub-mark {
+  position: absolute; top: -3px; width: 3px; height: 10px; border-radius: 2px;
+  background: var(--info); transform: translateX(-50%);
+}
+.vrow { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.vtime { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
+.vsrc { font-size: 11.5px; color: var(--ink-3); margin-left: auto; }
+.vpill {
+  height: 24px; padding: 0 8px; border-radius: 6px;
+  font-size: 11.5px; color: var(--ink-2); border: 1px solid var(--line-1);
+  display: inline-flex; align-items: center;
+}
+.vpill:hover { background: var(--hover); color: var(--ink-1); }
+
+/* ── 场景 2：视频笔记左栏 · 按需转录 ── */
+.tr-shell {
+  width: 100%; max-width: 500px; margin: 0 auto;
+  background: var(--surface); border: 1px solid var(--line-1);
+  border-radius: 14px; padding: 16px; box-shadow: var(--shadow-card);
+  display: flex; flex-direction: column; gap: 14px;
+}
+.tr-sec {
+  border-top: 1px solid var(--line-2); padding-top: 12px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.tr-head { display: flex; align-items: center; justify-content: space-between; }
+.tr-head h3 { font-size: 13px; font-weight: 600; }
+.tr-box {
+  padding: 14px; border-radius: 10px; border: 1px dashed var(--line-1);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
+}
+.tr-box p { font-size: 12px; color: var(--ink-2); line-height: 1.6; }
+.tr-line {
+  display: grid; grid-template-columns: 56px 1fr; gap: 8px;
+  padding: 6px 8px; border-radius: 7px; cursor: pointer;
+}
+.tr-line:hover { background: var(--hover); }
+.tr-line.on { background: var(--selected); }
+.tr-line .ts { font-family: var(--mono); font-size: 11.5px; color: var(--accent-text); }
+.tr-line .tx { font-size: 12.5px; color: var(--ink-1); }
+
+/* ── 场景 3：正文嵌入 ── */
+.doc-paper {
+  max-width: 720px; margin: 0 auto; padding: 34px 48px 44px;
+  background: var(--surface); border: 1px solid var(--line-1);
+  border-radius: 14px; box-shadow: var(--shadow-card);
+}
+.doc-paper h2 { font-family: var(--serif); font-size: 21px; font-weight: 600; margin-bottom: 14px; }
+.doc-paper p { font-family: var(--serif); font-size: 14.5px; line-height: 1.85; color: var(--ink-1); margin-bottom: 18px; }
+.embed-cap {
+  margin-top: 8px; font-size: 12px; color: var(--ink-3);
+  display: flex; align-items: center; justify-content: space-between;
+}
+
+/* ── 场景 4：异常与恢复态 ── */
+.err-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.err-wrap {
+  background: var(--page); border: 1px solid var(--line-1);
+  border-radius: 14px; padding: 14px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.err-meta { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.err-frame {
+  aspect-ratio: 16 / 9; border-radius: 11px;
+  background: var(--surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-card);
+  display: grid; place-items: center; padding: 20px 26px;
+}
+.err-inner { width: 100%; max-width: 330px; display: flex; flex-direction: column; gap: 10px; }
+.err-row { display: flex; align-items: flex-start; gap: 10px; }
+.badge {
+  width: 28px; height: 28px; border-radius: 50%; flex: none;
+  display: grid; place-items: center;
+}
+.badge.err { background: var(--danger-soft); color: var(--danger); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.neutral { background: var(--hover); color: var(--ink-2); }
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+.err-t1 { font-size: 13px; font-weight: 600; color: var(--ink-1); }
+.err-t2 { font-size: 12px; color: var(--ink-2); margin-top: 2px; line-height: 1.55; }
+.err-acts { padding-left: 38px; display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ── Toast ── */
+.toasts {
+  position: fixed; right: 22px; bottom: 22px; z-index: 260;
+  display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
+.toast {
+  pointer-events: auto; padding: 9px 14px; border-radius: 10px;
+  background: var(--toast-bg); color: var(--toast-ink);
+  box-shadow: var(--shadow-float); font-size: 12.5px;
+}
+
+@media (max-width: 860px) {
+  .err-grid { grid-template-columns: 1fr; }
+  .doc-paper { padding: 24px 20px; }
+}
+</style>
+</head>
+<body>
+
+<header class="head">
+  <div class="head-inner">
+    <div class="head-row">
+      <h1>在线视频 · 流式播放</h1>
+      <span class="sp"></span>
+      <button class="btn sec" id="btn-theme" type="button">深色暖纸</button>
+      <button class="btn ghost" id="btn-reset" type="button">重置</button>
+    </div>
+    <nav class="tabs" id="tabs"></nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="root"></div>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+const IC = {
+  play: '<svg class="i" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>',
+  pause: '<svg class="i" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></svg>',
+  vol: '<svg class="i" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>',
+  fs: '<svg class="i" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>',
+  alert: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>',
+  refresh: '<svg class="i" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>',
+  check: '<svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+  sub: '<svg class="i" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 13h4m4 0h2M7 16h2m4 0h4"/></svg>',
+  plug: '<svg class="i" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></svg>',
+};
+
+const TABS = [
+  { id: "lifecycle", label: "1. 播放状态" },
+  { id: "transcribe", label: "2. 按需转录" },
+  { id: "embed", label: "3. 正文嵌入" },
+  { id: "errors", label: "4. 异常回退" },
+];
+
+function fmt(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${String(m).padStart(2, "0")}:${r}`;
+}
+
+function initState() {
+  return {
+    theme: "paper",
+    tab: "lifecycle",
+    widthMode: "col",
+    phase: "playing", // connecting | playing | seeking | legacy_download
+    playing: true,
+    time: 4360,
+    duration: 9960,
+    buffered: 5120,
+    rate: 1.0,
+    fs: false,
+    dlPct: 14,
+    trState: "idle", // idle | extracting | transcribing | done
+    trPct: 0,
+    trTime: 2535,
+    embedActive: false,
+    embedPlaying: false,
+    embedTime: 1842,
+    errRetried: {},
+  };
+}
+
+let S = initState();
+let timer = null;
+
+function toast(msg) {
+  const host = document.getElementById("toasts");
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = msg;
+  host.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+function syncTimer() {
+  if (timer) { clearInterval(timer); timer = null; }
+  if (S.tab === "lifecycle" && S.phase === "playing" && S.playing) {
+    timer = setInterval(() => {
+      S.time = Math.min(S.duration, S.time + S.rate);
+      S.buffered = Math.min(S.duration, Math.max(S.buffered, S.time + 540));
+      render();
+    }, 1000);
+  } else if (S.tab === "lifecycle" && S.phase === "legacy_download") {
+    timer = setInterval(() => {
+      S.dlPct = S.dlPct >= 92 ? 14 : S.dlPct + 3;
+      render();
+    }, 700);
+  } else if (S.tab === "embed" && S.embedActive && S.embedPlaying) {
+    timer = setInterval(() => {
+      S.embedTime = Math.min(9960, S.embedTime + 1);
+      render();
+    }, 1000);
+  }
+}
+
+// ── 1. 播放状态 ──
+function renderLifecycle() {
+  const pw = S.widthMode === "col" ? "520px" : "740px";
+  const pct = (S.time / S.duration) * 100;
+  const buf = (S.buffered / S.duration) * 100;
+  const p = S.phase;
+
+  const frameContent = p === "connecting" || p === "legacy_download" ? `
+    <div class="vf-cover"></div>
+  ` : `
+    <div class="vf-art"></div>
+    ${!S.playing ? `<div class="vf-playbtn">${IC.play}</div>` : ""}
+    ${p === "seeking" ? `<div class="vf-chip"><span class="spin"></span><span>缓冲中…</span></div>` : ""}
+  `;
+
+  let barContent = "";
+  if (p === "connecting") {
+    barContent = `
+      <div class="vbar-connect">
+        <span class="spin"></span>
+        <span class="t1">正在加载视频…</span>
+      </div>
+    `;
+  } else if (p === "legacy_download") {
+    barContent = `
+      <div class="vbar-dl">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="spin"></span>
+          <span style="flex:1;font-size:12.5px;font-weight:500">正在下载视频…</span>
+          <span class="mono" style="font-size:11.5px;color:var(--ink-3)">${(4.8 * S.dlPct / 100).toFixed(2)} GB / 4.80 GB</span>
+        </div>
+        <div class="pbar"><div style="width:${S.dlPct}%"></div></div>
+      </div>
+    `;
+  } else {
+    barContent = `
+      <div class="vbar">
+        <div class="scrub" id="lc-scrub">
+          <div class="scrub-track">
+            <div class="scrub-buf" style="width:${buf}%"></div>
+            <div class="scrub-fill" style="width:${pct}%"></div>
+            <span class="scrub-mark" style="left:26%"></span>
+            <span class="scrub-mark" style="left:44%"></span>
+            <div class="scrub-dot" style="left:${pct}%"></div>
+          </div>
+        </div>
+        <div class="vrow">
+          <button class="icon-btn" data-act="toggle-play" title="${S.playing ? "暂停" : "播放"}">${S.playing ? IC.pause : IC.play}</button>
+          <span class="vtime num">${fmt(S.time)} / ${fmt(S.duration)}</span>
+          <span class="vsrc">夸克网盘</span>
+          <button class="vpill num" data-act="cycle-rate" title="切换倍速">${S.rate.toFixed(2).replace(/\.00$/, ".0")}×</button>
+          <button class="icon-btn" title="音量">${IC.vol}</button>
+          <button class="icon-btn" data-act="toggle-fs" title="${S.fs ? "退出全屏" : "全屏"}">${IC.fs}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="bar">
+      <div class="right">
+        <div class="seg">
+          <button data-act="phase" data-v="connecting" aria-pressed="${p === "connecting"}">加载中</button>
+          <button data-act="phase" data-v="playing" aria-pressed="${p === "playing"}">播放中</button>
+          <button data-act="phase" data-v="seeking" aria-pressed="${p === "seeking"}">拖动缓冲</button>
+          <button data-act="phase" data-v="legacy_download" aria-pressed="${p === "legacy_download"}">对比：下载缓存型</button>
+        </div>
+      </div>
+      <div class="right">
+        <div class="seg">
+          <button data-act="wmode" data-v="col" aria-pressed="${S.widthMode === "col"}">左栏 520px</button>
+          <button data-act="wmode" data-v="wide" aria-pressed="${S.widthMode === "wide"}">宽栏 740px</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="player-stage" style="--pw:${pw}">
+      <div class="player-shell">
+        <div class="col-title">沙丘2 · Dune: Part Two</div>
+        <div class="vp ${S.fs ? "fs" : ""}">
+          <div class="vf" data-act="toggle-play">${frameContent}</div>
+          ${barContent}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ── 2. 按需转录 ──
+function renderTranscribe() {
+  const st = S.trState;
+  const pct = (S.trTime / 9960) * 100;
+  return `
+    <div class="bar">
+      <span style="font-size:12.5px;color:var(--ink-2)">播放时不落盘；点「开始转录」时仅提取音频轨交给本地识别引擎。</span>
+      <div class="right">
+        <button class="btn sec" data-act="tr-reset">重置</button>
+      </div>
+    </div>
+
+    <div class="tr-shell">
+      <div class="vp">
+        <div class="vf" style="cursor:default"><div class="vf-art"></div></div>
+        <div class="vbar">
+          <div class="scrub">
+            <div class="scrub-track">
+              <div class="scrub-buf" style="width:${Math.min(100, pct + 14)}%"></div>
+              <div class="scrub-fill" style="width:${pct}%"></div>
+              <div class="scrub-dot" style="left:${pct}%"></div>
+            </div>
+          </div>
+          <div class="vrow">
+            <span class="vtime num">${fmt(S.trTime)} / 2:46:00</span>
+            <span class="vsrc">夸克网盘</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tr-sec">
+        <div class="tr-head"><h3>字幕与转录</h3></div>
+        ${st === "idle" ? `
+          <div class="tr-box">
+            <p>暂无字幕。转录时会自动提取音轨并生成时间轴字幕。</p>
+            <button class="btn pri" data-act="tr-start">${IC.sub}<span>开始转录</span></button>
+          </div>
+        ` : st === "extracting" || st === "transcribing" ? `
+          <div class="tr-box">
+            <div style="display:flex;align-items:center;gap:8px;width:100%">
+              <span class="spin"></span>
+              <span style="font-size:12.5px;font-weight:500">${st === "extracting" ? "正在提取音频…" : "正在转录…"}</span>
+              <span class="mono" style="margin-left:auto;font-size:11.5px;color:var(--ink-3)">${S.trPct}%</span>
+            </div>
+            <div class="pbar" style="width:100%"><div style="width:${S.trPct}%"></div></div>
+            <button class="btn ghost" data-act="tr-cancel">取消</button>
+          </div>
+        ` : `
+          <div>
+            ${[
+              { t: 2535, tx: "风沙渐起，配乐完全收起，只保留沙粒摩擦与低频震动。" },
+              { t: 4360, tx: "进入格迪主星竞技场，红外单色画面让光影呈现出雕塑质感。" },
+              { t: 5120, tx: "镜头以低机位缓慢推进，强化仪式感与压迫感。" },
+            ].map(l => `
+              <div class="tr-line ${S.trTime === l.t ? "on" : ""}" data-act="tr-jump" data-v="${l.t}">
+                <span class="ts">${fmt(l.t)}</span>
+                <span class="tx">${l.tx}</span>
+              </div>
+            `).join("")}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+// ── 3. 正文嵌入（懒起播） ──
+function renderEmbed() {
+  const pct = (S.embedTime / 9960) * 100;
+  return `
+    <div class="bar">
+      <span style="font-size:12.5px;color:var(--ink-2)">正文 / 白板打开时只显示封面不建流，点击播放再连接；离开页面自动断流释放。</span>
+      <div class="right">
+        ${S.embedActive ? `<button class="btn sec" data-act="embed-close">回到未播放态</button>` : ""}
+      </div>
+    </div>
+
+    <article class="doc-paper">
+      <h2>《沙丘 2》视听笔记</h2>
+      <p>维伦纽瓦在这部作品里用极简几何构图和低频声场制造“巨物尺度”。把影片嵌入对应段落，写到具体桥段时点开即可直接拖到对应时间点复看。</p>
+
+      <div class="vp">
+        <div class="vf" data-act="embed-toggle">
+          ${S.embedActive ? `
+            <div class="vf-art"></div>
+            ${!S.embedPlaying ? `<div class="vf-playbtn">${IC.play}</div>` : ""}
+          ` : `
+            <div class="vf-cover"></div>
+            <div class="vf-playbtn">${IC.play}</div>
+          `}
+        </div>
+        ${S.embedActive ? `
+          <div class="vbar">
+            <div class="scrub">
+              <div class="scrub-track">
+                <div class="scrub-buf" style="width:${Math.min(100, pct + 14)}%"></div>
+                <div class="scrub-fill" style="width:${pct}%"></div>
+                <div class="scrub-dot" style="left:${pct}%"></div>
+              </div>
+            </div>
+            <div class="vrow">
+              <button class="icon-btn" data-act="embed-toggle">${S.embedPlaying ? IC.pause : IC.play}</button>
+              <span class="vtime num">${fmt(S.embedTime)} / 2:46:00</span>
+              <span class="vsrc">夸克网盘</span>
+              <button class="icon-btn" title="全屏">${IC.fs}</button>
+            </div>
+          </div>
+        ` : ""}
+      </div>
+      <div class="embed-cap">
+        <span>沙丘2 · Dune: Part Two</span>
+        <span>夸克网盘</span>
+      </div>
+    </article>
+  `;
+}
+
+// ── 4. 异常回退 ──
+function renderErrors() {
+  const card = (id, title, kind, t1, t2, acts) => `
+    <div class="err-wrap">
+      <div class="err-meta">${title}</div>
+      <div class="err-frame">
+        <div class="err-inner">
+          ${S.errRetried[id] ? `
+            <div class="err-row">
+              <div class="badge ok">${IC.check}</div>
+              <div>
+                <div class="err-t1">已恢复播放</div>
+                <div class="err-t2">已回到上次位置 01:12:40 继续播放。</div>
+              </div>
+            </div>
+            <div class="err-acts"><button class="btn sec" data-act="err-reset" data-v="${id}">重置</button></div>
+          ` : `
+            <div class="err-row">
+              <div class="badge ${kind}">${kind === "neutral" ? IC.plug : IC.alert}</div>
+              <div>
+                <div class="err-t1">${t1}</div>
+                <div class="err-t2">${t2}</div>
+              </div>
+            </div>
+            <div class="err-acts">${acts}</div>
+          `}
+        </div>
+      </div>
+    </div>
+  `;
+
+  return `
+    <div class="err-grid">
+      ${card(
+        "auth",
+        "1. 来源登录已过期",
+        "err",
+        "登录状态已过期",
+        "请在对应插件的设置中重新登录，再点击重试。",
+        `<button class="btn pri" data-act="err-retry" data-v="auth">${IC.refresh}<span>重试</span></button><button class="btn sec" data-act="err-tip" data-v="前往插件设置">前往设置</button>`
+      )}
+      ${card(
+        "net",
+        "2. 网络中断或超时",
+        "err",
+        "无法连接视频流",
+        "请检查网络后重试，将从上次位置继续播放。",
+        `<button class="btn pri" data-act="err-retry" data-v="net">${IC.refresh}<span>重试</span></button>`
+      )}
+      ${card(
+        "codec",
+        "3. 编码暂不支持解码",
+        "warn",
+        "当前视频编码暂不支持播放",
+        "可尝试在来源设置中切换兼容的清晰度或转码流后重试。",
+        `<button class="btn sec" data-act="err-retry" data-v="codec">${IC.refresh}<span>重试</span></button>`
+      )}
+      ${card(
+        "disabled",
+        "4. 来源插件已停用",
+        "neutral",
+        "需要启用对应视频来源插件",
+        "视频与笔记均已保留，在插件管理中重新启用即可恢复播放。",
+        `<button class="btn sec" data-act="err-tip" data-v="前往插件管理">管理插件</button>`
+      )}
+    </div>
+  `;
+}
+
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  document.getElementById("btn-theme").textContent = S.theme === "paper" ? "深色暖纸" : "浅色暖纸";
+  document.getElementById("tabs").innerHTML = TABS.map(t =>
+    `<button class="tab" data-act="tab" data-v="${t.id}" aria-pressed="${S.tab === t.id}">${t.label}</button>`
+  ).join("");
+
+  const root = document.getElementById("root");
+  if (S.tab === "lifecycle") root.innerHTML = renderLifecycle();
+  else if (S.tab === "transcribe") root.innerHTML = renderTranscribe();
+  else if (S.tab === "embed") root.innerHTML = renderEmbed();
+  else root.innerHTML = renderErrors();
+
+  const scrub = document.getElementById("lc-scrub");
+  if (scrub) {
+    scrub.onclick = e => {
+      const r = scrub.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      S.time = Math.round(ratio * S.duration);
+      S.buffered = Math.min(S.duration, S.time + 540);
+      S.phase = "seeking";
+      render();
+      setTimeout(() => { if (S.phase === "seeking") { S.phase = "playing"; render(); } }, 360);
+    };
+  }
+  syncTimer();
+}
+
+document.getElementById("btn-theme").onclick = () => { S.theme = S.theme === "paper" ? "cocoa" : "paper"; render(); };
+document.getElementById("btn-reset").onclick = () => {
+  const th = S.theme, tb = S.tab;
+  S = initState(); S.theme = th; S.tab = tb;
+  render();
+};
+
+let trTimer = null;
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  if (!el) return;
+  const act = el.dataset.act, v = el.dataset.v;
+
+  if (act === "tab") { S.tab = v; S.fs = false; render(); return; }
+  if (act === "wmode") { S.widthMode = v; render(); return; }
+  if (act === "phase") {
+    S.phase = v;
+    if (v === "connecting") {
+      render();
+      setTimeout(() => { if (S.phase === "connecting") { S.phase = "playing"; S.playing = true; render(); } }, 900);
+      return;
+    }
+    if (v === "seeking") {
+      render();
+      setTimeout(() => { if (S.phase === "seeking") { S.phase = "playing"; render(); } }, 800);
+      return;
+    }
+    render();
+    return;
+  }
+  if (act === "toggle-play") {
+    if (S.phase === "connecting" || S.phase === "legacy_download") return;
+    S.playing = !S.playing; render(); return;
+  }
+  if (act === "cycle-rate") {
+    const rates = [0.75, 1.0, 1.25, 1.5, 2.0];
+    S.rate = rates[(rates.indexOf(S.rate) + 1) % rates.length];
+    render(); return;
+  }
+  if (act === "toggle-fs") { S.fs = !S.fs; render(); return; }
+
+  if (act === "tr-start") {
+    if (trTimer) clearInterval(trTimer);
+    S.trState = "extracting"; S.trPct = 15; render();
+    trTimer = setInterval(() => {
+      S.trPct += 24;
+      if (S.trPct >= 55 && S.trState === "extracting") S.trState = "transcribing";
+      if (S.trPct >= 100) {
+        clearInterval(trTimer); trTimer = null;
+        S.trState = "done"; S.trPct = 100;
+      }
+      render();
+    }, 420);
+    return;
+  }
+  if (act === "tr-cancel" || act === "tr-reset") {
+    if (trTimer) { clearInterval(trTimer); trTimer = null; }
+    S.trState = "idle"; S.trPct = 0; render(); return;
+  }
+  if (act === "tr-jump") { S.trTime = Number(v); render(); return; }
+
+  if (act === "embed-toggle") {
+    if (!S.embedActive) { S.embedActive = true; S.embedPlaying = true; }
+    else S.embedPlaying = !S.embedPlaying;
+    render(); return;
+  }
+  if (act === "embed-close") { S.embedActive = false; S.embedPlaying = false; render(); return; }
+
+  if (act === "err-retry") { S.errRetried[v] = true; render(); return; }
+  if (act === "err-reset") { delete S.errRetried[v]; render(); return; }
+  if (act === "err-tip") { toast(v); return; }
+});
+
+render();
+</script>
+</body>
+</html>

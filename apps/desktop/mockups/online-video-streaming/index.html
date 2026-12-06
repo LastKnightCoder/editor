@@ -1,0 +1,2136 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>在线视频 · 流式播放与目录选片 — 交互设计稿</title>
+<style>
+/* Tau 暖纸主题令牌：与 packages/themes/src/tokens.css 的 paper (light / dark) 保持一致 */
+:root,
+[data-theme="paper"] {
+  color-scheme: light;
+  --canvas: #ebe4d6;
+  --page: #f3eee2;
+  --subtle: #f8f4ea;
+  --surface: #fffdf9;
+  --surface-hover: #f6f3ef;
+  --track: #e0d6c3;
+  --hover: rgba(67, 57, 44, 0.05);
+  --press: rgba(67, 57, 44, 0.09);
+  --selected: rgba(217, 119, 87, 0.12);
+  --ink-1: #43392c;
+  --ink-2: #6a5c49;
+  --ink-3: #a89a85;
+  --ink-inv: #fff8ef;
+  --line-1: #e9e1d2;
+  --line-2: rgba(233, 225, 210, 0.58);
+  --accent: hsl(22 58% 42%);
+  --accent-hover: hsl(22 58% 35%);
+  --accent-soft: hsla(22, 58%, 42%, 0.12);
+  --accent-text: #a05236;
+  --focus: 0 0 0 3px rgba(217, 119, 87, 0.28);
+  --ok: #61795f;
+  --ok-soft: #e5ede2;
+  --warn: #a38c4d;
+  --warn-soft: #f6efd6;
+  --danger: #b0564d;
+  --danger-soft: #f6e3e0;
+  --info: #5c7d99;
+  --info-soft: #e2ebf3;
+  --overlay: rgba(67, 57, 44, 0.34);
+  --shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+  --shadow-lift: 0 1px 2px rgba(120, 100, 70, 0.06), 0 6px 16px -10px rgba(120, 100, 70, 0.22);
+  --shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.38), 0 0 0 1px rgba(120, 100, 70, 0.08);
+  --shadow-win: 0 26px 64px -24px rgba(74, 58, 36, 0.36), 0 0 0 1px rgba(120, 100, 70, 0.1);
+  --toast-bg: #3b3227;
+  --toast-ink: #f8f1e4;
+  --toast-act: hsl(22 80% 72%);
+  --video-bg: #241f19;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+  --serif: "Songti SC", "Noto Serif SC", Georgia, serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+}
+
+[data-theme="cocoa"] {
+  color-scheme: dark;
+  --canvas: #17130e;
+  --page: #221d16;
+  --subtle: #28221a;
+  --surface: #2e2820;
+  --surface-hover: #39332b;
+  --track: #463d31;
+  --hover: rgba(236, 226, 208, 0.06);
+  --press: rgba(236, 226, 208, 0.11);
+  --selected: hsla(22, 62%, 65%, 0.2);
+  --ink-1: #ece2d0;
+  --ink-2: #a89a85;
+  --ink-3: #857768;
+  --ink-inv: #241a10;
+  --line-1: #3a3227;
+  --line-2: rgba(58, 50, 39, 0.58);
+  --accent: hsl(22 62% 65%);
+  --accent-hover: hsl(22 62% 72%);
+  --accent-soft: hsla(22, 62%, 65%, 0.16);
+  --accent-text: hsl(22 66% 70%);
+  --focus: 0 0 0 3px hsla(22, 62%, 65%, 0.38);
+  --ok: #8cab87;
+  --ok-soft: #243023;
+  --warn: #c4a458;
+  --warn-soft: #302917;
+  --danger: #d97e66;
+  --danger-soft: #34201a;
+  --info: #83aecf;
+  --info-soft: #1e2a35;
+  --overlay: rgba(10, 8, 5, 0.56);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+  --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.26), 0 6px 16px -10px rgba(0, 0, 0, 0.52);
+  --shadow-float: 0 18px 44px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(236, 226, 208, 0.08);
+  --shadow-win: 0 28px 70px -24px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(236, 226, 208, 0.07);
+  --toast-bg: #f0e6d5;
+  --toast-ink: #262019;
+  --toast-act: hsl(22 58% 42%);
+  --video-bg: #15120e;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { min-height: 100%; }
+body {
+  font: 13px/1.6 var(--font);
+  color: var(--ink-1);
+  background: var(--canvas);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; background: none; border: 0; outline: 0; }
+button { cursor: pointer; }
+code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--ink-2);
+}
+svg.i {
+  width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.75;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); }
+
+/* ── 设计稿顶部导航栏（不属于产品界面） ── */
+.mock-head {
+  position: sticky; top: 0; z-index: 90;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line-1);
+  padding: 10px 24px;
+}
+.mock-head-inner {
+  max-width: 1360px; margin: 0 auto;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.mock-top {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.mock-top h1 { font-size: 14px; font-weight: 600; color: var(--ink-1); }
+.mock-top .sub { font-size: 12px; color: var(--ink-3); }
+.mock-top .sp { flex: 1; }
+.scene-nav {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+}
+.scene-pill {
+  height: 28px; padding: 0 11px; border-radius: 7px;
+  font-size: 12.5px; color: var(--ink-2);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.scene-pill:hover { background: var(--hover); color: var(--ink-1); }
+.scene-pill[aria-pressed="true"] {
+  background: var(--selected); color: var(--accent-text); font-weight: 500;
+}
+
+/* ── 公共控件（对齐 @tau/ui） ── */
+.btn {
+  height: 30px; padding: 0 12px; border-radius: 8px;
+  font-size: 12.5px; font-weight: 500;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  transition: background 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+  white-space: nowrap;
+}
+.btn.sm { height: 27px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
+.btn.pri { background: var(--accent); color: var(--ink-inv); }
+.btn.pri:hover { background: var(--accent-hover); }
+.btn.sec { border: 1px solid var(--line-1); background: var(--surface); color: var(--ink-1); }
+.btn.sec:hover { background: var(--hover); }
+.btn.ghost { color: var(--ink-2); }
+.btn.ghost:hover { background: var(--hover); color: var(--ink-1); }
+.btn.subtle { background: var(--accent-soft); color: var(--accent-text); }
+.btn.subtle:hover { background: var(--selected); }
+.btn[disabled] { opacity: 0.42; pointer-events: none; }
+
+.icon-btn {
+  width: 28px; height: 28px; border-radius: 7px;
+  display: inline-grid; place-items: center; color: var(--ink-2);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.icon-btn:hover { background: var(--hover); color: var(--ink-1); }
+.icon-btn.on { background: var(--selected); color: var(--accent-text); }
+
+.input {
+  height: 32px; width: 100%; border-radius: 8px; padding: 0 10px;
+  background: var(--surface); border: 1px solid var(--line-1); color: var(--ink-1);
+  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+.input::placeholder { color: var(--ink-3); }
+.input:focus { border-color: var(--accent); box-shadow: var(--focus); }
+.select-el {
+  height: 30px; border-radius: 8px; padding: 0 26px 0 10px;
+  background: var(--surface); border: 1px solid var(--line-1); color: var(--ink-1);
+  appearance: none; cursor: pointer; font-size: 12.5px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238c7c66' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 8px center;
+}
+.select-el:focus { border-color: var(--accent); box-shadow: var(--focus); }
+
+.cb {
+  width: 16px; height: 16px; border-radius: 4px;
+  border: 1.5px solid var(--track); background: var(--surface);
+  display: inline-grid; place-items: center; flex: none;
+  transition: background 120ms var(--ease), border-color 120ms var(--ease);
+}
+.cb.on { background: var(--accent); border-color: var(--accent); color: var(--ink-inv); }
+.cb.mix { background: var(--accent); border-color: var(--accent); }
+.cb.mix::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--ink-inv); }
+.cb svg.i { width: 11px; height: 11px; stroke-width: 2.6; }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 20px; padding: 0 7px; border-radius: 999px;
+  font-size: 11px; font-weight: 500;
+}
+.tag.neutral { background: var(--hover); color: var(--ink-2); }
+.tag.accent { background: var(--accent-soft); color: var(--accent-text); }
+.tag.ok { background: var(--ok-soft); color: var(--ok); }
+.tag.warn { background: var(--warn-soft); color: var(--warn); }
+.tag.danger { background: var(--danger-soft); color: var(--danger); }
+.tag.info { background: var(--info-soft); color: var(--info); }
+
+.seg {
+  display: inline-flex; padding: 2px; border-radius: 8px;
+  background: var(--page); border: 1px solid var(--line-1);
+}
+.seg button {
+  height: 24px; padding: 0 10px; border-radius: 6px;
+  font-size: 12px; color: var(--ink-2);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.seg button:hover { color: var(--ink-1); }
+.seg button[aria-pressed="true"] {
+  background: var(--surface); color: var(--ink-1); font-weight: 500;
+  box-shadow: 0 1px 2px rgba(67, 57, 44, 0.08);
+}
+
+.spin {
+  width: 14px; height: 14px; border-radius: 50%; flex: none;
+  border: 2px solid var(--track); border-top-color: var(--accent);
+  animation: rot 0.78s linear infinite;
+}
+@keyframes rot { to { transform: rotate(360deg); } }
+
+/* ── 主舞台容器 ── */
+.stage-wrap {
+  max-width: 1360px; margin: 0 auto; padding: 22px 24px 64px;
+}
+.scene-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  flex-wrap: wrap; margin-bottom: 16px;
+  padding: 10px 14px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--line-1);
+}
+.scene-toolbar .hint { font-size: 12.5px; color: var(--ink-2); }
+.scene-toolbar .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* ── 对话框（@tau/ui Dialog 同结构） ── */
+.dlg-stage {
+  display: flex; justify-content: center; padding: 18px 0 12px;
+}
+.dlg {
+  width: 640px; max-width: 100%;
+  background: var(--surface); border: 1px solid var(--line-1);
+  border-radius: 14px; box-shadow: var(--shadow-float);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.dlg.narrow { width: 560px; }
+.dlg-h {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 16px 20px 10px;
+}
+.dlg-h .ic {
+  width: 30px; height: 30px; border-radius: 8px; flex: none;
+  background: var(--accent-soft); color: var(--accent-text);
+  display: grid; place-items: center;
+}
+.dlg-h h2 { font-size: 14.5px; font-weight: 600; line-height: 1.4; }
+.dlg-h p { font-size: 12px; color: var(--ink-3); margin-top: 1px; }
+.dlg-h .close { margin-left: auto; }
+.dlg-b { padding: 4px 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+.dlg-f {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 20px 16px; border-top: 1px solid var(--line-2);
+}
+.dlg-f .left { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink-2); font-size: 12px; }
+.dlg-f .right { display: flex; align-items: center; gap: 8px; flex: none; }
+
+/* ── 目录浏览组件 ── */
+.browse-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.crumbs {
+  display: flex; align-items: center; gap: 2px; flex: 1; min-width: 200px;
+  overflow-x: auto; font-size: 12.5px;
+}
+.crumb {
+  padding: 3px 7px; border-radius: 6px; color: var(--ink-2); white-space: nowrap;
+}
+.crumb:hover { background: var(--hover); color: var(--ink-1); }
+.crumb.cur { color: var(--ink-1); font-weight: 500; pointer-events: none; }
+.crumb-sep { color: var(--ink-3); font-size: 11px; user-select: none; }
+.search-box {
+  position: relative; width: 210px; flex: none;
+}
+.search-box svg.i {
+  position: absolute; left: 9px; top: 50%; transform: translateY(-50%);
+  color: var(--ink-3); width: 14px; height: 14px; pointer-events: none;
+}
+.search-box .input { height: 30px; padding-left: 29px; padding-right: 26px; font-size: 12.5px; }
+.search-box .clr {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  width: 22px; height: 22px; border-radius: 5px; display: grid; place-items: center; color: var(--ink-3);
+}
+.search-box .clr:hover { background: var(--hover); color: var(--ink-1); }
+
+.file-list {
+  border: 1px solid var(--line-1); border-radius: 10px;
+  max-height: 360px; overflow: auto; padding: 4px;
+  background: var(--surface);
+}
+.file-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border-radius: 7px; cursor: default; user-select: none;
+  transition: background 120ms var(--ease);
+}
+.file-row:hover { background: var(--hover); }
+.file-row.on { background: var(--selected); }
+.file-row.folder { cursor: pointer; }
+.file-row .f-ic {
+  width: 34px; height: 28px; border-radius: 6px; flex: none;
+  display: grid; place-items: center; color: var(--ink-2);
+  background: var(--page);
+}
+.file-row .thumb {
+  width: 58px; height: 34px; border-radius: 5px; flex: none;
+  position: relative; overflow: hidden;
+  display: flex; align-items: flex-end; justify-content: flex-end; padding: 2px 4px;
+}
+.file-row .thumb .dur {
+  font-size: 10px; line-height: 1.3; padding: 0 4px; border-radius: 3px;
+  background: rgba(24, 19, 14, 0.72); color: #fff8ef; font-variant-numeric: tabular-nums;
+}
+.file-row .meta { flex: 1; min-width: 0; }
+.file-row .name {
+  font-size: 13px; color: var(--ink-1); font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.file-row .subline {
+  font-size: 11.5px; color: var(--ink-3);
+  display: flex; align-items: center; gap: 8px; margin-top: 1px;
+}
+.file-row .chev { color: var(--ink-3); flex: none; }
+.file-empty {
+  padding: 42px 24px; text-align: center; color: var(--ink-3);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.file-empty .title { font-size: 13.5px; font-weight: 500; color: var(--ink-1); }
+.file-empty .desc { font-size: 12px; color: var(--ink-2); max-width: 340px; }
+
+.sel-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 12px; border-radius: 9px;
+  background: var(--subtle); border: 1px solid var(--line-1);
+  font-size: 12px;
+}
+.sel-bar .info { min-width: 0; flex: 1; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sel-bar .info b { color: var(--ink-1); font-weight: 500; }
+
+/* ── 场景 2：剧场窗口（左侧看 + 右侧记） ── */
+.app-win {
+  background: var(--page); border-radius: 12px; overflow: hidden;
+  box-shadow: var(--shadow-win);
+  display: grid; grid-template-columns: 186px minmax(0, 1fr);
+  min-height: 700px;
+}
+.app-sb {
+  padding: 14px 10px; display: flex; flex-direction: column; gap: 2px;
+  border-right: 1px solid var(--line-2);
+}
+.sb-brand {
+  display: flex; align-items: center; gap: 8px; padding: 4px 8px 12px;
+  font-weight: 600; font-size: 13.5px; color: var(--ink-1);
+}
+.sb-dot { width: 18px; height: 18px; border-radius: 5px; background: var(--accent); color: var(--ink-inv); display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+.sb-item {
+  display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 7px;
+  font-size: 12.5px; color: var(--ink-2);
+}
+.sb-item:hover { background: var(--hover); color: var(--ink-1); }
+.sb-item.on { background: var(--selected); color: var(--accent-text); font-weight: 500; }
+.sb-sub { padding-left: 26px; font-size: 12px; color: var(--ink-3); }
+.sb-gap { height: 10px; }
+
+.app-main {
+  background: var(--surface);
+  display: flex; flex-direction: column; min-width: 0;
+}
+.stage-head {
+  height: 46px; padding: 0 18px; border-bottom: 1px solid var(--line-1);
+  display: flex; align-items: center; gap: 10px;
+}
+.stage-head .title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-head .sp { flex: 1; }
+
+.theater {
+  flex: 1; display: grid; grid-template-columns: minmax(420px, 500px) minmax(0, 1fr);
+  min-height: 0;
+}
+.watch-col {
+  border-right: 1px solid var(--line-1);
+  padding: 16px; display: flex; flex-direction: column; gap: 14px; min-width: 0;
+}
+
+/* 播放器卡片：16:9 画面 + 下方纸色控制底栏 */
+.vplayer {
+  border-radius: 12px; overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line-1);
+  box-shadow: var(--shadow-card);
+  position: relative;
+}
+.vplayer.fs {
+  position: fixed; inset: 24px; z-index: 200;
+  display: flex; flex-direction: column; border-radius: 14px;
+  background: var(--video-bg); border-color: rgba(255,255,255,0.12);
+}
+.vplayer.fs .vframe { flex: 1; aspect-ratio: auto; }
+.vplayer.fs .vbar {
+  position: absolute; left: 20px; right: 20px; bottom: 18px;
+  border-radius: 12px; background: rgba(34, 29, 22, 0.92); color: #ece2d0;
+  border: 1px solid rgba(236, 226, 208, 0.14);
+}
+.vplayer.fs .vbar .vmeta,
+.vplayer.fs .vbar .vtime { color: #c7b9a3; }
+
+.vframe {
+  position: relative; aspect-ratio: 16 / 9; width: 100%;
+  background: var(--video-bg); overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; user-select: none;
+}
+.vframe-art {
+  position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse 72% 58% at 62% 38%, rgba(217, 134, 78, 0.36), transparent 65%),
+    radial-gradient(ellipse 60% 55% at 24% 72%, rgba(114, 145, 168, 0.25), transparent 62%),
+    linear-gradient(160deg, #2b231b 0%, #1d1813 55%, #2c2017 100%);
+  transition: filter 240ms var(--ease);
+}
+.vframe-horizon {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 38%;
+  background: linear-gradient(180deg, transparent, rgba(16, 13, 10, 0.68));
+}
+.vframe-sub {
+  position: absolute; left: 16px; right: 16px; bottom: 14px;
+  text-align: center; color: #fff8ef; font-size: 13.5px; line-height: 1.5;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
+  pointer-events: none;
+}
+.vframe-center-play {
+  position: relative; z-index: 2;
+  width: 48px; height: 48px; border-radius: 50%;
+  background: rgba(34, 29, 22, 0.78); color: #fff8ef;
+  border: 1px solid rgba(255, 248, 239, 0.2);
+  display: grid; place-items: center;
+}
+.vframe-center-play svg.i { width: 20px; height: 20px; }
+
+/* 流式微缓冲 / 续签 / 整片下载对比叠层 */
+.vframe-pill {
+  position: absolute; top: 12px; left: 12px; z-index: 3;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 10px; border-radius: 999px;
+  background: var(--surface); color: var(--ink-1);
+  border: 1px solid var(--line-1); box-shadow: var(--shadow-lift);
+  font-size: 11.5px;
+}
+.vframe-blocking {
+  position: absolute; inset: 0; z-index: 4;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.vframe-blocking-box {
+  width: 100%; max-width: 340px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.pbar { height: 4px; border-radius: 4px; background: var(--track); overflow: hidden; }
+.pbar > div { height: 100%; border-radius: 4px; background: var(--accent); transition: width 240ms var(--ease); }
+
+/* 纸色底栏 */
+.vbar {
+  padding: 8px 12px 10px; background: var(--surface);
+  border-top: 1px solid var(--line-2);
+  display: flex; flex-direction: column; gap: 7px;
+  position: relative;
+}
+.scrub-wrap {
+  position: relative; height: 14px; display: flex; align-items: center; cursor: pointer;
+}
+.scrub-track {
+  position: relative; width: 100%; height: 4px; border-radius: 4px; background: var(--track);
+}
+.scrub-buf {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px;
+  background: color-mix(in srgb, var(--ink-3) 45%, transparent);
+  transition: width 220ms var(--ease);
+}
+.scrub-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px;
+  background: var(--accent);
+}
+.scrub-dot {
+  position: absolute; top: 50%; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--accent); transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.scrub-mark {
+  position: absolute; top: -3px; width: 3px; height: 10px; border-radius: 2px;
+  background: var(--info); transform: translateX(-50%); cursor: pointer;
+}
+.vbar-row {
+  display: flex; align-items: center; gap: 6px; font-size: 12px;
+}
+.vtime { color: var(--ink-2); font-family: var(--mono); font-size: 11.5px; }
+.vbar-row .sp { flex: 1; }
+.vchip {
+  height: 24px; padding: 0 8px; border-radius: 6px;
+  font-size: 11.5px; color: var(--ink-2);
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--line-1);
+}
+.vchip:hover { background: var(--hover); color: var(--ink-1); }
+.vchip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.vchip .dot.warn { background: var(--warn); }
+
+.vpop {
+  position: absolute; right: 12px; bottom: 44px; z-index: 20;
+  width: 224px; padding: 5px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float);
+}
+.vpop-item {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 9px; border-radius: 7px; font-size: 12px; text-align: left; color: var(--ink-1);
+}
+.vpop-item:hover { background: var(--hover); }
+.vpop-item.on { background: var(--selected); color: var(--accent-text); font-weight: 500; }
+.vpop-item .hint { font-size: 11px; color: var(--ink-3); font-weight: 400; }
+
+/* 转录区 */
+.tr-panel {
+  flex: 1; display: flex; flex-direction: column; min-height: 0;
+  border-top: 1px solid var(--line-2); padding-top: 10px;
+}
+.tr-head {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;
+}
+.tr-head h3 { font-size: 13px; font-weight: 600; }
+.tr-empty {
+  padding: 18px 14px; border-radius: 10px; border: 1px dashed var(--line-1);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+}
+.tr-empty p { font-size: 12px; color: var(--ink-2); line-height: 1.65; }
+.tr-list { display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+.tr-row {
+  display: grid; grid-template-columns: 56px 1fr; gap: 8px;
+  padding: 6px 8px; border-radius: 7px; cursor: pointer;
+}
+.tr-row:hover { background: var(--hover); }
+.tr-row.on { background: var(--selected); }
+.tr-row .ts { font-family: var(--mono); font-size: 11.5px; color: var(--accent-text); padding-top: 1px; }
+.tr-row .tx { font-size: 12.5px; color: var(--ink-1); }
+
+/* 右栏笔记 */
+.notes-col {
+  padding: 20px 26px; display: flex; flex-direction: column; gap: 14px; min-width: 0;
+}
+.notes-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.notes-title {
+  font-family: var(--serif); font-size: 19px; font-weight: 600; color: var(--ink-1);
+}
+.note-list { display: flex; flex-direction: column; gap: 12px; }
+.note-entry {
+  padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line-2);
+  background: var(--surface);
+}
+.note-ts {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 7px; border-radius: 5px;
+  background: var(--accent-soft); color: var(--accent-text);
+  font-family: var(--mono); font-size: 11.5px; margin-bottom: 5px;
+}
+.note-ts:hover { background: var(--selected); }
+.note-body { font-family: var(--serif); font-size: 14px; line-height: 1.75; color: var(--ink-1); }
+
+/* ── 场景 3：正文嵌入 ── */
+.doc-paper {
+  max-width: 780px; margin: 0 auto; padding: 38px 54px 48px;
+  background: var(--surface); border: 1px solid var(--line-1);
+  border-radius: 14px; box-shadow: var(--shadow-card);
+}
+.doc-paper h2 { font-family: var(--serif); font-size: 23px; font-weight: 600; margin-bottom: 10px; }
+.doc-paper .doc-meta { font-size: 12px; color: var(--ink-3); margin-bottom: 22px; display: flex; gap: 14px; }
+.doc-paper p { font-family: var(--serif); font-size: 15px; line-height: 1.85; color: var(--ink-1); margin-bottom: 18px; }
+.embed-wrap { position: relative; margin: 20px 0 22px; }
+.embed-wrap.sel .vplayer { box-shadow: var(--focus), var(--shadow-card); border-color: var(--accent); }
+.block-float-bar {
+  position: absolute; top: -38px; right: 0; z-index: 10;
+  display: flex; align-items: center; gap: 2px; padding: 3px;
+  border-radius: 9px; background: var(--surface);
+  border: 1px solid var(--line-1); box-shadow: var(--shadow-float);
+}
+
+/* ── 场景 4：多入口汇聚 ── */
+.entries-grid {
+  display: grid; grid-template-columns: minmax(0, 560px) minmax(0, 1fr);
+  gap: 20px; align-items: start;
+}
+.tab-strip {
+  display: flex; gap: 4px; border-bottom: 1px solid var(--line-1); padding: 0 20px;
+}
+.tab-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 12px; font-size: 12.5px; color: var(--ink-2);
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.tab-btn:hover { color: var(--ink-1); }
+.tab-btn.on { color: var(--accent-text); border-bottom-color: var(--accent); font-weight: 500; }
+
+.menu-demo-card {
+  background: var(--surface); border: 1px solid var(--line-1);
+  border-radius: 12px; padding: 16px 18px; box-shadow: var(--shadow-card);
+  display: flex; flex-direction: column; gap: 14px;
+}
+.menu-demo-card h3 { font-size: 13.5px; font-weight: 600; }
+.menu-mock {
+  width: 240px; padding: 5px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-lift);
+}
+.menu-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 6px;
+  font-size: 12.5px; color: var(--ink-1);
+}
+.menu-row:hover { background: var(--hover); }
+.menu-row .sp { flex: 1; }
+.menu-row .hint { font-size: 11px; color: var(--ink-3); }
+.menu-sep { height: 1px; background: var(--line-2); margin: 4px 6px; }
+
+/* ── 场景 5：插件设置（宿主 SettingsCard + DraftBar） ── */
+.settings-wrap {
+  max-width: 760px; margin: 0 auto; position: relative; padding-bottom: 70px;
+}
+.settings-card {
+  background: var(--surface); border: 1px solid var(--line-1);
+  border-radius: 14px; overflow: hidden; box-shadow: var(--shadow-card);
+}
+.sc-head {
+  padding: 16px 20px; border-bottom: 1px solid var(--line-2);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.sc-head h3 { font-size: 14.5px; font-weight: 600; }
+.sc-head p { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.sc-body { padding: 18px 20px; display: flex; flex-direction: column; gap: 16px; }
+.form-sec-title { font-size: 12.5px; font-weight: 600; color: var(--ink-1); margin-bottom: 8px; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field label { font-size: 12px; color: var(--ink-2); }
+.field .help { font-size: 11.5px; color: var(--ink-3); }
+.qr-box {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  padding: 14px; border-radius: 10px; border: 1px solid var(--line-1); background: var(--subtle);
+}
+.qr-svg {
+  width: 112px; height: 112px; border-radius: 8px; background: #fffdf9;
+  border: 1px solid var(--line-1); padding: 8px; flex: none;
+}
+.draft-bar {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 80;
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 10px 8px 16px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float);
+}
+.draft-bar .txt { font-size: 12.5px; color: var(--ink-2); }
+
+/* ── 场景 6：异常与边界态 ── */
+.edge-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px;
+}
+.edge-card {
+  background: var(--surface); border: 1px solid var(--line-1);
+  border-radius: 13px; overflow: hidden; box-shadow: var(--shadow-card);
+  display: flex; flex-direction: column;
+}
+.edge-head {
+  padding: 12px 16px; border-bottom: 1px solid var(--line-2);
+  display: flex; align-items: center; justify-content: space-between;
+}
+.edge-head h3 { font-size: 13.5px; font-weight: 600; }
+.edge-body { padding: 16px; flex: 1; display: flex; flex-direction: column; gap: 12px; }
+.err-stage {
+  border-radius: 10px; border: 1px solid var(--line-1);
+  background: var(--subtle); padding: 22px 20px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
+}
+.err-row { display: flex; align-items: flex-start; gap: 10px; }
+.err-badge {
+  width: 28px; height: 28px; border-radius: 50%; flex: none;
+  display: grid; place-items: center;
+}
+.err-badge.danger { background: var(--danger-soft); color: var(--danger); }
+.err-badge.warn { background: var(--warn-soft); color: var(--warn); }
+.err-badge.ok { background: var(--ok-soft); color: var(--ok); }
+.err-title { font-size: 13px; font-weight: 600; color: var(--ink-1); }
+.err-desc { font-size: 12px; color: var(--ink-2); margin-top: 2px; line-height: 1.6; }
+
+/* ── 底部设计说明 ── */
+.notes-grid {
+  max-width: 1360px; margin: 26px auto 0;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px;
+}
+.note-card {
+  background: var(--surface); border: 1px solid var(--line-1);
+  border-radius: 12px; padding: 14px 16px;
+}
+.note-card h4 { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.note-card p { font-size: 12px; color: var(--ink-2); line-height: 1.65; }
+
+/* ── Toast ── */
+.toast-host {
+  position: fixed; right: 22px; bottom: 22px; z-index: 260;
+  display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 14px; border-radius: 10px;
+  background: var(--toast-bg); color: var(--toast-ink);
+  box-shadow: var(--shadow-float); font-size: 12.5px;
+}
+.toast button { color: var(--toast-act); font-weight: 500; }
+
+@media (max-width: 980px) {
+  .app-win { grid-template-columns: 1fr; }
+  .app-sb { display: none; }
+  .theater, .entries-grid, .edge-grid, .notes-grid { grid-template-columns: 1fr; }
+  .watch-col { border-right: 0; border-bottom: 1px solid var(--line-1); }
+  .doc-paper { padding: 24px 20px; }
+}
+</style>
+</head>
+<body>
+
+<header class="mock-head">
+  <div class="mock-head-inner">
+    <div class="mock-top">
+      <h1>在线视频 · 流式播放与目录选片</h1>
+      <span class="sub">宿主通用协议设计稿 · 以夸克网盘与 OpenList 验证 · 暖纸主题</span>
+      <span class="sp"></span>
+      <button class="btn sec sm" id="btn-theme" type="button">深色暖纸</button>
+      <button class="btn ghost sm" id="btn-reset" type="button">重置演示</button>
+    </div>
+    <nav class="scene-nav" id="scene-nav" aria-label="场景切换"></nav>
+  </div>
+</header>
+
+<main class="stage-wrap">
+  <div id="scene-root"></div>
+
+  <section class="notes-grid" aria-label="核心设计原则">
+    <article class="note-card">
+      <h4>宿主零平台特例</h4>
+      <p>选片弹窗根据提供方声明的 <code>capabilities</code> 自动决定展示「浏览目录」「粘贴链接」或双页签；主进程只做带令牌的 HTTP Range / HLS 流式反代，不识别任何网盘域名或私有参数。</p>
+    </article>
+    <article class="note-card">
+      <h4>流式秒开与按需转录解耦</h4>
+      <p>看片时走本机反代秒开、任意拖动进度条、不落盘占空间；视频笔记点击「转录」时才按需仅抽 16 kHz 音频轨，无需下载数 GB 电影画面。旧插件 <code>file/split/extract</code> 零改动保持兼容。</p>
+    </article>
+    <article class="note-card">
+      <h4>暖纸媒体交互一致</h4>
+      <p>播放器控件常驻画面下方纸色底栏、全屏才浮上画面；悬停不放大不上浮；每屏至多一枚实心主按钮；原画解码失败时提供一键切回云端转码流（HLS）的清晰恢复路径。</p>
+    </article>
+  </section>
+</main>
+
+<div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+<script>
+// ── 内联线性图标（零外部依赖，离线直接打开） ──
+const IC = {
+  play: '<svg class="i" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>',
+  pause: '<svg class="i" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></svg>',
+  folder: '<svg class="i" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  video: '<svg class="i" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>',
+  search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  x: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  chevR: '<svg class="i" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
+  check: '<svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+  link: '<svg class="i" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+  cloud: '<svg class="i" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>',
+  fs: '<svg class="i" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>',
+  vol: '<svg class="i" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>',
+  clock: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  camera: '<svg class="i" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg>',
+  subtitles: '<svg class="i" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 13h4m4 0h2M7 16h2m4 0h4"/></svg>',
+  alert: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>',
+  refresh: '<svg class="i" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>',
+  settings: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>',
+  download: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/></svg>',
+  film: '<svg class="i" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 9h5M2 15h5M17 9h5M17 15h5"/></svg>',
+  ext: '<svg class="i" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+  mic: '<svg class="i" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4m-4 0h8"/></svg>',
+  more: '<svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
+  qr: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3M14 20h6"/></svg>'
+};
+
+const SCENES = [
+  { id: "picker", label: "1. 选片 · 目录浏览" },
+  { id: "theater", label: "2. 剧场播放 · 秒开流式" },
+  { id: "editor", label: "3. 正文嵌入 · 笔记视频块" },
+  { id: "entries", label: "4. 多入口统一" },
+  { id: "settings", label: "5. 插件设置 · 夸克 / OpenList" },
+  { id: "edges", label: "6. 异常与恢复态" },
+];
+
+// 无图封面柔和渐变色板（由标题派生，对齐 preferences.md）
+const GRADIENTS = [
+  "linear-gradient(135deg, #c79a72, #8e6145)",
+  "linear-gradient(135deg, #7e97a8, #4d677a)",
+  "linear-gradient(135deg, #8ca185, #576d53)",
+  "linear-gradient(135deg, #a792b5, #6c597d)",
+  "linear-gradient(135deg, #bfa26a, #846a3c)",
+  "linear-gradient(135deg, #b88276, #7d4f46)",
+];
+function gradFor(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+  return GRADIENTS[h % GRADIENTS.length];
+}
+function fmtTime(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${String(m).padStart(2, "0")}:${r}`;
+}
+
+// ── 模拟网盘目录树（夸克 & OpenList 共用同一套 browse 数据结构） ──
+const DRIVE_DATA = {
+  quark: {
+    name: "夸克网盘",
+    caps: { browse: true, search: true, url: true },
+    urlPlaceholder: "https://pan.quark.cn/s/...",
+    sampleUrl: "https://pan.quark.cn/s/9a3f8c21e0b4",
+    folders: {
+      root: [
+        { id: "f-movies", kind: "folder", title: "电影收藏", count: "2 个子文件夹 · 6 部影片" },
+        { id: "f-series", kind: "folder", title: "纪录片 · 地球脉动 III", count: "8 集" },
+        { id: "f-courses", kind: "folder", title: "公开课与讲座", count: "4 个视频" },
+        { id: "v-root-1", kind: "video", title: "星际穿越.Interstellar.2014.IMAX.mkv", duration: 10158, size: "4.6 GB", format: "MKV", updated: "2 天前", variants: ["1080P 在线流（推荐）", "4K 超清流", "原画直链 · MKV"] },
+      ],
+      "f-movies": [
+        { id: "f-scifi", kind: "folder", title: "科幻", count: "3 部影片" },
+        { id: "f-director", kind: "folder", title: "导演专题 · 维伦纽瓦", count: "2 部影片" },
+        { id: "v-m1", kind: "video", title: "奥本海默.Oppenheimer.2023.2160p.mkv", duration: 10824, size: "6.2 GB", format: "MKV", updated: "12-03", variants: ["1080P 在线流（推荐）", "4K 超清流", "原画直链 · MKV"] },
+        { id: "v-m2", kind: "video", title: "花样年华.4K修复版.mp4", duration: 5890, size: "2.1 GB", format: "MP4", updated: "11-28", variants: ["1080P 在线流（推荐）", "4K 原画直链"] },
+      ],
+      "f-scifi": [
+        { id: "v-s1", kind: "video", title: "沙丘2.Dune.Part.Two.2024.IMAX.mkv", duration: 9960, size: "4.8 GB", format: "MKV", updated: "昨天", variants: ["1080P 在线流（推荐）", "4K 超清流", "原画直链 · MKV"] },
+        { id: "v-s2", kind: "video", title: "银翼杀手2049.Blade.Runner.2049.mkv", duration: 9810, size: "5.1 GB", format: "MKV", updated: "11-19", variants: ["1080P 在线流（推荐）", "4K 超清流", "原画直链 · MKV"] },
+        { id: "v-s3", kind: "video", title: "降临.Arrival.2016.1080p.mp4", duration: 6972, size: "1.9 GB", format: "MP4", updated: "11-04", variants: ["1080P 在线流（推荐）", "原画直链"] },
+      ],
+      "f-director": [
+        { id: "v-s1", kind: "video", title: "沙丘2.Dune.Part.Two.2024.IMAX.mkv", duration: 9960, size: "4.8 GB", format: "MKV", updated: "昨天", variants: ["1080P 在线流（推荐）", "4K 超清流", "原画直链 · MKV"] },
+        { id: "v-s3", kind: "video", title: "降临.Arrival.2016.1080p.mp4", duration: 6972, size: "1.9 GB", format: "MP4", updated: "11-04", variants: ["1080P 在线流（推荐）", "原画直链"] },
+      ],
+      "f-series": [
+        { id: "v-e1", kind: "video", title: "E01 · 海岸 Coasts.mp4", duration: 3540, size: "1.4 GB", format: "MP4", updated: "11-10", variants: ["1080P 在线流（推荐）", "4K 原画直链"] },
+        { id: "v-e2", kind: "video", title: "E02 · 海洋 Ocean.mp4", duration: 3485, size: "1.3 GB", format: "MP4", updated: "11-10", variants: ["1080P 在线流（推荐）", "4K 原画直链"] },
+        { id: "v-e3", kind: "video", title: "E03 · 沙漠与草原 Deserts.mp4", duration: 3510, size: "1.4 GB", format: "MP4", updated: "11-10", variants: ["1080P 在线流（推荐）", "4K 原画直链"] },
+        { id: "v-e4", kind: "video", title: "E04 · 淡水 Freshwater.mp4", duration: 3492, size: "1.3 GB", format: "MP4", updated: "11-10", variants: ["1080P 在线流（推荐）", "4K 原画直链"] },
+      ],
+      "f-courses": [
+        { id: "v-c1", kind: "video", title: "MIT 6.824 分布式系统 · Lecture 06 Raft.mp4", duration: 4820, size: "680 MB", format: "MP4", updated: "10-25", variants: ["1080P 在线流（推荐）", "原画直链"] },
+      ],
+    },
+    folderNames: {
+      root: "全部文件",
+      "f-movies": "电影收藏",
+      "f-scifi": "科幻",
+      "f-director": "导演专题 · 维伦纽瓦",
+      "f-series": "纪录片 · 地球脉动 III",
+      "f-courses": "公开课与讲座",
+    },
+    parents: { "f-movies": "root", "f-scifi": "f-movies", "f-director": "f-movies", "f-series": "root", "f-courses": "root" },
+  },
+  openlist: {
+    name: "OpenList",
+    caps: { browse: true, search: true, url: false },
+    folders: {
+      root: [
+        { id: "ol-quark", kind: "folder", title: "夸克网盘（已挂载）", count: "代理流" },
+        { id: "ol-baidu", kind: "folder", title: "百度网盘（已挂载）", count: "代理流" },
+        { id: "ol-nas", kind: "folder", title: "客厅 NAS · Movies", count: "局域网直链" },
+      ],
+      "ol-quark": [
+        { id: "v-oq1", kind: "video", title: "沙丘2.Dune.Part.Two.2024.mp4", duration: 9960, size: "3.9 GB", format: "MP4", updated: "昨天", variants: ["OpenList 代理流（推荐）"] },
+        { id: "v-oq2", kind: "video", title: "星际穿越.Interstellar.mp4", duration: 10158, size: "3.4 GB", format: "MP4", updated: "2 天前", variants: ["OpenList 代理流（推荐）"] },
+      ],
+      "ol-baidu": [
+        { id: "v-ob1", kind: "video", title: "黑客帝国.1999.1080p.mp4", duration: 8178, size: "2.2 GB", format: "MP4", updated: "11-12", variants: ["OpenList 代理流（推荐）"] },
+        { id: "v-ob2", kind: "video", title: "盗梦空间.Inception.2010.mp4", duration: 8880, size: "2.5 GB", format: "MP4", updated: "10-30", variants: ["OpenList 代理流（推荐）"] },
+      ],
+      "ol-nas": [
+        { id: "v-on1", kind: "video", title: "指环王1 · 护戒使者 加长版.mp4", duration: 13680, size: "8.4 GB", format: "MP4", updated: "12-01", variants: ["局域网原画流"] },
+      ],
+    },
+    folderNames: {
+      root: "挂载根目录",
+      "ol-quark": "夸克网盘（已挂载）",
+      "ol-baidu": "百度网盘（已挂载）",
+      "ol-nas": "客厅 NAS · Movies",
+    },
+    parents: { "ol-quark": "root", "ol-baidu": "root", "ol-nas": "root" },
+  },
+  bilibili: {
+    name: "Bilibili",
+    caps: { browse: false, search: false, url: true },
+    urlPlaceholder: "https://www.bilibili.com/video/BV...",
+    sampleUrl: "https://www.bilibili.com/video/BV1xx411c7mD",
+  },
+};
+
+// ── 全局交互状态 ──
+function initialState() {
+  return {
+    theme: "paper",
+    scene: "picker",
+    // Scene 1: Picker
+    pickerProvider: "quark",
+    pickerTab: "browse", // browse | url
+    folderId: "f-scifi",
+    search: "",
+    selectedIds: new Set(["v-s1"]),
+    lastIdx: 0,
+    variantIdx: 0,
+    urlInput: "",
+    urlResolved: null,
+    batchState: null, // null | { running, rows: [{id,title,duration,status,err}] }
+    // Scene 2: Theater
+    playing: false,
+    time: 4360, // 01:12:40
+    duration: 9960, // 02:46:00
+    buffered: 4920,
+    rate: 1.0,
+    quality: "1080P 在线流",
+    streamSim: "playing", // playing | buffering | renewing | legacy_download
+    popMenu: null, // null | quality | rate
+    fullscreen: false,
+    transcriptStatus: "empty", // empty | extracting | ready
+    extractPct: 0,
+    notes: [
+      { id: 1, time: 2535, text: "沙虫骑行这一段完全收掉了配乐，只留风声与低频震动，临场压迫感拉满。" },
+      { id: 2, time: 4360, text: "格迪主星黑白竞技场采用红外摄影，把暴力美学和厄拉科斯的炽热暖黄形成极端反差。" },
+    ],
+    // Scene 3: Editor embed
+    embedLoaded: false,
+    embedPlaying: false,
+    embedSelected: true,
+    embedTime: 1842,
+    // Scene 4: Multi-entry
+    addTab: "remote",
+    addProvider: "quark",
+    // Scene 5: Settings
+    settingsProvider: "quark",
+    quarkLoginMode: "qrcode",
+    quarkLoggedIn: true,
+    quarkMode: "hls",
+    olDraft: { url: "http://127.0.0.1:5244", token: "openlist-••••••••3f9a", root: "/", mode: "proxy" },
+    olSaved: { url: "http://127.0.0.1:5244", token: "openlist-••••••••3f9a", root: "/", mode: "proxy" },
+    // Scene 6: Edges
+    codecSwitched: false,
+    edgeRetryFixed: false,
+  };
+}
+
+let S = initialState();
+let playTimer = null;
+
+function toast(text, actionLabel, onAction) {
+  const host = document.getElementById("toast-host");
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = `<span>${text}</span>`;
+  if (actionLabel) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = actionLabel;
+    btn.onclick = () => { onAction?.(); el.remove(); };
+    el.appendChild(btn);
+  }
+  host.appendChild(el);
+  setTimeout(() => el.remove(), 3400);
+}
+
+function stopTimer() {
+  if (playTimer) { clearInterval(playTimer); playTimer = null; }
+}
+function syncTimer() {
+  stopTimer();
+  if ((S.scene === "theater" && S.playing && S.streamSim === "playing") || (S.scene === "editor" && S.embedPlaying)) {
+    playTimer = setInterval(() => {
+      if (S.scene === "theater" && S.playing) {
+        S.time = Math.min(S.duration, S.time + S.rate);
+        S.buffered = Math.min(S.duration, Math.max(S.buffered, S.time + 420));
+        render();
+      } else if (S.scene === "editor" && S.embedPlaying) {
+        S.embedTime = Math.min(9960, S.embedTime + 1);
+        render();
+      }
+    }, 1000);
+  }
+}
+
+// ── 路径面包屑计算 ──
+function getBreadcrumbs(drv, folderId) {
+  const chain = [];
+  let cur = folderId;
+  while (cur) {
+    chain.unshift({ id: cur, title: drv.folderNames[cur] || cur });
+    cur = drv.parents?.[cur];
+  }
+  return chain;
+}
+
+function getAllVideos(drv) {
+  const seen = new Map();
+  Object.values(drv.folders || {}).forEach(list => {
+    list.forEach(item => {
+      if (item.kind === "video" && !seen.has(item.id)) seen.set(item.id, item);
+    });
+  });
+  return [...seen.values()];
+}
+
+// ── 场景 1：目录浏览与选片弹窗 ──
+function renderPicker() {
+  const drv = DRIVE_DATA[S.pickerProvider];
+  const canBrowse = drv.caps.browse;
+  const canUrl = drv.caps.url;
+  const mode = canBrowse && canUrl ? S.pickerTab : canBrowse ? "browse" : "url";
+
+  const toolbar = `
+    <div class="scene-toolbar">
+      <span class="hint">同一个 <code>OnlineVideoSelectModal</code> 根据提供方 <code>capabilities</code> 自动切换界面形态，旧链接型插件零回归。</span>
+      <div class="controls">
+        <span style="font-size:12px;color:var(--ink-3)">切换提供方</span>
+        <div class="seg">
+          <button data-act="pick-prov" data-v="quark" aria-pressed="${S.pickerProvider === "quark"}">夸克网盘（目录+链接）</button>
+          <button data-act="pick-prov" data-v="openlist" aria-pressed="${S.pickerProvider === "openlist"}">OpenList（纯目录）</button>
+          <button data-act="pick-prov" data-v="bilibili" aria-pressed="${S.pickerProvider === "bilibili"}">Bilibili（旧链接）</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  let bodyHtml = "";
+  let footLeft = "";
+  let footRight = "";
+
+  if (S.batchState) {
+    const rows = S.batchState.rows;
+    const doneCnt = rows.filter(r => r.status === "done").length;
+    const failCnt = rows.filter(r => r.status === "failed").length;
+    bodyHtml = `
+      <div class="file-list">
+        ${rows.map(r => `
+          <div class="file-row">
+            <span style="width:18px;display:grid;place-items:center;flex:none">
+              ${r.status === "resolving" ? '<span class="spin"></span>' :
+                r.status === "done" ? `<span style="color:var(--ok)">${IC.check}</span>` :
+                r.status === "failed" ? `<span style="color:var(--danger)">${IC.alert}</span>` :
+                '<span style="width:6px;height:6px;border-radius:50%;background:var(--track)"></span>'}
+            </span>
+            <div class="thumb" style="background:${gradFor(r.title)}"><span class="dur">${fmtTime(r.duration)}</span></div>
+            <div class="meta">
+              <div class="name">${r.title}</div>
+              ${r.err ? `<div class="subline" style="color:var(--danger)">${r.err}</div>` : `<div class="subline">${r.status === "done" ? "已加入 · 1080P 在线流" : r.status === "resolving" ? "正在获取元信息…" : "等待添加"}</div>`}
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+    footLeft = `已添加 ${doneCnt} / ${rows.length}${failCnt ? ` · ${failCnt} 个失败` : ""}`;
+    footRight = `
+      ${failCnt && !S.batchState.running ? `<button class="btn sec" data-act="batch-retry">重试失败的 ${failCnt} 个</button>` : ""}
+      <button class="btn pri" data-act="batch-done" ${S.batchState.running ? "disabled" : ""}>完成并前往观看</button>
+    `;
+  } else if (mode === "browse") {
+    const q = S.search.trim().toLowerCase();
+    const items = q
+      ? getAllVideos(drv).filter(v => v.title.toLowerCase().includes(q))
+      : (drv.folders[S.folderId] || []);
+    const crumbs = getBreadcrumbs(drv, S.folderId);
+    const videosInView = items.filter(i => i.kind === "video");
+    const selectedVideos = getAllVideos(drv).filter(v => S.selectedIds.has(v.id));
+    const single = selectedVideos.length === 1 ? selectedVideos[0] : null;
+
+    bodyHtml = `
+      ${canBrowse && canUrl ? `
+        <div>
+          <div class="seg">
+            <button data-act="pick-tab" data-v="browse" aria-pressed="true">浏览网盘目录</button>
+            <button data-act="pick-tab" data-v="url" aria-pressed="false">粘贴分享链接</button>
+          </div>
+        </div>
+      ` : ""}
+      <div class="browse-bar">
+        <div class="crumbs">
+          ${q ? `<span class="crumb cur">搜索 “${S.search}” 的结果（${items.length}）</span>` :
+            crumbs.map((c, idx) => `
+              ${idx > 0 ? '<span class="crumb-sep">/</span>' : ""}
+              <button class="crumb ${idx === crumbs.length - 1 ? "cur" : ""}" data-act="cd" data-v="${c.id}">${c.title}</button>
+            `).join("")}
+        </div>
+        <div class="search-box">
+          ${IC.search}
+          <input class="input" id="browse-search" value="${S.search}" placeholder="搜索视频…" />
+          ${S.search ? `<button class="clr" data-act="clear-search" title="清空">${IC.x}</button>` : ""}
+        </div>
+      </div>
+
+      <div class="file-list">
+        ${items.length === 0 ? `
+          <div class="file-empty">
+            <div class="title">当前位置没有匹配的视频</div>
+            <div class="desc">可尝试切换关键词，或返回上级文件夹浏览其他目录。</div>
+          </div>
+        ` : items.map((item, idx) => {
+          if (item.kind === "folder") {
+            return `
+              <div class="file-row folder" data-act="cd" data-v="${item.id}">
+                <div class="f-ic">${IC.folder}</div>
+                <div class="meta">
+                  <div class="name">${item.title}</div>
+                  <div class="subline">${item.count}</div>
+                </div>
+                <span class="chev">${IC.chevR}</span>
+              </div>
+            `;
+          }
+          const on = S.selectedIds.has(item.id);
+          return `
+            <div class="file-row ${on ? "on" : ""}" data-act="toggle-video" data-v="${item.id}" data-idx="${idx}">
+              <span class="cb ${on ? "on" : ""}">${on ? IC.check : ""}</span>
+              <div class="thumb" style="background:${gradFor(item.title)}">
+                <span class="dur">${fmtTime(item.duration)}</span>
+              </div>
+              <div class="meta">
+                <div class="name" title="${item.title}">${item.title}</div>
+                <div class="subline">
+                  <span class="num">${item.size}</span>
+                  <span>·</span>
+                  <span>${item.format}</span>
+                  <span>·</span>
+                  <span>${item.updated}</span>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+
+      ${selectedVideos.length > 0 ? `
+        <div class="sel-bar">
+          <div class="info">
+            ${single
+              ? `已选 <b>${single.title}</b>`
+              : `已选 <b>${selectedVideos.length} 个视频</b> · 批量添加默认使用推荐在线流`}
+          </div>
+          ${single ? `
+            <select class="select-el" id="sel-variant" aria-label="清晰度">
+              ${single.variants.map((v, i) => `<option value="${i}" ${i === S.variantIdx ? "selected" : ""}>${v}</option>`).join("")}
+            </select>
+          ` : `<button class="btn ghost sm" data-act="clear-sel">清空选择</button>`}
+        </div>
+      ` : ""}
+    `;
+
+    footLeft = videosInView.length > 1
+      ? `<button class="btn ghost sm" data-act="select-all">全选当前目录（${videosInView.length}）</button><span>按住 Shift 可连选</span>`
+      : `<span>点击文件夹进入，勾选视频后添加</span>`;
+    footRight = `
+      <button class="btn sec" data-act="reset">取消</button>
+      <button class="btn pri" data-act="confirm-pick" ${selectedVideos.length === 0 ? "disabled" : ""}>
+        ${selectedVideos.length > 1 ? `添加 ${selectedVideos.length} 个视频` : "添加并观看"}
+      </button>
+    `;
+  } else {
+    bodyHtml = `
+      ${canBrowse && canUrl ? `
+        <div>
+          <div class="seg">
+            <button data-act="pick-tab" data-v="browse" aria-pressed="false">浏览网盘目录</button>
+            <button data-act="pick-tab" data-v="url" aria-pressed="true">粘贴分享链接</button>
+          </div>
+        </div>
+      ` : ""}
+      <div class="field">
+        <label>${drv.name}链接</label>
+        <div style="display:flex;gap:8px">
+          <input class="input" id="url-input" value="${S.urlInput}" placeholder="${drv.urlPlaceholder}" />
+          <button class="btn sec" data-act="fill-url">填入示例</button>
+        </div>
+        <span class="help">${S.pickerProvider === "quark" ? "支持分享页链接，解析后可预览影片并转存至个人网盘流式观看。" : "纯链接型插件保持原有粘贴解析交互，无需适配目录协议。"}</span>
+      </div>
+      ${S.urlResolved ? `
+        <div class="sel-bar" style="padding:10px 12px">
+          <div class="thumb" style="width:78px;height:44px;border-radius:6px;background:${gradFor(S.urlResolved.title)};flex:none"></div>
+          <div class="info" style="white-space:normal">
+            <div><b>${S.urlResolved.title}</b></div>
+            <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">${S.urlResolved.meta}</div>
+          </div>
+          <select class="select-el"><option>1080P 在线流（推荐）</option><option>4K 超清流</option></select>
+        </div>
+      ` : ""}
+    `;
+    footLeft = `<span>${S.urlResolved ? "已解析，确认即可写入笔记" : "粘贴后点击解析"}</span>`;
+    footRight = `
+      <button class="btn sec" data-act="reset">取消</button>
+      ${S.urlResolved
+        ? `<button class="btn pri" data-act="go-theater">添加到音视频库</button>`
+        : `<button class="btn pri" data-act="resolve-url" ${!S.urlInput.trim() ? "disabled" : ""}>解析链接</button>`}
+    `;
+  }
+
+  return `
+    ${toolbar}
+    <div class="dlg-stage">
+      <div class="dlg">
+        <div class="dlg-h">
+          <div class="ic">${canBrowse ? IC.cloud : IC.video}</div>
+          <div>
+            <h2>添加${drv.name}视频</h2>
+            <p>${S.batchState ? "逐条解析并写入标准视频引用，流式源不触发整片下载" : mode === "browse" ? "浏览目录或搜索片名，支持单选与批量添加" : "粘贴视频链接由提供方解析清晰度"}</p>
+          </div>
+          <button class="icon-btn close" data-act="reset" title="关闭">${IC.x}</button>
+        </div>
+        <div class="dlg-b">${bodyHtml}</div>
+        <div class="dlg-f">
+          <div class="left">${footLeft}</div>
+          <div class="right">${footRight}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ── 场景 2：剧场播放（流式秒开 + 纸色底栏 + 边看边记 + 按需抽音频转录） ──
+function renderTheater() {
+  const pct = (S.time / S.duration) * 100;
+  const bufPct = (S.buffered / S.duration) * 100;
+  const sim = S.streamSim;
+
+  const toolbar = `
+    <div class="scene-toolbar">
+      <span class="hint">模拟播放 <b>4.8 GB 电影</b>：点击画面或拖动进度条体验秒开缓冲；可切换「过期无感续签」或「旧模式整片下载」对比。</span>
+      <div class="controls">
+        <div class="seg">
+          <button data-act="sim-stream" data-v="playing" aria-pressed="${sim === "playing"}">在线流 · 秒开</button>
+          <button data-act="sim-stream" data-v="buffering" aria-pressed="${sim === "buffering"}">拖动缓冲</button>
+          <button data-act="sim-stream" data-v="renewing" aria-pressed="${sim === "renewing"}">过期无感续签</button>
+          <button data-act="sim-stream" data-v="legacy_download" aria-pressed="${sim === "legacy_download"}">对比：旧模式整片下载</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const subtitleLine = S.time < 3000
+    ? "“沙漠的力量，属于懂得聆听沙粒移动的人。”"
+    : "“在格迪主星的黑白太阳下，权力以最赤裸的仪式展开。”";
+
+  const frameOverlay = sim === "legacy_download" ? `
+    <div class="vframe-blocking">
+      <div class="vframe-blocking-box">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="spin"></span>
+          <div style="min-width:0;flex:1">
+            <div style="font-size:13px;font-weight:600;color:var(--ink-1)">正在下载全片至本地缓存…</div>
+            <div style="font-size:11.5px;color:var(--ink-3)">旧模式阻塞播放 · 482 MB / 4.80 GB（约还需 14 分钟）</div>
+          </div>
+        </div>
+        <div class="pbar"><div style="width:10%"></div></div>
+        <div style="font-size:11.5px;color:var(--ink-3)">流式协议上线后，该视频不再需要等待整片下载。</div>
+      </div>
+    </div>
+  ` : sim === "buffering" ? `
+    <div class="vframe-pill"><span class="spin"></span><span>缓冲新分片中（Range / HLS）…</span></div>
+  ` : sim === "renewing" ? `
+    <div class="vframe-pill"><span class="spin"></span><span>直链已过期 · 正在无感续签播放地址…</span></div>
+  ` : "";
+
+  const qualityPop = S.popMenu === "quality" ? `
+    <div class="vpop">
+      ${[
+        { q: "4K 超清流", h: "HLS · 会员" },
+        { q: "1080P 在线流", h: "HLS · 推荐" },
+        { q: "720P 省流", h: "HLS" },
+        { q: "原画直链 · MKV", h: "Range · 4.8 GB" },
+      ].map(item => `
+        <button class="vpop-item ${S.quality === item.q ? "on" : ""}" data-act="set-quality" data-v="${item.q}">
+          <span>${item.q}</span>
+          <span class="hint">${item.h}</span>
+        </button>
+      `).join("")}
+    </div>
+  ` : S.popMenu === "rate" ? `
+    <div class="vpop" style="width:132px">
+      ${[0.75, 1.0, 1.25, 1.5, 2.0].map(r => `
+        <button class="vpop-item ${S.rate === r ? "on" : ""}" data-act="set-rate" data-v="${r}">
+          <span class="num">${r.toFixed(2).replace(/\.00$/, ".0")}×</span>
+          ${S.rate === r ? IC.check : ""}
+        </button>
+      `).join("")}
+    </div>
+  ` : "";
+
+  const transcriptHtml = S.transcriptStatus === "empty" ? `
+    <div class="tr-empty">
+      <p>当前以 <b>在线流</b> 播放，未占用本地磁盘空间。需要字幕或 AI 问答时，可按需仅通过 FFmpeg 抽取音频轨进行转录（约 22 MB，无需下载 4.8 GB 视频画面）。</p>
+      <div style="display:flex;gap:8px">
+        <button class="btn sec sm" data-act="start-transcribe">${IC.subtitles}<span>按需抽取音频转录</span></button>
+        <button class="btn ghost sm" data-act="import-srt">导入本地字幕</button>
+      </div>
+    </div>
+  ` : S.transcriptStatus === "extracting" ? `
+    <div class="tr-empty">
+      <div style="display:flex;align-items:center;gap:8px;width:100%">
+        <span class="spin"></span>
+        <span style="font-size:12.5px;font-weight:500">正在流式抽取音频轨并识别…</span>
+        <span class="num" style="margin-left:auto;font-size:12px;color:var(--ink-3)">${S.extractPct}%</span>
+      </div>
+      <div class="pbar" style="width:100%"><div style="width:${S.extractPct}%"></div></div>
+      <p style="font-size:11.5px;color:var(--ink-3)">仅拉取音频轨（16 kHz 单声道），不缓存整片画面，可随时取消。</p>
+    </div>
+  ` : `
+    <div class="tr-list">
+      ${[
+        { t: 2530, tx: "风沙渐起，画面退去所有配乐，只保留沙漠表层的颗粒摩擦声。" },
+        { t: 4355, tx: "进入格迪主星竞技场，单色红外曝光让光影边界呈现出雕塑般的冷冽质感。" },
+        { t: 4412, tx: "菲德-罗萨登场，镜头以低机位缓慢仰拍，强调压迫与仪式感。" },
+      ].map(line => `
+        <div class="tr-row ${Math.abs(S.time - line.t) < 40 ? "on" : ""}" data-act="jump-time" data-v="${line.t}">
+          <span class="ts">${fmtTime(line.t)}</span>
+          <span class="tx">${line.tx}</span>
+        </div>
+      `).join("")}
+    </div>
+  `;
+
+  return `
+    ${toolbar}
+    <div class="app-win">
+      <aside class="app-sb">
+        <div class="sb-brand"><span class="sb-dot">T</span><span>Tau 笔记</span></div>
+        <div class="sb-item">首页</div>
+        <div class="sb-item">卡片</div>
+        <div class="sb-item">文章</div>
+        <div class="sb-item">项目</div>
+        <div class="sb-item on">${IC.film}<span>音视频</span></div>
+        <div class="sb-item sb-sub">电影 / 科幻</div>
+        <div class="sb-item sb-sub">纪录片</div>
+        <div class="sb-item sb-sub">公开课</div>
+        <div class="sb-gap"></div>
+        <div class="sb-item">白板</div>
+        <div class="sb-item">学习空间</div>
+      </aside>
+      <div class="app-main">
+        <div class="stage-head">
+          <span class="title">沙丘2 · Dune: Part Two (2024)</span>
+          <span class="tag ok">在看</span>
+          <span class="tag neutral">夸克网盘</span>
+          <span class="sp"></span>
+          <button class="btn ghost sm" data-act="open-cache-tip">${IC.download}<span>缓存到本地</span></button>
+          <button class="icon-btn" title="更多">${IC.more}</button>
+        </div>
+        <div class="theater">
+          <div class="watch-col">
+            <div class="vplayer ${S.fullscreen ? "fs" : ""}">
+              <div class="vframe" data-act="toggle-play">
+                <div class="vframe-art"></div>
+                <div class="vframe-horizon"></div>
+                ${!S.playing && sim !== "legacy_download" ? `<div class="vframe-center-play">${IC.play}</div>` : ""}
+                <div class="vframe-sub">${subtitleLine}</div>
+                ${frameOverlay}
+              </div>
+              <div class="vbar">
+                <div class="scrub-wrap" id="theater-scrub" title="点击任意位置流式跳转">
+                  <div class="scrub-track">
+                    <div class="scrub-buf" style="width:${bufPct}%"></div>
+                    <div class="scrub-fill" style="width:${pct}%"></div>
+                    ${S.notes.map(n => `<span class="scrub-mark" style="left:${(n.time / S.duration) * 100}%" title="${fmtTime(n.time)} ${n.text}" data-act="jump-time" data-v="${n.time}"></span>`).join("")}
+                    <div class="scrub-dot" style="left:${pct}%"></div>
+                  </div>
+                </div>
+                <div class="vbar-row">
+                  <button class="icon-btn" data-act="toggle-play" title="${S.playing ? "暂停" : "播放"}">${S.playing ? IC.pause : IC.play}</button>
+                  <span class="vtime num">${fmtTime(S.time)} / ${fmtTime(S.duration)}</span>
+                  <span class="sp"></span>
+                  <button class="vchip" data-act="toggle-pop" data-v="quality">
+                    <span class="dot ${sim === "renewing" ? "warn" : ""}"></span>
+                    <span>${S.quality}</span>
+                  </button>
+                  <button class="vchip num" data-act="toggle-pop" data-v="rate">${S.rate.toFixed(2).replace(/\.00$/, ".0")}×</button>
+                  <button class="icon-btn" title="音量">${IC.vol}</button>
+                  <button class="icon-btn" data-act="toggle-fs" title="${S.fullscreen ? "退出全屏" : "全屏"}">${IC.fs}</button>
+                </div>
+                ${qualityPop}
+              </div>
+            </div>
+
+            <div class="tr-panel">
+              <div class="tr-head">
+                <h3>字幕与转录</h3>
+                ${S.transcriptStatus === "ready" ? '<span class="tag ok">音频轨已转录</span>' : '<span style="font-size:11.5px;color:var(--ink-3)">按需触发</span>'}
+              </div>
+              ${transcriptHtml}
+            </div>
+          </div>
+
+          <div class="notes-col">
+            <div class="notes-bar">
+              <span class="notes-title">观影笔记</span>
+              <span class="sp" style="flex:1"></span>
+              <button class="btn sec sm" data-act="add-ts-note">${IC.clock}<span>记当前时间</span></button>
+              <button class="btn ghost sm" data-act="add-frame-note">${IC.camera}<span>截帧插入</span></button>
+            </div>
+            <div class="note-list">
+              ${S.notes.map(n => `
+                <article class="note-entry">
+                  <button class="note-ts" data-act="jump-time" data-v="${n.time}">${IC.play}<span>${fmtTime(n.time)}</span></button>
+                  <div class="note-body">${n.text}</div>
+                </article>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ── 场景 3：正文嵌入视频块 ──
+function renderEditor() {
+  const pct = (S.embedTime / 9960) * 100;
+  return `
+    <div class="scene-toolbar">
+      <span class="hint">笔记正文中嵌入的网盘电影默认不触发下载；点击封面即走流式反代起播。点击视频框可切换选中态工具条（遵循「控件只属于选中」）。</span>
+      <div class="controls">
+        <button class="btn sec sm" data-act="toggle-embed-sel">${S.embedSelected ? "取消选中块" : "选中视频块"}</button>
+      </div>
+    </div>
+    <article class="doc-paper">
+      <h2>《沙丘 2》视听语言与尺度感笔记</h2>
+      <div class="doc-meta">
+        <span>电影笔记</span>
+        <span>·</span>
+        <span>更新于 今天 15:40</span>
+      </div>
+      <p>维伦纽瓦在这部作品里大量使用极简几何构图与低频声场来制造“巨物尺度”。把整片存在夸克网盘后，直接嵌入正文对应段落，写到具体桥段时可以随时拉回片段对照复看，而不用把 4.8 GB 原片塞进本地资料库。</p>
+
+      <div class="embed-wrap ${S.embedSelected ? "sel" : ""}">
+        ${S.embedSelected ? `
+          <div class="block-float-bar">
+            <button class="btn ghost sm" data-act="go-theater">${IC.ext}<span>在视频笔记打开</span></button>
+            <button class="btn ghost sm" data-act="switch-embed-q">1080P 在线流</button>
+            <button class="btn ghost sm" data-act="open-cache-tip">${IC.download}<span>缓存到本地</span></button>
+          </div>
+        ` : ""}
+        <div class="vplayer" data-act="select-embed">
+          <div class="vframe" data-act="toggle-embed-play">
+            <div class="vframe-art"></div>
+            <div class="vframe-horizon"></div>
+            ${!S.embedPlaying ? `<div class="vframe-center-play">${IC.play}</div>` : ""}
+            ${!S.embedLoaded ? `
+              <div class="vframe-pill">${IC.cloud}<span>夸克网盘 · 1080P 在线流 · 点击即播（未占本地空间）</span></div>
+            ` : `
+              <div class="vframe-sub">“尺度不是靠堆砌特效，而是靠留白和声音的延迟。”</div>
+            `}
+          </div>
+          <div class="vbar">
+            <div class="scrub-wrap">
+              <div class="scrub-track">
+                <div class="scrub-buf" style="width:${S.embedLoaded ? Math.min(100, pct + 14) : 0}%"></div>
+                <div class="scrub-fill" style="width:${S.embedLoaded ? pct : 0}%"></div>
+                ${S.embedLoaded ? `<div class="scrub-dot" style="left:${pct}%"></div>` : ""}
+              </div>
+            </div>
+            <div class="vbar-row">
+              <button class="icon-btn" data-act="toggle-embed-play">${S.embedPlaying ? IC.pause : IC.play}</button>
+              <span class="vtime num">${S.embedLoaded ? fmtTime(S.embedTime) : "00:00"} / 2:46:00</span>
+              <span class="sp"></span>
+              <span class="tag neutral">沙丘2.mkv · 夸克网盘</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p>与 B 站、YouTube 等现有来源一致，节点 <code>metaInfo</code> 中只保存长期有效的插件引用 <code>{ type: "tau.quark-drive", fid, mode, resolution }</code>，不保存会过期的直链或 Cookie，跨设备打开依然稳定。</p>
+    </article>
+  `;
+}
+
+// ── 场景 4：多入口统一（音视频库 MediaAddDialog + 编辑器/项目树/白板菜单） ──
+function renderEntries() {
+  const map = {
+    quark: { label: "浏览夸克网盘", mode: "目录浏览 + 分享链接" },
+    openlist: { label: "浏览 OpenList", mode: "目录浏览" },
+    bilibili: { label: "解析 Bilibili 链接", mode: "粘贴链接" },
+    youtube: { label: "解析 YouTube 链接", mode: "粘贴链接" },
+  };
+  const cur = map[S.addProvider];
+  return `
+    <div class="scene-toolbar">
+      <span class="hint">不新增“网盘专属入口”，全部视频来源按提供方名称自然并入现有 5 处添加入口，按钮文案按 <code>capabilities.browse</code> 自适应。</span>
+    </div>
+    <div class="entries-grid">
+      <div class="dlg narrow" style="width:100%">
+        <div class="dlg-h">
+          <div class="ic">${IC.film}</div>
+          <div>
+            <h2>添加到音视频库</h2>
+            <p>支持本地文件、在线来源插件、公网直链与实时录音</p>
+          </div>
+        </div>
+        <div class="tab-strip">
+          <button class="tab-btn ${S.addTab === "local" ? "on" : ""}" data-act="add-tab" data-v="local">${IC.folder}<span>本地文件</span></button>
+          <button class="tab-btn ${S.addTab === "remote" ? "on" : ""}" data-act="add-tab" data-v="remote">${IC.cloud}<span>在线来源</span></button>
+          <button class="tab-btn ${S.addTab === "record" ? "on" : ""}" data-act="add-tab" data-v="record">${IC.mic}<span>实时录音</span></button>
+        </div>
+        <div class="dlg-b" style="padding-top:14px">
+          ${S.addTab === "remote" ? `
+            <div class="field">
+              <label>已启用的视频来源插件</label>
+              <div style="display:flex;gap:8px;align-items:center">
+                <select class="select-el" id="add-prov-sel" style="flex:1">
+                  <option value="quark" ${S.addProvider === "quark" ? "selected" : ""}>夸克网盘</option>
+                  <option value="openlist" ${S.addProvider === "openlist" ? "selected" : ""}>OpenList</option>
+                  <option value="bilibili" ${S.addProvider === "bilibili" ? "selected" : ""}>Bilibili</option>
+                  <option value="youtube" ${S.addProvider === "youtube" ? "selected" : ""}>YouTube</option>
+                </select>
+                <button class="btn pri" data-act="jump-picker">${cur.label}</button>
+              </div>
+              <span class="help">当前来源支持：${cur.mode}</span>
+            </div>
+            <div style="height:1px;background:var(--line-2);margin:4px 0"></div>
+            <div class="field">
+              <label>或粘贴公开媒体直链</label>
+              <input class="input" placeholder="https://example.com/movie.mp4" />
+            </div>
+            <div class="field">
+              <label>初始标签（可选）</label>
+              <input class="input" placeholder="电影/科幻, 2026片单" />
+            </div>
+          ` : `
+            <div class="file-empty" style="padding:28px 12px">
+              <div class="title">${S.addTab === "local" ? "本地文件与目录扫描（沿用现有实现）" : "实时录音（沿用现有实现）"}</div>
+              <div class="desc">切回「在线来源」可查看夸克网盘 / OpenList 接入后的统一入口形态。</div>
+            </div>
+          `}
+        </div>
+        <div class="dlg-f">
+          <div class="left"><span>新条目默认状态：未看</span></div>
+          <div class="right"><button class="btn sec" data-act="jump-picker">打开选片器演示</button></div>
+        </div>
+      </div>
+
+      <div class="menu-demo-card">
+        <h3>编辑器 / 项目树 / 白板 · 插入视频菜单</h3>
+        <p style="font-size:12px;color:var(--ink-2)">按已启用视频来源插件动态生成，界面不出现“视频插件 / 网盘插件”统称，能用来源名就用来源名。</p>
+        <div class="menu-mock">
+          <div class="menu-row">${IC.folder}<span>本地视频文件</span></div>
+          <div class="menu-row">${IC.link}<span>远程视频链接</span></div>
+          <div class="menu-sep"></div>
+          <div class="menu-row" data-act="jump-picker-p" data-v="quark">${IC.cloud}<span>夸克网盘</span><span class="sp"></span><span class="hint">浏览/链接</span></div>
+          <div class="menu-row" data-act="jump-picker-p" data-v="openlist">${IC.cloud}<span>OpenList</span><span class="sp"></span><span class="hint">浏览目录</span></div>
+          <div class="menu-row" data-act="jump-picker-p" data-v="bilibili">${IC.video}<span>Bilibili</span><span class="sp"></span><span class="hint">链接</span></div>
+          <div class="menu-row" data-act="jump-picker-p" data-v="youtube">${IC.video}<span>YouTube</span><span class="sp"></span><span class="hint">链接</span></div>
+        </div>
+        <p style="font-size:12px;color:var(--ink-3)">点击菜单中的任意来源，将直接跳到「1. 选片」体验对应提供方的弹窗形态。</p>
+      </div>
+    </div>
+  `;
+}
+
+// ── 场景 5：插件设置（遵循 decisions.md：宿主 SettingsCard + DraftBar） ──
+function renderSettings() {
+  const olDirty = JSON.stringify(S.olDraft) !== JSON.stringify(S.olSaved);
+  return `
+    <div class="scene-toolbar">
+      <span class="hint">遵循裁决：插件不自带面板边框或保存栏。夸克扫码用作者组件（同 Bilibili），OpenList 用纯声明式表单 + 宿主底部 <code>SettingsDraftBar</code>。</span>
+      <div class="controls">
+        <div class="seg">
+          <button data-act="set-sp" data-v="quark" aria-pressed="${S.settingsProvider === "quark"}">夸克网盘（扫码组件）</button>
+          <button data-act="set-sp" data-v="openlist" aria-pressed="${S.settingsProvider === "openlist"}">OpenList（声明式表单）</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="settings-wrap">
+      ${S.settingsProvider === "quark" ? `
+        <section class="settings-card">
+          <div class="sc-head">
+            <div>
+              <h3>夸克网盘</h3>
+              <p>凭据通过 <code>context.secrets</code> 仅保存在本机，不随资料库同步。</p>
+            </div>
+            <span class="tag ${S.quarkLoggedIn ? "ok" : "neutral"}">${S.quarkLoggedIn ? "已连接" : "未登录"}</span>
+          </div>
+          <div class="sc-body">
+            ${S.quarkLoggedIn ? `
+              <div style="display:flex;align-items:center;gap:12px">
+                <div style="width:36px;height:36px;border-radius:50%;background:${gradFor("quark-user")};color:#fff8ef;display:grid;place-items:center;font-weight:600">熊</div>
+                <div>
+                  <div style="font-weight:600;font-size:13.5px">t.xiong <span class="tag accent" style="margin-left:6px">88VIP · SVIP</span></div>
+                  <div style="font-size:12px;color:var(--ink-3)">登录态自动随响应续签 __puus，过期时将在播放或选片时提示重新扫码。</div>
+                </div>
+                <button class="btn sec sm" style="margin-left:auto" data-act="quark-logout">退出登录</button>
+              </div>
+              <div style="height:1px;background:var(--line-2)"></div>
+              <div class="field">
+                <label>默认播放策略</label>
+                <div class="seg" style="align-self:flex-start">
+                  <button data-act="quark-mode" data-v="hls" aria-pressed="${S.quarkMode === "hls"}">优先云端转码流（推荐 · 兼容 MKV/DTS）</button>
+                  <button data-act="quark-mode" data-v="stream" aria-pressed="${S.quarkMode === "stream"}">优先原画直链（画质无损）</button>
+                </div>
+                <span class="help">单部影片仍可在选片或播放底栏临时切换清晰度。</span>
+              </div>
+            ` : `
+              <div style="display:flex;gap:8px">
+                <div class="seg">
+                  <button data-act="quark-lm" data-v="qrcode" aria-pressed="${S.quarkLoginMode === "qrcode"}">夸克 App 扫码登录</button>
+                  <button data-act="quark-lm" data-v="cookie" aria-pressed="${S.quarkLoginMode === "cookie"}">手动粘贴 Cookie</button>
+                </div>
+              </div>
+              ${S.quarkLoginMode === "qrcode" ? `
+                <div class="qr-box">
+                  <svg class="qr-svg" viewBox="0 0 21 21" fill="currentColor" style="color:#2b231b">
+                    <path d="M1 1h7v7H1zm1 1v5h5V2zm1 1h3v3H3zm10-2h7v7h-7zm1 1v5h5V2zm1 1h3v3h-3zM1 13h7v7H1zm1 1v5h5v-5zm1 1h3v3H3zm7-12h2v2h-2zm0 4h2v2h-2zm-1 3h4v2H9zm6 0h2v2h-2zm3 0h2v3h-2zm-7 3h2v3h-2zm3 1h3v2h-3zm4 1h2v5h-2zm-7 3h3v2h-3zm4 0h2v2h-2z"/>
+                  </svg>
+                  <div style="display:flex;flex-direction:column;gap:8px;align-items:flex-start">
+                    <div style="font-weight:500">使用夸克 App 扫描二维码</div>
+                    <div style="font-size:12px;color:var(--ink-2)">二维码在本地生成，扫码后经宿主原生网络换取登录态并加密保存。</div>
+                    <button class="btn pri sm" data-act="quark-login-sim">模拟扫码确认登录</button>
+                  </div>
+                </div>
+              ` : `
+                <div class="field">
+                  <label>浏览器 Cookie（需包含 __pus / __puus）</label>
+                  <input class="input mono" type="password" value="__pus=demo_token; __puus=demo_session" />
+                  <span class="help">在浏览器登录 pan.quark.cn 后从请求头复制完整 Cookie。</span>
+                </div>
+                <div><button class="btn pri sm" data-act="quark-login-sim">验证并保存</button></div>
+              `}
+            `}
+          </div>
+        </section>
+      ` : `
+        <section class="settings-card">
+          <div class="sc-head">
+            <div>
+              <h3>OpenList</h3>
+              <p>连接本机或 NAS 上的 OpenList，一次接入已挂载的百度、夸克、阿里云盘与本地目录。</p>
+            </div>
+            <span class="tag ok">纯声明式表单</span>
+          </div>
+          <div class="sc-body">
+            <div>
+              <div class="form-sec-title">服务连接</div>
+              <div style="display:flex;flex-direction:column;gap:12px">
+                <div class="field">
+                  <label>服务地址</label>
+                  <input class="input mono" data-ol="url" value="${S.olDraft.url}" />
+                </div>
+                <div class="field">
+                  <label>访问令牌（Token）</label>
+                  <input class="input mono" type="password" data-ol="token" value="${S.olDraft.token}" />
+                </div>
+                <div class="field">
+                  <label>起始浏览路径</label>
+                  <input class="input mono" data-ol="root" value="${S.olDraft.root}" />
+                  <span class="help">留空或填 <code>/</code> 显示所有挂载点，也可固定到 <code>/电影</code>。</span>
+                </div>
+              </div>
+            </div>
+            <div style="height:1px;background:var(--line-2)"></div>
+            <div class="field">
+              <label>视频流传输方式</label>
+              <div class="seg" style="align-self:flex-start">
+                <button data-act="ol-mode" data-v="proxy" aria-pressed="${S.olDraft.mode === "proxy"}">OpenList 本地代理（推荐）</button>
+                <button data-act="ol-mode" data-v="direct" aria-pressed="${S.olDraft.mode === "direct"}">302 直链</button>
+              </div>
+              <span class="help">本地代理自动补齐网盘防盗链头，兼容夸克/百度直链风控。</span>
+            </div>
+          </div>
+        </section>
+        ${olDirty ? `
+          <div class="draft-bar">
+            <span class="txt">OpenList 配置有未保存修改</span>
+            <button class="btn ghost sm" data-act="ol-revert">还原</button>
+            <button class="btn pri sm" data-act="ol-save">保存并测试连接</button>
+          </div>
+        ` : ""}
+      `}
+    </div>
+  `;
+}
+
+// ── 场景 6：异常与恢复态 ──
+function renderEdges() {
+  return `
+    <div class="scene-toolbar">
+      <span class="hint">覆盖 4 类真实高频边界：未登录引导、登录态失效、原画 MKV/DTS 编解码不兼容一键回退 HLS、批量部分失败原地重试。</span>
+    </div>
+    <div class="edge-grid">
+      <section class="edge-card">
+        <div class="edge-head">
+          <h3>1. 选片时未登录 / 未配置</h3>
+          <span class="tag neutral">AUTH_REQUIRED</span>
+        </div>
+        <div class="edge-body">
+          <div class="err-stage">
+            <div class="err-row">
+              <div class="err-badge warn">${IC.cloud}</div>
+              <div>
+                <div class="err-title">尚未连接夸克网盘</div>
+                <div class="err-desc">登录账号后即可在这里浏览网盘文件夹、搜索影片并以在线流秒开观看。</div>
+              </div>
+            </div>
+            <div style="padding-left:38px">
+              <button class="btn pri sm" data-act="go-settings-quark">${IC.settings}<span>前往设置连接</span></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="edge-card">
+        <div class="edge-head">
+          <h3>2. 播放中 Cookie 失效（自动续签失败）</h3>
+          <span class="tag danger">401 · 续签失败</span>
+        </div>
+        <div class="edge-body">
+          <div class="err-stage">
+            <div class="err-row">
+              <div class="err-badge danger">${IC.alert}</div>
+              <div>
+                <div class="err-title">夸克网盘登录态已过期</div>
+                <div class="err-desc">自动刷新播放地址未通过鉴权。重新扫码后点击重试，将从上次位置 <code>01:12:40</code> 继续播放。</div>
+              </div>
+            </div>
+            <div style="padding-left:38px;display:flex;gap:8px">
+              <button class="btn pri sm" data-act="go-settings-quark">重新登录</button>
+              <button class="btn sec sm" data-act="edge-toast-retry">${IC.refresh}<span>重试播放</span></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="edge-card">
+        <div class="edge-head">
+          <h3>3. 原画 MKV / DTS 音轨无法解码</h3>
+          <span class="tag ${S.codecSwitched ? "ok" : "warn"}">${S.codecSwitched ? "已切回 HLS 播放" : "MEDIA_ERR_DECODE"}</span>
+        </div>
+        <div class="edge-body">
+          <div class="err-stage">
+            ${S.codecSwitched ? `
+              <div class="err-row">
+                <div class="err-badge ok">${IC.check}</div>
+                <div>
+                  <div class="err-title">已切换为「1080P 在线流（HLS）」</div>
+                  <div class="err-desc">云端转码流使用标准 H.264 / AAC 编码，画面与音轨已恢复正常，并保持当前时间轴位置。</div>
+                </div>
+              </div>
+              <div style="padding-left:38px">
+                <button class="btn sec sm" data-act="toggle-codec">恢复演示错误态</button>
+              </div>
+            ` : `
+              <div class="err-row">
+                <div class="err-badge warn">${IC.alert}</div>
+                <div>
+                  <div class="err-title">原画文件的音频编码暂不支持在应用内解码</div>
+                  <div class="err-desc">检测到原画直链（<code>MKV · DTS</code>）。切换为夸克网盘云端转码流即可正常出声并流畅拖动。</div>
+                </div>
+              </div>
+              <div style="padding-left:38px;display:flex;gap:8px">
+                <button class="btn pri sm" data-act="toggle-codec">切换云端转码流（推荐）</button>
+                <button class="btn ghost sm" data-act="edge-toast-ext">用系统播放器打开</button>
+              </div>
+            `}
+          </div>
+        </div>
+      </section>
+
+      <section class="edge-card">
+        <div class="edge-head">
+          <h3>4. 批量添加部分失败（成功项保留）</h3>
+          <span class="tag ${S.edgeRetryFixed ? "ok" : "danger"}">${S.edgeRetryFixed ? "全部已添加" : "3 成功 · 1 失败"}</span>
+        </div>
+        <div class="edge-body">
+          <div class="file-list" style="max-height:190px">
+            <div class="file-row">
+              <span style="color:var(--ok)">${IC.check}</span>
+              <div class="meta"><div class="name">E01 · 海岸 Coasts.mp4</div></div>
+            </div>
+            <div class="file-row">
+              <span style="color:var(--ok)">${IC.check}</span>
+              <div class="meta"><div class="name">E02 · 海洋 Ocean.mp4</div></div>
+            </div>
+            <div class="file-row">
+              <span style="color:${S.edgeRetryFixed ? "var(--ok)" : "var(--danger)"}">${S.edgeRetryFixed ? IC.check : IC.alert}</span>
+              <div class="meta">
+                <div class="name">E03 · 沙漠与草原 Deserts.mp4</div>
+                ${S.edgeRetryFixed ? "" : '<div class="subline" style="color:var(--danger)">请求过于频繁（HTTP 429），请稍后重试</div>'}
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            ${S.edgeRetryFixed
+              ? `<button class="btn sec sm" data-act="toggle-edge-retry">重置失败态</button>`
+              : `<button class="btn pri sm" data-act="toggle-edge-retry">重试失败的 1 个</button>`}
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+// ── 渲染调度与事件绑定 ──
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  document.getElementById("btn-theme").textContent = S.theme === "paper" ? "深色暖纸" : "浅色暖纸";
+
+  document.getElementById("scene-nav").innerHTML = SCENES.map(s =>
+    `<button class="scene-pill" data-act="scene" data-v="${s.id}" aria-pressed="${S.scene === s.id}">${s.label}</button>`
+  ).join("");
+
+  const root = document.getElementById("scene-root");
+  if (S.scene === "picker") root.innerHTML = renderPicker();
+  else if (S.scene === "theater") root.innerHTML = renderTheater();
+  else if (S.scene === "editor") root.innerHTML = renderEditor();
+  else if (S.scene === "entries") root.innerHTML = renderEntries();
+  else if (S.scene === "settings") root.innerHTML = renderSettings();
+  else if (S.scene === "edges") root.innerHTML = renderEdges();
+
+  bindInputs();
+  syncTimer();
+}
+
+function bindInputs() {
+  const bs = document.getElementById("browse-search");
+  if (bs) {
+    bs.oninput = e => {
+      const pos = e.target.selectionStart;
+      S.search = e.target.value;
+      render();
+      const next = document.getElementById("browse-search");
+      if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    };
+  }
+  const sv = document.getElementById("sel-variant");
+  if (sv) sv.onchange = e => { S.variantIdx = Number(e.target.value); };
+
+  const ui = document.getElementById("url-input");
+  if (ui) ui.oninput = e => { S.urlInput = e.target.value; S.urlResolved = null; render(); const n = document.getElementById("url-input"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } };
+
+  const aps = document.getElementById("add-prov-sel");
+  if (aps) aps.onchange = e => { S.addProvider = e.target.value; render(); };
+
+  document.querySelectorAll("[data-ol]").forEach(inp => {
+    inp.oninput = e => {
+      const k = inp.dataset.ol;
+      const pos = e.target.selectionStart;
+      S.olDraft = { ...S.olDraft, [k]: e.target.value };
+      render();
+      const next = document.querySelector(`[data-ol="${k}"]`);
+      if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    };
+  });
+
+  const scrub = document.getElementById("theater-scrub");
+  if (scrub) {
+    scrub.onclick = e => {
+      if (e.target.dataset.act === "jump-time") return;
+      const rect = scrub.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      S.time = Math.round(ratio * S.duration);
+      S.buffered = Math.min(S.duration, S.time + 540);
+      S.streamSim = "buffering";
+      render();
+      setTimeout(() => {
+        if (S.streamSim === "buffering") { S.streamSim = "playing"; render(); }
+      }, 360);
+    };
+  }
+}
+
+document.getElementById("btn-theme").onclick = () => {
+  S.theme = S.theme === "paper" ? "cocoa" : "paper";
+  render();
+};
+document.getElementById("btn-reset").onclick = () => {
+  const keepTheme = S.theme;
+  const keepScene = S.scene;
+  S = initialState();
+  S.theme = keepTheme;
+  S.scene = keepScene;
+  render();
+  toast("已重置当前演示状态");
+};
+
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  if (!el) {
+    if (S.popMenu) { S.popMenu = null; render(); }
+    return;
+  }
+  const act = el.dataset.act;
+  const v = el.dataset.v;
+
+  if (act === "scene") { S.scene = v; S.popMenu = null; S.fullscreen = false; render(); return; }
+  if (act === "reset") { S.batchState = null; S.urlResolved = null; render(); return; }
+
+  // Scene 1
+  if (act === "pick-prov") {
+    S.pickerProvider = v;
+    S.pickerTab = "browse";
+    S.folderId = v === "quark" ? "f-scifi" : "root";
+    S.search = "";
+    S.selectedIds = new Set(v === "quark" ? ["v-s1"] : []);
+    S.variantIdx = 0;
+    S.urlInput = "";
+    S.urlResolved = null;
+    S.batchState = null;
+    render();
+    return;
+  }
+  if (act === "pick-tab") { S.pickerTab = v; render(); return; }
+  if (act === "cd") { S.folderId = v; S.search = ""; render(); return; }
+  if (act === "clear-search") { S.search = ""; render(); return; }
+  if (act === "toggle-video") {
+    const idx = Number(el.dataset.idx);
+    const drv = DRIVE_DATA[S.pickerProvider];
+    const items = S.search.trim()
+      ? getAllVideos(drv).filter(x => x.title.toLowerCase().includes(S.search.trim().toLowerCase()))
+      : (drv.folders[S.folderId] || []);
+    if (e.shiftKey && S.lastIdx !== null) {
+      const [a, b] = [Math.min(S.lastIdx, idx), Math.max(S.lastIdx, idx)];
+      for (let i = a; i <= b; i++) {
+        if (items[i]?.kind === "video") S.selectedIds.add(items[i].id);
+      }
+    } else {
+      if (S.selectedIds.has(v)) S.selectedIds.delete(v);
+      else S.selectedIds.add(v);
+      S.lastIdx = idx;
+    }
+    S.variantIdx = 0;
+    render();
+    return;
+  }
+  if (act === "select-all") {
+    const drv = DRIVE_DATA[S.pickerProvider];
+    (drv.folders[S.folderId] || []).filter(i => i.kind === "video").forEach(i => S.selectedIds.add(i.id));
+    render();
+    return;
+  }
+  if (act === "clear-sel") { S.selectedIds.clear(); render(); return; }
+  if (act === "confirm-pick") {
+    const drv = DRIVE_DATA[S.pickerProvider];
+    const chosen = getAllVideos(drv).filter(x => S.selectedIds.has(x.id));
+    if (chosen.length === 1) {
+      toast(`已添加「${chosen[0].title}」`, "打开观看", () => { S.scene = "theater"; S.playing = true; render(); });
+      return;
+    }
+    S.batchState = {
+      running: true,
+      rows: chosen.map((c, idx) => ({ id: c.id, title: c.title, duration: c.duration, status: idx === 0 ? "resolving" : "pending", err: "" })),
+    };
+    render();
+    let i = 0;
+    const step = () => {
+      if (!S.batchState) return;
+      if (i < S.batchState.rows.length) {
+        S.batchState.rows[i].status = "done";
+        i++;
+        if (i < S.batchState.rows.length) {
+          S.batchState.rows[i].status = "resolving";
+          render();
+          setTimeout(step, 360);
+        } else {
+          S.batchState.running = false;
+          render();
+        }
+      }
+    };
+    setTimeout(step, 360);
+    return;
+  }
+  if (act === "batch-done") { S.batchState = null; S.scene = "theater"; S.playing = true; render(); return; }
+  if (act === "fill-url") { S.urlInput = DRIVE_DATA[S.pickerProvider].sampleUrl || ""; render(); return; }
+  if (act === "resolve-url") {
+    S.urlResolved = S.pickerProvider === "quark"
+      ? { title: "沙丘2.Dune.Part.Two.2024.IMAX.mkv", meta: "夸克分享 · 4.8 GB · 2:46:00" }
+      : { title: "为什么说现代浏览器已经是一台操作系统？", meta: "Bilibili · 18:24 · 含 3 个分 P" };
+    render();
+    return;
+  }
+
+  // Scene 2
+  if (act === "go-theater") { S.scene = "theater"; S.playing = true; render(); return; }
+  if (act === "toggle-play") {
+    if (S.streamSim === "legacy_download") return;
+    S.playing = !S.playing;
+    S.popMenu = null;
+    render();
+    return;
+  }
+  if (act === "sim-stream") {
+    S.streamSim = v;
+    if (v === "renewing") {
+      render();
+      setTimeout(() => {
+        if (S.streamSim === "renewing") {
+          S.streamSim = "playing";
+          toast("已自动续签播放地址，保持当前进度");
+          render();
+        }
+      }, 1500);
+      return;
+    }
+    render();
+    return;
+  }
+  if (act === "toggle-pop") { e.stopPropagation(); S.popMenu = S.popMenu === v ? null : v; render(); return; }
+  if (act === "set-quality") {
+    S.quality = v;
+    S.popMenu = null;
+    S.streamSim = "buffering";
+    render();
+    setTimeout(() => { S.streamSim = "playing"; toast(`已切换至 ${v}（保持进度 ${fmtTime(S.time)}）`); render(); }, 420);
+    return;
+  }
+  if (act === "set-rate") { S.rate = Number(v); S.popMenu = null; render(); return; }
+  if (act === "toggle-fs") { S.fullscreen = !S.fullscreen; render(); return; }
+  if (act === "jump-time") {
+    e.stopPropagation();
+    S.time = Number(v);
+    S.buffered = Math.min(S.duration, S.time + 540);
+    S.playing = true;
+    S.streamSim = "playing";
+    render();
+    return;
+  }
+  if (act === "add-ts-note") {
+    S.notes = [{ id: Date.now(), time: Math.floor(S.time), text: "在当前时间点记下一条随手感想（点击时间胶囊可立即跳回此处）。" }, ...S.notes];
+    render();
+    return;
+  }
+  if (act === "add-frame-note") {
+    S.notes = [{ id: Date.now(), time: Math.floor(S.time), text: `【已截帧 ${fmtTime(S.time)}】经本机 127.0.0.1 流式反代同源绘制，Canvas 无跨域污染。` }, ...S.notes];
+    render();
+    return;
+  }
+  if (act === "start-transcribe") {
+    S.transcriptStatus = "extracting";
+    S.extractPct = 14;
+    render();
+    const tick = setInterval(() => {
+      S.extractPct = Math.min(100, S.extractPct + 29);
+      if (S.extractPct >= 100) {
+        clearInterval(tick);
+        S.transcriptStatus = "ready";
+        toast("音频轨转录完成（仅拉取 22 MB 音频，未下载全片）");
+      }
+      render();
+    }, 450);
+    return;
+  }
+  if (act === "import-srt") { S.transcriptStatus = "ready"; toast("已导入字幕文件"); render(); return; }
+  if (act === "open-cache-tip") { toast("按需缓存任务将写入 online-video-cache，缓存后可完全离线观看"); return; }
+
+  // Scene 3
+  if (act === "toggle-embed-sel") { S.embedSelected = !S.embedSelected; render(); return; }
+  if (act === "select-embed") { S.embedSelected = true; render(); return; }
+  if (act === "toggle-embed-play") {
+    e.stopPropagation();
+    S.embedLoaded = true;
+    S.embedPlaying = !S.embedPlaying;
+    render();
+    return;
+  }
+  if (act === "switch-embed-q") { toast("可在原位切清晰度（1080P 在线流 / 4K 超清流 / 原画直链）"); return; }
+
+  // Scene 4
+  if (act === "add-tab") { S.addTab = v; render(); return; }
+  if (act === "jump-picker") {
+    S.pickerProvider = S.addProvider === "youtube" ? "bilibili" : S.addProvider;
+    S.folderId = S.pickerProvider === "quark" ? "f-scifi" : "root";
+    S.scene = "picker";
+    render();
+    return;
+  }
+  if (act === "jump-picker-p") {
+    S.pickerProvider = v === "youtube" ? "bilibili" : v;
+    S.folderId = S.pickerProvider === "quark" ? "f-scifi" : "root";
+    S.scene = "picker";
+    render();
+    return;
+  }
+
+  // Scene 5
+  if (act === "set-sp") { S.settingsProvider = v; render(); return; }
+  if (act === "quark-logout") { S.quarkLoggedIn = false; toast("已清除本机夸克网盘凭据"); render(); return; }
+  if (act === "quark-lm") { S.quarkLoginMode = v; render(); return; }
+  if (act === "quark-login-sim") { S.quarkLoggedIn = true; toast("夸克网盘已连接（凭据已存入本机安全存储）"); render(); return; }
+  if (act === "quark-mode") { S.quarkMode = v; toast("已更新默认播放策略"); render(); return; }
+  if (act === "ol-mode") { S.olDraft = { ...S.olDraft, mode: v }; render(); return; }
+  if (act === "ol-revert") { S.olDraft = { ...S.olSaved }; render(); return; }
+  if (act === "ol-save") { S.olSaved = { ...S.olDraft }; toast("OpenList 配置已保存，连接测试通过（发现 3 个挂载目录）"); render(); return; }
+
+  // Scene 6
+  if (act === "go-settings-quark") { S.scene = "settings"; S.settingsProvider = "quark"; S.quarkLoggedIn = false; render(); return; }
+  if (act === "edge-toast-retry") { toast("已重新请求播放源"); return; }
+  if (act === "toggle-codec") { S.codecSwitched = !S.codecSwitched; render(); return; }
+  if (act === "edge-toast-ext") { toast("已复制当前代理播放地址或移交系统播放器"); return; }
+  if (act === "toggle-edge-retry") { S.edgeRetryFixed = !S.edgeRetryFixed; render(); return; }
+});
+
+render();
+</script>
+</body>
+</html>

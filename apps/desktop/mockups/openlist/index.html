@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenList 插件 · 交互设计稿</title>
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/components.css" />
+</head>
+<body>
+  <header class="stage-bar">
+    <div class="stage-title">
+      <h1>OpenList 插件 · 交互设计稿</h1>
+      <span>自托管多存储统一浏览 · 视频与音频共用连接</span>
+    </div>
+
+    <nav class="scene-tabs" aria-label="预览场景">
+      <button type="button" class="scene-tab active" data-scene-tab="settings">1. 插件设置</button>
+      <button type="button" class="scene-tab" data-scene-tab="picker">2. Picker 交互</button>
+      <button type="button" class="scene-tab" data-scene-tab="states">3. Picker 状态矩阵（10 态）</button>
+    </nav>
+  </header>
+
+  <main class="stage-canvas">
+    <section id="scene-settings" class="scene-panel"></section>
+    <section id="scene-picker" class="scene-panel" hidden></section>
+    <section id="scene-states" class="scene-panel" hidden></section>
+  </main>
+
+  <div id="toast-host" class="toast-host" aria-live="polite"></div>
+
+  <script src="./scripts/ui.js"></script>
+  <script src="./scripts/data.js"></script>
+  <script src="./scripts/settings-view.js"></script>
+  <script src="./scripts/picker-interactive.js"></script>
+  <script src="./scripts/picker-states.js"></script>
+  <script>
+    (function () {
+      const root = window.OpenListMockup;
+      const scenes = ["settings", "picker", "states"];
+
+      function switchScene(target) {
+        if (!scenes.includes(target)) return;
+        root.ui.closeSelectPopover();
+        scenes.forEach((name) => {
+          const panel = document.getElementById("scene-" + name);
+          const tab = document.querySelector('[data-scene-tab="' + name + '"]');
+          if (panel) panel.hidden = name !== target;
+          if (tab) tab.classList.toggle("active", name === target);
+        });
+      }
+
+      root.switchScene = switchScene;
+
+      document.querySelectorAll("[data-scene-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => switchScene(btn.getAttribute("data-scene-tab")));
+      });
+
+      root.settingsView.bindEvents();
+      root.pickerInteractive.bindEvents();
+      root.pickerStates.bindEvents();
+
+      root.settingsView.render();
+      root.pickerInteractive.render();
+      root.pickerStates.render();
+    })();
+  </script>
+</body>
+</html>
