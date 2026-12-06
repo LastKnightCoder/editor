@@ -24,11 +24,13 @@ const SYSTEM_GROUPS: Array<{
 ];
 
 const GROUP_DIRECTORY_SQL =
-  "SELECT id,title,is_archived,(is_archived=0) AS writable,color,create_time,(COALESCE(is_system,0)=0) AS editable FROM todo_group";
+  "SELECT id,title,is_archived,(is_archived=0) AS writable,color,create_time,(COALESCE(is_system,0)=0) AS editable,COALESCE(is_system,0) AS is_system,system_type FROM todo_group";
 interface GroupDirectoryRow {
   color: string | null;
   create_time: number;
   editable: number;
+  is_system: number;
+  system_type: string | null;
   id: number;
   title: string;
   is_archived: number | null;
@@ -119,6 +121,7 @@ export default class TodoGroupTable {
       color: row.color ?? undefined,
       createTime: row.create_time,
       editable: !!row.editable,
+      kind: !row.is_system ? "user" : row.system_type === "inbox" ? "inbox" : "system",
       title: row.title,
       isArchived: !!row.is_archived,
       writable: !!row.writable,

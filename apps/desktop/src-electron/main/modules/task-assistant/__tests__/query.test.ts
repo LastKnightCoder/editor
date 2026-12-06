@@ -85,6 +85,33 @@ describe("统一只读查询", () => {
     expect(result.items.every(item => !item.writable && !!item.occurrence)).toBe(true);
     expect(db.prepare("SELECT count(*) n FROM calendar_event").get()).toEqual(before);
   });
+  it("目录单项和分页均保留真实角色，归档不改变用户项目角色", () => {
+    const inbox = must(TodoGroupTable.getInboxGroup(db), "收件箱");
+    const system = must(
+      TodoGroupTable.getSystemGroups(db).find(group => group.systemType === "all"),
+      "系统筛选目录"
+    );
+    const roles = [
+      { id: inbox.id, kind: "inbox", editable: false },
+      { id: groupId, kind: "user", editable: true },
+      { id: system.id, kind: "system", editable: false },
+    ];
+    const page = TodoGroupTable.queryDirectoryItems(db, { afterId: 0, limit: 50 });
+    for (const role of roles) {
+      const item = TodoGroupTable.getDirectoryItem(db, role.id);
+      expect(item).toMatchObject(role);
+      expect(page.find(entry => entry.id === role.id)).toEqual(item);
+    }
+
+    TodoGroupTable.archiveGroup(db, { id: String(groupId), isArchived: true });
+    const archived = TodoGroupTable.getDirectoryItem(db, groupId);
+    expect(archived).toMatchObject({ kind: "user", editable: true, writable: false });
+    expect(
+      TodoGroupTable.queryDirectoryItems(db, { afterId: 0, archived: true, limit: 50 }).find(
+        entry => entry.id === groupId
+      )
+    ).toEqual(archived);
+  });
   it("目录分页游标绑定归档条件，避免混用时漏掉目录", () => {
     const first = queryDirectories(db, "todo-list", { limit: 1 });
     expect(first.items[0]).toMatchObject({ writable: true, archived: false });
