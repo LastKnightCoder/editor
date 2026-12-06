@@ -4,7 +4,11 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkPdfCitation from "@/utils/remark-pdf-citation";
 import { describe, expect, it } from "vitest";
+import { Node } from "slate";
+import { parseMindMapList } from "@/components/ChatSidebar/MindMapRenderer/parseMindMapList";
+import type { MindMapNodeData } from "@/components/MindMap/types";
 import remarkVlCitation from "@/utils/remark-vl-citation";
+import { getMarkdown, importFromMarkdown } from "@/utils/markdown";
 import {
   buildVLCitationDirective,
   formatVLCitationDirective,
@@ -205,6 +209,35 @@ describe("parseVLCitationDirective / sanitizeVLCitationsInMarkdown / stripVLCita
       stripVLCitationDirectives("Raft 保证强一致性 :vlref[论文 L5]{resourceId=1 startLine=5} 。")
     ).toBe("Raft 保证强一致性。");
   });
+
+  it.each(["", " :vlref[资料]{resourceId=1}"])(
+    "清除引用后保存再读取思维导图仍保留父子层级（引用：%s）",
+    citation => {
+      // 回归：保存前压缩连续空格曾抹掉列表缩进，生成过程正常、产物却报多个根节点。
+      const source = [
+        "- 哲学史",
+        `  - 古希腊${citation}`,
+        `    - 柏拉图${citation}`,
+        `  - 近代${citation}`,
+        `    - 康德${citation}`,
+      ].join("\n");
+      const saved = importFromMarkdown(stripVLCitationDirectives(source));
+      const tree = parseMindMapList(getMarkdown(saved));
+      const outline = (node: MindMapNodeData | null): unknown =>
+        node && {
+          text: node.text.map(child => Node.string(child)).join("\n"),
+          children: node.children?.map(outline) ?? [],
+        };
+
+      expect(outline(tree)).toEqual({
+        text: "哲学史",
+        children: [
+          { text: "古希腊", children: [{ text: "柏拉图", children: [] }] },
+          { text: "近代", children: [{ text: "康德", children: [] }] },
+        ],
+      });
+    }
+  );
 });
 
 it("清洗拒绝显式跨来源与范围外引用，只为缺失身份补齐当前来源", () => {

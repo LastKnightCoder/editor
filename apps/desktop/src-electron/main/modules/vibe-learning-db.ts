@@ -263,7 +263,7 @@ class VibeLearningDBManager implements Module {
       .get() as { sql: string } | undefined;
     const matched = table?.sql.match(/\bvec_embedding\s+FLOAT\s*\[\s*(\d+)\s*\]/i);
     const currentDimensions = matched ? Number(matched[1]) : null;
-    const vecDimensions = dimensions ?? this.currentVecDimensions ?? currentDimensions ?? 3072;
+    const vecDimensions = dimensions ?? this.currentVecDimensions ?? currentDimensions ?? 1024;
     if (currentDimensions === vecDimensions) return;
 
     this.replaceVecTable(db, vecDimensions);
@@ -347,7 +347,7 @@ class VibeLearningDBManager implements Module {
    * 获取当前向量维度
    */
   getVecDimensions(): number {
-    return this.currentVecDimensions ?? 3072;
+    return this.currentVecDimensions ?? 1024;
   }
 
   /**

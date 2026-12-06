@@ -319,9 +319,10 @@ export function formatVLCitationDirective(target: VLCitationTarget): string {
 
 /** 剥离文本中的 :vlref[...] 指令（用于导图或测验解析去重） */
 export function stripVLCitationDirectives(text: string): string {
+  // 行首缩进承载 Markdown 列表层级，只压缩正文中的连续空格。
   return text
     .replace(VL_CITATION_DIRECTIVE_REGEX, "")
-    .replace(/[ \t]{2,}/g, " ")
+    .replace(/(\S)[ \t]{2,}/g, "$1 ")
     .replace(/[ \t]+([，。；：！？,.;:!?])/g, "$1")
     .trim();
 }
