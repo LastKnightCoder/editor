@@ -58,6 +58,7 @@ import { Ledger, LedgerHeader, PresetLegend } from "../components/Ledger";
 import { AllOverview } from "../components/AllOverview";
 import { RangeNav } from "../components/RangeNav";
 import { PresetDot } from "../components/PomodoroBits";
+import { useAppContextProvider } from "@/hooks/useAppContextProvider";
 import { PresetEditorPopover } from "../components/PresetEditorPopover";
 import { SessionPeekPopover } from "../components/SessionPeekPopover";
 import type { BindChoice } from "../components/BindPicker";
@@ -141,6 +142,20 @@ export function PomodoroView() {
   const earliest = useEarliestDay();
   const mutations = usePomodoroMutations();
   useInvalidateOnSessionEnd();
+  useAppContextProvider("pomodoro-view", "番茄专注", () => ({
+    activeSession: live
+      ? {
+          id: live.id,
+          presetId: live.presetId,
+          status: live.status,
+          boundTodoId: live.boundTodoId ?? null,
+          boundEventId: live.boundEventId ?? null,
+          boundTitle: live.boundTitle ?? null,
+          cycle: live.cycle ?? null,
+        }
+      : null,
+    activePresetCount: presets.active.length,
+  }));
   const [pendingBind, setPendingBind] = useState<BindChoice | null>(null);
   // 有事件先去日程（任务型事件也在那里）；事件已删时日程页安全兜底
   const openBinding = (session: PomodoroSession) => {

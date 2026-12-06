@@ -25,6 +25,11 @@ import { getChatDatabase } from "@/services/chatDatabase";
 import { presenceAgentOf, reportAgentPresence } from "@/services/agent-presence";
 import { bindDatabaseCommands } from "@/services/command-context";
 import { getAgentPermission } from "@/commands/content";
+import { findOneArticle } from "@/commands/article";
+import { getScopedCard } from "@/commands/card";
+import { getDiaryMoment } from "@/commands/diary";
+import { locateEntity } from "@/commands/entity";
+import { getProjectItemById } from "@/commands/project";
 import { isElectron } from "@/electron";
 import { findContentBlockPath } from "@/services/content-editing/locator";
 import { getSnapshot } from "@/services/content-editing/snapshot-store";
@@ -228,9 +233,183 @@ const contentTargetSchema = {
 export const contentEditToolsProvider: MCPProviderDefinition = {
   id: "content-edit-tools",
   name: "内容编辑工具",
-  description: "提供全文改写、范围定位、批量编辑和快速创作能力",
+  description: "提供全文改写、范围定位、批量编辑、实体正文 ID 解析和快速创作能力",
   defaultEnabled: true,
   tools: () => [
+    {
+      name: "resolve_entity_content_id",
+      displayName: "解析实体正文 ID",
+      risk: "read",
+      description:
+        "在实体 ID 与正文 contentId 之间互相解析。传入 entityType + entityId 时返回该实体对应的 contentId；只传 contentId 时反查所属实体类型与实体 ID。",
+      parameters: {
+        type: "object",
+        properties: {
+          entityType: {
+            type: "string",
+            enum: ["card", "article", "project-item", "diary-moment"],
+            description: "正向解析时的实体类型。",
+          },
+          entityId: {
+            type: "integer",
+            minimum: 1,
+            description:
+              "正向解析时的实体 ID（cardId / articleId / projectItemId / diarySegmentId）。",
+          },
+          contentId: {
+            type: "integer",
+            minimum: 1,
+            description: "反向解析时的正文 contentId，用于反查所属实体。",
+          },
+        } as Record<string, ToolParameterSchema>,
+        required: [],
+        additionalProperties: false,
+      },
+      executor: async (args, context) => {
+        const entityType = args.entityType as
+          | "card"
+          | "article"
+          | "project-item"
+          | "diary-moment"
+          | undefined;
+        const entityId =
+          typeof args.entityId === "number" &&
+          Number.isSafeInteger(args.entityId) &&
+          args.entityId > 0
+            ? args.entityId
+            : null;
+        const contentId =
+          typeof args.contentId === "number" &&
+          Number.isSafeInteger(args.contentId) &&
+          args.contentId > 0
+            ? args.contentId
+            : null;
+        const databaseName = context?.databaseName ?? getChatDatabase();
+        const commands = bindDatabaseCommands(
+          { getScopedCard, findOneArticle, getProjectItemById, getDiaryMoment, locateEntity },
+          { ...context, databaseName }
+        );
+
+        try {
+          if (entityType && entityId) {
+            if (entityType === "card") {
+              const card = await commands.getScopedCard(databaseName, entityId);
+              if (!card?.contentId) {
+                return {
+                  content: JSON.stringify(
+                    toToolError("ENTITY_NOT_FOUND", `卡片 ${entityId} 不存在或没有关联正文`)
+                  ),
+                };
+              }
+              return {
+                content: JSON.stringify({
+                  success: true,
+                  entityType,
+                  entityId,
+                  contentId: card.contentId,
+                }),
+              };
+            }
+            if (entityType === "article") {
+              const article = await commands.findOneArticle(entityId);
+              if (!article?.contentId) {
+                return {
+                  content: JSON.stringify(
+                    toToolError("ENTITY_NOT_FOUND", `文章 ${entityId} 不存在或没有关联正文`)
+                  ),
+                };
+              }
+              return {
+                content: JSON.stringify({
+                  success: true,
+                  entityType,
+                  entityId,
+                  contentId: article.contentId,
+                  title: article.title,
+                }),
+              };
+            }
+            if (entityType === "project-item") {
+              const item = await commands.getProjectItemById(entityId);
+              if (!item?.contentId) {
+                return {
+                  content: JSON.stringify(
+                    toToolError("ENTITY_NOT_FOUND", `项目文档 ${entityId} 不存在或没有关联正文`)
+                  ),
+                };
+              }
+              return {
+                content: JSON.stringify({
+                  success: true,
+                  entityType,
+                  entityId,
+                  contentId: item.contentId,
+                  title: item.title,
+                  projects: item.projects,
+                }),
+              };
+            }
+            const moment = await commands.getDiaryMoment(entityId);
+            if (!moment?.contentId) {
+              return {
+                content: JSON.stringify(
+                  toToolError("ENTITY_NOT_FOUND", `日记片段 ${entityId} 不存在或没有关联正文`)
+                ),
+              };
+            }
+            return {
+              content: JSON.stringify({
+                success: true,
+                entityType,
+                entityId,
+                contentId: moment.contentId,
+                diaryId: moment.diaryId,
+                date: moment.entryDate,
+              }),
+            };
+          }
+
+          if (contentId) {
+            const located = await commands.locateEntity({ contentId });
+            if (!located) {
+              return {
+                content: JSON.stringify(
+                  toToolError("ENTITY_NOT_FOUND", `正文 ${contentId} 未找到归属实体`)
+                ),
+              };
+            }
+            return {
+              content: JSON.stringify({
+                success: true,
+                contentId,
+                entityType: located.kind,
+                entityId: located.id,
+                ...(located.title !== undefined ? { title: located.title } : {}),
+                ...(located.projectId !== undefined ? { projectId: located.projectId } : {}),
+                ...(located.date !== undefined ? { date: located.date } : {}),
+                ...(located.diaryId !== undefined ? { diaryId: located.diaryId } : {}),
+              }),
+            };
+          }
+
+          return {
+            content: JSON.stringify(
+              toToolError(
+                "INVALID_ARGUMENTS",
+                "请提供 entityType + entityId（正向解析）或 contentId（反向定位）。"
+              )
+            ),
+            isParameterError: true,
+          };
+        } catch (error) {
+          return {
+            content: JSON.stringify(
+              toToolError("RESOLVE_FAILED", error instanceof Error ? error.message : String(error))
+            ),
+          };
+        }
+      },
+    },
     {
       name: "get_content_markdown",
       risk: "read",

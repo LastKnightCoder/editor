@@ -17,6 +17,7 @@ import {
   useRecordDatabaseOpen,
 } from "../queries";
 import { useDatabasesI18n } from "../i18n";
+import { useAppContextProvider } from "@/hooks/useAppContextProvider";
 
 const DatabaseDetailView = memo(() => {
   const { t } = useDatabasesI18n();
@@ -24,6 +25,17 @@ const DatabaseDetailView = memo(() => {
   const { navigator } = usePage();
   const { item, loading } = useDatabaseDetail(id);
   useRecordDatabaseOpen(id, !!item);
+  useAppContextProvider("database-detail", "数据表详情", () =>
+    item
+      ? {
+          databaseItemId: item.id,
+          dataTableId: item.dataTableId,
+          title: item.title,
+          archived: Boolean(item.archived),
+          pinned: Boolean(item.pinned),
+        }
+      : null
+  );
   const { items } = useDatabasesSnapshot();
   const mutations = useDatabaseMutations();
   const [switcherOpen, setSwitcherOpen] = useState(false);

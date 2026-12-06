@@ -1,6 +1,13 @@
 import { createArticle, deleteArticle, patchScopedArticle } from "@/commands/article";
 import { createScopedCard, deleteScopedCard } from "@/commands/card";
-import { mutateProjectDocument, updateProjectItemMetadata } from "@/commands/project";
+import {
+  createProject,
+  deleteProject,
+  getProjectById,
+  mutateProjectDocument,
+  updateProject,
+  updateProjectItemMetadata,
+} from "@/commands/project";
 import { DEFAULT_CARD_CONTENT } from "@/constants/card";
 import { queryClient } from "@/queryClient";
 import { bindDatabaseCommands } from "@/services/command-context";
@@ -9,6 +16,7 @@ import { mergeCardIntoCache, removeCardFromCache } from "@/features/cards/cache"
 import type { ToolDefinition, ToolExecutionContext, ToolJsonSchema } from "@/types/tool";
 import { getContentLength } from "@/utils/helper";
 import { defaultProjectItemEventBus } from "@/utils/event-bus/project-item-event-bus";
+import type { Descendant } from "slate";
 import type { MCPProviderDefinition } from "./types";
 
 type Args = Record<string, unknown>;
@@ -18,6 +26,10 @@ const writeCommands = {
   createArticle,
   deleteArticle,
   patchScopedArticle,
+  createProject,
+  updateProject,
+  deleteProject,
+  getProjectById,
   mutateProjectDocument,
   updateProjectItemMetadata,
 };
@@ -184,13 +196,144 @@ function readPosition(args: Args) {
   return { projectId: integer(args, "projectId"), parentId: integer(args, "parentId", 0) };
 }
 
+const descriptionToDescendants = (value: string): Descendant[] =>
+  value.trim()
+    ? ([
+        {
+          type: "paragraph",
+          children: [{ type: "formatted", text: value.trim() }],
+        },
+      ] as Descendant[])
+    : [];
+
 export const projectDocumentToolsProvider: MCPProviderDefinition = {
   id: "project-document-tools",
-  name: "项目文档工具",
-  description: "新建、关联、移除和移动项目目录中的文档，修改文档及关联内容的标题。",
+  name: "项目与文档工具",
+  description:
+    "新建、编辑、置顶、归档和删除项目，以及新建、关联、移除、移动项目文档并修改文档标题和标签。",
   defaultEnabled: true,
   tools: () => [
+    writeTool(
+      "manage_project",
+      "管理项目",
+      "新建、修改信息、置顶/取消置顶、归档/恢复或删除项目。归档会自动取消置顶。查询已有项目列表可用 sql_query 查询 projects 表。",
+      {
+        action: {
+          type: "string",
+          enum: ["create", "update", "set_pinned", "set_archived", "delete"],
+          description: "项目操作类型。",
+        },
+        projectId: { ...positiveId, description: "除 create 外的必填项目 ID。" },
+        title: { ...title, minLength: 1, description: "项目名称（create 必填，update 可选）。" },
+        description: { type: "string", description: "项目简介文本（create / update 可选）。" },
+        pinned: { type: "boolean", description: "action=set_pinned 时必填。" },
+        archived: { type: "boolean", description: "action=set_archived 时必填。" },
+      },
+      ["action"],
+      ["projects"],
+      async (args, commands) => {
+        const action = String(args.action ?? "");
+        if (action === "create") {
+          const nextTitle = stringArg(args, "title", true).trim();
+          const desc = descriptionToDescendants(stringArg(args, "description"));
+          const project = await commands.createProject({
+            title: nextTitle,
+            desc,
+            children: [],
+            archived: false,
+            pinned: false,
+          });
+          return {
+            action,
+            projectId: project.id,
+            title: project.title,
+            archived: Boolean(project.archived),
+            pinned: Boolean(project.pinned),
+          };
+        }
+        const projectId = integer(args, "projectId");
+        if (action === "delete") {
+          const deleted = await commands.deleteProject(projectId);
+          if (!deleted) throw new Error("项目不存在或已删除");
+          return { action, projectId, deleted: true };
+        }
+        const current = await commands.getProjectById(projectId);
+        if (!current) throw new Error("项目不存在或已删除");
+        if (action === "update") {
+          const nextTitle =
+            args.title !== undefined ? stringArg(args, "title", true).trim() : current.title;
+          const nextDesc =
+            args.description !== undefined
+              ? descriptionToDescendants(stringArg(args, "description"))
+              : current.desc;
+          const updated = await commands.updateProject({
+            ...current,
+            title: nextTitle,
+            desc: nextDesc,
+          });
+          return {
+            action,
+            projectId: updated.id,
+            title: updated.title,
+            archived: Boolean(updated.archived),
+            pinned: Boolean(updated.pinned),
+          };
+        }
+        if (action === "set_pinned") {
+          if (typeof args.pinned !== "boolean") throw new Error("pinned 必须是布尔值");
+          const updated = await commands.updateProject({ ...current, pinned: args.pinned });
+          return { action, projectId: updated.id, pinned: Boolean(updated.pinned) };
+        }
+        if (action === "set_archived") {
+          if (typeof args.archived !== "boolean") throw new Error("archived 必须是布尔值");
+          const updated = await commands.updateProject({
+            ...current,
+            archived: args.archived,
+            pinned: args.archived ? false : current.pinned,
+          });
+          return {
+            action,
+            projectId: updated.id,
+            archived: Boolean(updated.archived),
+            pinned: Boolean(updated.pinned),
+          };
+        }
+        throw new Error(`不支持的 action：${action}`);
+      }
+    ),
     titleWriteTool("project_document"),
+    writeTool(
+      "update_project_document_tags",
+      "修改项目文档标签",
+      "整体替换项目文档的 tags 标签列表，传 [] 清空标签；自动去首尾空白与重复项。仅增删部分标签时先查询当前标签再提交完整列表。documentId 是项目文档实体 ID，不是 contentId。",
+      {
+        documentId: { ...positiveId, description: "项目文档实体 ID，不是 contentId。" },
+        tags: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          description: "更新后的完整标签名称列表，传 [] 清空。",
+        },
+      },
+      ["documentId", "tags"],
+      ["projects"],
+      async (args, commands, databaseName) => {
+        if (!Array.isArray(args.tags)) throw new Error("tags 必须是标签名称字符串数组");
+        const id = integer(args, "documentId");
+        const nextTags = readTags(args.tags);
+        const item = await commands.updateProjectItemMetadata({ id, tags: nextTags });
+        if (!item) throw new Error("项目文档不存在或已删除");
+        if (activeDatabase(databaseName)) {
+          defaultProjectItemEventBus
+            .createEditor()
+            .publishProjectItemEvent("project-item:updated", item);
+        }
+        return {
+          documentId: item.id,
+          contentId: item.contentId,
+          tags: item.tags ?? nextTags,
+        };
+      }
+    ),
     writeTool(
       "create_project_document",
       "新建项目文档",

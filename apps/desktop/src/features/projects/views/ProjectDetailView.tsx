@@ -11,6 +11,7 @@ import { usePage, usePageParams, usePageBreadcrumb } from "@/page/PageProvider";
 import { Button, IconButton, Loading, Tooltip } from "@tau/ui";
 import { useProjectDetail, useRecordProjectOpen } from "../queries";
 import { selectTreeCollapsed, useProjectTreeStore } from "../projectTreeStore";
+import { useAppContextProvider } from "@/hooks/useAppContextProvider";
 import ProjectView from "../components/ProjectView";
 
 export function ProjectDetailView() {
@@ -18,6 +19,17 @@ export function ProjectDetailView() {
   const { id, itemId, review } = usePageParams<{ id: number; itemId?: number; review?: string }>();
   const { project, loading } = useProjectDetail(id);
   useRecordProjectOpen(id, itemId, !!project);
+  useAppContextProvider("project-detail", "项目详情", () =>
+    project
+      ? {
+          projectId: project.id,
+          title: project.title,
+          itemId: itemId ?? null,
+          archived: Boolean(project.archived),
+          pinned: Boolean(project.pinned),
+        }
+      : null
+  );
   const { navigator } = usePage();
   const treeCollapsed = useProjectTreeStore(selectTreeCollapsed);
   const toggleTree = useProjectTreeStore(s => s.toggle);

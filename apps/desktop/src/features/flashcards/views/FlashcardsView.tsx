@@ -47,6 +47,7 @@ import {
 
 import { useDeferredCardDelete } from "../hooks/useDeferredCardDelete";
 import { useNow } from "../hooks/useNow";
+import { useAppContextProvider } from "@/hooks/useAppContextProvider";
 
 const PAGE_KEY = "review";
 
@@ -72,6 +73,18 @@ export function FlashcardsView() {
   const [deletingDeck, setDeletingDeck] = useState<FlashcardDeck | null>(null);
 
   const { pendingDelete, scheduleDelete } = useDeferredCardDelete(mutations);
+
+  useAppContextProvider("flashcard-view", "闪卡复习台", () => {
+    if (!snapshot) return null;
+    const activeDeck = deckId != null ? (snapshot.decks.find(d => d.id === deckId) ?? null) : null;
+    return {
+      selectedDeckId: deckId,
+      selectedDeckName: activeDeck?.name ?? null,
+      isReviewing: Boolean(review),
+      deckCount: snapshot.decks.length,
+      cardCount: snapshot.cards.length,
+    };
+  });
 
   /* ---------- 派生 ---------- */
 

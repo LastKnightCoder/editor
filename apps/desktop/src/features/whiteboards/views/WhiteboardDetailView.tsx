@@ -42,6 +42,7 @@ import {
 import { useWhiteboardChromeI18n, whiteboardChromeTranslator } from "../i18n-chrome";
 import { displayTitle } from "../format";
 import { useWhiteboardI18n, type WhiteboardTranslator } from "../i18n";
+import { useAppContextProvider } from "@/hooks/useAppContextProvider";
 
 const PAGE_KEY = "whiteboard-detail";
 
@@ -88,6 +89,18 @@ function Detail({ id, page, trailParam }: { id: number; page?: number; trailPara
       | { documentId?: string }
       | undefined
   )?.documentId;
+  useAppContextProvider("whiteboard-detail", "白板详情", () =>
+    board
+      ? {
+          whiteboardId: board.id,
+          title: board.title,
+          documentId: board.documentId ?? documentId ?? null,
+          activePageId: activeId,
+          activePageName: activePage?.name ?? null,
+          pages,
+        }
+      : null
+  );
   const documentPage = (contentId: number) => {
     const pageId = (
       board?.whiteboardContentList.find(item => item.id === contentId)?.data as

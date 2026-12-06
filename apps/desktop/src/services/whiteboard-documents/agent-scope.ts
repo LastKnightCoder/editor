@@ -20,6 +20,11 @@ const normalizeDb = (name?: string) => (name ? name.replace(/\.db$/, "") : "");
 
 const hosts = new Map<string, ActiveWhiteboardHost>();
 const targetToHostId = new Map<string, string>();
+const hostListeners = new Set<(host: ActiveWhiteboardHost) => void>();
+
+const notifyHostRegistered = (host: ActiveWhiteboardHost) => {
+  for (const listener of [...hostListeners]) listener(host);
+};
 
 const purgeTargetsForHost = (hostId: string) => {
   for (const [target, mappedHostId] of targetToHostId) {
@@ -46,6 +51,7 @@ export function registerActiveWhiteboardHost(host: ActiveWhiteboardHost): () => 
     onAbort();
   } else {
     host.lifetime.addEventListener("abort", onAbort, { once: true });
+    notifyHostRegistered(host);
   }
   return () => {
     host.lifetime.removeEventListener("abort", onAbort);
@@ -74,6 +80,46 @@ export function resolveActiveWhiteboardHost(databaseName?: string): ActiveWhiteb
 
 export function listActiveWhiteboardHosts(): ActiveWhiteboardHost[] {
   return [...hosts.values()].filter(host => !host.lifetime.aborted);
+}
+
+/** 等待匹配资料库（及可选 documentId）的白板宿主登记就绪；超时或取消返回 null */
+export function waitForActiveWhiteboardHost(options: {
+  databaseName?: string;
+  documentId?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<ActiveWhiteboardHost | null> {
+  const expectedDb = normalizeDb(options.databaseName);
+  const matches = (host: ActiveWhiteboardHost) =>
+    !host.lifetime.aborted &&
+    (!expectedDb || normalizeDb(host.databaseName) === expectedDb) &&
+    (!options.documentId || host.documentId === options.documentId);
+
+  const existing = [...hosts.values()].find(matches);
+  if (existing) return Promise.resolve(existing);
+  if (options.signal?.aborted) return Promise.resolve(null);
+
+  const timeoutMs = Math.max(0, options.timeoutMs ?? 3000);
+  if (timeoutMs === 0) return Promise.resolve(null);
+
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = (host: ActiveWhiteboardHost | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      hostListeners.delete(onHost);
+      options.signal?.removeEventListener("abort", onAbort);
+      resolve(host);
+    };
+    const onHost = (host: ActiveWhiteboardHost) => {
+      if (matches(host)) finish(host);
+    };
+    const onAbort = () => finish(null);
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    hostListeners.add(onHost);
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /** 静态 whiteboard-tools Provider 的统一执行路由：按当前活跃宿主或已签发 target 精确分发 */

@@ -12,6 +12,24 @@ vi.mock("@/commands/extra", () => ({
 
 vi.mock("@/services/page-navigation", () => ({
   getPageNavigation: vi.fn(),
+  openPage: vi.fn(),
+}));
+
+const { activeDbRef, wbMock } = vi.hoisted(() => ({
+  activeDbRef: { value: "libA.db" },
+  wbMock: {
+    getWhiteboardById: vi.fn(),
+  },
+}));
+
+vi.mock("@/stores/useSettingStore", () => ({
+  default: {
+    getState: () => ({ setting: { database: { active: activeDbRef.value } } }),
+  },
+}));
+
+vi.mock("@/commands/white-board", () => ({
+  getWhiteboardById: wbMock.getWhiteboardById,
 }));
 
 vi.mock("@/page/core/pageMeta", () => ({
@@ -30,10 +48,11 @@ vi.mock("@/services/content-editing", () => ({
 }));
 
 import { contextToolsProvider } from "../context-tools";
-import { getPageNavigation } from "@/services/page-navigation";
+import { getPageNavigation, openPage } from "@/services/page-navigation";
 import { getActiveEditingSession } from "@/services/content-editing";
 import { registerAppContextProvider, unregisterAppContextProvider } from "@/services/app-context";
 import { createPluginPageContext } from "@/services/plugin-page-context";
+import { registerActiveWhiteboardHost } from "@/services/whiteboard-documents/agent-scope";
 
 const getTool = (name: string) => {
   const tool = contextToolsProvider.tools().find(item => item.name === name);
@@ -41,10 +60,12 @@ const getTool = (name: string) => {
   return tool;
 };
 
-const runTool = async (name: string) => {
-  const result = await getTool(name).executor({});
-  return JSON.parse((result as { content: string }).content);
+const parseResult = (raw: unknown) => {
+  const content = typeof raw === "string" ? raw : (raw as { content: string }).content;
+  return JSON.parse(content);
 };
+
+const runTool = async (name: string) => parseResult(await getTool(name).executor({}));
 
 describe("context tools provider", () => {
   afterEach(() => {
@@ -166,5 +187,112 @@ describe("context tools provider", () => {
     });
     expect(typeof info.platform).toBe("string");
     expect(typeof info.language).toBe("string");
+  });
+
+  it("同 key 多实例上下文提供器注销互不覆盖", async () => {
+    vi.mocked(getPageNavigation).mockReturnValue({
+      navigator: {} as never,
+      state: { back: [], forward: [] },
+    } as never);
+    vi.mocked(getActiveEditingSession).mockReturnValue(null);
+
+    const disposeA = registerAppContextProvider("test-detail", {
+      label: "旧页",
+      provide: () => ({ id: 1 }),
+    });
+    const disposeB = registerAppContextProvider("test-detail", {
+      label: "新页",
+      provide: () => ({ id: 2 }),
+    });
+    try {
+      disposeA();
+      const data = await runTool("get_current_context");
+      expect(data.details).toEqual([{ key: "test-detail", label: "新页", data: { id: 2 } }]);
+    } finally {
+      disposeB();
+    }
+  });
+
+  it("open_app_target 拒绝跨资料库导航", async () => {
+    activeDbRef.value = "libB.db";
+    const result = await getTool("open_app_target").executor(
+      { targetType: "page", pageKey: "diary" },
+      {
+        databaseName: "libA.db",
+        toolCallId: "1",
+        toolName: "open_app_target",
+        source: "context-tools",
+      }
+    );
+    expect(parseResult(result)).toMatchObject({ ok: false });
+    expect(openPage).not.toHaveBeenCalled();
+    activeDbRef.value = "libA.db";
+  });
+
+  it("open_app_target 打开白板后等待宿主登记就绪，并支持取消", async () => {
+    activeDbRef.value = "libA.db";
+    wbMock.getWhiteboardById.mockResolvedValue({
+      id: 7,
+      title: "架构图",
+      documentId: "doc-wb-7",
+    });
+
+    const lifetime = new AbortController();
+    let releaseHost: (() => void) | undefined;
+    try {
+      const pending = getTool("open_app_target").executor(
+        { targetType: "whiteboard", id: 7 },
+        {
+          databaseName: "libA.db",
+          toolCallId: "2",
+          toolName: "open_app_target",
+          source: "context-tools",
+        }
+      );
+      await vi.waitFor(() => expect(openPage).toHaveBeenCalledWith("whiteboard-detail", { id: 7 }));
+      releaseHost = registerActiveWhiteboardHost({
+        hostId: "wb-test-7",
+        documentId: "doc-wb-7",
+        pageId: "page-main",
+        databaseName: "libA.db",
+        lifetime: lifetime.signal,
+        executors: {},
+      });
+      const done = parseResult(await pending);
+      expect(done).toMatchObject({
+        ok: true,
+        opened: true,
+        whiteboardId: 7,
+        hostReady: true,
+        activePageId: "page-main",
+      });
+    } finally {
+      releaseHost?.();
+    }
+
+    const abortController = new AbortController();
+    wbMock.getWhiteboardById.mockResolvedValue({
+      id: 8,
+      title: "未挂载白板",
+      documentId: "doc-wb-8",
+    });
+    const cancelledPending = getTool("open_app_target").executor(
+      { targetType: "whiteboard", id: 8 },
+      {
+        databaseName: "libA.db",
+        signal: abortController.signal,
+        toolCallId: "3",
+        toolName: "open_app_target",
+        source: "context-tools",
+      }
+    );
+    await vi.waitFor(() => expect(openPage).toHaveBeenCalledWith("whiteboard-detail", { id: 8 }));
+    abortController.abort();
+    expect(parseResult(await cancelledPending)).toMatchObject({
+      ok: true,
+      opened: true,
+      whiteboardId: 8,
+      hostReady: false,
+    });
   });
 });

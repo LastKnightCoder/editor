@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TASK_READ_SCHEMAS, TASK_WRITE_SCHEMAS } from "@tau/shared/task-assistant";
 const request = vi.hoisted(() => vi.fn());
 vi.mock("@/commands/task-assistant", () => ({ taskAssistantRequest: request }));
 import { executeTaskTool, taskAssistantToolsProvider } from "../task-assistant-tools";
@@ -15,8 +16,14 @@ beforeEach(() => {
 describe("任务工具运行协议", () => {
   it("查询与写入分别声明风险，模型不能指定数据库", () => {
     const tools = taskAssistantToolsProvider.tools();
-    expect(tools.filter(tool => tool.risk === "read")).toHaveLength(3);
-    expect(tools.filter(tool => tool.risk === "write")).toHaveLength(10);
+    const readNames = tools.filter(tool => tool.risk === "read").map(tool => tool.name);
+    const writeNames = tools.filter(tool => tool.risk === "write").map(tool => tool.name);
+    expect(readNames).toEqual(Object.keys(TASK_READ_SCHEMAS));
+    expect(writeNames).toEqual([
+      ...Object.keys(TASK_WRITE_SCHEMAS),
+      "manage_task_directory",
+      "manage_task_relation",
+    ]);
     expect(tools.every(tool => !tool.parameters.properties.databaseName)).toBe(true);
   });
   it("批次保留逐项结果，绑定原库并明确部分失败", async () => {

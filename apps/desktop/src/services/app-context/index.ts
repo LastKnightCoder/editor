@@ -16,26 +16,44 @@ export interface AppContextProvider {
   provide: () => unknown;
 }
 
-const providers = new Map<string, AppContextProvider>();
+interface StoredProvider {
+  id: symbol;
+  provider: AppContextProvider;
+}
 
-export function registerAppContextProvider(key: string, provider: AppContextProvider): void {
-  providers.set(key, provider);
+const providers = new Map<string, StoredProvider[]>();
+
+export function registerAppContextProvider(key: string, provider: AppContextProvider): () => void {
+  const entry: StoredProvider = { id: Symbol(key), provider };
+  const list = providers.get(key) ?? [];
+  providers.set(key, [...list, entry]);
+  return () => {
+    const current = providers.get(key);
+    if (!current) return;
+    const next = current.filter(item => item.id !== entry.id);
+    if (next.length > 0) providers.set(key, next);
+    else providers.delete(key);
+  };
 }
 
 export function unregisterAppContextProvider(key: string): void {
   providers.delete(key);
 }
 
-/** 聚合当前全部上下文；单个 provider 抛错只跳过自身，不影响整体 */
+/** 聚合当前全部上下文；同 key 取最近登记且返回非空的提供器，单个抛错只跳过自身 */
 export function collectAppContext(): AppContextSnapshot[] {
   const snapshots: AppContextSnapshot[] = [];
-  for (const [key, provider] of providers) {
-    try {
-      const data = provider.provide();
-      if (data == null) continue;
-      snapshots.push({ key, label: provider.label, data });
-    } catch (error) {
-      console.warn("[AppContext] provider failed", { key, error });
+  for (const [key, list] of providers) {
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      const { provider } = list[index];
+      try {
+        const data = provider.provide();
+        if (data == null) continue;
+        snapshots.push({ key, label: provider.label, data });
+        break;
+      } catch (error) {
+        console.warn("[AppContext] provider failed", { key, error });
+      }
     }
   }
   return snapshots;

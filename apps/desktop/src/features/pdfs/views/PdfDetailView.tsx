@@ -47,6 +47,7 @@ import {
   type ReadingPosition,
 } from "../reader/readingPosition";
 import { saveThumbnailFromBytes } from "../thumbnails";
+import { useAppContextProvider } from "@/hooks/useAppContextProvider";
 
 const PAGE_KEY = "pdf-detail";
 /** 阅读位置写回的防抖：连续滚动只落最后的位置 */
@@ -239,6 +240,15 @@ function PdfReaderPage({ pdf, annotationId }: { pdf: Pdf; annotationId: number |
   const [currentPage, setCurrentPage] = useState<number>(
     page && page > 0 ? page : (initialPosition?.page ?? pdf.lastPage ?? 1)
   );
+  useAppContextProvider("pdf-detail", "PDF 阅读", () => ({
+    pdfId: pdf.id,
+    title,
+    fileName: pdf.fileName,
+    currentPage,
+    pageCount: pdf.pageCount ?? null,
+    readingStatus: pdf.readingStatus ?? "unread",
+    tags: pdf.tags ?? [],
+  }));
 
   const pendingPosition = useRef<{
     database: string;

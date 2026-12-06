@@ -1,18 +1,19 @@
-import { useEffect, useRef } from "react";
-import { registerAppContextProvider, unregisterAppContextProvider } from "@/services/app-context";
+import { useContext, useEffect, useRef } from "react";
+import { PageViewportContext } from "@/page/viewport";
+import { registerAppContextProvider } from "@/services/app-context";
 
-/** 视图挂载期间登记一个应用上下文提供器；label / provide 经 ref 保鲜，调用方无需传稳定引用 */
+/** 视图挂载期间登记一个应用上下文提供器；保活隐藏时返回 null，不覆盖前台同类页面 */
 export function useAppContextProvider(key: string, label: string, provide: () => unknown) {
-  const ref = useRef({ label, provide });
-  ref.current = { label, provide };
+  const viewport = useContext(PageViewportContext);
+  const ref = useRef({ label, provide, viewport });
+  ref.current = { label, provide, viewport };
 
   useEffect(() => {
-    registerAppContextProvider(key, {
+    return registerAppContextProvider(key, {
       get label() {
         return ref.current.label;
       },
-      provide: () => ref.current.provide(),
+      provide: () => (ref.current.viewport?.active === false ? null : ref.current.provide()),
     });
-    return () => unregisterAppContextProvider(key);
   }, [key]);
 }
