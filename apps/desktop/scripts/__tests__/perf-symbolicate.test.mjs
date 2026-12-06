@@ -98,6 +98,62 @@ test("真实压缩堆栈和 CPU 零基位置都还原到同一源码行，图结
   await assert.rejects(readFile(`${generated}.map`), { code: "ENOENT" });
 });
 
+test("磁盘 map 未保留时仍归档构建中的映射，并保留嵌套 worker 与生成代码", async () => {
+  // 构建结果已有完整 map 时，归档不能因磁盘副本缺失而中断。
+  const outDir = path.join(directory, "memory-dist");
+  const codeFile = path.join(outDir, "assets/probe.mjs");
+  const output = await build({
+    entryPoints: [path.join(directory, "src/probe.mjs")],
+    outfile: codeFile,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    minify: true,
+    sourcemap: "external",
+    write: false,
+  });
+  const code = output.outputFiles.find(file => file.path === codeFile);
+  const mapFile = output.outputFiles.find(file => file.path === `${codeFile}.map`);
+  assert(code && mapFile, "真实构建应提供代码与映射");
+  const map = JSON.parse(mapFile.text);
+  const originalMap = structuredClone(map);
+  await mkdir(path.dirname(codeFile), { recursive: true });
+  await writeFile(codeFile, code.contents);
+  await writeFile(path.join(outDir, "assets/worker.mjs"), code.contents);
+  await writeFile(path.join(outDir, "assets/worker.mjs.map"), mapFile.contents);
+  await writeFile(path.join(outDir, "facade.mjs"), "export {};\n");
+  const id = "memory-build";
+  perfSymbolsPlugin(
+    {
+      id,
+      version: "test",
+      revision: "test",
+      directory: path.join(directory, "symbols"),
+      repository: directory,
+    },
+    "renderer"
+  ).writeBundle(
+    { dir: outDir },
+    {
+      probe: { type: "chunk", fileName: "assets/probe.mjs", map },
+      facade: { type: "chunk", fileName: "facade.mjs", map: null },
+    }
+  );
+  assert.deepEqual(map, originalMap, "归档路径规范化不能修改构建器持有的 map");
+  const symbols = new PerfSymbolicator(path.join(directory, "symbols"));
+  for (const url of ["renderer/assets/probe.mjs", "renderer/assets/worker.mjs"]) {
+    const frame = await symbols.locate(id, { ...location, url });
+    assert.equal(frame.original.file, "src/probe.mjs");
+    assert.equal(frame.original.line, 3);
+  }
+  const manifest = JSON.parse(
+    await readFile(path.join(directory, "symbols", id, "manifest-renderer.json"), "utf8")
+  );
+  assert.equal(manifest.files["renderer/facade.mjs"].unmapped, "generated-code");
+  for (const file of [`${codeFile}.map`, path.join(outDir, "assets/worker.mjs.map")])
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+});
+
 test("构建身份或映射完整性不符时明确拒绝，绝不回退到相近版本", async () => {
   const symbols = new PerfSymbolicator(path.join(directory, "symbols"));
   assert.equal((await symbols.locate("other-build", location)).unmapped, "missing-symbols");

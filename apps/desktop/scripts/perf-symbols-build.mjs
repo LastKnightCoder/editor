@@ -54,12 +54,15 @@ export function perfSymbolsPlugin(info, target) {
         const codeFile = path.resolve(options.dir, chunk.fileName);
         const mapFile = `${codeFile}.map`;
         const key = `${target}/${chunk.fileName}`;
-        if (!existsSync(mapFile)) {
-          if (chunk.map?.sources?.length) throw new Error(`缺少诊断 sourcemap：${key}`);
+        const map = chunk.map
+          ? { ...chunk.map }
+          : existsSync(mapFile)
+            ? JSON.parse(readFileSync(mapFile, "utf8"))
+            : undefined;
+        if (!map) {
           files[key] = { sha256: hash(readFileSync(codeFile)), unmapped: "generated-code" };
           continue;
         }
-        const map = JSON.parse(readFileSync(mapFile, "utf8"));
         map.sources = map.sources.map(source => {
           const absolute = path.resolve(path.dirname(codeFile), map.sourceRoot ?? "", source);
           const relative = path
@@ -81,7 +84,7 @@ export function perfSymbolsPlugin(info, target) {
           map: relativeMap,
           mapSha256: hash(value),
         };
-        rmSync(mapFile);
+        rmSync(mapFile, { force: true });
       }
       mkdirSync(directory, { recursive: true });
       writeFileSync(
