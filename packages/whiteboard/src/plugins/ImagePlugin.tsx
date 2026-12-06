@@ -32,6 +32,81 @@ import {
 } from "../constants/image";
 import { BoardUtil, PointUtil, expandSelectionByGroup } from "../utils";
 
+const canvasToPngBlob = (canvas: HTMLCanvasElement): Promise<Blob | null> =>
+  new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+
+const rasterizeToPngBlob = async (
+  source: CanvasImageSource,
+  width: number,
+  height: number
+): Promise<Blob | null> => {
+  if (width <= 0 || height <= 0) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(source, 0, 0, width, height);
+  return canvasToPngBlob(canvas);
+};
+
+const blobToPngBlob = async (blob: Blob): Promise<Blob> => {
+  if (blob.type === "image/png") return blob;
+  if (typeof createImageBitmap === "function") {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const png = await rasterizeToPngBlob(bitmap, bitmap.width, bitmap.height);
+      if (png) return png;
+    } finally {
+      bitmap.close();
+    }
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new window.Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("图片解码失败"));
+      img.src = objectUrl;
+    });
+    const png = await rasterizeToPngBlob(
+      image,
+      image.naturalWidth || image.width,
+      image.naturalHeight || image.height
+    );
+    if (!png) throw new Error("图片转换 PNG 失败");
+    return png;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+};
+
+const imageElementToPngBlob = async (imageElement: ImageElement): Promise<Blob> => {
+  const host = Array.from(document.querySelectorAll<Element>("[data-whiteboard-element-id]")).find(
+    el => el.getAttribute("data-whiteboard-element-id") === imageElement.id
+  );
+  const renderedImg = host?.querySelector<HTMLImageElement>("img") ?? null;
+
+  if (renderedImg && renderedImg.complete && renderedImg.naturalWidth > 0) {
+    try {
+      const png = await rasterizeToPngBlob(
+        renderedImg,
+        renderedImg.naturalWidth,
+        renderedImg.naturalHeight
+      );
+      if (png) return png;
+    } catch {
+      // 跨域图片可能触发画布污染，降级为 fetch 读取并转码
+    }
+  }
+
+  const fetchUrl = renderedImg?.currentSrc || renderedImg?.src || imageElement.src;
+  const response = await fetch(fetchUrl);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const blob = await response.blob();
+  return blobToPngBlob(blob);
+};
+
 export class ImagePlugin extends CommonPlugin implements IBoardPlugin {
   name = "image";
   private previewStartPoint: { x: number; y: number } | null = null;
@@ -143,11 +218,10 @@ export class ImagePlugin extends CommonPlugin implements IBoardPlugin {
         priority: 50,
         onSelect: async () => {
           try {
-            const response = await fetch(imageElement.src);
-            const blob = await response.blob();
+            const pngBlob = await imageElementToPngBlob(imageElement);
             await navigator.clipboard.write([
               new ClipboardItem({
-                [blob.type]: blob,
+                "image/png": pngBlob,
               }),
             ]);
             toast.success(whiteboardFeedback(context.board, "menus.media.imageCopied"));

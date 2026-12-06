@@ -8,7 +8,7 @@ import classNames from "classnames";
 import { Descendant, Node } from "slate";
 import { useEffect, memo, useMemo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
-import { useSelectState, useBoard, useSketch } from "../../hooks";
+import { useSelectState, useBoard, useSketch, useIsLowZoom } from "../../hooks";
 import { ArrowElement, BoardElement, EArrowLineType } from "../../types";
 import Arrow from "../Arrow";
 import ArrowActivePoint from "./ArrowActivePoint";
@@ -130,10 +130,10 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
   } = element;
 
   const board = useBoard();
-  const collaborativeDocument = board.document?.textDocument(id);
   useEditingElementCleanup(id);
   const text = useTextExtension();
   const { isSelected } = useSelectState(element.id);
+  const isLowZoom = useIsLowZoom();
   const sketch = useSketch(element);
   const { isDark } = useTheme();
   const editorRef = useRef<EditorRef>(null);
@@ -144,6 +144,13 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
   );
   const normalizedDescription = useMemo(() => normalizeDescription(description), [description]);
   const [draftDescription, setDraftDescription] = useState<Descendant[]>(normalizedDescription);
+  const descriptionIsEmpty = useMemo(() => {
+    return isDescriptionEmpty(draftDescription);
+  }, [draftDescription]);
+  const shouldRenderDescription = isEditingDescription || !descriptionIsEmpty;
+  const renderLabel =
+    shouldRenderDescription && !(isLowZoom && !isEditingDescription && !isSelected);
+  const collaborativeDocument = renderLabel ? board.document?.textDocument(id) : undefined;
   const [descriptionRevision, setDescriptionRevision] = useState(0);
   const [labelBoxSize, setLabelBoxSize] = useState(() => ({
     width: board.isEditingElements.includes(id)
@@ -173,9 +180,9 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
         setRouteRevision(prev => prev + 1);
       }
     };
-    board.on("change", check);
+    board.on("value:change", check);
     return () => {
-      board.off("change", check);
+      board.off("value:change", check);
     };
   }, [board, lineType]);
 
@@ -198,6 +205,15 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
   }, [board, element, lineType, routeRevision]);
 
   const labelPath = useMemo(() => {
+    if (lineType === EArrowLineType.ORTHOGONAL && points.length === 2) {
+      return ArrowUtil.pointsToPolylinePath(
+        ArrowUtil.getCachedOrthogonalPoints(
+          board,
+          id => BoardUtil.getElementById(board, id),
+          element
+        )
+      );
+    }
     return ArrowUtil.getArrowPath({
       lineType,
       points,
@@ -213,6 +229,8 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
       routeContext,
     });
   }, [
+    board,
+    element,
     routeContext,
     sourceRotation,
     targetRotation,
@@ -235,14 +253,10 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
     const offset = labelBoxSize.height / 2 - ARROW_LABEL_EDITOR_PADDING_Y + ARROW_LABEL_NORMAL_GAP;
     return offsetAnchorAlongNormal(labelAnchor, offset);
   }, [labelAnchor, isEditingDescription, labelBoxSize.height]);
-  const descriptionIsEmpty = useMemo(() => {
-    return isDescriptionEmpty(draftDescription);
-  }, [draftDescription]);
   const descriptionMinWidth =
     isEditingDescription && descriptionIsEmpty
       ? ARROW_LABEL_MIN_WIDTH
       : ARROW_LABEL_READONLY_MIN_WIDTH;
-  const shouldRenderDescription = isEditingDescription || !descriptionIsEmpty;
   const measureDescriptionBox = useMemoizedFn(() => {
     const editor = editorRef.current?.getEditableElement();
     if (!editor) return;
@@ -500,7 +514,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
   }, [isEditingDescription]);
 
   useEffect(() => {
-    if (!shouldRenderDescription) return;
+    if (!renderLabel) return;
 
     let frameId = 0;
     let resizeObserver: ResizeObserver | null = null;
@@ -529,10 +543,10 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
       window.removeEventListener("resize", measureDescriptionBox);
       resizeObserver?.disconnect();
     };
-  }, [descriptionRevision, isEditingDescription, measureDescriptionBox, shouldRenderDescription]);
+  }, [descriptionRevision, isEditingDescription, measureDescriptionBox, renderLabel]);
 
   useEffect(() => {
-    if (!shouldRenderDescription) return;
+    if (!renderLabel) return;
     const frameId = requestAnimationFrame(() => {
       measureDescriptionBox();
     });
@@ -540,7 +554,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
       cancelAnimationFrame(frameId);
     };
     // 画风切换会换字体，标签尺寸要重新测量
-  }, [draftDescription, measureDescriptionBox, shouldRenderDescription, sketch.enabled]);
+  }, [draftDescription, measureDescriptionBox, renderLabel, sketch.enabled]);
 
   useEffect(() => {
     if (!isEditingDescription) return;
@@ -564,6 +578,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
     <g onDoubleClick={handleArrowDoubleClick} opacity={relationOpacity}>
       <Arrow
         points={points}
+        path={labelPath}
         lineColor={displayColor}
         lineWidth={lineWidth}
         lineType={lineType}
@@ -583,7 +598,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
         targetRotation={targetRotation}
         routeContext={routeContext}
       />
-      {shouldRenderDescription && displayAnchor && (
+      {renderLabel && displayAnchor && (
         <foreignObject
           x={displayAnchor.x - labelRenderBoxSize.width / 2}
           y={displayAnchor.y - labelRenderBoxSize.height / 2}

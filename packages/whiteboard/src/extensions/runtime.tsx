@@ -43,6 +43,7 @@ import { SELECT_TOOL_ID } from "../constants/tools";
 import { collectChangedElementProblems, WhiteboardValidationError } from "./validation";
 import { UnknownElement } from "../components/UnknownElement";
 import { MAX_TILT, boxCenter, hitTilted, rotatePoint, tiltOf, tiltedBounds } from "../utils/tilt";
+import { ElementRotationContext } from "../context";
 import {
   CONTAINER_KINDS,
   ContainmentBehavior,
@@ -862,9 +863,13 @@ export class ExtensionRuntime {
             const wrap = (...children: ReactNode[]) =>
               center
                 ? createElement(
-                    "g",
-                    { transform: `rotate(${degrees} ${center.x} ${center.y})` },
-                    ...children
+                    ElementRotationContext.Provider,
+                    { value: degrees },
+                    createElement(
+                      "g",
+                      { transform: `rotate(${degrees} ${center.x} ${center.y})` },
+                      ...children
+                    )
                   )
                 : createElement(Fragment, null, ...children);
             return isVersionCompatible(props.element) && entry

@@ -225,31 +225,20 @@ export class ArrowPlugin implements IBoardPlugin {
       midPoint,
     } = element;
 
-    const path = ArrowUtil.getArrowPath({
-      points,
-      lineType,
-      sourceMarker,
-      targetMarker,
-      sourceConnectId: element.source.connectId,
-      targetConnectId: element.target.connectId,
-      sourceCustomOffset: element.source.customOffset,
-      targetCustomOffset: element.target.customOffset,
-      midPoint,
-      ...(lineType === EArrowLineType.ORTHOGONAL
-        ? {
-            ...ArrowUtil.getBoundRotations(
-              board,
-              id => BoardUtil.getElementById(board, id),
-              element
-            ),
-            routeContext: ArrowUtil.getOrthogonalRouteContext(
-              board,
-              id => BoardUtil.getElementById(board, id),
-              element
-            ),
-          }
-        : {}),
-    });
+    const path =
+      lineType === EArrowLineType.ORTHOGONAL && points.length === 2
+        ? ArrowUtil.pointsToPolylinePath(this.getPathPoints(board, element))
+        : ArrowUtil.getArrowPath({
+            points,
+            lineType,
+            sourceMarker,
+            targetMarker,
+            sourceConnectId: element.source.connectId,
+            targetConnectId: element.target.connectId,
+            sourceCustomOffset: element.source.customOffset,
+            targetCustomOffset: element.target.customOffset,
+            midPoint,
+          });
 
     if (path) {
       // 创建路径，判断 isPointInStroke
@@ -291,28 +280,12 @@ export class ArrowPlugin implements IBoardPlugin {
   }
 
   private getPathPoints(board: Board, element: ArrowElement): Point[] {
-    const { points, source, target } = element;
+    const { points } = element;
     if (element.lineType !== EArrowLineType.ORTHOGONAL || points.length !== 2) return points;
-    const { sourceRotation, targetRotation } = ArrowUtil.getBoundRotations(
+    return ArrowUtil.getCachedOrthogonalPoints(
       board,
       id => BoardUtil.getElementById(board, id),
       element
-    );
-    const routeContext = ArrowUtil.getOrthogonalRouteContext(
-      board,
-      id => BoardUtil.getElementById(board, id),
-      element
-    );
-    return ArrowUtil.getOrthogonalPoints(
-      points[0],
-      points[1],
-      source.connectId,
-      target.connectId,
-      source.customOffset,
-      target.customOffset,
-      sourceRotation,
-      targetRotation,
-      routeContext
     );
   }
 

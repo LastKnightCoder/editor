@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { prepareContentContract } from "@tau/db-schema/content-contracts";
 import { WhiteboardModel } from "./whiteboard-model";
 import { WHITEBOARD_LIMITS } from "./model-limits";
 import {
@@ -345,11 +346,26 @@ describe("白板模型预算与写入边界", () => {
       0
     );
   }, 30000);
-  it("空富文本根也占额度，重开和二进制恢复不能绕过根预算", async () => {
+  it("空正文元素惰性分配不占根额度；已物化的富文本根计入预算且重开不能绕过", async () => {
     const { board, page, rich } = await fixture();
-    let remaining = WHITEBOARD_LIMITS.richTextRoots;
-    while (remaining) {
-      const count = Math.min(WHITEBOARD_LIMITS.commandsPerBatch, remaining);
+    const paragraph = await prepareContentContract("example", {
+      type: "paragraph",
+      kind: "block",
+      dataVersion: 1,
+    });
+    await board.installContracts({ [paragraph.id]: paragraph.contract });
+    const body = [
+      {
+        type: "paragraph",
+        tauContract: paragraph.id,
+        collabId: "p",
+        children: [{ text: "a" }],
+      },
+    ];
+    // 先创建超过 1024 个无正文的富文本元素，验证空正文不耗尽根预算
+    const emptyBatch = 1100;
+    for (let done = 0; done < emptyBatch;) {
+      const count = Math.min(WHITEBOARD_LIMITS.commandsPerBatch, emptyBatch - done);
       board.submit(
         Array.from({ length: count }, () => ({
           type: "create",
@@ -358,24 +374,64 @@ describe("白板模型预算与写入边界", () => {
           data: {},
           parent: pageParent(page),
         })),
+        "seed-empty"
+      );
+      done += count;
+    }
+    expect(flat(board.read())).toHaveLength(emptyBatch);
+
+    // 另建一块白板装满 1024 个已物化富文本根，验证第 1025 个物化根被拒绝
+    const full = await fixture();
+    await full.board.installContracts({ [paragraph.id]: paragraph.contract });
+    let remaining = WHITEBOARD_LIMITS.richTextRoots;
+    while (remaining) {
+      const count = Math.min(WHITEBOARD_LIMITS.commandsPerBatch, remaining);
+      full.board.submit(
+        Array.from({ length: count }, () => ({
+          type: "create",
+          contractId: full.rich,
+          geometry: shapeGeometry,
+          data: {},
+          body: body.map(node => ({ ...node, collabId: crypto.randomUUID() })),
+          parent: pageParent(full.page),
+        })),
         "seed"
       );
       remaining -= count;
     }
-    const restored = model(Y.encodeStateAsUpdate(board.doc)),
+    const restored = model(Y.encodeStateAsUpdate(full.board.doc)),
       target = flat(restored.read())[0].id;
     expect(restored.richText(target)).toBe(restored.richText(target));
     const before = Y.encodeStateAsUpdate(restored.doc);
-    expect(() => create(restored, rich, pageParent(page))).toThrow("预算");
+    expect(() =>
+      create(restored, full.rich, pageParent(full.page), null, [
+        { ...body[0], collabId: crypto.randomUUID() },
+      ])
+    ).toThrow("预算");
     expect(Y.encodeStateAsUpdate(restored.doc)).toEqual(before);
   }, 30000);
   it("未编码的空公共节点根仍占预算，预检不会漏掉后在真实事务中半途失败", async () => {
     const { board, page, rich } = await fixture();
+    const paragraph = await prepareContentContract("example", {
+      type: "paragraph",
+      kind: "block",
+      dataVersion: 1,
+    });
+    await board.installContracts({ [paragraph.id]: paragraph.contract });
     for (let index = 0; index < WHITEBOARD_LIMITS.richTextRoots; index++)
       board.doc.getMap(`node-tree:roots:reserved-${index}:nodes`);
     const before = Y.encodeStateAsUpdate(board.doc),
       shares = board.doc.share.size;
-    expect(() => create(board, rich, pageParent(page))).toThrow("预算");
+    expect(() =>
+      create(board, rich, pageParent(page), null, [
+        {
+          type: "paragraph",
+          tauContract: paragraph.id,
+          collabId: "p1",
+          children: [{ text: "x" }],
+        },
+      ])
+    ).toThrow("预算");
     expect(board.elements.size).toBe(0);
     expect(board.doc.share.size).toBe(shares);
     expect(Buffer.compare(Buffer.from(Y.encodeStateAsUpdate(board.doc)), Buffer.from(before))).toBe(

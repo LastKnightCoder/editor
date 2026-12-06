@@ -19,5 +19,11 @@
   "ui.unknown.disabled.description": "所屬擴充功能與其他擴充功能衝突，資料已完整保留",
   "ui.unknown.error.title": "無法顯示",
   "ui.unknown.error.description": "此元素呈現時發生錯誤，資料已完整保留",
-  "ui.imageDescription": "新增描述…"
+  "ui.imageDescription": "新增描述…",
+  "ui.budget.reclaimable": "目前白板容量已達上限，關閉並重新開啟白板可自動清理已刪除記錄釋放空間",
+  "ui.budget.elements": "目前白板元素數量已達上限，請刪除部分內容或新建白板繼續",
+  "ui.budget.richTextRoots": "目前白板文字區塊數量已達上限，請刪除部分內容或新建白板繼續",
+  "ui.budget.pages": "目前白板頁面數量已達上限，請新建白板繼續",
+  "ui.budget.documentBytes": "目前白板資料大小已達上限，請刪除部分內容或新建白板繼續",
+  "ui.budget.generic": "目前白板內容已達上限，請刪除部分內容或新建白板繼續"
 }

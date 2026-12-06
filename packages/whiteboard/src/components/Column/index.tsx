@@ -13,6 +13,7 @@ import {
   useColumnChildrenWatch,
   useSketch,
   useResize,
+  useIsLowZoom,
 } from "../../hooks";
 import { ElementLockedContext } from "../../context";
 import { PathUtil, ColumnUtil } from "../../utils";
@@ -69,6 +70,8 @@ const Column = memo(
     const height = element.height || ColumnUtil.calculateHeight(board, element);
 
     const { isSelected } = useSelectState(element.id);
+    const isLowZoom = useIsLowZoom();
+    const useSimplifiedChrome = isLowZoom && !isEditingTitle && !isSelected;
     const sketch = useSketch(element);
     // 拖入时的 accent 边线是交互反馈，保持普通描边；手绘线用 ink-3，发丝线色太淡
     const sketchTray = sketch.enabled && !isChildDraggingOver;
@@ -152,7 +155,12 @@ const Column = memo(
     const visualHeight = height + layout.height - ColumnUtil.calculateHeightFromChildren(element);
     // 折叠态托盘只到标题栏，纸边露在下方
     const trayHeight = collapsed ? titleHeight : visualHeight;
-    const canAppend = !board.readonly && !collapsed && !isChildDraggingOver && !draggingChildId;
+    const canAppend =
+      !useSimplifiedChrome &&
+      !board.readonly &&
+      !collapsed &&
+      !isChildDraggingOver &&
+      !draggingChildId;
 
     /** 子元素的视觉位置（相对列原点）：被拖拽的跟随指针，其余取视觉布局 */
     const getVisualOffset = (child: BoardElement) => {
@@ -308,70 +316,84 @@ const Column = memo(
           </>
         )}
 
-        {/* 标题栏：标题 + 数量居中 */}
-        <foreignObject x={x} y={y} width={width} height={titleHeight} className="border-none">
-          <div
-            className="group/column-head pointer-events-auto relative flex h-full cursor-move flex-col items-center justify-center"
-            style={{ padding: `0 ${padding + 20}px` }}
-            onWheel={e => {
-              if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
-            }}
-            onDoubleClick={e => {
-              e.stopPropagation();
-              if (element.locked || board.readonly) return;
-              setIsEditingTitle(true);
-              handleTitleFocus();
-              titleRef.current?.setContentEditable(true);
-              titleRef.current?.focusEnd();
-            }}
+        {/* 标题栏：标题 + 数量居中；低缩放下使用纯 SVG 标题 */}
+        {useSimplifiedChrome ? (
+          <text
+            x={x + width / 2}
+            y={y + titleHeight / 2}
+            textAnchor="middle"
+            dominantBaseline="central"
+            className="pointer-events-none font-semibold select-none"
+            fontSize={14}
+            style={{ fill: COLUMN_COLORS.title }}
           >
-            <FieldText
-              elementId={element.id}
-              field="title"
-              id={`column-title-${element.id}`}
-              ref={titleRef}
-              defaultValue={title || "Column"}
-              className={cn(
-                "text-tau-body-lg min-w-5 max-w-full cursor-pointer select-none truncate font-semibold leading-5 outline-none",
-                handTextClass(sketch)
-              )}
-              style={{ color: COLUMN_COLORS.title }}
-              contentEditable={isEditingTitle && !element.locked && !board.readonly}
-              onBlur={handleTitleBlur}
-              onPressEnter={handleTitleBlur}
-            />
-            <span
-              className="text-tau-micro pointer-events-none leading-4 tabular-nums select-none"
-              style={{ color: COLUMN_COLORS.muted }}
+            {(title || "Column").slice(0, 24)}
+          </text>
+        ) : (
+          <foreignObject x={x} y={y} width={width} height={titleHeight} className="border-none">
+            <div
+              className="group/column-head pointer-events-auto relative flex h-full cursor-move flex-col items-center justify-center"
+              style={{ padding: `0 ${padding + 20}px` }}
+              onWheel={e => {
+                if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+              }}
+              onDoubleClick={e => {
+                e.stopPropagation();
+                if (element.locked || board.readonly) return;
+                setIsEditingTitle(true);
+                handleTitleFocus();
+                titleRef.current?.setContentEditable(true);
+                titleRef.current?.focusEnd();
+              }}
             >
-              {columnCountLabel(element, t)}
-            </span>
-            {!board.readonly && (
-              <button
-                type="button"
-                title={t(collapsed ? "nodes.column.expand" : "nodes.column.collapse")}
+              <FieldText
+                elementId={element.id}
+                field="title"
+                id={`column-title-${element.id}`}
+                ref={titleRef}
+                defaultValue={title || "Column"}
                 className={cn(
-                  "text-ink-3 hover:bg-hover hover:text-ink-1 absolute right-2 top-1/2 grid size-[22px] -translate-y-1/2 cursor-pointer place-items-center rounded-[4px] transition-opacity duration-150",
-                  collapsed ? "opacity-100" : "opacity-0 group-hover/column-head:opacity-100"
+                  "text-tau-body-lg min-w-5 max-w-full cursor-pointer select-none truncate font-semibold leading-5 outline-none",
+                  handTextClass(sketch)
                 )}
-                onPointerDown={e => e.stopPropagation()}
-                onMouseDown={e => e.stopPropagation()}
-                onDoubleClick={e => e.stopPropagation()}
-                onClick={e => {
-                  e.stopPropagation();
-                  ColumnUtil.toggleCollapsed(board, element);
-                }}
+                style={{ color: COLUMN_COLORS.title }}
+                contentEditable={isEditingTitle && !element.locked && !board.readonly}
+                onBlur={handleTitleBlur}
+                onPressEnter={handleTitleBlur}
+              />
+              <span
+                className="text-tau-micro pointer-events-none leading-4 tabular-nums select-none"
+                style={{ color: COLUMN_COLORS.muted }}
               >
-                <ChevronDown
-                  size={14}
-                  strokeWidth={1.75}
-                  className="transition-transform duration-200"
-                  style={{ transform: collapsed ? "rotate(-90deg)" : undefined }}
-                />
-              </button>
-            )}
-          </div>
-        </foreignObject>
+                {columnCountLabel(element, t)}
+              </span>
+              {!board.readonly && (
+                <button
+                  type="button"
+                  title={t(collapsed ? "nodes.column.expand" : "nodes.column.collapse")}
+                  className={cn(
+                    "text-ink-3 hover:bg-hover hover:text-ink-1 absolute right-2 top-1/2 grid size-[22px] -translate-y-1/2 cursor-pointer place-items-center rounded-[4px] transition-opacity duration-150",
+                    collapsed ? "opacity-100" : "opacity-0 group-hover/column-head:opacity-100"
+                  )}
+                  onPointerDown={e => e.stopPropagation()}
+                  onMouseDown={e => e.stopPropagation()}
+                  onDoubleClick={e => e.stopPropagation()}
+                  onClick={e => {
+                    e.stopPropagation();
+                    ColumnUtil.toggleCollapsed(board, element);
+                  }}
+                >
+                  <ChevronDown
+                    size={14}
+                    strokeWidth={1.75}
+                    className="transition-transform duration-200"
+                    style={{ transform: collapsed ? "rotate(-90deg)" : undefined }}
+                  />
+                </button>
+              )}
+            </div>
+          </foreignObject>
+        )}
 
         {sketch.enabled ? (
           !collapsed && (

@@ -5,12 +5,14 @@ interface UseHandleResizeProps {
   handleOnEditorSizeChange: (width: number, height: number) => void;
   maxWidth: number;
   containerRef: RefObject<HTMLDivElement | null>;
+  disabled?: boolean;
 }
 
 const useHandleResize = ({
   handleOnEditorSizeChange,
   maxWidth,
   containerRef,
+  disabled = false,
 }: UseHandleResizeProps) => {
   const editorRef = useRef<HTMLElement | null>(null);
   const measure = useMemoizedFn(() => {
@@ -29,6 +31,7 @@ const useHandleResize = ({
   const { run, cancel } = handleResize;
 
   useLayoutEffect(() => {
+    if (disabled) return;
     const container = containerRef.current;
     if (!container) return;
     const resizeObserver = new ResizeObserver(run);
@@ -52,7 +55,7 @@ const useHandleResize = ({
       mutationObserver.disconnect();
       editorRef.current = null;
     };
-  }, [containerRef, measure, run, cancel, maxWidth]);
+  }, [containerRef, measure, run, cancel, maxWidth, disabled]);
 
   return { handleResize };
 };

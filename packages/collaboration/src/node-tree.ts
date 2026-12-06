@@ -15,7 +15,7 @@ import {
   NodeTreeHistory,
   type NodeTreeHistoryOptions,
 } from "./node-tree-history";
-import { NODE_TREE_LIMITS } from "./model-limits";
+import { NODE_TREE_LIMITS, WhiteboardBudgetError } from "./model-limits";
 import { TextSegments } from "./text-segments";
 
 export function observedNodeIds(blocks: readonly ContentNode[]): string[] {
@@ -101,11 +101,17 @@ export class NodeTree {
     )
       throw new Error("富文本根作用域无效");
     const prefix = this.rootId === "content" ? "node-tree" : `node-tree:roots:${this.rootId}`;
-    if (
-      !doc.share.has(`${prefix}:nodes`) &&
-      [...doc.share.keys()].filter(isNodePool).length >= NODE_TREE_LIMITS.roots
-    )
-      throw new Error("富文本根数量超过预算");
+    if (!doc.share.has(`${prefix}:nodes`)) {
+      const currentRoots = [...doc.share.keys()].filter(isNodePool).length;
+      if (currentRoots >= NODE_TREE_LIMITS.roots)
+        throw new WhiteboardBudgetError(
+          "richTextRoots",
+          currentRoots + 1,
+          NODE_TREE_LIMITS.roots,
+          false,
+          "富文本根数量超过预算"
+        );
+    }
     this.nodes = doc.getMap(`${prefix}:nodes`);
     this.root = doc.get(`${prefix}:root`, Y.XmlText);
     this.contracts = doc.getMap("node-tree:contracts");

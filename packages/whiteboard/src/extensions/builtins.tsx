@@ -112,6 +112,7 @@ import GeometrySetter from "../components/AttributeSetter/GeometrySetter";
 import ArrowSetter from "../components/AttributeSetter/ArrowSetter";
 import HandwriteSetter from "../components/AttributeSetter/HandwriteSetter";
 import MindSetter from "../components/AttributeSetter/MindMapSetter";
+import { createMindKeyboardContributions } from "../components/MindNode/hooks/useMindNodeKeyboardNavigation";
 import ImageSetter from "../components/AttributeSetter/ImageSetter";
 import MediaSetter from "../components/AttributeSetter/MediaSetter";
 import DocumentSetter from "../components/AttributeSetter/DocumentSetter";
@@ -132,6 +133,7 @@ type BuiltinContributions = Omit<InternalContributions, "tools"> & {
     | (Omit<WhiteboardToolContribution, "command" | "element"> & {
         command: string;
         execute: WhiteboardCommand["execute"];
+        enabled?: WhiteboardCommand["enabled"];
       })
     | (Omit<WhiteboardToolContribution, "command"> & { element: string })
   )[];
@@ -156,14 +158,14 @@ function builtin(
                 {
                   id: item.command,
                   execute: item.execute,
-                  enabled: (api: WhiteboardAPI) => !api.readonly,
+                  enabled: item.enabled ?? ((api: WhiteboardAPI) => !api.readonly),
                 },
               ];
             }),
           ],
           tools: value.tools?.map(item => {
             if (!("command" in item)) return item;
-            const { execute: _execute, ...rest } = item;
+            const { execute: _execute, enabled: _enabled, ...rest } = item;
             return rest;
           }),
         };
@@ -273,6 +275,8 @@ function pointerMode(id: string, order: number, label: string, icon: typeof Mous
     label,
     icon,
     command: id,
+    enabled: (api: WhiteboardAPI) =>
+      !resolveBoardAccess(api).presentationManager.isPresentationMode,
     execute: (api: WhiteboardAPI) => {
       api.setActiveTool(id);
     },
@@ -402,38 +406,46 @@ export function createMindExtension(Selector?: TextExtensionOptions["Selector"])
   return builtin(
     "tau.mind",
     (_board, api) => [withText(new MindPlugin(text(api)), text(api))],
-    api => ({
-      creators: { "mind-node": mindCreateSpec },
-      commands: [
-        {
-          id: "tau.mind.edit",
-          enabled: api => {
-            const board = resolveBoardAccess(api),
-              selected = board.selection.selectedElements;
-            return (
-              board.captureSubmission()() &&
-              selected.length === 1 &&
-              selected[0].type === "mind-node" &&
-              !isLockedOnBoard(board, selected[0])
-            );
+    api => {
+      const binding = text(api);
+      const keyboard = createMindKeyboardContributions(contentId => {
+        void binding.retain?.(contentId);
+      });
+      return {
+        creators: { "mind-node": mindCreateSpec },
+        commands: [
+          {
+            id: "tau.mind.edit",
+            enabled: api => {
+              const board = resolveBoardAccess(api),
+                selected = board.selection.selectedElements;
+              return (
+                board.captureSubmission()() &&
+                selected.length === 1 &&
+                selected[0].type === "mind-node" &&
+                !isLockedOnBoard(board, selected[0])
+              );
+            },
+            execute: api => api.emit("tau.mind.edit", api.selection.selectedElements[0].id),
           },
-          execute: api => api.emit("tau.mind.edit", api.selection.selectedElements[0].id),
-        },
-      ],
-      hotkeys: [{ key: "space", command: "tau.mind.edit" }],
-      tools: [
-        {
-          id: MIND_TOOL_ID,
-          element: "mind-node",
-          order: 50,
-          group: "drawing",
-          label: "思维导图",
-          icon: Network,
-          component: MindTool,
-        },
-      ],
-      inspectors: { "mind-node": textInspector(MindSetter, text(api)) },
-    })
+          ...keyboard.commands,
+        ],
+        hotkeys: [{ key: "space", command: "tau.mind.edit" }, ...keyboard.hotkeys],
+        hotkeyCodes: keyboard.hotkeyCodes,
+        tools: [
+          {
+            id: MIND_TOOL_ID,
+            element: "mind-node",
+            order: 50,
+            group: "drawing",
+            label: "思维导图",
+            icon: Network,
+            component: MindTool,
+          },
+        ],
+        inspectors: { "mind-node": textInspector(MindSetter, binding) },
+      };
+    }
   );
 }
 export function createFrameExtension() {

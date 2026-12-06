@@ -12,6 +12,7 @@
 import type Database from "better-sqlite3";
 import { extractInlineRefs } from "@/entity/inline-refs";
 import { extractWhiteboardEmbeds } from "@/entity/whiteboard-refs";
+import { ContentIdentityTable } from "../tables/content-identity";
 import { reportStoredJsonFailure } from "../../utils/stored-json";
 
 /** 对账时每批处理的正文数，批间让出事件循环 */
@@ -39,7 +40,8 @@ function readContents(mainDb: Database.Database, ids: number[]): Map<number, Con
       `SELECT id, update_time,
          CASE WHEN instr(content, '"content-link"') > 0
                 OR instr(content, '"whiteboardContentId"') > 0
-                OR instr(content, '"whiteBoardContentId"') > 0 THEN content END AS content
+                OR instr(content, '"whiteBoardContentId"') > 0
+                OR instr(content, '"whiteboard-content"') > 0 THEN content END AS content
        FROM content_snapshots WHERE id IN (${marks})`
     )
     .all(...ids) as ContentRow[];
@@ -101,7 +103,9 @@ export function reindexContents(
       }
       const content = parseContent(row.content);
       const refs = extractInlineRefs(content);
-      const embeds = extractWhiteboardEmbeds(content).sort((a, b) => a - b);
+      const embeds = extractWhiteboardEmbeds(content, ref =>
+        ContentIdentityTable.resolve(mainDb, ref)
+      ).sort((a, b) => a - b);
       for (const pageId of embeds) insertEmbed.run(id, pageId);
       for (const ref of refs) {
         insertRef.run(
@@ -152,7 +156,7 @@ export function diffSources(mainDb: Database.Database, indexDb: Database.Databas
  * 3 = 链接文字为空时取显示文字、独占一块的引用以上一个文本块作前文；
  * 6 = 识别插件内容（plugin-entity）的引用
  */
-export const REF_INDEX_VERSION = "6";
+export const REF_INDEX_VERSION = "7";
 const REF_INDEX_VERSION_KEY = "entity-refs:version";
 
 function ensureIndexVersion(indexDb: Database.Database) {

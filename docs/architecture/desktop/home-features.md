@@ -181,6 +181,8 @@ AI 的「内容连接工具」由 `mcp/providers/content-link-tools.ts` 默认�
 
 文章与项目文档详情页参数 `layout=compose`（省略 = 普通详情），元信息行 `ComposeModeToggle` 开关，切换走 `navigator.push` 栈机原位更新，编辑器不重挂（正文栏子树两态键控不变；正文栏宽度是全局偏好，窄窗收起白板）。素材板 = 一页 `white_board_contents` + 主库 `compose_boards`（按 content_id 绑定，存写作意图与「不要」），**不建 white_boards 行、不出现在任何白板列表**；正文删除经 `ContentTable.deleteContent` 释放，脉络「被使用」显示为「创作白板」并带 `compose` 打开回创作模式。召集资料由 BACKGROUND 模块 `compose-gather` 做（意图嵌入查节级近邻 + 概念补召回 → 槽 `contentInsights` 一次调用分组；`compose:gather/cancel/gather-phase`）；段落亮起只比白板资料（`compose:paragraph-similarity`，不调模型）；建板先把脉络连接摆成「已关联」（不记「不要」），召集同样排除已关联。白板 → 正文只有卡面「引用」小签（`features/compose/insert.ts` 插入/撤掉 content-link），无拖拽。两栏经 `features/compose/session.ts` 会话 store 共享状态；嵌入白板的宿主定制走 DocumentHostContext（allowDock、cardAccessory），白板包不认识创作模式。素材板资料不进脉络分区：经 ContextBadge 的 extra 插槽放 `ComposeBoardEntry`（`compose-board:summary` 计数）。检查连接复用洞见视图的 getSeed / reportExtra / targetAction / copy。项目文档详情（EditProjectItem）同样接入，其目录在创作模式下让位，白板栏在文档区右缘展开。
 
+素材板使用 v3 托管白板文档的一页，复用 `BoardCanvas` 的文档会话与提交屏障。召集结果按批次串行排队，先解析资料的稳定实体引用，再按提交时的画布内容布局；批次在实际提交后出队。解析期间的无关文档变化保留批次，画布失活时等待恢复，资料库或正文身份变化时丢弃过期批次。召集来源与相关原因存入元素的业务数据，文档投影和卡面从同一份数据读取；资料计数同时扫描正常区与恢复区，按稳定实体去重。
+
 ### 知识地图（features/knowledge-map）
 
 全局页面 `knowledge-map`，入口在标题栏（`KnowledgeMapToggle`，详情页点击带 focus 节点键），不进侧栏；命令面板有页面命令。数据 `useKnowledgeMap` → `knowledge-map:get`（离线地图 + 节点展示信息），页面 `toGraphItems` 转 LinkGraph 的 GraphItem。节点 = 卡片、未删文章、非引用型且有正文的项目文档（共用正文只出一个）；边 = content_links 显式连接 + 引用索引 entity_refs；语义近邻有入度上限（防长文成枢纽）。图谱实例只按节点键、下标与有效连线做拓扑比较（标题变化不重建画布）；高亮差量提交，拓扑变化在现有实例上更新并保留位置与视口。筛选只降淡未命中；生长动画与里程碑在 `milestones.ts`。

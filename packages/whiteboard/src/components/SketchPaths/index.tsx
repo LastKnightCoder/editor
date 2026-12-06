@@ -15,6 +15,11 @@ interface SketchPathsProps {
 const SketchPaths = memo(({ paths, dashFlowDuration }: SketchPathsProps) => {
   const isDark = useThemeStore(s => s.mode) === "dark";
   const idPrefix = `sk${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const effectiveDashFlowDuration = prefersReducedMotion ? undefined : dashFlowDuration;
 
   return (
     <>
@@ -53,12 +58,12 @@ const SketchPaths = memo(({ paths, dashFlowDuration }: SketchPathsProps) => {
                     strokeDasharray={`${m.dash} ${m.gap}`}
                     strokeDashoffset={m.offset}
                   >
-                    {dashFlowDuration && (
+                    {effectiveDashFlowDuration && (
                       <animate
                         attributeName="stroke-dashoffset"
                         from={m.offset ?? 0}
                         to={(m.offset ?? 0) - (m.dash + m.gap)}
-                        dur={`${dashFlowDuration}s`}
+                        dur={`${effectiveDashFlowDuration}s`}
                         repeatCount="indefinite"
                       />
                     )}

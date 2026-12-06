@@ -1,4 +1,5 @@
-import { Board, BoardElement, ElementBounds, Selection, ViewPort } from "../types";
+import { Board, BoardElement, ElementBounds, FrameElement, Selection, ViewPort } from "../types";
+import { getFramePresentationBounds } from "./PresentationViewportUtil";
 
 export type ExportImageAction = "board" | "selection";
 
@@ -60,7 +61,10 @@ const collectBoundsRecursive = (
   element: BoardElement,
   collector: ElementBounds[]
 ): void => {
-  const bounds = board.getBounds(element);
+  const bounds =
+    element.type === "frame"
+      ? getFramePresentationBounds(element as FrameElement)
+      : board.getBounds(element);
   if (bounds) {
     collector.push(bounds);
   }

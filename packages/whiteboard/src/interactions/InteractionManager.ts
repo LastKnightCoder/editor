@@ -174,17 +174,28 @@ export class InteractionManager {
   }
 
   routePointerMove(event: PointerEvent): boolean {
-    return this.pointerState?.onPointerMove?.(event, this.board) === true;
+    const state = this.pointerState;
+    if (!state) return false;
+    const consumed = state.onPointerMove?.(event, this.board) === true;
+    if (state.isFinished) {
+      this.exitPointerState(false);
+    }
+    return consumed;
   }
 
   routePointerUp(event: PointerEvent): boolean {
     const state = this.pointerState;
     if (!state) return false;
-    const consumed = state.onPointerUp?.(event, this.board) === true;
-    if (state.isFinished) {
-      this.exitPointerState(true);
+    try {
+      const consumed = state.onPointerUp?.(event, this.board) === true;
+      if (state.isFinished) {
+        this.exitPointerState(true);
+      }
+      return consumed;
+    } catch (error) {
+      if (state.isFinished) this.exitPointerState(false);
+      throw error;
     }
-    return consumed;
   }
 
   routeGlobalPointerMove(event: PointerEvent): boolean {

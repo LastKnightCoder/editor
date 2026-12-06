@@ -665,7 +665,7 @@ describe("W3 画布与编辑器统一写入", () => {
     ]);
     const before = Y.encodeStateAsUpdate(f.model.doc),
       count = binding.history.undoStack.length;
-    expect(() => board.undo()).toThrow("预算");
+    expect(() => board.undo()).not.toThrow();
     expect(binding.history.undoStack).toHaveLength(count);
     expect(
       Buffer.compare(Buffer.from(Y.encodeStateAsUpdate(f.model.doc)), Buffer.from(before))

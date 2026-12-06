@@ -18,7 +18,7 @@ import SketchGeometry from "./SketchGeometry";
 
 import { Board, EHandlerPosition, Point } from "../../types";
 import { PathUtil, PointUtil } from "../../utils";
-import { useBoard, useSelectState, useDropArrow, useSketch } from "../../hooks";
+import { useBoard, useSelectState, useDropArrow, useSketch, useIsLowZoom } from "../../hooks";
 import { GeometryElement } from "../../plugins";
 import {
   SELECT_RECT_STROKE,
@@ -83,6 +83,8 @@ const Geometry = memo((props: GeometryProps) => {
   const [isEditing, setIsEditing] = useState(false);
 
   const board = useBoard();
+  const isLowZoom = useIsLowZoom();
+  const { isSelected } = useSelectState(id);
   const emptyLabel = useMemo(
     () =>
       text.content.every(
@@ -98,11 +100,11 @@ const Geometry = memo((props: GeometryProps) => {
       ),
     [text.content]
   );
-  const showEditor = isEditing || !emptyLabel;
+  const useSimplifiedLabel = isLowZoom && !isEditing && !isSelected;
+  const showEditor = !useSimplifiedLabel && (isEditing || !emptyLabel);
   const collaborativeDocument = showEditor ? board.document?.textDocument(element.id) : undefined;
   useEditingElementCleanup(id);
   const textBinding = useTextExtension();
-  const { isSelected } = useSelectState(id);
   const sketch = useSketch(element);
   const geometryRef = useRef<SVGGElement>(null);
   const textRef = useRef<EditorRef>(null);
@@ -301,6 +303,18 @@ const Geometry = memo((props: GeometryProps) => {
           )}
         </g>
       </svg>
+      {useSimplifiedLabel && !emptyLabel && width > 28 && height > 20 && (
+        <rect
+          x={x + width * 0.22}
+          y={y + height / 2 - 4}
+          width={width * 0.56}
+          height={8}
+          rx={4}
+          fill={color && color !== "currentColor" ? color : "var(--tau-ink-1)"}
+          opacity={0.25}
+          className="pointer-events-none"
+        />
+      )}
       {showEditor && (
         <foreignObject x={x} y={y} width={width} height={height} className="border-none">
           <div

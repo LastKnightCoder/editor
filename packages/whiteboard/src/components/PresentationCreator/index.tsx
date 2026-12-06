@@ -1,31 +1,20 @@
 import { usePresentationI18n } from "../../presentation-i18n";
 /**
- * 演示序列创建面板（画布 chrome 换皮）：
- * 画布右上浮层——头部即序列名称输入框 + 关闭；工具行 添加帧 / 调整视口 / 预览；
- * 行式帧列表；底部 取消 / 保存。只换外壳，帧增删、视口调整、预览逻辑保持原样。
+ * 演示序列创建面板：
+ * 画布右上浮层——头部即序列名称输入框 + 关闭；工具行 添加帧 / 预览；
+ * 行式帧列表；底部 取消 / 保存。
  */
 
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useMemoizedFn } from "ahooks";
 import { Button, ConfirmDialog, IconButton, Tooltip, cn, toast, useEdgeFade } from "@tau/ui";
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  Film,
-  MoveDiagonal2,
-  Plus,
-  ScanEye,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, Film, Plus, Trash2, X } from "lucide-react";
 import usePresentationState from "../../hooks/usePresentationState";
 import { useBoard } from "../../hooks";
-import { ViewPort, PresentationFrame } from "../../types";
+import { PresentationFrame } from "../../types";
 import { ViewPortTransforms } from "../../transforms/ViewPortTransforms";
-import { ChromeBar, ChromeButton, ChromeGap, Slider, stopCanvasEvents } from "../../chrome";
+import { ChromeBar, ChromeButton, ChromeGap, stopCanvasEvents } from "../../chrome";
 
 const PresentationCreator: React.FC = () => {
   const { t } = usePresentationI18n();
@@ -37,7 +26,6 @@ const PresentationCreator: React.FC = () => {
   const [sequenceName, setSequenceName] = useState("");
   const [previewMode, setPreviewMode] = useState(false);
   const [previewIndex, setPreviewIndex] = useState(0);
-  const [isAdjustingViewport, setIsAdjustingViewport] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
   const [currentSequenceId, setCurrentSequenceId] = useState<string | undefined>(undefined);
   // 待确认删除的帧：开合单独受控，关闭退场期间保留文案
@@ -50,13 +38,6 @@ const PresentationCreator: React.FC = () => {
   // 帧列表滚动区：边缘渐隐（callback ref 接线）
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   useEdgeFade(listEl);
-
-  // 视口调整相关状态
-  const [viewportPadding, setViewportPadding] = useState(50);
-  const resizeHandleRef = useRef<HTMLDivElement | null>(null);
-  const isDraggingRef = useRef(false);
-  const dragStartRef = useRef({ x: 0, y: 0 });
-  const currentViewportRef = useRef<ViewPort | null>(null);
 
   // 每次创建序列时初始化状态
   useEffect(() => {
@@ -88,7 +69,6 @@ const PresentationCreator: React.FC = () => {
       // 无论是编辑还是新建，都重置这些状态
       setPreviewMode(false);
       setPreviewIndex(0);
-      setIsAdjustingViewport(false);
     }
   }, [isCreatingSequence]);
 
@@ -165,9 +145,6 @@ const PresentationCreator: React.FC = () => {
     }
 
     setCurrentFrame(frame);
-
-    // 更新当前视口引用
-    currentViewportRef.current = { ...computed };
   });
 
   // 开始预览所有帧
@@ -232,114 +209,19 @@ const PresentationCreator: React.FC = () => {
     );
   });
 
-  // 开始调整视口
-  const startAdjustViewport = useMemoizedFn(() => {
-    if (!currentFrame) {
-      toast.warning(t("presentation.selectFrame"));
-      return;
-    }
-
-    setIsAdjustingViewport(true);
-
-    // 保存当前视口状态（不再写回帧，仅临时调整）
-    currentViewportRef.current = { ...board.viewPort };
-  });
-
-  // 停止调整视口
-  const stopAdjustViewport = useMemoizedFn(() => {
-    setIsAdjustingViewport(false);
-    // 不再将视口写回帧
-  });
-
-  // 调整视口填充
-  const handlePaddingChange = useMemoizedFn((value: number) => {
-    setViewportPadding(value);
-
-    if (currentFrame && board) {
-      // 使用当前帧的元素计算合适的视口，并仅应用到当前视图
-      const elementIdSet = new Set(currentFrame.elements);
-      const elements = board.presentationManager.getElementsByIds(elementIdSet);
-      const newViewport = board.presentationManager.fitElementsInViewport(elements, value);
-
-      if (newViewport) {
-        // 更新视口
-        board.apply({
-          type: "set_viewport",
-          properties: board.viewPort,
-          newProperties: newViewport,
-        });
-
-        // 更新当前视口引用
-        currentViewportRef.current = { ...newViewport };
-      }
-    }
-  });
-
-  // 处理拖拽开始
-  const handleResizeStart = useMemoizedFn((e: React.MouseEvent) => {
-    if (!currentFrame) return;
-
-    isDraggingRef.current = true;
-    dragStartRef.current = { x: e.clientX, y: e.clientY };
-
-    // 添加全局事件监听
-    document.addEventListener("mousemove", handleResizeMove);
-    document.addEventListener("mouseup", handleResizeEnd);
-  });
-
-  // 处理拖拽移动
-  const handleResizeMove = useMemoizedFn((e: MouseEvent) => {
-    if (!isDraggingRef.current || !currentViewportRef.current || !board) return;
-
-    const dx = e.clientX - dragStartRef.current.x;
-    const dy = e.clientY - dragStartRef.current.y;
-
-    // 根据拖拽方向调整视口
-    const newViewport = { ...currentViewportRef.current };
-
-    // 这里简化处理，实际应该根据拖拽的边或角来调整不同的属性
-    newViewport.width += dx / board.viewPort.zoom;
-    newViewport.height += dy / board.viewPort.zoom;
-
-    // 更新视口
-    board.apply({
-      type: "set_viewport",
-      properties: board.viewPort,
-      newProperties: newViewport,
-    });
-
-    // 更新拖拽起始点
-    dragStartRef.current = { x: e.clientX, y: e.clientY };
-
-    // 更新当前视口引用
-    currentViewportRef.current = { ...newViewport };
-  });
-
-  // 处理拖拽结束
-  const handleResizeEnd = useMemoizedFn(() => {
-    if (!isDraggingRef.current) return;
-
-    isDraggingRef.current = false;
-
-    // 移除全局事件监听
-    document.removeEventListener("mousemove", handleResizeMove);
-    document.removeEventListener("mouseup", handleResizeEnd);
-    // 不再将视口写回帧
-  });
-
   // 处理键盘事件
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
       if (previewMode) {
-        if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === " ") {
+          e.preventDefault();
           await previewNext();
         } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+          e.preventDefault();
           await previewPrev();
         } else if (e.key === "Escape") {
           stopPreview();
         }
-      } else if (isAdjustingViewport && e.key === "Escape") {
-        stopAdjustViewport();
       }
     };
 
@@ -347,19 +229,11 @@ const PresentationCreator: React.FC = () => {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [previewMode, previewNext, previewPrev, stopPreview, isAdjustingViewport, stopAdjustViewport]);
-
-  // 清理拖拽事件
-  useEffect(() => {
-    return () => {
-      document.removeEventListener("mousemove", handleResizeMove);
-      document.removeEventListener("mouseup", handleResizeEnd);
-    };
-  }, [handleResizeMove, handleResizeEnd]);
+  }, [previewMode, previewNext, previewPrev, stopPreview]);
 
   if (!isCreatingSequence || isPresentationMode) return null;
 
-  const frameActionsDisabled = previewMode || isAdjustingViewport;
+  const frameActionsDisabled = previewMode;
 
   return (
     <div
@@ -389,11 +263,7 @@ const PresentationCreator: React.FC = () => {
           )}
         />
         <Tooltip content={t("presentation.close")} placement="bottom" arrow={false}>
-          <IconButton
-            aria-label={t("presentation.close")}
-            onClick={onCancel}
-            disabled={isAdjustingViewport}
-          >
+          <IconButton aria-label={t("presentation.close")} onClick={onCancel}>
             <X size={16} strokeWidth={1.75} />
           </IconButton>
         </Tooltip>
@@ -407,7 +277,7 @@ const PresentationCreator: React.FC = () => {
             size="sm"
             icon={Plus}
             onClick={addCurrentFrame}
-            disabled={previewMode || isAdjustingViewport}
+            disabled={previewMode}
           >
             {t("presentation.add")}
           </Button>
@@ -415,46 +285,13 @@ const PresentationCreator: React.FC = () => {
         <Button
           variant="ghost"
           size="sm"
-          icon={isAdjustingViewport ? Check : ScanEye}
-          onClick={isAdjustingViewport ? stopAdjustViewport : startAdjustViewport}
-          disabled={!currentFrame || previewMode}
-          className={cn(isAdjustingViewport && "bg-press text-ink-1")}
-        >
-          {isAdjustingViewport ? t("presentation.done") : t("presentation.adjust")}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
           icon={Eye}
           onClick={startPreview}
-          disabled={frames.length === 0 || previewMode || isAdjustingViewport}
+          disabled={frames.length === 0 || previewMode}
         >
           {t("presentation.preview")}
         </Button>
       </div>
-
-      {/* 调整视口：留白滑杆 + 拖拽改尺寸 */}
-      {isAdjustingViewport && (
-        <div className="mx-3.5 mb-2.5 flex-none">
-          <div className="text-ink-3 mb-1.5 text-[11.5px]">{t("presentation.padding")}</div>
-          <Slider
-            label={t("presentation.padding")}
-            min={0}
-            max={200}
-            value={viewportPadding}
-            unit="px"
-            onChange={handlePaddingChange}
-          />
-          <div
-            ref={resizeHandleRef}
-            onMouseDown={handleResizeStart}
-            className="text-ink-3 hover:bg-hover hover:text-ink-2 ease-tau-out mt-2 flex h-7 cursor-nwse-resize items-center gap-1.5 rounded-[8px] px-1.5 text-[11.5px] transition-[background-color,color] duration-150"
-          >
-            <MoveDiagonal2 size={14} strokeWidth={1.75} />
-            {t("presentation.resize")}
-          </div>
-        </div>
-      )}
 
       {/* 帧列表 */}
       <div
@@ -540,14 +377,10 @@ const PresentationCreator: React.FC = () => {
 
       {/* 应答区 */}
       <div className="flex flex-none justify-end gap-2 px-3.5 pt-2.5 pb-3.5">
-        <Button variant="secondary" onClick={onCancel} disabled={isAdjustingViewport}>
+        <Button variant="secondary" onClick={onCancel}>
           {t("presentation.cancel")}
         </Button>
-        <Button
-          variant="primary"
-          onClick={saveSequence}
-          disabled={frames.length === 0 || isAdjustingViewport}
-        >
+        <Button variant="primary" onClick={saveSequence} disabled={frames.length === 0}>
           {isEditMode ? t("presentation.update") : t("presentation.save")}
         </Button>
       </div>

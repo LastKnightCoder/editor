@@ -22,7 +22,7 @@ import { convertFileSrc, getHomeDir } from "@/commands";
 import { remoteResourceToLocal } from "@/utils";
 
 import { EHandlerPosition, Point, WebviewElement } from "@tau/whiteboard";
-import { PointUtil } from "@tau/whiteboard";
+import { BoardUtil, PathUtil, PointUtil } from "@tau/whiteboard";
 import {
   useBoard,
   useSelectState,
@@ -157,6 +157,7 @@ const WebviewElementComponent = memo((props: WebviewElementProps) => {
   });
 
   const saveUrl = useMemoizedFn(() => {
+    if (element.locked || board.readonly || !board.captureSubmission(element)()) return;
     if (tempUrl !== url) {
       const normalizedUrl = normalizeWebviewUrl(tempUrl);
       if (!normalizedUrl) {
@@ -164,11 +165,11 @@ const WebviewElementComponent = memo((props: WebviewElementProps) => {
         setTempUrl(url);
         return;
       }
-      const path = board.children.findIndex(item => item.id === id);
-      if (path !== -1) {
+      const path = PathUtil.getPathByElement(board, element);
+      if (path) {
         board.apply({
           type: "set_node",
-          path: [path],
+          path,
           properties: { url: element.url, sourceType: element.sourceType },
           newProperties: { url: normalizedUrl, sourceType: "remote" },
         });
@@ -178,6 +179,8 @@ const WebviewElementComponent = memo((props: WebviewElementProps) => {
   });
 
   const handleSelectLocalHtml = useMemoizedFn(async () => {
+    const canSubmit = board.captureSubmission(element);
+    if (element.locked || board.readonly || !canSubmit()) return;
     if (!uploadResource) {
       toast.error(imageWebviewTranslator.t("webview.noUpload"));
       return;
@@ -205,12 +208,14 @@ const WebviewElementComponent = memo((props: WebviewElementProps) => {
         toast.error(imageWebviewTranslator.t("webview.uploadFailed"));
         return;
       }
-      const path = board.children.findIndex(item => item.id === id);
-      if (path !== -1) {
+      if (board.readonly || !canSubmit()) return;
+      const latest = BoardUtil.getElementById(board, id);
+      const path = latest && PathUtil.getPathByElement(board, latest);
+      if (latest && !latest.locked && path) {
         board.apply({
           type: "set_node",
-          path: [path],
-          properties: { url: element.url, sourceType: element.sourceType },
+          path,
+          properties: { url: latest.url, sourceType: latest.sourceType },
           newProperties: { url: uploadedUrl, sourceType: "local" },
         });
         setTempUrl(uploadedUrl);
@@ -229,6 +234,7 @@ const WebviewElementComponent = memo((props: WebviewElementProps) => {
   });
 
   const handleUrlEdit = useMemoizedFn(() => {
+    if (element.locked || board.readonly) return;
     setIsEditingUrl(true);
     setTimeout(() => {
       inputRef.current?.focus();

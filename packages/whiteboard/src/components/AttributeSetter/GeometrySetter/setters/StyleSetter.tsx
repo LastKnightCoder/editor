@@ -241,10 +241,33 @@ export function mixWithWhite(hex: string, whiteRatio: number): string {
   return `#${mixed.join("")}`;
 }
 
+function hexRelativeLuminance(hex: string): number | null {
+  const trimmed = hex.trim().replace(/^#/, "");
+  const full =
+    trimmed.length === 3
+      ? trimmed
+          .split("")
+          .map(c => c + c)
+          .join("")
+      : trimmed.length === 6
+        ? trimmed
+        : null;
+  if (!full || !/^[0-9a-f]{6}$/i.test(full)) return null;
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16) / 255);
+  const toLinear = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
 /** 自定义基色按目标模式生成完整色配置 */
 export function customColorOption(mode: StyleMode, hex: string): ColorOption {
   if (mode === "outline") return { fill: "transparent", stroke: hex, color: "currentColor" };
-  if (mode === "solid") return { fill: hex, stroke: "transparent", color: "#fff", theme: "dark" };
+  if (mode === "solid") {
+    const lum = hexRelativeLuminance(hex);
+    const isLight = lum !== null && lum > 0.45;
+    return isLight
+      ? { fill: hex, stroke: "transparent", color: "#000", theme: "light" }
+      : { fill: hex, stroke: "transparent", color: "#fff", theme: "dark" };
+  }
   return { fill: mixWithWhite(hex, 0.8), stroke: hex, color: "#000", theme: "light" };
 }
 

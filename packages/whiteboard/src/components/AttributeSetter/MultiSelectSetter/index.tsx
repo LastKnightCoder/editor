@@ -18,12 +18,12 @@ import {
   Ungroup,
 } from "lucide-react";
 import { BoardElement } from "../../../index";
-import { useBoard, useZoom } from "../../../hooks";
+import { useBoard } from "../../../hooks";
 import {
   alignElements,
   canMatchSize,
+  distributeElements,
   getWholeGroupId,
-  isValid,
   matchElementsSize,
   type AlignKind,
 } from "../../../utils";
@@ -61,8 +61,8 @@ const MultiSelectSetter = memo((props: MultiSelectSetterProps) => {
   const { t } = useWhiteboardI18n();
   const { elements, sketchTargets, onChange } = props;
   const canAlign = elements.length > 1;
+  const canDistribute = elements.length >= 3;
 
-  const zoom = useZoom();
   const board = useBoard();
   const wholeGroup = getWholeGroupId(board, sketchTargets);
   const run = (command: string) => {
@@ -81,48 +81,14 @@ const MultiSelectSetter = memo((props: MultiSelectSetterProps) => {
     if (resized.length) onChange(resized);
   });
 
-  // 横向均分：按 x 排序，相邻元素之间留固定间距
   const handleDistributeHorizontal = useMemoizedFn(() => {
-    if (elements.length < 2) return;
-    const sortedElements = [...elements].sort((a, b) => a.x - b.x);
-    const newElements = [...sortedElements];
-    const gap = 24 / zoom;
-    let currentX = sortedElements[0].x;
-    for (let i = 1; i < sortedElements.length; i++) {
-      const prevElement = sortedElements[i - 1];
-      const element = sortedElements[i];
-      const newElement = board.moveElement(
-        element,
-        currentX + prevElement.width + gap - element.x,
-        0
-      );
-      if (!newElement) continue;
-      currentX = newElement.x;
-      newElements[i] = newElement;
-    }
-    onChange(newElements.filter(isValid));
+    const moved = distributeElements(board, elements, "horizontal");
+    if (moved.length) onChange(moved);
   });
 
-  // 纵向均分：按 y 排序，相邻元素之间留固定间距
   const handleDistributeVertical = useMemoizedFn(() => {
-    if (elements.length < 2) return;
-    const sortedElements = [...elements].sort((a, b) => a.y - b.y);
-    const newElements = [...sortedElements];
-    const gap = 24 / zoom;
-    let currentY = sortedElements[0].y;
-    for (let i = 1; i < sortedElements.length; i++) {
-      const prevElement = sortedElements[i - 1];
-      const element = sortedElements[i];
-      const newElement = board.moveElement(
-        element,
-        0,
-        currentY + prevElement.height + gap - element.y
-      );
-      if (!newElement) continue;
-      currentY = newElement.y;
-      newElements[i] = newElement;
-    }
-    onChange(newElements.filter(isValid));
+    const moved = distributeElements(board, elements, "vertical");
+    if (moved.length) onChange(moved);
   });
 
   const canMatch = canMatchSize(elements);
@@ -152,11 +118,13 @@ const MultiSelectSetter = memo((props: MultiSelectSetterProps) => {
               <AttrAction
                 label={ta("attributes.distribute.horizontal")}
                 icon={<AlignHorizontalDistributeCenter strokeWidth={1.75} />}
+                disabled={!canDistribute}
                 onClick={handleDistributeHorizontal}
               />
               <AttrAction
                 label={ta("attributes.distribute.vertical")}
                 icon={<AlignVerticalDistributeCenter strokeWidth={1.75} />}
+                disabled={!canDistribute}
                 onClick={handleDistributeVertical}
               />
               <AttrAction

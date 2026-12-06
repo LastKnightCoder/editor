@@ -24,10 +24,11 @@ export const useElementDnD = (
       position: DragPosition
     ) => void | Promise<void>;
     onEnd?: (dragItem: DragItem) => void;
+    canDrag?: boolean;
     canDropExtra?: (dragItem: DragItem, dropItem: DragItem, position: DragPosition) => boolean;
   } = {}
 ) => {
-  const { onDrop, onEnd, canDropExtra } = opts;
+  const { onDrop, onEnd, canDrag = true, canDropExtra } = opts;
   const [dragPosition, setDragPosition] = useState<DragPosition>(DragPosition.Inside);
   const dropContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -35,13 +36,14 @@ export const useElementDnD = (
     () => ({
       type: DND_TYPE,
       item,
+      canDrag,
       collect: monitor => ({ isDragging: monitor.isDragging() }),
       end: (dragItem, monitor) => {
         if (!monitor.didDrop()) return;
         onEnd?.(dragItem);
       },
     }),
-    [item]
+    [item, canDrag]
   );
 
   const [{ isOver, canDrop }, drop] = useDrop<

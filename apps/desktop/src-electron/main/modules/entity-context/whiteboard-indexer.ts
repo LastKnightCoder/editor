@@ -8,6 +8,7 @@
 
 import type Database from "better-sqlite3";
 import { extractWhiteboardRefs } from "@/entity/whiteboard-refs";
+import { ContentIdentityTable } from "../tables/content-identity";
 import { RECONCILE_BATCH, type RefIndexResult } from "./ref-indexer";
 
 interface PageRow {
@@ -63,7 +64,9 @@ export function reindexWhiteboardPages(
         if (before) changed++;
         continue;
       }
-      const refs = extractWhiteboardRefs(page.data);
+      const refs = extractWhiteboardRefs(page.data, ref =>
+        ContentIdentityTable.resolve(mainDb, ref)
+      );
       for (const ref of refs) insertRef.run(id, ref.dstKind, ref.dstId, ref.via);
       upsertSource.run(id, page.update_time);
       const after = refsSignature(
@@ -105,7 +108,7 @@ export function diffWhiteboardSources(
  * 解析口径的版本：extractWhiteboardRefs 的规则变化（如新增认识的元素类型）时加一，
  * 下次对账清空对账状态、全量重解析。按 update_time 对账发现不了「规则变了但画布没变」的页。
  */
-export const WHITEBOARD_REF_VERSION = "3";
+export const WHITEBOARD_REF_VERSION = "4";
 const WHITEBOARD_REF_VERSION_KEY = "whiteboard-refs:version";
 
 function ensureIndexVersion(indexDb: Database.Database) {

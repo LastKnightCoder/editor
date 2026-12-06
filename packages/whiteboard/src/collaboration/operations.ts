@@ -405,8 +405,31 @@ export function creation(
     delete rest[tail];
     data[head] = rest;
   }
+  function isEmptyDefaultParagraphBody(value: unknown): boolean {
+    if (!Array.isArray(value) || value.length !== 1) return false;
+    const block = value[0] as { type?: unknown; children?: unknown } | null;
+    if (!block || typeof block !== "object" || block.type !== "paragraph") return false;
+    if (Object.keys(block).some(key => key !== "type" && key !== "children")) return false;
+    if (!Array.isArray(block.children) || block.children.length !== 1) return false;
+    const leaf = block.children[0] as { type?: unknown; text?: unknown } | null;
+    if (!leaf || typeof leaf !== "object" || leaf.text !== "") return false;
+    return Object.keys(leaf).every(
+      key => key === "text" || (key === "type" && leaf.type === "formatted")
+    );
+  }
+
   if (node.type === "video" && (data.metaInfo as { type?: string } | undefined)?.type === "local")
     data.metaInfo = { type: "local" };
+  const rawBody =
+    node.body ??
+    (codec?.bodyProperty ? bodyValue(node, codec.bodyProperty) : undefined) ??
+    (contract.structure.text === "plain" ? "" : []);
+  const effectiveBody =
+    contract.structure.text === "richtext" &&
+    (node.type === "geometry" || node.type === "arrow") &&
+    isEmptyDefaultParagraphBody(rawBody)
+      ? []
+      : rawBody;
   commands.push({
     type: "create",
     id: node.id,
@@ -417,12 +440,9 @@ export function creation(
     ...anchorBefore(beforeId),
     ...(contract.structure.text !== "none"
       ? {
-          body: bodyContent(
-            binding,
-            node.body ??
-              (codec?.bodyProperty ? bodyValue(node, codec.bodyProperty) : undefined) ??
-              (contract.structure.text === "plain" ? "" : [])
-          ) as string | readonly import("@tau/collaboration").ContentNode[],
+          body: bodyContent(binding, effectiveBody) as
+            | string
+            | readonly import("@tau/collaboration").ContentNode[],
         }
       : {}),
     ...(node.entity

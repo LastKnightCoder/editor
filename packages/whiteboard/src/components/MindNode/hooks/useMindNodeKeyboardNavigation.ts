@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMemoizedFn } from "ahooks";
 import { isHotkey } from "is-hotkey";
+import { isEditableTarget } from "@tau/ui";
 import { Board, MindNodeElement } from "../../../types";
 import { BoardUtil, MindUtil, PathUtil, isLockedOnBoard } from "../../../utils";
 import { EditorRef } from "@tau/editor";
@@ -8,6 +9,9 @@ import { produce } from "immer";
 import { getMindLayout, type MindArrowKey, type MindLayout } from "../../../utils/mind-layout";
 import BoardOperations from "../../../utils/BoardOperations";
 import type { MoveNodeOperation } from "../../../types/operation";
+import { resolveBoardAccess } from "../../../extensions/access";
+import type { WhiteboardAPI, WhiteboardCommand } from "../../../extensions/api";
+import type { HotkeyCodeSpec } from "../../../extensions/hotkeys";
 import {
   relationRemovals,
   removedNodeIds,
@@ -244,8 +248,11 @@ const handleNavigate =
 /**
  * 进入编辑状态 (Space键)
  */
-const handleEnterEditMode: KeyHandler = ({ setIsEditing, editor, board }) => {
+const handleEnterEditMode: KeyHandler = ({ setIsEditing, editor, board, element }) => {
   if (setIsEditing) {
+    if (!board.isEditingElements.includes(element.id)) {
+      board.isEditingElements.push(element.id);
+    }
     setIsEditing(true);
     setTimeout(() => {
       editor?.focus();
@@ -495,6 +502,7 @@ const NON_EDITING_KEYBOARD_CONFIG: KeyboardConfig = {
 // 编辑状态下的快捷键配置
 const handleFinishEditing: KeyHandler = ({ setIsEditing, element, board }) => {
   if (setIsEditing) {
+    board.isEditingElements = board.isEditingElements.filter(id => id !== element.id);
     setIsEditing(false);
     // 触发重新布局
     const root = MindUtil.getRoot(board, element);
@@ -528,6 +536,92 @@ const EDITING_KEYBOARD_CONFIG: KeyboardConfig = {
   },
 };
 
+const NON_EDITING_NAVIGATION_KEYS = new Set(["arrowup", "arrowdown", "arrowleft", "arrowright"]);
+
+/**
+ * 供 tau.mind 扩展统一注册的非编辑态思维导图快捷键（O(1) 仲裁，自动享受焦点/输入法/浮层/只读守卫）。
+ */
+export function createMindKeyboardContributions(retainContent?: (contentId: number) => void): {
+  commands: WhiteboardCommand[];
+  hotkeys: { key: string; command: string }[];
+  hotkeyCodes: (HotkeyCodeSpec & { command: string })[];
+} {
+  const boardOf = (api: WhiteboardAPI): Board => resolveBoardAccess(api);
+  const singleMind = (board: Board): MindNodeElement | null => {
+    const selected = board.selection.selectedElements;
+    if (selected.length !== 1 || selected[0].type !== "mind-node") return null;
+    return selected[0] as MindNodeElement;
+  };
+  const firstSelectedMind = (board: Board): MindNodeElement | null => {
+    const first = board.selection.selectedElements[0];
+    return first?.type === "mind-node" ? (first as MindNodeElement) : null;
+  };
+  const canMutate = (board: Board, node: MindNodeElement | null): node is MindNodeElement =>
+    Boolean(
+      node && !board.readonly && board.captureSubmission()() && !isLockedOnBoard(board, node)
+    );
+
+  const commands: WhiteboardCommand[] = [];
+  const hotkeys: { key: string; command: string }[] = [];
+  const hotkeyCodes: (HotkeyCodeSpec & { command: string })[] = [];
+
+  for (const [key, handler] of Object.entries(MULTI_SELECT_KEYBOARD_CONFIG)) {
+    const commandId = `tau.mind.multi.${key.replace(/[^a-z0-9]+/gi, "-")}`;
+    commands.push({
+      id: commandId,
+      enabled: api => {
+        const board = boardOf(api);
+        return canMutate(board, firstSelectedMind(board));
+      },
+      execute: api => {
+        const board = boardOf(api);
+        const node = firstSelectedMind(board);
+        if (!canMutate(board, node)) return;
+        handler({ board, element: node, editor: null, retainContent });
+      },
+    });
+    hotkeys.push({ key, command: commandId });
+  }
+
+  for (const [key, handler] of Object.entries(NON_EDITING_KEYBOARD_CONFIG)) {
+    const commandId = `tau.mind.key.${key.replace(/[^a-z0-9]+/gi, "-")}`;
+    const isNav = NON_EDITING_NAVIGATION_KEYS.has(key);
+    commands.push({
+      id: commandId,
+      enabled: api => {
+        const board = boardOf(api);
+        const node = singleMind(board);
+        if (!node) return false;
+        return isNav ? true : canMutate(board, node);
+      },
+      execute: api => {
+        const board = boardOf(api);
+        const node = singleMind(board);
+        if (!node) return;
+        if (!isNav && !canMutate(board, node)) return;
+        handler({ board, element: node, editor: null, retainContent });
+      },
+    });
+    hotkeys.push({ key, command: commandId });
+    if (key === "mod+.") {
+      hotkeyCodes.push({ code: "Period", mod: true, shift: false, alt: false, command: commandId });
+    } else if (key === "mod+shift+.") {
+      hotkeyCodes.push({ code: "Period", mod: true, shift: true, alt: false, command: commandId });
+    } else if (/^alt\+[0-5]$/.test(key)) {
+      const digit = key.slice(4);
+      hotkeyCodes.push({
+        code: `Digit${digit}`,
+        mod: false,
+        shift: false,
+        alt: true,
+        command: commandId,
+      });
+    }
+  }
+
+  return { commands, hotkeys, hotkeyCodes };
+}
+
 /**
  * 思维导图节点键盘导航和快捷键处理Hook
  */
@@ -548,26 +642,44 @@ export const useMindNodeKeyboardNavigation = (
     board.on("tau.mind.edit", enterEdit);
     return () => board.off("tau.mind.edit", enterEdit);
   }, [board, enterEdit]);
+
+  const handleEditingKeyDown = useMemoizedFn((e: ReactKeyboardEvent | KeyboardEvent) => {
+    if (!isEditing) return;
+    const native = "nativeEvent" in e ? e.nativeEvent : e;
+    if (native.isComposing) return;
+    for (const [hotkey, handler] of Object.entries(EDITING_KEYBOARD_CONFIG)) {
+      if (hotkey === "delete") continue;
+      if (hotkey === "escape" && e.defaultPrevented) continue;
+      if (isHotkey(hotkey, native)) {
+        e.stopPropagation();
+        e.preventDefault();
+        handler({ board, element, setIsEditing, editor });
+        return;
+      }
+    }
+  });
+
   const handleKeyDown = useMemoizedFn((e: KeyboardEvent) => {
-    // 锁定的导图只保留方向键在节点间移动
-    if (isLockedOnBoard(board, element)) {
-      if (
-        isEditing ||
-        !LOCKED_NAVIGATION_KEYS.has(e.key) ||
-        e.metaKey ||
-        e.ctrlKey ||
-        e.altKey ||
-        e.shiftKey
-      )
+    if (board.presentationManager.isPresentationMode) return;
+    if (isEditing) {
+      handleEditingKeyDown(e);
+      return;
+    }
+    if (e.isComposing || isEditableTarget(e.target)) return;
+    const lockedOrReadonly = board.readonly || isLockedOnBoard(board, element);
+    // 锁定或只读导图只保留无修饰方向键在节点间移动
+    if (lockedOrReadonly) {
+      if (!LOCKED_NAVIGATION_KEYS.has(e.key) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey)
         return;
     }
     const onlyOneSelected =
       board.selection.selectedElements && board.selection.selectedElements.length === 1;
 
-    // 如果选中了当前节点且不在编辑状态：
-    // 仅在命中本 hook 的快捷键时才拦截，其余按键放行给 Board
-    // （如 mod+z 撤销等全局快捷键不能被误拦）
-    if (isSelected && !isEditing && board.selection.selectedElements?.[0]?.id === element.id) {
+    if (
+      !lockedOrReadonly &&
+      isSelected &&
+      board.selection.selectedElements?.[0]?.id === element.id
+    ) {
       for (const [hotkey, handler] of Object.entries(MULTI_SELECT_KEYBOARD_CONFIG)) {
         if (isHotkey(hotkey, e)) {
           e.stopImmediatePropagation();
@@ -577,7 +689,7 @@ export const useMindNodeKeyboardNavigation = (
         }
       }
     }
-    if (isSelected && onlyOneSelected && !isEditing) {
+    if (isSelected && onlyOneSelected) {
       for (const [hotkey, handler] of Object.entries(NON_EDITING_KEYBOARD_CONFIG)) {
         if (isHotkey(hotkey, e)) {
           e.stopImmediatePropagation();
@@ -587,21 +699,7 @@ export const useMindNodeKeyboardNavigation = (
         }
       }
     }
-    // 如果在编辑状态
-    else if (isEditing) {
-      // 遍历编辑状态下的快捷键配置
-      for (const [hotkey, handler] of Object.entries(EDITING_KEYBOARD_CONFIG)) {
-        // 编辑器内的浮层（链接面板等）先消费过的 Esc 不结束编辑
-        if (hotkey === "escape" && (e.defaultPrevented || e.isComposing)) continue;
-        if (isHotkey(hotkey, e)) {
-          e.stopPropagation();
-          e.preventDefault();
-          handler({ board, element, setIsEditing, editor });
-          return;
-        }
-      }
-    }
   });
 
-  return { handleKeyDown };
+  return { handleKeyDown, handleEditingKeyDown };
 };

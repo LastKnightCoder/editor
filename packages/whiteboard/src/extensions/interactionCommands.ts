@@ -1,4 +1,4 @@
-import { FIT_VIEW_PADDING } from "../constants";
+import { FIT_VIEW_PADDING, MAX_ZOOM, MIN_ZOOM } from "../constants";
 import { ViewPortTransforms, SelectTransforms } from "../transforms";
 import { BoardUtil, deleteBoardElements, isLockedOnBoard } from "../utils";
 import type { Board, BoardElement, ViewPort } from "../types";
@@ -80,14 +80,14 @@ export function createInteractionContributions() {
       id: "tau.viewport.zoom-in",
       execute: api => {
         const board = boardOf(api);
-        ViewPortTransforms.updateZoom(board, Math.min(board.viewPort.zoom * 1.1, 10));
+        ViewPortTransforms.updateZoom(board, Math.min(board.viewPort.zoom * 1.1, MAX_ZOOM));
       },
     },
     {
       id: "tau.viewport.zoom-out",
       execute: api => {
         const board = boardOf(api);
-        ViewPortTransforms.updateZoom(board, Math.max(board.viewPort.zoom / 1.1, 0.1));
+        ViewPortTransforms.updateZoom(board, Math.max(board.viewPort.zoom / 1.1, MIN_ZOOM));
       },
     },
     {

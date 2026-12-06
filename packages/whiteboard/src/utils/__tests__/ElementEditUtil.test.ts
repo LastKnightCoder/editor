@@ -8,6 +8,7 @@ import { ColumnUtil } from "../ColumnUtil";
 import {
   commitElementChanges,
   copyElementStyle,
+  distributeElements,
   pasteElementStyle,
   toggleElementsLock,
   groupElements,
@@ -138,4 +139,35 @@ it("协作组合后继续锁定不覆盖分组，解锁与取消组合可完整�
   } finally {
     f.dispose();
   }
+});
+
+it("均分保持最外侧元素固定并按等间距分布中间元素，少于 3 个元素不改动", () => {
+  const a = { id: "a", type: "geometry", x: 0, y: 0, width: 100, height: 40 };
+  const b = { id: "b", type: "geometry", x: 110, y: 0, width: 60, height: 40 };
+  const c = { id: "c", type: "geometry", x: 300, y: 0, width: 100, height: 40 };
+  const board = setup([a, b, c]);
+
+  expect(distributeElements(board, [a, c], "horizontal")).toEqual([]);
+
+  const moved = distributeElements(board, [c, a, b], "horizontal");
+  // totalSpan = 400 - 0 = 400, sumWidth = 260, gap = 70 -> b.x = 100 + 70 = 170
+  expect(moved).toHaveLength(1);
+  expect(moved[0]).toMatchObject({ id: "b", x: 170, y: 0 });
+});
+
+it("跨类型粘贴样式只同步 sketch，不覆盖不兼容的同名 color 字段", () => {
+  const rect = {
+    id: "rect",
+    type: "geometry",
+    color: "#ffffff",
+    fill: "#111827",
+    sketch: { mode: "sketch" as const },
+  };
+  const col = { ...ColumnUtil.createColumn(0, 0), id: "col", color: "blue" as const };
+  const board = setup([rect, col]);
+
+  copyElementStyle(board, rect);
+  const [nextCol] = pasteElementStyle(board, [col]);
+  expect(nextCol.color).toBe("blue");
+  expect(nextCol.sketch).toEqual({ mode: "sketch" });
 });

@@ -20,7 +20,8 @@ import { mindError, mindErrorDetails } from "../../../../shared/whiteboard-mindm
 import { ContentIdentityTable } from "../tables/content-identity";
 import { WhiteboardJournal, journalKey, stateHash, type JournalDocument } from "./journal";
 import { WhiteboardDocumentRepository, type WhiteboardRelationCounter } from "./repository";
-import { IdleWhiteboardReclaims, reclaimThreshold } from "./idle-reclaim";
+import { IdleWhiteboardReclaims } from "./idle-reclaim";
+import { shouldReclaimWhiteboard } from "@tau/collaboration/whiteboard-checkpoint";
 import { repairWhiteboardDocument } from "./repair";
 import { dirname, join } from "node:path";
 import { WhiteboardAppendWorker } from "./append-worker";
@@ -131,10 +132,11 @@ export class WhiteboardDocumentSessions {
     return repo;
   }
   private receipt(session: Session): WhiteboardDocumentReceipt {
+    const needsReclaim = shouldReclaimWhiteboard(session.model, session.value.state.length);
     return {
       revision: session.value.revision,
       projectedRevision: session.value.projectedRevision,
-      ...(session.value.state.length >= reclaimThreshold ? { checkDraftsOnRelease: true } : {}),
+      ...(needsReclaim ? { checkDraftsOnRelease: true } : {}),
       ...(session.error ? { error: session.error } : {}),
     };
   }
@@ -338,7 +340,10 @@ export class WhiteboardDocumentSessions {
       const model = new WhiteboardModel(new Y.Doc({ gc: false }));
       try {
         Y.applyUpdate(model.doc, source.state);
-        return collectWhiteboardRelations(model, true).map(ref => ref.target);
+        return {
+          targets: collectWhiteboardRelations(model, true).map(ref => ref.target),
+          replaceHolds: !model.doc.share.has("meta"),
+        };
       } finally {
         model.doc.destroy();
       }
@@ -697,6 +702,7 @@ export class WhiteboardDocumentSessions {
   ): Promise<void> {
     await this.flush(leaseId, owner);
     const { lease, session } = this.require(leaseId, owner);
+    const needsReclaim = shouldReclaimWhiteboard(session.model, session.value.state.length);
     this.leases.delete(leaseId);
     this.evict(lease.key);
     if (
@@ -705,7 +711,7 @@ export class WhiteboardDocumentSessions {
       !session.uncleanRelease &&
       !this.sessions.has(lease.key) &&
       (!session.shared || confirmed !== undefined) &&
-      session.value.state.length >= reclaimThreshold
+      needsReclaim
     ) {
       this.reclaims.schedule(session.db, session.value, session.shared ? confirmed : undefined);
     }

@@ -5,8 +5,10 @@ import {
   boundsOf,
   citedKeys,
   collectDocuments,
+  composeOriginOf,
   layoutGather,
   removedGatheredKeys,
+  type ComposeDocumentElement,
 } from "../model";
 
 const doc = (id: string, kind: string, refId: number, gathered = false) =>
@@ -93,13 +95,12 @@ describe("compose model", () => {
     expect(frame.title).toBe("机制");
     expect(frame.x).toBeGreaterThan(100);
     expect(frame.children).toHaveLength(3);
-    const [first, second, third] = frame.children as Array<
-      BoardElement & { composeOrigin?: string }
-    >;
+    const [first, second, third] = frame.children as ComposeDocumentElement[];
     expect(first.y).toBe(second.y);
     expect(third.x).toBe(first.x);
     expect(third.y).toBeGreaterThan(first.y);
-    expect(first.composeOrigin).toBe(COMPOSE_ORIGIN);
+    expect(composeOriginOf(first)).toBe(COMPOSE_ORIGIN);
+    expect(first.composeOrigin).toBeUndefined();
     // 子元素都在 frame 里
     for (const child of frame.children) {
       expect(child.x + child.width).toBeLessThanOrEqual(frame.x + frame.width);
@@ -117,8 +118,8 @@ describe("compose model", () => {
       block: 0,
     }));
     const [frame] = layoutGather([{ name: "已关联", items }], null, { gathered: false });
-    const children = frame.children as Array<BoardElement & { composeOrigin?: string }>;
-    expect(children.every(child => child.composeOrigin === undefined)).toBe(true);
+    const children = frame.children as ComposeDocumentElement[];
+    expect(children.every(child => composeOriginOf(child) === undefined)).toBe(true);
     expect(new Set(children.map(child => child.x)).size).toBe(3);
     expect(collectDocuments([frame]).every(doc => !doc.gathered)).toBe(true);
   });

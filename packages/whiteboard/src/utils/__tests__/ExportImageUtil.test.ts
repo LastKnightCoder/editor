@@ -178,4 +178,24 @@ describe("ExportImageUtil", () => {
     expect(createExportFilename("board")).toMatch(/^whiteboard-\d{8}-\d{6}\.png$/);
     expect(createExportFilename("selection")).toMatch(/^whiteboard-selection-\d{8}-\d{6}\.png$/);
   });
+
+  it("导出包含顶部标题的 Frame 时应向上扩展边界以防裁切标题", () => {
+    const frame = {
+      id: "frame-top",
+      type: "frame",
+      x: 100,
+      y: 200,
+      width: 400,
+      height: 300,
+      title: "Top",
+      children: [],
+    } as unknown as BoardElement;
+    const inlineFrame = { ...frame, id: "frame-inline", titlePosition: "inline" } as BoardElement;
+    const board = createBoardMock([frame, inlineFrame]);
+
+    const topBounds = calculateExportBounds(board, [frame]);
+    const inlineBounds = calculateExportBounds(board, [inlineFrame]);
+    expect(topBounds?.minY).toBeLessThan(200);
+    expect(inlineBounds?.minY).toBe(200);
+  });
 });

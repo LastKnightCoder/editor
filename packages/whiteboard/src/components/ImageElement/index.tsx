@@ -11,8 +11,8 @@ import SketchRect from "../SketchPaths/SketchRect";
 import { cn as classnames } from "@tau/ui";
 
 import { Board, EHandlerPosition, Point, ImageElement } from "../../types";
-import { PointUtil } from "../../utils";
-import { useBoard, useSelectState, useDropArrow, useSketch } from "../../hooks";
+import { PathUtil, PointUtil } from "../../utils";
+import { useBoard, useSelectState, useDropArrow, useSketch, useIsLowZoom } from "../../hooks";
 import {
   SELECT_RECT_STROKE,
   SELECT_RECT_STROKE_WIDTH,
@@ -178,12 +178,18 @@ const ImageElementComponent = memo((props: ImageElementProps) => {
   });
 
   const saveDescription = useMemoizedFn(() => {
-    if (!board.document && tempDescription !== description) {
-      const path = board.children.findIndex(item => item.id === id);
-      if (path !== -1) {
+    if (
+      !board.document &&
+      !element.locked &&
+      !board.readonly &&
+      board.captureSubmission(element)() &&
+      tempDescription !== description
+    ) {
+      const path = PathUtil.getPathByElement(board, element);
+      if (path) {
         board.apply({
           type: "set_node",
-          path: [path],
+          path,
           properties: { description: element.description },
           newProperties: { description: tempDescription },
         });
@@ -193,6 +199,7 @@ const ImageElementComponent = memo((props: ImageElementProps) => {
 
   const handleDescriptionClick = useMemoizedFn((e: React.MouseEvent) => {
     e.stopPropagation();
+    if (element.locked || board.readonly) return;
     if (isSelected && !isEditingDescription) {
       setIsEditingDescription(true);
     }
@@ -211,6 +218,7 @@ const ImageElementComponent = memo((props: ImageElementProps) => {
 
   const handleDoubleClickDescription = useMemoizedFn((e: React.MouseEvent) => {
     e.stopPropagation();
+    if (element.locked || board.readonly) return;
     setIsEditingDescription(true);
     // 这里提前设置为 true，这样才能 focus，通过 React 状态同步就晚了
     editTextRef.current?.setContentEditable(true);
@@ -253,9 +261,12 @@ const ImageElementComponent = memo((props: ImageElementProps) => {
   const flip = flipScale(element);
   const imageFlip = flip.x === 1 && flip.y === 1 ? undefined : `scale(${flip.x}, ${flip.y})`;
 
+  const isLowZoom = useIsLowZoom();
+  const renderDescription = showDescription && !(isLowZoom && !isEditingDescription && !isSelected);
+
   return (
     <>
-      {showDescription && (
+      {renderDescription && (
         <foreignObject
           x={x}
           y={descriptionY}
@@ -288,7 +299,7 @@ const ImageElementComponent = memo((props: ImageElementProps) => {
               defaultValue={tempDescription}
               onChange={handleDescriptionChange}
               onPressEnter={handleDescriptionPressEnter}
-              contentEditable={isEditingDescription}
+              contentEditable={isEditingDescription && !element.locked && !board.readonly}
               defaultFocus={isEditingDescription}
               className={classnames(
                 styles.descriptionText,

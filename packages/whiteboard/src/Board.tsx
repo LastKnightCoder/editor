@@ -27,7 +27,8 @@ import {
 } from "./types";
 import { isValid, executeSequence, BoardUtil, PathUtil, PointUtil } from "./utils";
 import ViewportUtil from "./utils/ViewportUtil";
-import { ElementLockedContext } from "./context";
+import { ElementLockedContext, ElementRotationContext } from "./context";
+import { notifyWhiteboardBudgetError } from "./utils/budgetError";
 import { boxCenter, builtinRotation } from "./utils/tilt";
 
 /** 内置元素旋转：外包一层绕中心旋转的组，元素自己画的选中框、手柄与连接点随之一起转 */
@@ -841,7 +842,6 @@ class Board {
     }
     if (
       event.repeat ||
-      this.readonly ||
       this.activeTool === HAND_TOOL_ID ||
       this.isEditingElements.length > 0 ||
       this.presentationManager.isPresentationMode ||
@@ -1349,9 +1349,11 @@ class Board {
           }
         >
           <ElementLockedContext.Provider value={element.locked === true}>
-            <g data-whiteboard-element-id={element.id}>
-              {rotateRendered(element, plugin.render?.(this, { element, children }) ?? render())}
-            </g>
+            <ElementRotationContext.Provider value={builtinRotation(element)}>
+              <g data-whiteboard-element-id={element.id}>
+                {rotateRendered(element, plugin.render?.(this, { element, children }) ?? render())}
+              </g>
+            </ElementRotationContext.Provider>
           </ElementLockedContext.Provider>
         </ErrorBoundary>
       );
@@ -1394,7 +1396,12 @@ class Board {
     if (this.interactions.cancelResize()) return;
     if (this.readonly) return;
     if (this.document) {
-      this.document.undo();
+      try {
+        this.document.undo();
+      } catch (error) {
+        if (notifyWhiteboardBudgetError(this, error)) return;
+        throw error;
+      }
       return;
     }
     if (this.undos.length === 0) return;
@@ -1416,7 +1423,12 @@ class Board {
     if (this.interactions.cancelResize()) return;
     if (this.readonly) return;
     if (this.document) {
-      this.document.redo();
+      try {
+        this.document.redo();
+      } catch (error) {
+        if (notifyWhiteboardBudgetError(this, error)) return;
+        throw error;
+      }
       return;
     }
     if (this.redos.length === 0) return;
@@ -1472,7 +1484,7 @@ class Board {
 
   /**
    * 设置当前工具；id 必须是已注册工具 id 或 "tau.select"，否则抛错。
-   * 只读画布下非 select 的设置被忽略并返回 false。未传 options 视为清空参数。
+   * 只读画布下仅允许 select 与 hand 工具，其余设置被忽略并返回 false。未传 options 视为清空参数。
    */
   setActiveTool(id: string, options?: Record<string, unknown>): boolean {
     const registered =
@@ -1480,7 +1492,7 @@ class Board {
       builtinCreateToolIds.has(id) ||
       (this.extensions?.tools.some(tool => tool.id === id) ?? false);
     if (!registered) throw new Error(`未注册的白板工具：${id}`);
-    if (this._readonly && id !== SELECT_TOOL_ID) return false;
+    if (this._readonly && id !== SELECT_TOOL_ID && id !== HAND_TOOL_ID) return false;
     this.applyToolChange(id, options ?? null);
     return true;
   }

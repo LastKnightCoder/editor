@@ -196,7 +196,10 @@ export class WhiteboardJournal {
   /** 主库事务是切换点；崩溃后只按实际落盘的目标摘要完成日志交接。 */
   finishReclaim(
     current: WhiteboardDocumentIdentity & { state: Uint8Array; hash: string; revision: number },
-    retained?: () => readonly ContentEntityReference[]
+    retained?: () => {
+      targets: readonly ContentEntityReference[];
+      replaceHolds: boolean;
+    }
   ): void {
     const key = journalKey(current);
     const job = this.db
@@ -235,10 +238,15 @@ export class WhiteboardJournal {
       this.db
         .prepare("UPDATE updates SET document_id=? WHERE document_id=?")
         .run(key, job.source_key);
-      this.db
-        .prepare("UPDATE holds SET document_id=? WHERE document_id=?")
-        .run(key, job.source_key);
-      if (retained) this.hold(key, retained());
+      const holds = retained?.();
+      if (holds?.replaceHolds) {
+        this.db.prepare("DELETE FROM holds WHERE document_id=?").run(job.source_key);
+      } else {
+        this.db
+          .prepare("UPDATE holds SET document_id=? WHERE document_id=?")
+          .run(key, job.source_key);
+      }
+      if (holds) this.hold(key, holds.targets);
     })();
   }
   agentReceipt(documentId: string, prefix: string, batchId: string): number | undefined {

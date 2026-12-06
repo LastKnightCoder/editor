@@ -115,6 +115,7 @@ export const WHITEBOARD_CANVAS_EVENTS: ReadonlySet<string> = new Set([
   "delete-sub-white-board",
   "update-sub-white-board",
   "duplicate-sub-white-board",
+  "whiteboard-document:projected",
 ]);
 
 /** 可能改变数据表「关联内容」列引用的写事件：命中后防抖对账数据表实体引用索引 */

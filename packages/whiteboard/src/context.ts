@@ -36,6 +36,12 @@ export const StaticSelectionContext = createContext(false);
 /** 当前渲染的元素是否锁定：缩放手柄与文字编辑入口据此隐藏；每个元素各自提供，不向子元素继承 */
 export const ElementLockedContext = createContext(false);
 
+/** 当前渲染元素的旋转角（度）：缩放手柄据此旋转光标方向；每个元素各自提供 */
+export const ElementRotationContext = createContext(0);
+
+/** 导出离屏截图 / 预览等容器内局部覆盖明暗主题；null 表示跟随全局主题 */
+export const ThemeOverrideContext = createContext<"light" | "dark" | null>(null);
+
 export const BoardStateContext = createContext<{
   movingStore: MovingElementsStore;
   simplifiedRenderZoomThreshold: number;

@@ -12,9 +12,10 @@ import schema from "@tau/db-schema/schema/main.sql?raw";
 import { prepareWhiteboardContract } from "@tau/db-schema/content-contracts";
 import { WhiteboardModel } from "@tau/collaboration";
 import { ContentIdentityTable } from "../../tables/content-identity";
-import { WhiteboardJournal, journalKey } from "../journal";
+import { WhiteboardJournal, journalKey, stateHash } from "../journal";
 import { WhiteboardDocumentSessions } from "../sessions";
 import { WhiteboardDocumentRepository } from "../repository";
+import { rebuildWhiteboardCheckpoint } from "@tau/collaboration/whiteboard-checkpoint";
 import {
   assertLegacyWhiteboard,
   assertLegacyWhiteboardPage,
@@ -139,6 +140,43 @@ function delta(model: WhiteboardModel, fn: () => void): Uint8Array {
 }
 
 describe("W4 主进程白板会话与耐久投影", () => {
+  it("压缩检查点落盘后中断，重开按新检查点释放墓碑持有并保留其他文档的持有", async () => {
+    const f = await fixture();
+    const opened = await f.sessions.open("A", f.created.contentIds[0], 1, "before-reclaim");
+    const client = document(opened.state);
+    const target = { sourceId: "external", kind: "content" as const, entityId: "deleted-note" };
+    const update = delta(client, () =>
+      client.submit(
+        [
+          { type: "set_entity", id: f.id, entity: target },
+          { type: "remove_nodes", ids: [f.id] },
+        ],
+        null
+      )
+    );
+    await f.sessions.append(opened.leaseId, 1, "remove-reference", update);
+    await f.sessions.flush(opened.leaseId, 1);
+    f.sessions.dispose();
+    const repo = new WhiteboardDocumentRepository(f.db, "A");
+    const before = must(repo.read("doc"));
+    const next = must(await rebuildWhiteboardCheckpoint(before.state));
+    const hash = stateHash(next);
+    const other = { ...must(f.journal.load(journalKey(before))), documentId: "another-board" };
+    f.journal.seed(other, [target]);
+    expect(f.journal.prepareReclaim(before, hash)).toBe(true);
+    repo.installReclaim(before, next, hash);
+    // 主库已提交，模拟进程在 finishReclaim 前退出。
+    const recovered = new WhiteboardDocumentSessions(f.journal, () => f.db);
+    cleanups.push(() => recovered.dispose());
+    const reopened = await recovered.open("A", f.created.contentIds[0], 1, "after-reclaim");
+    const held = (key: string) =>
+      f.journal.db.prepare("SELECT entity_id FROM holds WHERE document_id=?").all(key);
+    expect(held(journalKey(reopened.identity))).toEqual([]);
+    expect(held(journalKey(other))).toEqual([{ entity_id: target.entityId }]);
+    expect(document(reopened.state).read()).toEqual(client.read());
+    expect(f.journal.db.prepare("SELECT source_key FROM checkpoint_reclaims").all()).toEqual([]);
+  });
+
   it("多页同文档、多窗口不同持有；一个窗口释放不关闭其他窗口", async () => {
     const f = await fixture();
     const a = await f.sessions.open("A", f.created.contentIds[0], 1, "a"),

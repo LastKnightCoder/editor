@@ -19,5 +19,11 @@
   "ui.unknown.disabled.description": "The extension conflicts with another extension. All data is preserved.",
   "ui.unknown.error.title": "Cannot display",
   "ui.unknown.error.description": "This element failed to render. All data is preserved.",
-  "ui.imageDescription": "Add a description…"
+  "ui.imageDescription": "Add a description…",
+  "ui.budget.reclaimable": "Whiteboard capacity limit reached. Close and reopen this whiteboard to reclaim space from deleted items.",
+  "ui.budget.elements": "Whiteboard element limit reached. Remove some items or create a new whiteboard to continue.",
+  "ui.budget.richTextRoots": "Whiteboard text block limit reached. Remove some items or create a new whiteboard to continue.",
+  "ui.budget.pages": "Whiteboard page limit reached. Create a new whiteboard to continue.",
+  "ui.budget.documentBytes": "Whiteboard storage limit reached. Remove some items or create a new whiteboard to continue.",
+  "ui.budget.generic": "Whiteboard capacity limit reached. Remove some items or create a new whiteboard to continue."
 }

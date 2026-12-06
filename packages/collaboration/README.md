@@ -52,7 +52,7 @@ tree.dispose 释放该包装器的观察者和缓存，不删除共享类型、�
 [WhiteboardModel](./src/whiteboard-model.ts) 在同一 Y.Doc 内管理多页、稳定元素池及位置引用序列。它不依赖画布、React、插件执行代码或持久化服务；不是现有 Board/WhiteboardAPI 的替换实现。
 
 - 页顺序采用 pageOrder 引用与每页 placement；元素采用每父级 Y.Array 引用与原子的 parent/token/fallbackPageId。移动仅换引用，不能重建元素、正文或源码根。页和元素 ID 由宿主模型生成；受控画布创建可提供宿主已分配的元素 ID，模型检查文档内不复用，删除后仍保留。
-- 字符串正文与声明的 textFields 使用稳定 Y.Text；富文本 body 使用公共 NodeTree 的独立 rootId，同一契约字典同时容纳编辑器和白板契约。换页不改变根 ID，外部正文实体不在这个模型里复制。
+- 字符串正文与声明的 textFields 使用稳定 Y.Text；富文本 body 使用公共 NodeTree 的独立 rootId，同一契约字典同时容纳编辑器和白板契约。`fieldBindings.body` 在创建时即固定绑定关系与根身份，但仅在正文非空或实际进入编辑写入时才惰性物化 `node-tree:roots:<rootId>:*` 共享根；空正文图形、连线等不占用富文本根额度。换页不改变根 ID，外部正文实体不在这个模型里复制。
 - createUndoManager/attachUndoManager 使用公共 NodeTreeHistory；初始化时钟过滤与创建可见性登记复用公共机制。白板和各富文本根可进入同一宿主历史；删除携带明确观察集合，撤销一人的删除不会清除另一标记。
 - `readElementIdentity` 默认只返回存活身份；显式 `includeRemoved` 只读保留池身份，不授予编辑权限。`inactiveMindRelationIds` 按 `host.whiteboard` 精确所有者识别箭头及两端导图身份，任一端不在同页活树时标为失效；画布投影与 `exportWhiteboardTransfer` 共用该判定，导出不携带失效线。底层元素、正文与预算占用保持保留，撤销恢复端点后可重新显示，不因读取、同步顺序或重开追加删除。普通箭头及同名第三方契约不参与这项规则。
 - 读取先按删除/创建可见性筛选，再按收纳、环、深度投影。环按最小 ID 切一条投影父边；恢复根按 ID 排序进入 fallback 页恢复分区，原页不可用则进入文档恢复区。读取不写共享关系，真实所在页从有效父链计算。
@@ -84,7 +84,7 @@ submit(commands):
 
 候选物理分区为 whiteboard:meta/title/pages/page-order/elements/orders/strings/creations；富文本沿用 node-tree:roots:<rootId>:*，契约字典仍为 node-tree:contracts。meta.profile 固定 whiteboard-w1-v1；这是候选模型标记，不能代替正式协议、documentId、epoch 或权限门禁。页名是共享文本，元素 name 是普通属性；geometry 使用有限页坐标、非负宽高，不在纯模型里猜测 UI 最小拖拽尺寸。
 
-模型按 W1 常量检查保留页/元素、全部公共富文本根/节点、逻辑层级、JSON、补丁、批次和编码状态预算；未编码的空根也占根额度。预算超限的合并候选整体拒绝，不能裁剪任一端内容；线上统一准入与拒绝分支恢复仍须接服务端和会话。8 MiB 是编码状态而非堆内存，当前完整候选预检未作交互延迟或长会话容量承诺。
+模型按 W1 常量检查保留页/元素、全部已物化的公共富文本根/节点、逻辑层级、JSON、补丁、批次和编码状态预算；未物化的空正文绑定不占富文本根额度，超限时抛出结构化 `WhiteboardBudgetError`（含 `metric`、`actual`、`limit` 与是否存在可回收墓碑的 `reclaimable` 标记）。预算超限的合并候选整体拒绝，不能裁剪任一端内容；线上统一准入与拒绝分支恢复仍须接服务端和会话。8 MiB 是编码状态而非堆内存，当前完整候选预检未作交互延迟或长会话容量承诺。
 
 原始 Yjs 集合及 text/richText 返回值仅给可信宿主集成使用。submit/receive 的检查不是 Y.Doc 全局写防火墙；画布文档绑定通过 preflight 将本地正文编辑纳入总预算，通过 NodeTreeHistory.beforeChange 与 preflightHistory 守门撤销/重做；插件仍使用冻结的 EditorTextField 和 ID 命令，不能获得这些原始根。视图引用复用和手势由白板绑定负责；外部实体、耐久日志、网络授权与真实迁移不由本纯模型接线。
 

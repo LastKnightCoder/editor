@@ -18,6 +18,10 @@
  *   （src 为白板页无法表达时，先在 /docs/decisions.md 记规则再扩 LineageNode）。
  */
 
+import {
+  isContentEntityReference,
+  type ContentEntityReference,
+} from "@tau/db-schema/content-identities";
 import { extractInlineRefs } from "./inline-refs";
 import { normalizeEntityRefKind } from "./ref";
 
@@ -44,12 +48,17 @@ export interface WhiteboardRef {
 interface BoardNode {
   type?: unknown;
   children?: unknown;
+  recovery?: unknown;
   text?: unknown;
+  body?: unknown;
   contentId?: unknown;
   linkedCardId?: unknown;
   linkedArticleId?: unknown;
   entityRef?: { kind?: unknown; id?: unknown };
+  entity?: unknown;
 }
+
+export type ResolveWhiteboardEntity = (reference: ContentEntityReference) => number | null;
 
 const asNode = (value: unknown): BoardNode | null =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as BoardNode) : null;
@@ -62,7 +71,10 @@ const positiveId = (value: unknown): number | null => {
 const refKey = (ref: WhiteboardRef) => `${ref.dstKind}:${ref.dstId}:${ref.via}`;
 
 /** 一页画布用到的笔记，去重；data 可以是解析后的对象或 JSON 字符串 */
-export function extractWhiteboardRefs(data: unknown): WhiteboardRef[] {
+export function extractWhiteboardRefs(
+  data: unknown,
+  resolveEntity?: ResolveWhiteboardEntity
+): WhiteboardRef[] {
   const root = asNode(typeof data === "string" ? safeParse(data) : data);
   const refs = new Map<string, WhiteboardRef>();
   const add = (dstKind: WhiteboardRefKind, raw: unknown, via: WhiteboardRefVia) => {
@@ -70,6 +82,13 @@ export function extractWhiteboardRefs(data: unknown): WhiteboardRef[] {
     if (dstId === null) return;
     const ref = { dstKind, dstId, via };
     refs.set(refKey(ref), ref);
+  };
+  const visitInline = (nodes: unknown) => {
+    if (!Array.isArray(nodes)) return;
+    for (const inline of extractInlineRefs(nodes)) {
+      add(inline.dst.kind, inline.dst.id, "inline");
+      add("content", inline.dstContentId, "inline");
+    }
   };
 
   const visit = (value: unknown) => {
@@ -87,16 +106,30 @@ export function extractWhiteboardRefs(data: unknown): WhiteboardRef[] {
     }
     const entityKind = normalizeEntityRefKind(node.entityRef?.kind);
     if (entityKind) add(entityKind, node.entityRef?.id, "entity");
-    if (Array.isArray(node.text)) {
-      for (const inline of extractInlineRefs(node.text)) {
-        add(inline.dst.kind, inline.dst.id, "inline");
-        add("content", inline.dstContentId, "inline");
+    if (resolveEntity && isContentEntityReference(node.entity)) {
+      const resolvedId = resolveEntity(node.entity);
+      if (resolvedId !== null) {
+        if (node.entity.kind === "content") {
+          const via: WhiteboardRefVia =
+            node.type === "mind-node"
+              ? "mind-node"
+              : node.type === "richtext"
+                ? "richtext"
+                : "entity";
+          add("content", resolvedId, via);
+        } else {
+          const v3Kind = normalizeEntityRefKind(node.entity.kind);
+          if (v3Kind) add(v3Kind, resolvedId, "entity");
+        }
       }
     }
+    visitInline(node.text);
+    visitInline(node.body);
     if (Array.isArray(node.children)) node.children.forEach(visit);
   };
 
   if (root && Array.isArray(root.children)) root.children.forEach(visit);
+  if (root && Array.isArray(root.recovery)) root.recovery.forEach(visit);
   return [...refs.values()];
 }
 
@@ -105,6 +138,7 @@ interface SlateNode {
   whiteboardContentId?: unknown;
   /** 旧正文遗留的误拼 key，读取兼容 */
   whiteBoardContentId?: unknown;
+  entityRef?: unknown;
   children?: unknown;
 }
 
@@ -115,7 +149,10 @@ export const whiteboardEmbedPageId = (node: {
 }): unknown => node.whiteboardContentId ?? node.whiteBoardContentId;
 
 /** 文档正文里嵌入的白板块指向的白板页 id，去重 */
-export function extractWhiteboardEmbeds(content: unknown): number[] {
+export function extractWhiteboardEmbeds(
+  content: unknown,
+  resolveEntity?: ResolveWhiteboardEntity
+): number[] {
   const pages = new Set<number>();
   const visit = (value: unknown) => {
     if (Array.isArray(value)) {
@@ -126,7 +163,16 @@ export function extractWhiteboardEmbeds(content: unknown): number[] {
     if (!node) return;
     if (node.type === "whiteboard") {
       const pageId = positiveId(whiteboardEmbedPageId(node));
-      if (pageId !== null) pages.add(pageId);
+      if (pageId !== null) {
+        pages.add(pageId);
+      } else if (
+        resolveEntity &&
+        isContentEntityReference(node.entityRef) &&
+        node.entityRef.kind === "whiteboard-content"
+      ) {
+        const resolved = positiveId(resolveEntity(node.entityRef));
+        if (resolved !== null) pages.add(resolved);
+      }
     }
     if (Array.isArray(node.children)) node.children.forEach(visit);
   };

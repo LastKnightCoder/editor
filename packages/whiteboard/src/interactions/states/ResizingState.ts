@@ -9,6 +9,8 @@ export interface ResizeCallbacks {
   onResizeStart?(start: Point): void;
   onResize(start: Point, end: Point, preserveRatio?: boolean, adsorb?: boolean): void;
   onResizeEnd?(start: Point, end: Point): void;
+  /** 缩放提交后执行的非纯几何后置操作（如画框收纳归属重排），共用同一次 historyGroup */
+  afterResizeCommit?(historyGroup: string): void;
 }
 type Patch = Record<string, unknown>;
 interface Change {
@@ -100,6 +102,7 @@ export class ResizingState implements InteractionState {
     return result;
   }
   conflicts(operations: readonly Operation[]): boolean {
+    if (this.committed) return false;
     return operations.some(op => {
       if (["insert_node", "remove_node", "move_node"].includes(op.type)) return true;
       if (op.type !== "set_node") return false;
@@ -147,6 +150,7 @@ export class ResizingState implements InteractionState {
     if (operations.length) this.board.recordHistory(operations, this.group);
     this.committed = true;
     this.isFinished = true;
+    this.callbacks.afterResizeCommit?.(this.group);
     this.board.emit("change", { selectionOnly: true });
     return true;
   }

@@ -9,7 +9,13 @@ interface IUseResize extends ResizeCallbacks {
 }
 
 /** 手柄只发起手势；延续事件、历史和取消由交互内核统一负责。 */
-export const useResize = ({ ref, onResizeStart, onResize, onResizeEnd }: IUseResize) => {
+export const useResize = ({
+  ref,
+  onResizeStart,
+  onResize,
+  onResizeEnd,
+  afterResizeCommit,
+}: IUseResize) => {
   const board = useBoard();
   const locked = useContext(ElementLockedContext);
   const cancel = useRef<(() => void) | undefined>(undefined);
@@ -20,6 +26,10 @@ export const useResize = ({ ref, onResizeStart, onResize, onResizeEnd }: IUseRes
   const end = useMemoizedFn((...args: Parameters<NonNullable<ResizeCallbacks["onResizeEnd"]>>) =>
     onResizeEnd?.(...args)
   );
+  const commit = useMemoizedFn(
+    (...args: Parameters<NonNullable<ResizeCallbacks["afterResizeCommit"]>>) =>
+      afterResizeCommit?.(...args)
+  );
   useEffect(() => {
     const handle = ref.current;
     if (!handle || locked) return;
@@ -28,6 +38,7 @@ export const useResize = ({ ref, onResizeStart, onResize, onResizeEnd }: IUseRes
         onResizeStart: start,
         onResize: move,
         onResizeEnd: end,
+        afterResizeCommit: commit,
       });
       if (cleanup) cancel.current = cleanup;
     };
@@ -37,5 +48,5 @@ export const useResize = ({ ref, onResizeStart, onResize, onResizeEnd }: IUseRes
       cancel.current?.();
       cancel.current = undefined;
     };
-  }, [board, ref, start, move, end, locked]);
+  }, [board, ref, start, move, end, commit, locked]);
 };

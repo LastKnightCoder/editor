@@ -55,15 +55,20 @@ const SketchArrow = memo((props: SketchArrowProps) => {
     ]
   );
 
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const shouldAnimate = Boolean(animated && !prefersReducedMotion);
   const speed = animationSpeed || 3;
   const mask = paths[0]?.dashMask?.[0];
   const dashFlowDuration =
-    animated && mask ? (mask.dash + mask.gap) / (DASH_PX_PER_SPEED * speed) : undefined;
+    shouldAnimate && mask ? (mask.dash + mask.gap) / (DASH_PX_PER_SPEED * speed) : undefined;
 
   return (
     <g>
       <SketchPaths paths={paths} dashFlowDuration={dashFlowDuration} />
-      {animated && !dashed && centerline && (
+      {shouldAnimate && !dashed && centerline && (
         <FlowDots
           path={centerline}
           length={length}

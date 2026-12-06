@@ -171,7 +171,7 @@ it("导出等待中换语保留配置、原截图任务和选择，完成后保�
     expect(capture).toHaveBeenCalledTimes(1);
     expect(capture.mock.calls[0][1]).toMatchObject({ dpr: 2.5, type: "png" });
     const target = capture.mock.calls[0][0];
-    expect(board.selection.selectedElements).toEqual([]);
+    expect(board.selection.selectedElements).toEqual(originalSelection.selectedElements);
     await act(async () => source.setLocale("zh-CN"));
     expect(capture).toHaveBeenCalledTimes(1);
     expect(capture.mock.calls[0][0]).toBe(target);

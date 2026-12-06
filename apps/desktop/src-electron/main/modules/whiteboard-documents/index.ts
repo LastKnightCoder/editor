@@ -372,6 +372,7 @@ export class WhiteboardDocumentsModule {
     const journal = new WhiteboardJournal(join(root, "whiteboard-documents", "journal.db"));
     this.journal = journal;
     const projected = (databaseName: string, documentId: string, bodyOnly = false) => {
+      databaseModule.notifyExternalWrite("whiteboard-document:projected", databaseName);
       for (const window of BrowserWindow.getAllWindows())
         if (!window.isDestroyed())
           window.webContents.send("whiteboard-document:projected", {

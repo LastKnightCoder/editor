@@ -4,7 +4,7 @@ import { useMemoizedFn } from "ahooks";
 import { EHandlerPosition, Point } from "../../types";
 import { PointUtil } from "../../utils";
 import { useResize } from "../../hooks";
-import { ElementLockedContext } from "../../context";
+import { ElementLockedContext, ElementRotationContext } from "../../context";
 
 interface ResizeCircleProps {
   position: EHandlerPosition;
@@ -23,6 +23,7 @@ interface ResizeCircleProps {
     isAdsorb?: boolean
   ) => void;
   onResizeEnd?: (position: EHandlerPosition, startPoint: Point, endPoint: Point) => void;
+  afterResizeCommit?: (historyGroup: string) => void;
 }
 
 const ResizeCircle = memo((props: ResizeCircleProps) => {
@@ -37,10 +38,12 @@ const ResizeCircle = memo((props: ResizeCircleProps) => {
     onResizeStart,
     onResize,
     onResizeEnd,
+    afterResizeCommit,
   } = props;
 
   const ref = useRef<SVGGElement>(null);
   const locked = useContext(ElementLockedContext);
+  const rotation = useContext(ElementRotationContext);
 
   const handleOnResize = useMemoizedFn(
     (startPoint: Point, endPoint: Point, isPreserveRatio?: boolean, isAdsorb?: boolean) => {
@@ -57,6 +60,7 @@ const ResizeCircle = memo((props: ResizeCircleProps) => {
     onResizeStart,
     onResize: handleOnResize,
     onResizeEnd: handleOnResizeEnd,
+    afterResizeCommit,
   });
 
   if (locked) return null;
@@ -65,7 +69,7 @@ const ResizeCircle = memo((props: ResizeCircleProps) => {
     <g
       ref={ref}
       style={{
-        cursor: PointUtil.getResizeCursor(position as EHandlerPosition),
+        cursor: PointUtil.getResizeCursor(position as EHandlerPosition, rotation),
       }}
     >
       <circle cx={cx} cy={cy} r={r} fill={fill} />

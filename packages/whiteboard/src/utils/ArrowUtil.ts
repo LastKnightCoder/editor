@@ -21,6 +21,48 @@ const ORTHO_CORRIDOR_PADDING = 320;
 const ORTHO_MAX_OBSTACLES = 40;
 const NON_OBSTACLE_TYPES = new Set(["arrow", "frame", "column", "handwrite"]);
 
+interface ObstacleEntry {
+  id: string;
+  bounds: ElementBounds;
+  cx: number;
+  cy: number;
+}
+
+interface BoardOrthogonalCache {
+  version: number;
+  childrenRef: readonly BoardElement[];
+  obstacles: ObstacleEntry[];
+  routePoints: Map<string, Point[]>;
+}
+
+const boardOrthogonalCaches = new WeakMap<object, BoardOrthogonalCache>();
+
+const formatOffsetKey = (offset?: CustomOffset) =>
+  offset ? `${offset.u.toFixed(4)},${offset.v.toFixed(4)}` : "";
+
+const buildOrthogonalRouteKey = (
+  arrow: Pick<ArrowElement, "id" | "points" | "source" | "target">,
+  sourceRotation: number,
+  targetRotation: number
+) => {
+  const [p0, p1] = arrow.points;
+  return [
+    arrow.id,
+    p0.x,
+    p0.y,
+    p1.x,
+    p1.y,
+    arrow.source.bindId ?? "",
+    arrow.source.connectId ?? "",
+    formatOffsetKey(arrow.source.customOffset),
+    sourceRotation,
+    arrow.target.bindId ?? "",
+    arrow.target.connectId ?? "",
+    formatOffsetKey(arrow.target.customOffset),
+    targetRotation,
+  ].join("|");
+};
+
 /** 连接点所在边的外法线（元素自身方向）；中心或无法判定的自定义点返回 null */
 function edgeNormal(connectId?: string, customOffset?: CustomOffset): Point | null {
   if (connectId === ARROW_CONNECT_ID.TOP) return { x: 0, y: -1 };
@@ -51,9 +93,52 @@ function extendAlongEdge(
 }
 
 export class ArrowUtil {
-  /** 收集正交线避障所需的起止元素与走廊内非容器障碍包围盒 */
+  private static getBoardOrthogonalCache(
+    board: Pick<Board, "children" | "getBounds" | "capabilityService"> & {
+      getElementVersion?: () => number;
+    }
+  ): BoardOrthogonalCache {
+    const version = typeof board.getElementVersion === "function" ? board.getElementVersion() : -1;
+    const cached = boardOrthogonalCaches.get(board);
+    if (cached && cached.version === version && cached.childrenRef === board.children) {
+      return cached;
+    }
+
+    const obstacles: ObstacleEntry[] = [];
+    const visit = (nodes: readonly BoardElement[]) => {
+      for (const node of nodes) {
+        if (Array.isArray(node.children) && node.children.length > 0) {
+          const visibleChildren = board.capabilityService.getVisibleChildren(node, node.children);
+          if (visibleChildren.length > 0) visit(visibleChildren);
+        }
+        if (NON_OBSTACLE_TYPES.has(node.type)) continue;
+        const bounds = board.getBounds(node);
+        if (!bounds) continue;
+        obstacles.push({
+          id: node.id,
+          bounds,
+          cx: (bounds.minX + bounds.maxX) / 2,
+          cy: (bounds.minY + bounds.maxY) / 2,
+        });
+      }
+    };
+
+    visit(board.children);
+    const next: BoardOrthogonalCache = {
+      version,
+      childrenRef: board.children,
+      obstacles,
+      routePoints: new Map(),
+    };
+    boardOrthogonalCaches.set(board, next);
+    return next;
+  }
+
+  /** 收集正交线避障所需的起止元素与走廊内非容器障碍包围盒（按画布元素版本缓存障碍索引） */
   static getOrthogonalRouteContext(
-    board: Pick<Board, "children" | "getBounds" | "capabilityService">,
+    board: Pick<Board, "children" | "getBounds" | "capabilityService"> & {
+      getElementVersion?: () => number;
+    },
     find: (id: string) => BoardElement | null | undefined,
     arrow: Pick<ArrowElement, "id" | "points" | "source" | "target">
   ): OrthogonalRouteContext {
@@ -95,33 +180,62 @@ export class ArrowUtil {
     if (arrow.source.bindId) excludedIds.add(arrow.source.bindId);
     if (arrow.target.bindId) excludedIds.add(arrow.target.bindId);
 
-    const visit = (nodes: readonly BoardElement[]) => {
-      for (const node of nodes) {
-        if (Array.isArray(node.children) && node.children.length > 0) {
-          const visibleChildren = board.capabilityService.getVisibleChildren(node, node.children);
-          if (visibleChildren.length > 0) visit(visibleChildren);
-        }
-        if (excludedIds.has(node.id) || NON_OBSTACLE_TYPES.has(node.type)) continue;
-        const bounds = board.getBounds(node);
-        if (!bounds) continue;
-        if (
-          bounds.maxX < searchMinX ||
-          bounds.minX > searchMaxX ||
-          bounds.maxY < searchMinY ||
-          bounds.minY > searchMaxY
-        ) {
-          continue;
-        }
-        const cx = (bounds.minX + bounds.maxX) / 2;
-        const cy = (bounds.minY + bounds.maxY) / 2;
-        candidates.push({ bounds, dist: Math.hypot(cx - midX, cy - midY) });
+    const { obstacles: indexedObstacles } = this.getBoardOrthogonalCache(board);
+    for (const entry of indexedObstacles) {
+      if (excludedIds.has(entry.id)) continue;
+      const { bounds } = entry;
+      if (
+        bounds.maxX < searchMinX ||
+        bounds.minX > searchMaxX ||
+        bounds.maxY < searchMinY ||
+        bounds.minY > searchMaxY
+      ) {
+        continue;
       }
-    };
+      candidates.push({ bounds, dist: Math.hypot(entry.cx - midX, entry.cy - midY) });
+    }
 
-    visit(board.children);
     candidates.sort((a, b) => a.dist - b.dist);
     const obstacles = candidates.slice(0, ORTHO_MAX_OBSTACLES).map(item => item.bounds);
     return { sourceBounds, targetBounds, obstacles };
+  }
+
+  /** 带版本缓存的两点正交线路径点：同版本内命中测试、包围盒、视口剔除与渲染共用一次 A* 路由 */
+  static getCachedOrthogonalPoints(
+    board: Pick<Board, "children" | "getBounds" | "capabilityService" | "getRotation"> & {
+      getElementVersion?: () => number;
+    },
+    find: (id: string) => BoardElement | null | undefined,
+    arrow: Pick<ArrowElement, "id" | "points" | "source" | "target">
+  ): Point[] {
+    if (arrow.points.length !== 2) return arrow.points;
+    const cache = this.getBoardOrthogonalCache(board);
+    const { sourceRotation, targetRotation } = this.getBoundRotations(board, find, arrow);
+    const key = buildOrthogonalRouteKey(arrow, sourceRotation, targetRotation);
+    const cached = cache.routePoints.get(key);
+    if (cached) return cached;
+
+    const routeContext = this.getOrthogonalRouteContext(board, find, arrow);
+    const points = this.getOrthogonalPoints(
+      arrow.points[0],
+      arrow.points[1],
+      arrow.source.connectId,
+      arrow.target.connectId,
+      arrow.source.customOffset,
+      arrow.target.customOffset,
+      sourceRotation,
+      targetRotation,
+      routeContext
+    );
+    cache.routePoints.set(key, points);
+    return points;
+  }
+
+  static pointsToPolylinePath(points: readonly Point[]): string {
+    return points.reduce((path, point, index) => {
+      if (index === 0) return `M ${point.x} ${point.y}`;
+      return `${path} L ${point.x} ${point.y}`;
+    }, "");
   }
 
   /** 正交线避障上下文的轻量签名：用于判断走廊内障碍几何是否变化 */

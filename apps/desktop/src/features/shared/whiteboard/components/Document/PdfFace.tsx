@@ -120,7 +120,10 @@ export function PdfFace({
         style={{ borderRadius: radius }}
       />
       <div
-        className="bg-surface shadow-paper absolute inset-0 overflow-hidden bg-white"
+        className={cn(
+          "shadow-paper absolute inset-0 overflow-hidden",
+          image?.url && !lowZoom ? "bg-white" : "bg-surface"
+        )}
         style={{ borderRadius: radius }}
       >
         {image?.url && !lowZoom ? (

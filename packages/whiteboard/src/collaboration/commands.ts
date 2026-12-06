@@ -136,7 +136,7 @@ export function appendStroke(
   style: import("../utils/HandwriteUtil").HandwriteStyle
 ): void {
   assertWritable(binding);
-  if (!points.length || points.length > 128) throw new Error("笔迹分段超过预算");
+  if (!points.length || points.length > 512) throw new Error("笔迹分段超过预算");
   const parent = binding.model.elements.get(id),
     contractId = binding.options.types.handwrite?.contractId,
     segmentContract = binding.options.types["host.whiteboard.stroke-segment"]?.contractId;

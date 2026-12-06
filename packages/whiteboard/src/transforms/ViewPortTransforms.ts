@@ -66,6 +66,28 @@ export class ViewPortTransforms {
     }
   }
 
+  private static getElementsBounds(board: Board, elements: BoardElement[]) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    elements.forEach(element => {
+      const bounds = board.getBounds(element);
+      if (!bounds) return;
+      minX = Math.min(minX, bounds.minX);
+      minY = Math.min(minY, bounds.minY);
+      maxX = Math.max(maxX, bounds.maxX);
+      maxY = Math.max(maxY, bounds.maxY);
+    });
+
+    if (minX === Infinity || minY === Infinity || maxX === -Infinity || maxY === -Infinity) {
+      return null;
+    }
+
+    return { minX, minY, maxX, maxY };
+  }
+
   /** 容纳指定元素（默认全部）所需的视口；无容器或无有效边界时返回 null */
   static getFitViewport(board: Board, padding = 50, elements?: BoardElement[]): ViewPort | null {
     const container = BOARD_TO_CONTAINER.get(board);
@@ -76,41 +98,16 @@ export class ViewPortTransforms {
 
     if (targetElements.length === 0) return null;
 
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    targetElements.forEach(element => {
-      if ("x" in element && "y" in element && "width" in element && "height" in element) {
-        const { x, y, width, height } = element;
-        minX = Math.min(minX, x);
-        minY = Math.min(minY, y);
-        maxX = Math.max(maxX, x + width);
-        maxY = Math.max(maxY, y + height);
-      }
-
-      // 对于具有 points 数组的元素（如 arrow），计算其路径点的边界
-      if (element.points && Array.isArray(element.points)) {
-        element.points.forEach((point: { x: number; y: number }) => {
-          minX = Math.min(minX, point.x);
-          minY = Math.min(minY, point.y);
-          maxX = Math.max(maxX, point.x);
-          maxY = Math.max(maxY, point.y);
-        });
-      }
-    });
-
-    // 如果没有找到有效的边界，则返回
-    if (minX === Infinity || minY === Infinity || maxX === -Infinity || maxY === -Infinity) {
+    const bounds = this.getElementsBounds(board, targetElements);
+    if (!bounds) {
       console.warn("未找到有效边界，退出全览");
       return null;
     }
 
-    minX -= padding;
-    minY -= padding;
-    maxX += padding;
-    maxY += padding;
+    const minX = bounds.minX - padding;
+    const minY = bounds.minY - padding;
+    const maxX = bounds.maxX + padding;
+    const maxY = bounds.maxY + padding;
 
     const elementsWidth = maxX - minX;
     const elementsHeight = maxY - minY;
@@ -237,36 +234,9 @@ export class ViewPortTransforms {
 
     if (elements.length === 0) return;
 
-    // 计算元素的边界
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    elements.forEach(element => {
-      if ("x" in element && "y" in element && "width" in element && "height" in element) {
-        const { x, y, width, height } = element;
-        minX = Math.min(minX, x);
-        minY = Math.min(minY, y);
-        maxX = Math.max(maxX, x + width);
-        maxY = Math.max(maxY, y + height);
-      }
-
-      // 对于具有 points 数组的元素（如 arrow），计算其路径点的边界
-      if (element.points && Array.isArray(element.points)) {
-        element.points.forEach((point: { x: number; y: number }) => {
-          minX = Math.min(minX, point.x);
-          minY = Math.min(minY, point.y);
-          maxX = Math.max(maxX, point.x);
-          maxY = Math.max(maxY, point.y);
-        });
-      }
-    });
-
-    // 如果没有找到有效的边界，则返回
-    if (minX === Infinity || minY === Infinity || maxX === -Infinity || maxY === -Infinity) {
-      return;
-    }
+    const bounds = this.getElementsBounds(board, elements);
+    if (!bounds) return;
+    const { minX, minY, maxX, maxY } = bounds;
 
     const elementsWidth = maxX - minX;
     const elementsHeight = maxY - minY;
@@ -329,36 +299,9 @@ export class ViewPortTransforms {
   static centerElementsIfNotInViewPort(board: Board, elements: BoardElement[]) {
     if (elements.length === 0) return;
 
-    // 计算元素的边界
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    elements.forEach(element => {
-      if ("x" in element && "y" in element && "width" in element && "height" in element) {
-        const { x, y, width, height } = element;
-        minX = Math.min(minX, x);
-        minY = Math.min(minY, y);
-        maxX = Math.max(maxX, x + width);
-        maxY = Math.max(maxY, y + height);
-      }
-
-      // 对于具有 points 数组的元素（如 arrow），计算其路径点的边界
-      if (element.points && Array.isArray(element.points)) {
-        element.points.forEach((point: { x: number; y: number }) => {
-          minX = Math.min(minX, point.x);
-          minY = Math.min(minY, point.y);
-          maxX = Math.max(maxX, point.x);
-          maxY = Math.max(maxY, point.y);
-        });
-      }
-    });
-
-    // 如果没有找到有效的边界，则返回
-    if (minX === Infinity || minY === Infinity || maxX === -Infinity || maxY === -Infinity) {
-      return;
-    }
+    const bounds = this.getElementsBounds(board, elements);
+    if (!bounds) return;
+    const { minX, minY, maxX, maxY } = bounds;
 
     // 获取当前视口边界
     const viewPort = board.viewPort;

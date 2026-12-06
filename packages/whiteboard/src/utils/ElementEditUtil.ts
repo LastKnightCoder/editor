@@ -26,7 +26,7 @@ const SIZE_MATCHABLE = new Set([
   "whiteboard",
   "frame",
 ]);
-/** 各类型的样式字段；跨类型粘贴只取两边同名的字段 */
+/** 各类型的样式字段；跨类型粘贴仅同步语义完全一致的共享字段 */
 const STYLE_KEYS: Readonly<Record<string, readonly string[]>> = {
   geometry: [
     "theme",
@@ -63,6 +63,7 @@ const STYLE_KEYS: Readonly<Record<string, readonly string[]>> = {
   excerpt: ["color"],
 };
 const styleKeysOf = (type: string) => [...(STYLE_KEYS[type] ?? []), "sketch"];
+const CROSS_TYPE_STYLE_KEYS = new Set(["sketch"]);
 
 export type AlignKind = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
 export type GroupUnavailableReason = "count" | "type" | "parent" | "locked";
@@ -325,6 +326,52 @@ export const alignElements = (
     .filter(isValid);
 };
 
+export const distributeElements = (
+  board: Board,
+  elements: readonly BoardElement[],
+  axis: "horizontal" | "vertical"
+): BoardElement[] => {
+  if (elements.length < 3) return [];
+  const items = elements.map((element, index) => ({
+    element,
+    index,
+    box: board.getBounds(element),
+  }));
+  if (items.some(item => !item.box)) return [];
+  const sorted = items
+    .map(item => ({
+      element: item.element,
+      index: item.index,
+      start: axis === "horizontal" ? item.box!.minX : item.box!.minY,
+      end: axis === "horizontal" ? item.box!.maxX : item.box!.maxY,
+      size:
+        axis === "horizontal" ? item.box!.maxX - item.box!.minX : item.box!.maxY - item.box!.minY,
+    }))
+    .sort((a, b) => a.start - b.start || a.index - b.index);
+
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  const totalSize = sorted.reduce((sum, item) => sum + item.size, 0);
+  const gap = (last.end - first.start - totalSize) / (sorted.length - 1);
+
+  const moved: BoardElement[] = [];
+  let cursor = first.start + first.size;
+  for (let i = 1; i < sorted.length - 1; i++) {
+    const item = sorted[i];
+    const targetStart = cursor + gap;
+    const delta = targetStart - item.start;
+    cursor = targetStart + item.size;
+    if (Math.abs(delta) <= 1e-6) continue;
+    const next = board.moveElement(
+      item.element,
+      axis === "horizontal" ? delta : 0,
+      axis === "vertical" ? delta : 0
+    );
+    if (next) moved.push(next);
+  }
+  return moved;
+};
+
 export const canMatchSize = (elements: BoardElement[]) =>
   elements.length > 1 && elements.slice(1).some(element => SIZE_MATCHABLE.has(element.type));
 
@@ -356,9 +403,12 @@ export const pasteElementStyle = (board: Board, elements: BoardElement[]): Board
   const clip = styleClips.get(board);
   if (!clip) return [];
   return elements.flatMap(element => {
-    const keys = styleKeysOf(element.type).filter(
-      key => element.type === clip.type || styleKeysOf(clip.type).includes(key)
-    );
+    const keys =
+      element.type === clip.type
+        ? styleKeysOf(element.type)
+        : styleKeysOf(element.type).filter(
+            key => CROSS_TYPE_STYLE_KEYS.has(key) && styleKeysOf(clip.type).includes(key)
+          );
     if (keys.length === 0) return [];
     const next = keys.reduce(
       (acc, key) => withField(acc, key, structuredClone(clip.values[key])),

@@ -105,13 +105,14 @@ export async function validateWhiteboardDocument(
       if (binding.body?.mode !== "richtext") continue;
       const root = binding.body.rootId,
         prefix = root === "content" ? "node-tree" : `node-tree:roots:${root}`;
-      for (const suffix of ["nodes", "root", "creations", "segments"])
-        allowed.add(`${prefix}:${suffix}`);
-      await validateNodeTree(
-        doc,
-        root,
-        previous?.share.has(`${prefix}:nodes`) ? previous : undefined
-      );
+      const suffixes = ["nodes", "root", "creations", "segments"] as const;
+      for (const suffix of suffixes) allowed.add(`${prefix}:${suffix}`);
+      if (suffixes.some(suffix => doc.share.has(`${prefix}:${suffix}`)))
+        await validateNodeTree(
+          doc,
+          root,
+          previous?.share.has(`${prefix}:nodes`) ? previous : undefined
+        );
     }
     if ([...doc.share.keys()].some(key => !allowed.has(key)))
       fail("INVALID_DOCUMENT", "白板包含未声明的共享根");
@@ -175,6 +176,11 @@ export function collectWhiteboardDocumentResources(doc: Y.Doc): string[] {
         data[field] = model.strings.get(root)?.toString();
       scan(data, contract.resources);
       if (binding.body?.mode === "richtext") {
+        const prefix =
+          binding.body.rootId === "content"
+            ? "node-tree"
+            : `node-tree:roots:${binding.body.rootId}`;
+        if (!doc.share.has(`${prefix}:nodes`)) continue;
         const tree = new NodeTree(doc, { rootId: binding.body.rootId });
         try {
           for (const [id] of tree.nodes) {

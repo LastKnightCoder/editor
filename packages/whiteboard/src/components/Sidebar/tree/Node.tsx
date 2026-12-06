@@ -18,8 +18,10 @@ import {
   PathUtil,
   BoardUtil,
   MindUtil,
+  deleteBoardElements,
   getLayerOrderActionState,
   executeLayerOrderAction,
+  isLockedOnBoard,
 } from "../../../utils";
 import { ViewPortTransforms } from "../../../transforms/ViewPortTransforms";
 import { elementLabel, elementTypeMeta } from "./typeMeta";
@@ -77,12 +79,15 @@ const Node: React.FC<NodeProps> = ({ element, depth, selectedIds, flat, siblingI
   );
   // 使用能力查询判断是否是容器
   const isContainer = capService.isContainer(element);
+  const lockedOrReadonly = board.readonly || isLockedOnBoard(board, element);
   const { drag, drop, dropContainerRef, isOver, canDrop, dragPosition } = useElementDnD(
     { elementId: element.id, path: elementPath, parentPath },
     {
+      canDrag: !lockedOrReadonly,
       canDropExtra: (dragItem, _dropItem, position) => {
+        if (board.readonly) return false;
         const dragEl = BoardUtil.getElementById(board, dragItem.elementId);
-        if (!dragEl) return false;
+        if (!dragEl || isLockedOnBoard(board, dragEl)) return false;
         // Inside 放置需要容器校验；Top/Bottom 需要校验目标父级是否能包含拖拽元素。
         if (position !== DragPosition.Inside) {
           const dropParentPath = elementPath.slice(0, -1);
@@ -90,15 +95,18 @@ const Node: React.FC<NodeProps> = ({ element, depth, selectedIds, flat, siblingI
             dropParentPath.length > 0
               ? (PathUtil.getElementByPath(board, dropParentPath) as BoardElement | null)
               : null;
+          if (targetParent && isLockedOnBoard(board, targetParent)) return false;
           return canDropElementIntoParent(board as Board, targetParent, dragEl);
         }
-        if (!isContainer) return false;
+        if (!isContainer || isLockedOnBoard(board, element)) return false;
         // 使用能力查询检查容器是否可以包含拖拽元素
         return capService.canContain(element, dragEl);
       },
       onDrop: async (dragItem, dropItem, position) => {
+        if (board.readonly) return;
         // 使用实时路径，避免拖拽开始与放下之间的路径变化
         const dragElCurrent = BoardUtil.getElementById(board, dragItem.elementId);
+        if (!dragElCurrent || isLockedOnBoard(board, dragElCurrent)) return;
         const fromPath =
           (dragElCurrent && PathUtil.getPathByElement(board, dragElCurrent)) || dragItem.path;
         if (position === DragPosition.Inside) {
@@ -361,11 +369,16 @@ const Node: React.FC<NodeProps> = ({ element, depth, selectedIds, flat, siblingI
   );
 
   const startRename = useCallback(() => {
+    if (board.readonly || isLockedOnBoard(board, element)) return;
     setTempName(element.name ?? "");
     setIsRenaming(true);
-  }, [element]);
+  }, [board, element]);
 
   const commitRename = useCallback(() => {
+    if (board.readonly || isLockedOnBoard(board, element)) {
+      setIsRenaming(false);
+      return;
+    }
     const newName = tempName.trim();
     if (newName === (element.name ?? "")) {
       setIsRenaming(false);
@@ -386,7 +399,7 @@ const Node: React.FC<NodeProps> = ({ element, depth, selectedIds, flat, siblingI
       true
     );
     setIsRenaming(false);
-  }, [board, element.name, elementPath, tempName]);
+  }, [board, element, elementPath, tempName]);
 
   const contextMenuTargets = useMemo(() => {
     const selectedElements = board.selection.selectedElements;
@@ -403,71 +416,41 @@ const Node: React.FC<NodeProps> = ({ element, depth, selectedIds, flat, siblingI
         return;
       }
       if (key === "layer-move-up") {
+        if (board.readonly || contextMenuTargets.some(target => isLockedOnBoard(board, target)))
+          return;
         executeLayerOrderAction(board, contextMenuTargets, "move-up");
         return;
       }
       if (key === "layer-move-down") {
+        if (board.readonly || contextMenuTargets.some(target => isLockedOnBoard(board, target)))
+          return;
         executeLayerOrderAction(board, contextMenuTargets, "move-down");
         return;
       }
       if (key === "layer-move-top") {
+        if (board.readonly || contextMenuTargets.some(target => isLockedOnBoard(board, target)))
+          return;
         executeLayerOrderAction(board, contextMenuTargets, "move-top");
         return;
       }
       if (key === "layer-move-bottom") {
+        if (board.readonly || contextMenuTargets.some(target => isLockedOnBoard(board, target)))
+          return;
         executeLayerOrderAction(board, contextMenuTargets, "move-bottom");
         return;
       }
       if (key === "delete") {
-        // 画布删除本就可撤销（⌘Z），这里与画布 Delete 键一致不再二次确认
-        // 需要布局的元素需要特殊处理：非根节点删除后需对其根节点重新布局
-        if (capService.requiresRelayout(element)) {
-          const mindElement = element as MindNodeElement;
-          const root = MindUtil.getRoot(board as Board, mindElement);
-          if (!root) return;
-          if (root.id === mindElement.id) {
-            // 删除根节点：直接 remove
-            const currentPath = PathUtil.getPathByElement(board, element);
-            if (!currentPath) return;
-            board.apply({ type: "remove_node", path: currentPath, node: element }, true);
-          } else {
-            // 删除非根节点：基于根节点重建并 layout
-            const rootPath = PathUtil.getPathByElement(board, root);
-            if (!rootPath) return;
-            const newRoot = MindUtil.deleteNode(root, mindElement);
-            const ops = BoardUtil.diffNode(root, newRoot, rootPath);
-            BoardUtil.normalizeOperations(ops);
-            board.apply(ops, true);
-          }
-          return;
-        }
-        // 其他类型：直接删除，并在需要时合并附加操作
-        const currentPath = PathUtil.getPathByElement(board, element);
-        if (!currentPath) return;
-        const pendingOps: Operation[] = [{ type: "remove_node", path: currentPath, node: element }];
-        const previewChildren = simulateChildrenAfterOps(board, pendingOps);
-        if (parentPath && parentPath.length > 0) {
-          const parentEl = PathUtil.getElementByPath(board, parentPath) as BoardElement | null;
-          if (parentEl?.type === "frame") {
-            const resizeOp = buildFrameResizeOp(
-              board as Board,
-              previewChildren,
-              parentEl.id,
-              parentPath
-            );
-            if (resizeOp) {
-              pendingOps.push(resizeOp);
-            }
-          }
-        }
-        board.apply(pendingOps, true);
+        if (board.readonly || isLockedOnBoard(board, element)) return;
+        deleteBoardElements(board as Board, [element]);
         return;
       }
     },
-    [board, element, parentPath, startRename, contextMenuTargets, capService]
+    [board, element, startRename, contextMenuTargets]
   );
 
-  const menuItems = <RowActions targets={contextMenuTargets} runAction={runAction} />;
+  const menuItems = (
+    <RowActions element={element} targets={contextMenuTargets} runAction={runAction} />
+  );
   const [contextUsed, setContextUsed] = useState(false);
   const [menuUsed, setMenuUsed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -610,20 +593,25 @@ const Node: React.FC<NodeProps> = ({ element, depth, selectedIds, flat, siblingI
 };
 
 function RowActions({
+  element,
   targets,
   runAction,
 }: {
+  element: BoardElement;
   targets: BoardElement[];
   runAction: (key: string) => void;
 }) {
   const { t } = useTreeI18n();
   const board = useBoard();
   React.useSyncExternalStore(board.subscribe, board.getSnapshot.bind(board));
+  const rowDisabled = board.readonly || isLockedOnBoard(board, element);
+  const layerDisabled = board.readonly || targets.some(target => isLockedOnBoard(board, target));
   const layerActionState = getLayerOrderActionState(board, targets);
   return (
     <>
       <Menu.Item
         icon={<PencilLine size={15} strokeWidth={1.75} />}
+        disabled={rowDisabled}
         onSelect={() => runAction("rename")}
       >
         {t("tree.rename")}
@@ -631,28 +619,28 @@ function RowActions({
       <Menu.Separator />
       <Menu.Item
         icon={<ArrowUp size={15} strokeWidth={1.75} />}
-        disabled={layerActionState.moveUpDisabled}
+        disabled={layerDisabled || layerActionState.moveUpDisabled}
         onSelect={() => runAction("layer-move-up")}
       >
         {t("tree.layer.up")}
       </Menu.Item>
       <Menu.Item
         icon={<ArrowDown size={15} strokeWidth={1.75} />}
-        disabled={layerActionState.moveDownDisabled}
+        disabled={layerDisabled || layerActionState.moveDownDisabled}
         onSelect={() => runAction("layer-move-down")}
       >
         {t("tree.layer.down")}
       </Menu.Item>
       <Menu.Item
         icon={<ArrowUpToLine size={15} strokeWidth={1.75} />}
-        disabled={layerActionState.moveTopDisabled}
+        disabled={layerDisabled || layerActionState.moveTopDisabled}
         onSelect={() => runAction("layer-move-top")}
       >
         {t("tree.layer.top")}
       </Menu.Item>
       <Menu.Item
         icon={<ArrowDownToLine size={15} strokeWidth={1.75} />}
-        disabled={layerActionState.moveBottomDisabled}
+        disabled={layerDisabled || layerActionState.moveBottomDisabled}
         onSelect={() => runAction("layer-move-bottom")}
       >
         {t("tree.layer.bottom")}
@@ -661,6 +649,7 @@ function RowActions({
       <Menu.Item
         danger
         icon={<Trash2 size={15} strokeWidth={1.75} />}
+        disabled={rowDisabled}
         onSelect={() => runAction("delete")}
       >
         {t("tree.delete")}

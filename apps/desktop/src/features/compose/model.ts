@@ -12,6 +12,7 @@ import {
   type DocumentKind,
   type FrameElement,
 } from "@tau/whiteboard";
+import type { ContentEntityReference } from "@tau/db-schema/content-identities";
 import { entityRefKey, normalizeEntityRefKind, type EntityRef } from "@/entity/ref";
 import { textEntityRef } from "@/features/shared/whiteboard/components/Document/entityRef";
 import type { GatherGroup } from "@/types/compose";
@@ -19,11 +20,24 @@ import type { GatherGroup } from "@/types/compose";
 /** AI 召集摆上来的元素记号：删除时据此记为「不要」，用户手动放的不记 */
 export const COMPOSE_ORIGIN = "gather";
 
-export type ComposeDocumentElement = DocumentElement & {
+export interface ComposeDocumentMetadata {
   composeOrigin?: typeof COMPOSE_ORIGIN;
   /** 召集时 AI 写的一句为什么相关 */
   composeWhy?: string;
-};
+}
+
+export type ComposeDocumentElement = DocumentElement &
+  ComposeDocumentMetadata & {
+    data?: Record<string, unknown>;
+  };
+
+export const composeOriginOf = (element: ComposeDocumentElement): string | undefined =>
+  typeof element.data?.composeOrigin === "string"
+    ? element.data.composeOrigin
+    : element.composeOrigin;
+
+export const composeWhyOf = (element: ComposeDocumentElement): string | undefined =>
+  typeof element.data?.composeWhy === "string" ? element.data.composeWhy : element.composeWhy;
 
 export interface BoardDocument {
   elementId: string;
@@ -48,7 +62,7 @@ export function collectDocuments(children: BoardElement[]): BoardDocument[] {
           key: entityRefKey(ref),
           ref,
           title: element.title ?? "",
-          gathered: element.composeOrigin === COMPOSE_ORIGIN,
+          gathered: composeOriginOf(element) === COMPOSE_ORIGIN,
         });
       }
       if (Array.isArray(element.children)) visit(element.children as BoardElement[]);
@@ -122,16 +136,26 @@ export const LINKED_GROUP_NAME = "已关联";
 export function layoutGather(
   groups: GatherGroup[],
   existing: Bounds | null,
-  { gathered = true }: { gathered?: boolean } = {}
+  {
+    gathered = true,
+    entities,
+  }: {
+    gathered?: boolean;
+    /** 文档模式下的稳定实体引用表（按 entityRefKey 索引）；传入时仅保留成功解析的条目且只写 entity */
+    entities?: ReadonlyMap<string, ContentEntityReference>;
+  } = {}
 ): FrameElement[] {
   let left = existing ? existing.maxX + GROUP_GAP * 2 : 0;
   const top = existing ? existing.minY : 0;
   return groups
     .map(group => ({
       ...group,
-      items: group.items.flatMap(item =>
-        isBoardDocumentRef(item.ref) ? [{ ...item, ref: item.ref }] : []
-      ),
+      items: group.items.flatMap(item => {
+        if (!isBoardDocumentRef(item.ref)) return [];
+        const entity = entities?.get(entityRefKey(item.ref));
+        if (entities && !entity) return [];
+        return [{ ...item, ref: item.ref, entity }];
+      }),
     }))
     .filter(group => group.items.length)
     .map(group => {
@@ -152,16 +176,18 @@ export function layoutGather(
       const frame = FrameUtil.createFrame(left, top, width, height, group.name);
       frame.children = group.items.map((item, index): ComposeDocumentElement => {
         const size = DOCUMENT_DEFAULT_SIZE[item.ref.kind];
+        const meta: Record<string, unknown> = {};
+        if (gathered) meta.composeOrigin = COMPOSE_ORIGIN;
+        if (item.why) meta.composeWhy = item.why;
         return {
           id: getUuid(),
           type: "document",
-          entityRef: item.ref,
+          ...(item.entity ? { entity: item.entity } : { entityRef: item.ref }),
           title: item.title,
           x: left + FRAME_PADDING + (index % columns) * (cell.width + GAP),
           y: top + FRAME_TITLE_SPACE + Math.floor(index / columns) * (cell.height + GAP),
           ...size,
-          ...(gathered ? { composeOrigin: COMPOSE_ORIGIN } : {}),
-          ...(item.why ? { composeWhy: item.why } : {}),
+          ...(Object.keys(meta).length ? { data: meta } : {}),
         };
       });
       left += width + GROUP_GAP;

@@ -21,7 +21,10 @@ export const getPresentationElementBounds = (
     return getFramePresentationBounds(element as FrameElement);
   }
 
-  if (element.points && Array.isArray(element.points)) {
+  const resolved = resolveBounds(element);
+  if (resolved) return resolved;
+
+  if (element.type !== "handwrite" && element.points && Array.isArray(element.points)) {
     const points = element.points as Array<{ x: number; y: number }>;
     if (points.length === 0) return null;
 
@@ -58,7 +61,7 @@ export const getPresentationElementBounds = (
     }
   }
 
-  return resolveBounds(element);
+  return null;
 };
 
 export const mergePresentationElementBounds = (

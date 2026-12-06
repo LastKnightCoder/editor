@@ -99,7 +99,10 @@ vi.mock("@/stores/useSettingStore", () => ({
   default: (selector: (state: unknown) => unknown) =>
     selector({ setting: { database: { active: "A" } } }),
 }));
-vi.mock("@/page/PageProvider", () => ({ usePage: () => ({ registerLeaveGuard: mocks.guard }) }));
+vi.mock("@/page/PageProvider", () => ({
+  usePage: () => ({ registerLeaveGuard: mocks.guard }),
+  usePageOptional: () => ({ registerLeaveGuard: mocks.guard }),
+}));
 vi.mock("@/commands/whiteboard-document", () => ({
   onWhiteboardDocumentProjected: () => vi.fn(),
   applyWhiteboardAgentOperations: vi.fn(),

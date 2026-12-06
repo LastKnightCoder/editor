@@ -7,8 +7,10 @@
  */
 
 import type Database from "better-sqlite3";
+import { isContentEntityReference } from "@tau/db-schema/content-identities";
 import { reportStoredJsonFailure } from "../../utils/stored-json";
 import type { ComposeBoard, ComposeBoardSummary } from "@/types/compose";
+import { ContentIdentityTable } from "./content-identity";
 import WhiteboardContentTable from "./white-board-content";
 
 interface RawRow {
@@ -23,6 +25,7 @@ interface RawRow {
 interface BoardNode {
   type?: string;
   entityRef?: { kind: string; id: number };
+  entity?: unknown;
   children?: unknown;
 }
 
@@ -134,16 +137,31 @@ export default class ComposeBoardTable {
     const visit = (elements: unknown) => {
       if (!Array.isArray(elements)) return;
       for (const element of elements as BoardNode[]) {
-        const ref = element?.entityRef;
-        if (element?.type === "document" && ref) keys.add(`${ref.kind}:${ref.id}`);
+        if (element?.type === "document") {
+          const ref = element.entityRef;
+          if (ref) {
+            keys.add(`${ref.kind}:${ref.id}`);
+          } else if (isContentEntityReference(element.entity)) {
+            const localId = ContentIdentityTable.resolve(db, element.entity);
+            keys.add(
+              localId !== null
+                ? `${element.entity.kind}:${localId}`
+                : `${element.entity.sourceId}:${element.entity.kind}:${element.entity.entityId}`
+            );
+          }
+        }
         visit(element?.children);
       }
     };
+    let parsed: { children?: unknown; recovery?: unknown } | null = null;
     try {
-      visit(JSON.parse(row.data)?.children);
+      parsed = JSON.parse(row.data) as { children?: unknown; recovery?: unknown };
     } catch {
       // 画布数据损坏：按空板算
+      return { documents: 0 };
     }
+    visit(parsed?.children);
+    visit(parsed?.recovery);
     return { documents: keys.size };
   }
 

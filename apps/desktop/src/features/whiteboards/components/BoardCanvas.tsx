@@ -12,9 +12,10 @@ import { DocumentBoardCanvas } from "./DocumentBoardCanvas";
  * 画布显示时取走发给这一页的定位请求（沿跳转链回到这一级时定位来源卡片，见 navigation.ts）。
  */
 
-import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 import { Loading } from "@tau/ui";
 import type { WhiteboardExtension } from "@tau/whiteboard";
+import type { ContentEntityTarget } from "@tau/db-schema/content-identities";
 import type { WhiteboardPageHeader } from "@/types";
 import { useWhiteboardContent } from "../queries";
 
@@ -37,11 +38,13 @@ export function BoardCanvas({
   onDockWidthChange,
   extensions,
   standalone,
+  readonly,
+  errorFallback,
   hostPriority,
   hostActive = true,
   ref,
 }: {
-  id: number;
+  id: ContentEntityTarget;
   /** 页内容就绪（名称用于面包屑） */
   onLoaded?(content: WhiteboardPageHeader): void;
   onPresentationModeChange?(presenting: boolean): void;
@@ -50,6 +53,10 @@ export function BoardCanvas({
   extensions?: readonly WhiteboardExtension[];
   /** 独立白板页面提供元素树、共享入口和当前白板工具。 */
   standalone?: boolean;
+  /** 外部强制只读（如只读正文里的嵌入式白板）。 */
+  readonly?: boolean;
+  /** 读取失败或页不存在时的自定义占位。 */
+  errorFallback?: ReactNode;
   /** 显式注册为活跃白板工具宿主时的优先级（如右侧 WhiteboardDock 高于背景白板页） */
   hostPriority?: number;
   hostActive?: boolean;
@@ -89,18 +96,23 @@ export function BoardCanvas({
   );
 
   if (isPending) return <Loading />;
-  if (isError || !content) return <div className="text-ink-2 p-6">{t("chrome.readFailed")}</div>;
-  if (managed && documentData) {
+  if (isError || !content) {
+    if (errorFallback !== undefined) return <>{errorFallback}</>;
+    return <div className="text-ink-2 p-6">{t("chrome.readFailed")}</div>;
+  }
+  const contentId = content.id ?? (typeof id === "number" ? id : undefined);
+  if (managed && documentData && contentId !== undefined) {
     const { documentId, pageId } = documentData;
     if (typeof documentId === "string" && typeof pageId === "string")
       return (
         <DocumentBoardCanvas
           ref={documentRef}
-          contentId={id}
+          contentId={contentId}
           documentId={documentId}
           pageId={pageId}
           extensions={extensions}
           standalone={standalone}
+          readonly={readonly}
           hostPriority={hostPriority}
           hostActive={hostActive}
           onPresentationModeChange={onPresentationModeChange}

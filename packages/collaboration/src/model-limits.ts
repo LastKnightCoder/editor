@@ -21,8 +21,37 @@ export const WHITEBOARD_LIMITS = Object.freeze({
   presencePerMinute: 600,
 });
 
+export type WhiteboardBudgetMetric = keyof typeof WHITEBOARD_LIMITS;
+
+export class WhiteboardBudgetError extends Error {
+  readonly metric: WhiteboardBudgetMetric;
+  readonly actual: number;
+  readonly limit: number;
+  readonly reclaimable: boolean;
+
+  constructor(
+    metric: WhiteboardBudgetMetric,
+    actual: number,
+    limit: number,
+    reclaimable = false,
+    message = "白板用量无效或超过预算"
+  ) {
+    super(message);
+    this.name = "WhiteboardBudgetError";
+    this.metric = metric;
+    this.actual = actual;
+    this.limit = limit;
+    this.reclaimable = reclaimable;
+  }
+}
+
+export function isWhiteboardBudgetError(error: unknown): error is WhiteboardBudgetError {
+  return error instanceof WhiteboardBudgetError;
+}
+
 export function assertWhiteboardBudget(
-  usage: Partial<Record<keyof typeof WHITEBOARD_LIMITS, number>>
+  usage: Partial<Record<WhiteboardBudgetMetric, number>>,
+  options?: { reclaimable?: Partial<Record<WhiteboardBudgetMetric, boolean>> }
 ): void {
   if (
     !usage ||
@@ -33,12 +62,16 @@ export function assertWhiteboardBudget(
   )
     throw new Error("白板用量必须是普通对象");
   for (const [key, value] of Object.entries(usage)) {
-    if (
-      !Object.hasOwn(WHITEBOARD_LIMITS, key) ||
-      !Number.isSafeInteger(value) ||
-      value < 0 ||
-      value > WHITEBOARD_LIMITS[key as keyof typeof WHITEBOARD_LIMITS]
-    )
+    if (!Object.hasOwn(WHITEBOARD_LIMITS, key) || !Number.isSafeInteger(value) || value < 0)
       throw new Error("白板用量无效或超过预算");
+    const metric = key as WhiteboardBudgetMetric;
+    const limit = WHITEBOARD_LIMITS[metric];
+    if (value > limit)
+      throw new WhiteboardBudgetError(
+        metric,
+        value,
+        limit,
+        Boolean(options?.reclaimable?.[metric])
+      );
   }
 }

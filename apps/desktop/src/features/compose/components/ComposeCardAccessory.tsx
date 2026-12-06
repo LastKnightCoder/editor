@@ -12,7 +12,7 @@ import { entityRefKey } from "@/entity/ref";
 import { useDocumentSource } from "@/features/shared/whiteboard/components/Document/source";
 import { textEntityRef } from "@/features/shared/whiteboard/components/Document/entityRef";
 import { insertEntityLink, removeEntityLinks, type LinkTarget } from "../insert";
-import type { ComposeDocumentElement } from "../model";
+import { composeWhyOf, type ComposeDocumentElement } from "../model";
 import { useComposeSession, useComposeSessionApi } from "../session";
 
 import { useComposeBoardI18n, composeBoardTranslator, composeBoardFeedback } from "../board.i18n";
@@ -35,7 +35,7 @@ export function ComposeCardAccessory({ element }: { element: DocumentElement }) 
   const focused = useComposeSession(state => state.focusKey === key);
   const glow = useComposeSession(state => state.glow?.elementId === element.id);
   const [flash, setFlash] = useState(false);
-  const why = (element as ComposeDocumentElement).composeWhy;
+  const why = composeWhyOf(element as ComposeDocumentElement);
 
   useEffect(() => {
     let timer = 0;

@@ -105,26 +105,21 @@ export class PointUtil {
     };
   }
 
-  static getResizeCursor(position: EHandlerPosition) {
-    switch (position) {
-      case EHandlerPosition.Left:
-        return "w-resize";
-      case EHandlerPosition.Right:
-        return "e-resize";
-      case EHandlerPosition.Top:
-        return "n-resize";
-      case EHandlerPosition.Bottom:
-        return "s-resize";
-      case EHandlerPosition.TopLeft:
-        return "nw-resize";
-      case EHandlerPosition.TopRight:
-        return "ne-resize";
-      case EHandlerPosition.BottomLeft:
-        return "sw-resize";
-      case EHandlerPosition.BottomRight:
-        return "se-resize";
-      default:
-        return "move";
-    }
+  static getResizeCursor(position: EHandlerPosition, rotation = 0) {
+    const ring: readonly [EHandlerPosition, string][] = [
+      [EHandlerPosition.Top, "n-resize"],
+      [EHandlerPosition.TopRight, "ne-resize"],
+      [EHandlerPosition.Right, "e-resize"],
+      [EHandlerPosition.BottomRight, "se-resize"],
+      [EHandlerPosition.Bottom, "s-resize"],
+      [EHandlerPosition.BottomLeft, "sw-resize"],
+      [EHandlerPosition.Left, "w-resize"],
+      [EHandlerPosition.TopLeft, "nw-resize"],
+    ];
+    const index = ring.findIndex(([pos]) => pos === position);
+    if (index === -1) return "move";
+    const steps = Math.round(rotation / 45);
+    const rotatedIndex = (((index + steps) % ring.length) + ring.length) % ring.length;
+    return ring[rotatedIndex][1];
   }
 }

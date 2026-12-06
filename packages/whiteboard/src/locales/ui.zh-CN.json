@@ -19,5 +19,11 @@
   "ui.unknown.disabled.description": "所属扩展与其他扩展冲突，数据已完整保留",
   "ui.unknown.error.title": "无法显示",
   "ui.unknown.error.description": "此元素渲染出错，数据已完整保留",
-  "ui.imageDescription": "添加描述..."
+  "ui.imageDescription": "添加描述...",
+  "ui.budget.reclaimable": "当前白板容量已达上限，关闭并重新打开白板可自动清理已删除记录释放空间",
+  "ui.budget.elements": "当前白板元素数量已达上限，请删除部分内容或新建白板继续",
+  "ui.budget.richTextRoots": "当前白板文字块数量已达上限，请删除部分内容或新建白板继续",
+  "ui.budget.pages": "当前白板页面数量已达上限，请新建白板继续",
+  "ui.budget.documentBytes": "当前白板数据大小已达上限，请删除部分内容或新建白板继续",
+  "ui.budget.generic": "当前白板内容已达上限，请删除部分内容或新建白板继续"
 }

@@ -15,6 +15,7 @@ import type {
   WhiteboardElementDefinition,
 } from "../../extensions/api";
 import { WhiteboardValidationError } from "../../extensions/validation";
+import { notifyWhiteboardBudgetError } from "../../utils/budgetError";
 import type { BoardElement, Operation } from "../../types";
 import { BoardUtil, PointUtil } from "../../utils";
 import { constrainCreateGeometry, type CreateGeometry } from "../createGesture";
@@ -347,6 +348,14 @@ export class CreatingState implements InteractionState {
     if (batched) this.batchingPreview = true;
     try {
       for (const sample of samples) this.ingestPointerSample(sample);
+    } catch (error) {
+      if (notifyWhiteboardBudgetError(this.board, error)) {
+        this.releasePointer();
+        this.cancelSilently();
+        this.isFinished = true;
+        return true;
+      }
+      throw error;
     } finally {
       if (batched) this.flushPreviewBatch();
     }
@@ -378,15 +387,24 @@ export class CreatingState implements InteractionState {
       this.isFinished = true;
       return true;
     }
-    const result =
-      this.session?.end({ ...this.buildPointerContext(point), moved: this.moved }) ?? null;
-    if (isPromise(result)) this.commitAsync(result);
-    else if (result) this.commit(result);
-    else {
-      this.settled = true;
-      this.board.setCreationPreview(null);
+    try {
+      const result =
+        this.session?.end({ ...this.buildPointerContext(point), moved: this.moved }) ?? null;
+      if (isPromise(result)) this.commitAsync(result);
+      else if (result) this.commit(result);
+      else {
+        this.settled = true;
+        this.board.setCreationPreview(null);
+      }
+    } catch (error) {
+      this.cancelSilently();
+      if (!notifyWhiteboardBudgetError(board, error)) {
+        this.isFinished = true;
+        throw error;
+      }
+    } finally {
+      this.isFinished = true;
     }
-    this.isFinished = true;
     return true;
   }
 
@@ -539,6 +557,7 @@ export class CreatingState implements InteractionState {
         console.error(`创建元素 ${this.elementType} 失败，文档保持不变：${error.message}`);
         return;
       }
+      if (notifyWhiteboardBudgetError(board, error)) return;
       throw error;
     }
 

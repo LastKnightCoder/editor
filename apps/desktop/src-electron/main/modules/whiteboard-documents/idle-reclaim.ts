@@ -1,7 +1,13 @@
 import type Database from "better-sqlite3";
 import { runCheckpointWorker } from "./checkpoint-worker";
 import { alternateWhiteboardDatabaseName } from "@/types/whiteboard-document";
-import { WHITEBOARD_LIMITS, type DocumentProtocol } from "@tau/collaboration";
+import {
+  WHITEBOARD_LIMITS,
+  WhiteboardModel,
+  collectWhiteboardRelations,
+  type DocumentProtocol,
+} from "@tau/collaboration";
+import * as Y from "yjs";
 import { WhiteboardJournal, journalKey, stateHash, type WhiteboardCheckpoint } from "./journal";
 import type { CompactInput } from "../../workers/whiteboard-compact.worker";
 import { WhiteboardDocumentRepository } from "./repository";
@@ -84,6 +90,22 @@ export class IdleWhiteboardReclaims {
     const hash = stateHash(bytes);
     if (!this.journal.prepareReclaim(previous, hash)) return;
     repo.installReclaim(previous, bytes, hash);
-    this.journal.finishReclaim({ ...previous, epoch: previous.epoch + 1, hash, state: bytes });
+    let retainedTargets:
+      | import("@tau/db-schema/content-identities").ContentEntityReference[]
+      | undefined;
+    if (!job.confirmed) {
+      const reopened = new WhiteboardModel(new Y.Doc({ gc: false }));
+      try {
+        Y.applyUpdate(reopened.doc, bytes);
+        retainedTargets = collectWhiteboardRelations(reopened, true).map(ref => ref.target);
+      } finally {
+        reopened.dispose();
+        reopened.doc.destroy();
+      }
+    }
+    this.journal.finishReclaim(
+      { ...previous, epoch: previous.epoch + 1, hash, state: bytes },
+      retainedTargets ? () => ({ targets: retainedTargets, replaceHolds: true }) : undefined
+    );
   }
 }

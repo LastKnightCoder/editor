@@ -1,13 +1,13 @@
 import { useMemoizedFn } from "ahooks";
 import { useRef, useSyncExternalStore } from "react";
 import { useBoard, useSelection, usePresentationState } from "../../hooks";
-import { BoardElement, Operation, FrameElement, type Selection } from "../../types";
+import { BoardElement, Operation, type Selection } from "../../types";
 import { SelectionContext } from "../../context";
 import {
   BoardUtil,
-  FrameUtil,
   PathUtil,
   commitElementChanges,
+  dropSelectedDescendants,
   getArrangeTargets,
   isLockedOnBoard,
 } from "../../utils";
@@ -56,15 +56,7 @@ const AttributeSetterContent = ({ suspended = false }: { suspended?: boolean }) 
 
   if (!selection) return null;
 
-  const frames = selection.selectedElements.filter(el => el.type === "frame");
-
-  const validElements = selection.selectedElements.filter(
-    el => !frames.some(frame => FrameUtil.isChildInFrame(frame as FrameElement, el))
-  );
-
-  if (selection.selectedElements.length > 1 && validElements.length <= 1) {
-    return null;
-  }
+  const validElements = dropSelectedDescendants(board, selection.selectedElements);
 
   if (validElements.length > 0 && validElements.every(element => isLockedOnBoard(board, element))) {
     return (

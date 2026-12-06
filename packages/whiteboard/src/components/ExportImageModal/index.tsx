@@ -10,7 +10,9 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Download } from "lucide-react";
 import { useMemoizedFn } from "ahooks";
 import { Button, Dialog, DialogBody, cn, toast } from "@tau/ui";
+import { useThemeStore } from "@tau/themes/react";
 import useTheme from "../../hooks/useTheme";
+import { ThemeOverrideContext } from "../../context";
 import { PageSchematic } from "../../schematic/PageSchematic";
 import Board from "../../Board";
 import { useBoardCapture } from "../../hooks/useBoardCapture";
@@ -19,7 +21,6 @@ import { Field, Seg, Slider } from "../../chrome";
 import {
   ExportImageAction,
   ExportImageBackgroundMode,
-  cloneSelection,
   createExportFilename,
   downloadBlobAsFile,
   resolveExportBackgroundColor,
@@ -59,6 +60,7 @@ const ExportImageModal = (props: ExportImageModalProps) => {
   const { t } = useImageExportI18n();
   const { open, onClose, board, action, selectedElementIds } = props;
   const { isDark } = useTheme();
+  const themeKey = useThemeStore(s => s.theme);
   const { capture, layer } = useBoardCapture(board, props.captureBlob);
 
   const [background, setBackground] = useState<ExportImageBackgroundMode>(
@@ -115,27 +117,16 @@ const ExportImageModal = (props: ExportImageModalProps) => {
       return;
     }
 
-    const previousSelection = cloneSelection(board.selection);
-
     setExporting(true);
     try {
-      board.apply(
-        {
-          type: "set_selection",
-          properties: board.selection,
-          newProperties: {
-            selectedElements: [],
-            selectArea: null,
-          },
-        },
-        false
-      );
-
+      const themeMode = background === "transparent" ? undefined : background;
       const blob = await capture({
         allowPlaceholders,
         elements,
         padding,
         backgroundColor: resolveExportBackgroundColor(background),
+        themeMode,
+        isolateSelection: true,
         dpr: scale,
         type: "png",
         quality: 0.95,
@@ -152,20 +143,12 @@ const ExportImageModal = (props: ExportImageModalProps) => {
       console.error("Export whiteboard image failed:", error);
       toast.error(() => t("imageExport.failed"));
     } finally {
-      board.apply(
-        {
-          type: "set_selection",
-          properties: board.selection,
-          newProperties: previousSelection,
-        },
-        false
-      );
-
       setExporting(false);
     }
   });
 
   const previewBackground = resolveExportBackgroundColor(background);
+  const previewThemeMode = background === "transparent" ? null : background;
   // 预览框 216×132：边距按 1/4 缩进示意，示意图按剩余区域的宽高比生成（不裁切）
   const previewInset = Math.min(padding / 4, 24);
   const previewAspect = (PREVIEW_W - previewInset * 2) / (PREVIEW_H - previewInset * 2);
@@ -219,9 +202,12 @@ const ExportImageModal = (props: ExportImageModalProps) => {
               style={previewBackground ? undefined : CHECKER_STYLE}
             >
               <div
+                data-theme={previewThemeMode ? themeKey : undefined}
+                data-mode={previewThemeMode ?? undefined}
                 className={cn(
                   "relative rounded-[6px] transition-[padding] duration-150",
-                  previewBackground && "shadow-lift"
+                  previewBackground && "shadow-lift",
+                  previewThemeMode === "dark" && "dark"
                 )}
                 style={{
                   width: PREVIEW_W,
@@ -231,20 +217,24 @@ const ExportImageModal = (props: ExportImageModalProps) => {
                 }}
               >
                 {previewElements.length > 0 ? (
-                  <PageSchematic
-                    definitions={board.extensions?.getElementDefinitions()}
-                    isBuiltin={element =>
-                      board.extensions?.isHostElement(element.type) === true &&
-                      !board.extensions.unknownElementReason(element)
-                    }
-                    resolveDefinition={element => {
-                      const entry = board.document?.resolveElementDefinition?.(element.contractId);
-                      return entry?.access !== "none" ? entry?.element : undefined;
-                    }}
-                    elements={previewElements}
-                    aspect={previewAspect}
-                    className="size-full"
-                  />
+                  <ThemeOverrideContext.Provider value={previewThemeMode}>
+                    <PageSchematic
+                      definitions={board.extensions?.getElementDefinitions()}
+                      isBuiltin={element =>
+                        board.extensions?.isHostElement(element.type) === true &&
+                        !board.extensions.unknownElementReason(element)
+                      }
+                      resolveDefinition={element => {
+                        const entry = board.document?.resolveElementDefinition?.(
+                          element.contractId
+                        );
+                        return entry?.access !== "none" ? entry?.element : undefined;
+                      }}
+                      elements={previewElements}
+                      aspect={previewAspect}
+                      className="size-full"
+                    />
+                  </ThemeOverrideContext.Provider>
                 ) : (
                   <span className="text-ink-3 grid size-full place-items-center text-[12px]">
                     {t("imageExport.emptySelection")}

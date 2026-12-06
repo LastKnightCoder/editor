@@ -7,11 +7,18 @@ import { assertVisualExport } from "../utils/visualExport";
  * 等 Provider 之内（元素组件依赖这些上下文），再 `await capture(options)`。
  */
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMemoizedFn } from "ahooks";
+import { EditorThemeOverride } from "@tau/editor";
+import { useThemeStore } from "@tau/themes/react";
 import Board from "../Board";
 import BoardContent from "../components/BoardContent";
-import { SelectionContext, StaticSelectionContext } from "../context";
+import {
+  BoardStateContext,
+  SelectionContext,
+  StaticSelectionContext,
+  ThemeOverrideContext,
+} from "../context";
 import type { BoardElement, Selection, ViewPort } from "../types";
 import { calculateExportBounds, createExportViewPort } from "../utils";
 import { isInteriorConnectElement } from "../utils/ConnectPointUtil";
@@ -32,6 +39,8 @@ export interface BoardCaptureOptions {
    * 缺省时由调用方自行清空选区（导出图片的做法）。
    */
   isolateSelection?: boolean;
+  /** 导出时局部强制明暗主题（让导出的暗/浅底色与画布文字/连线/思维导图配色一致） */
+  themeMode?: "light" | "dark";
 }
 
 interface CaptureRenderState {
@@ -39,10 +48,20 @@ interface CaptureRenderState {
   viewPort: ViewPort;
   backgroundColor: string | null;
   isolateSelection: boolean;
+  themeMode?: "light" | "dark";
   centerConnectArrows: BoardElement[];
   noneCenterConnectArrows: BoardElement[];
   centerConnectAndSelectedArrows: BoardElement[];
 }
+
+const ASYNC_MEDIA_TYPES = new Set(["image", "document", "video", "audio"]);
+
+const hasAsyncMediaElement = (elements: readonly BoardElement[]): boolean =>
+  elements.some(
+    el =>
+      ASYNC_MEDIA_TYPES.has(el.type) ||
+      (Array.isArray(el.children) && el.children.length > 0 && hasAsyncMediaElement(el.children))
+  );
 
 const EMPTY_SELECTION: Selection = { selectArea: null, selectedElements: [] };
 
@@ -211,6 +230,12 @@ export function useBoardCapture(
   const containerRef = useRef<HTMLDivElement>(null);
   const runningRef = useRef(false);
   const [state, setState] = useState<CaptureRenderState | null>(null);
+  const themeKey = useThemeStore(s => s.theme);
+  const parentBoardState = useContext(BoardStateContext);
+  const exportBoardState = useMemo(
+    () => ({ ...parentBoardState, simplifiedRenderZoomThreshold: 0 }),
+    [parentBoardState]
+  );
 
   const capture = useMemoizedFn(async (options: BoardCaptureOptions): Promise<Blob | null> => {
     const { elements, padding, backgroundColor, dpr, type = "png", quality = 0.95 } = options;
@@ -232,6 +257,7 @@ export function useBoardCapture(
         viewPort,
         backgroundColor,
         isolateSelection,
+        themeMode: options.themeMode,
         ...splitElementsForRender(elements, selectedIds),
       });
 
@@ -243,16 +269,8 @@ export function useBoardCapture(
         throw new Error("导出画布尚未准备完成");
       }
 
-      // 如果存在使用异步媒体组件的元素，等待它们完成 URL 解析并渲染到 DOM
-      // LocalImage / LocalVideo 在解析期间返回 null，需要轮询等待
-      const hasAsyncMedia = elements.some(
-        el =>
-          el.type === "image" ||
-          el.type === "document" ||
-          el.type === "video" ||
-          el.type === "audio"
-      );
-      if (hasAsyncMedia) {
+      // 如果存在使用异步媒体组件的元素（含容器内嵌套子元素），等待它们完成 URL 解析并渲染到 DOM
+      if (hasAsyncMediaElement(elements)) {
         await waitForMediaRender(captureTarget);
       }
 
@@ -280,28 +298,41 @@ export function useBoardCapture(
   const layer = useMemo(() => {
     if (!state) return null;
     const content = (
-      // 截图静态树强制无选区：元素级选中订阅（useSelectState）读真实选区，
-      // 隔离 Provider 挂在截图树根（交互树的静态层不挂，避免选区变化时的 context 传播）
-      <StaticSelectionContext.Provider value={state.isolateSelection}>
-        <BoardContent
-          board={board}
-          viewPort={state.viewPort}
-          centerConnectArrows={state.centerConnectArrows}
-          noneCenterConnectArrows={state.noneCenterConnectArrows}
-          centerConnectAndSelectedArrows={state.centerConnectAndSelectedArrows}
-          gridVisible={false}
-          disableViewportFilter={true}
-          isolateStaticSelection={state.isolateSelection}
-          showAssistLayers={false}
-          backgroundColor={state.backgroundColor}
-          renderElementsOverride={state.elements}
-        />
-      </StaticSelectionContext.Provider>
+      // 截图静态树强制无选区并禁用低缩放 LOD，确保即使在低缩放下导出也是全保真内容
+      <BoardStateContext.Provider value={exportBoardState}>
+        <StaticSelectionContext.Provider value={state.isolateSelection}>
+          <BoardContent
+            board={board}
+            viewPort={state.viewPort}
+            centerConnectArrows={state.centerConnectArrows}
+            noneCenterConnectArrows={state.noneCenterConnectArrows}
+            centerConnectAndSelectedArrows={state.centerConnectAndSelectedArrows}
+            gridVisible={false}
+            disableViewportFilter={true}
+            isolateStaticSelection={state.isolateSelection}
+            showAssistLayers={false}
+            backgroundColor={state.backgroundColor}
+            renderElementsOverride={state.elements}
+          />
+        </StaticSelectionContext.Provider>
+      </BoardStateContext.Provider>
+    );
+    const wrappedContent = state.themeMode ? (
+      <ThemeOverrideContext.Provider value={state.themeMode}>
+        <EditorThemeOverride mode={state.themeMode} themeKey={themeKey}>
+          {content}
+        </EditorThemeOverride>
+      </ThemeOverrideContext.Provider>
+    ) : (
+      content
     );
     return (
       <div
         ref={containerRef}
         data-whiteboard-export-capture="true"
+        data-theme={state.themeMode ? themeKey : undefined}
+        data-mode={state.themeMode}
+        className={state.themeMode === "dark" ? "dark" : undefined}
         style={{
           position: "fixed",
           left: 0,
@@ -312,16 +343,19 @@ export function useBoardCapture(
           zIndex: -1,
           overflow: "hidden",
           isolation: "isolate",
+          colorScheme: state.themeMode,
         }}
       >
         {state.isolateSelection ? (
-          <SelectionContext.Provider value={EMPTY_SELECTION}>{content}</SelectionContext.Provider>
+          <SelectionContext.Provider value={EMPTY_SELECTION}>
+            {wrappedContent}
+          </SelectionContext.Provider>
         ) : (
-          content
+          wrappedContent
         )}
       </div>
     );
-  }, [board, state]);
+  }, [board, state, themeKey, exportBoardState]);
 
   return { capture, layer };
 }

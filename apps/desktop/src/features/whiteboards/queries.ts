@@ -30,6 +30,7 @@ import {
 import { whiteboardShareStatusKey } from "@/services/whiteboard-documents/keys";
 import useSettingStore from "@/stores/useSettingStore";
 import { WHITEBOARD_DOCUMENT_VERSION } from "@tau/whiteboard";
+import type { ContentEntityTarget } from "@tau/db-schema/content-identities";
 import type { Whiteboard, WhiteboardPageHeader } from "@/types";
 import { toast } from "@tau/ui";
 import { normalizeTags, toItem, type WhiteboardItem } from "./model";
@@ -93,7 +94,10 @@ import.meta.hot?.dispose(() => {
 const listKey = (database: string) => ["whiteboards", "list", database] as const;
 const detailKey = (database: string, id: number) =>
   ["whiteboards", "detail", database, id] as const;
-const contentKey = (database: string, id: number) => ["whiteboard-content", database, id] as const;
+const contentTargetKey = (target: ContentEntityTarget) =>
+  typeof target === "number" ? target : `${target.sourceId}:${target.kind}:${target.entityId}`;
+const contentKey = (database: string, target: ContentEntityTarget) =>
+  ["whiteboard-content", database, contentTargetKey(target)] as const;
 
 /* ───────── 列表 ───────── */
 
@@ -340,13 +344,13 @@ export function useWhiteboardOwner(contentId: number | null) {
 
 /* ───────── 单页画布 ───────── */
 
-export function useWhiteboardContent(id: number) {
+export function useWhiteboardContent(id: ContentEntityTarget) {
   const database = useSettingStore(state => state.setting.database.active);
   const queryClient = useQueryClient();
   const queryKey = contentKey(database, id);
   const query = useQuery({ queryKey, queryFn: () => getWhiteboardPageHeader(id) });
   const save = useMutation({
-    scope: { id: `whiteboard-content-${database}-${id}` },
+    scope: { id: `whiteboard-content-${database}-${contentTargetKey(id)}` },
     mutationFn: (content: Parameters<typeof updateWhiteboardContent>[0]) => {
       if (useSettingStore.getState().setting.database.active !== database) {
         throw new Error("数据库已切换，取消旧白板写入");

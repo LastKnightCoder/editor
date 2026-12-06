@@ -228,7 +228,13 @@ export function createEditingContributions(api: WhiteboardAPI) {
       id: toolCommandId(id),
       enabled: api => {
         const board = boardOf(api);
-        if (tool === SELECT_TOOL_ID) return true;
+        if (tool === SELECT_TOOL_ID || tool === HAND_TOOL_ID) {
+          return (
+            !board.presentationManager.isPresentationMode &&
+            (tool === SELECT_TOOL_ID ||
+              (board.extensions?.tools.some(entry => entry.id === tool) ?? false))
+          );
+        }
         return (
           !board.readonly && (board.extensions?.tools.some(entry => entry.id === tool) ?? false)
         );

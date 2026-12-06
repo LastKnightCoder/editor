@@ -9,7 +9,7 @@ import {
   FRAME_DEFAULT_BORDER_STYLE,
   FRAME_DEFAULT_STYLES,
 } from "../../types";
-import { useBoard, useSelectState, useDropArrow, useSketch } from "../../hooks";
+import { useBoard, useSelectState, useDropArrow, useSketch, useIsLowZoom } from "../../hooks";
 import { FrameUtil, PathUtil, PointUtil } from "../../utils";
 import ResizeCircle from "../ResizeCircle";
 import ArrowConnectPointGroup from "../ArrowConnectPointGroup";
@@ -30,22 +30,42 @@ import {
 import { handTextClass } from "../../utils/sketch";
 import { inkSize, WOBBLE_AMPLITUDE } from "../../utils/sketch/levels";
 
-const getReadableTextColor = (hex: string): string => {
-  const m = hex.replace("#", "");
-  if (m.length !== 6 && m.length !== 3) return "#ffffff";
-  const full =
-    m.length === 3
-      ? m
-          .split("")
-          .map(c => c + c)
-          .join("")
-      : m;
-  const r = parseInt(full.slice(0, 2), 16) / 255;
-  const g = parseInt(full.slice(2, 4), 16) / 255;
-  const b = parseInt(full.slice(4, 6), 16) / 255;
+const parseColorRgb = (color: string): [number, number, number] | null => {
+  const trimmed = color.trim();
+  if (trimmed.startsWith("#")) {
+    const hex = trimmed.slice(1);
+    if (hex.length === 3 || hex.length === 4) {
+      return [
+        parseInt(hex[0] + hex[0], 16),
+        parseInt(hex[1] + hex[1], 16),
+        parseInt(hex[2] + hex[2], 16),
+      ];
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      return [
+        parseInt(hex.slice(0, 2), 16),
+        parseInt(hex.slice(2, 4), 16),
+        parseInt(hex.slice(4, 6), 16),
+      ];
+    }
+    return null;
+  }
+  const rgbMatch = trimmed.match(
+    /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/i
+  );
+  if (rgbMatch) {
+    return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])];
+  }
+  return null;
+};
+
+const getReadableTextColor = (color: string): string => {
+  const rgb = parseColorRgb(color);
+  if (!rgb || rgb.some(Number.isNaN)) return "#ffffff";
+  const [r, g, b] = rgb.map(v => v / 255);
   const toLinear = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
   const lum = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-  return lum > 0.6 ? "#1f2937" : "#ffffff";
+  return lum > 0.45 ? "#1f2937" : "#ffffff";
 };
 
 interface FrameProps {
@@ -70,6 +90,7 @@ interface FrameProps {
     startPoint: Point,
     endPoint: Point
   ) => void;
+  onResizeCommit?: (board: Board, element: FrameElement, historyGroup?: string) => void;
 }
 
 const Frame = memo(
@@ -81,6 +102,7 @@ const Frame = memo(
     onResize,
     onResizeStart,
     onResizeEnd,
+    onResizeCommit,
   }: FrameProps) => {
     const board = useBoard();
     const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -106,7 +128,9 @@ const Frame = memo(
     const borderRadius = element.borderRadius ?? defaultStyle.borderRadius;
 
     const { isSelected } = useSelectState(element.id);
+    const isLowZoom = useIsLowZoom();
     const isFrameSelected = isSelected && !hideSelection;
+    const useSimplifiedTitle = isLowZoom && !isEditingTitle && !isFrameSelected;
     const selectionMounted = useRef(false);
     selectionMounted.current ||= isFrameSelected;
     const sketch = useSketch(element);
@@ -173,6 +197,10 @@ const Frame = memo(
       }
     );
 
+    const handleAfterResizeCommit = useMemoizedFn((historyGroup: string) => {
+      onResizeCommit?.(board, element, historyGroup);
+    });
+
     useEffect(() => {
       if (isEditingTitle && titleRef.current) {
         titleRef.current.focus();
@@ -223,63 +251,88 @@ const Frame = memo(
           sketchSeed={sketch.seed}
         />
 
-        {/* 标题区域 - 移到选中状态之前，避免遮挡箭头连接点 */}
-        <foreignObject
-          x={titleObjectX}
-          y={titleY}
-          width={width}
-          height={titleHeight}
-          className="border-none"
-          style={{ pointerEvents: isInlineTitle ? "none" : undefined }}
-        >
-          <div
-            className="pointer-events-auto flex h-full w-fit items-center"
-            data-whiteboard-group-entry-ignore=""
-            onPointerDown={e => {
-              e.stopPropagation();
-            }}
-            onWheel={e => {
-              if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
-            }}
-            onDoubleClick={e => {
-              e.stopPropagation();
-              if (element.locked || board.readonly) return;
-              setIsEditingTitle(true);
-              // 这里提前设置为 true，这样才能 focus，通过 React 状态同步就晚了
-              titleRef.current?.setContentEditable(true);
-              titleRef.current?.focusEnd();
-            }}
-          >
-            <FieldText
-              elementId={element.id}
-              field="title"
-              id={`frame-title-${element.id}`}
-              ref={titleRef}
-              defaultValue={title || "Frame"}
-              className={classnames(
-                isInlineTitle
-                  ? "flex h-full w-fit min-w-5 cursor-pointer select-none items-center pr-3 text-center text-xs font-semibold tracking-wide outline-none hover:opacity-95"
-                  : "flex h-full w-fit min-w-5 cursor-pointer select-none items-center rounded-lg px-2 py-1 text-center text-sm font-medium outline-none hover:opacity-90",
-                handTextClass(sketch)
-              )}
-              style={{
-                background: borderColor,
-                color: titleTextColor,
-                borderRadius: isInlineTitle
-                  ? `${borderRadius + titleCover}px 0px 6px 0px`
-                  : undefined,
-                paddingLeft: isInlineTitle ? 10 + borderInset + titleCover : undefined,
-                textShadow:
-                  titleTextColor === "#ffffff"
-                    ? "0 1px 1px rgba(0,0,0,0.25)"
-                    : "0 1px 1px rgba(255,255,255,0.25)",
-              }}
-              contentEditable={isEditingTitle && !element.locked && !board.readonly}
-              onBlur={handleTitleBlur}
-              onPressEnter={handleTitleBlur}
+        {/* 标题区域 - 移到选中状态之前，避免遮挡箭头连接点；低缩放下使用纯 SVG 标题块 */}
+        {useSimplifiedTitle ? (
+          <g className="pointer-events-none">
+            <rect
+              x={titleObjectX}
+              y={titleY}
+              width={Math.min(width, Math.max(64, (title || "Frame").length * 11 + 20))}
+              height={titleHeight}
+              rx={isInlineTitle ? borderRadius : 8}
+              ry={isInlineTitle ? borderRadius : 8}
+              fill={borderColor}
             />
-          </div>
-        </foreignObject>
+            <text
+              x={titleObjectX + 10}
+              y={titleY + titleHeight / 2}
+              dominantBaseline="central"
+              fill={titleTextColor}
+              fontSize={isInlineTitle ? 12 : 14}
+              fontWeight={isInlineTitle ? 600 : 500}
+              className="select-none"
+            >
+              {(title || "Frame").slice(0, 24)}
+            </text>
+          </g>
+        ) : (
+          <foreignObject
+            x={titleObjectX}
+            y={titleY}
+            width={width}
+            height={titleHeight}
+            className="border-none"
+            style={{ pointerEvents: isInlineTitle ? "none" : undefined }}
+          >
+            <div
+              className="pointer-events-auto flex h-full w-fit items-center"
+              data-whiteboard-group-entry-ignore=""
+              onPointerDown={e => {
+                e.stopPropagation();
+              }}
+              onWheel={e => {
+                if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+              }}
+              onDoubleClick={e => {
+                e.stopPropagation();
+                if (element.locked || board.readonly) return;
+                setIsEditingTitle(true);
+                // 这里提前设置为 true，这样才能 focus，通过 React 状态同步就晚了
+                titleRef.current?.setContentEditable(true);
+                titleRef.current?.focusEnd();
+              }}
+            >
+              <FieldText
+                elementId={element.id}
+                field="title"
+                id={`frame-title-${element.id}`}
+                ref={titleRef}
+                defaultValue={title || "Frame"}
+                className={classnames(
+                  isInlineTitle
+                    ? "flex h-full w-fit min-w-5 cursor-pointer select-none items-center pr-3 text-center text-xs font-semibold tracking-wide outline-none hover:opacity-95"
+                    : "flex h-full w-fit min-w-5 cursor-pointer select-none items-center rounded-lg px-2 py-1 text-center text-sm font-medium outline-none hover:opacity-90",
+                  handTextClass(sketch)
+                )}
+                style={{
+                  background: borderColor,
+                  color: titleTextColor,
+                  borderRadius: isInlineTitle
+                    ? `${borderRadius + titleCover}px 0px 6px 0px`
+                    : undefined,
+                  paddingLeft: isInlineTitle ? 10 + borderInset + titleCover : undefined,
+                  textShadow:
+                    titleTextColor === "#ffffff"
+                      ? "0 1px 1px rgba(0,0,0,0.25)"
+                      : "0 1px 1px rgba(255,255,255,0.25)",
+                }}
+                contentEditable={isEditingTitle && !element.locked && !board.readonly}
+                onBlur={handleTitleBlur}
+                onPressEnter={handleTitleBlur}
+              />
+            </div>
+          </foreignObject>
+        )}
 
         {/* 选中时的边框高亮 */}
         <If condition={selectionMounted.current}>
@@ -305,6 +358,7 @@ const Frame = memo(
                 onResizeStart={handleOnResizeStart}
                 onResize={handleOnResize}
                 onResizeEnd={handleOnResizeEnd}
+                afterResizeCommit={handleAfterResizeCommit}
               />
             ))}
           </g>

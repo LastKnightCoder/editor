@@ -15,6 +15,9 @@ export class PresentationPlugin implements IBoardPlugin {
   // 是否移动了鼠标
   private moved = false;
 
+  // 放映模式滚轮冷却，防止触控板惯性一次跳过多页
+  private lastWheelTurnAt = 0;
+
   // 处理指针按下事件
   onPointerDown(e: PointerEvent, board: Board) {
     // 如果不是在创建序列模式或者当前有其他创建类型，则不处理
@@ -127,7 +130,7 @@ export class PresentationPlugin implements IBoardPlugin {
   // 处理键盘事件
   onKeyDown(e: KeyboardEvent, board: Board) {
     if (board.presentationManager.isPresentationMode) {
-      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === " ") {
         e.preventDefault();
         board.presentationManager.nextFrame();
       } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
@@ -151,12 +154,14 @@ export class PresentationPlugin implements IBoardPlugin {
   onWheel(e: WheelEvent, board: Board) {
     if (board.presentationManager.isPresentationMode) {
       e.preventDefault();
+      const now = Date.now();
+      if (now - this.lastWheelTurnAt < 280) return;
 
       if (e.deltaY > 0) {
-        // 向下滚动，显示下一帧
+        this.lastWheelTurnAt = now;
         board.presentationManager.nextFrame();
       } else if (e.deltaY < 0) {
-        // 向上滚动，显示上一帧
+        this.lastWheelTurnAt = now;
         board.presentationManager.prevFrame();
       }
     }

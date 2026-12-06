@@ -69,6 +69,11 @@ export function collectWhiteboardRelations(
       }
       const binding = record.get("fieldBindings") as { body?: { mode: string; rootId: string } };
       if (binding.body?.mode === "richtext") {
+        const prefix =
+          binding.body.rootId === "content"
+            ? "node-tree"
+            : `node-tree:roots:${binding.body.rootId}`;
+        if (!model.doc.share.has(`${prefix}:nodes`)) continue;
         const tree = new NodeTree(model.doc, { rootId: binding.body.rootId });
         try {
           for (const [nodeId] of tree.nodes)

@@ -5,11 +5,11 @@
  */
 
 import { useCallback, useEffect, type ReactNode } from "react";
-import { v4 as getUuid } from "uuid";
 import { LayoutDashboard } from "lucide-react";
 import { useStore } from "zustand";
-import { DOCUMENT_DEFAULT_SIZE, ViewPortTransforms, type DocumentElement } from "@tau/whiteboard";
+import { ViewPortTransforms } from "@tau/whiteboard";
 import { entityRefKey, type EntityRef } from "@/entity/ref";
+import { insertDocuments } from "@/features/shared/whiteboard/components/Document/insert";
 import type { InsightMark } from "@/types/content-insights";
 import type { ComposeSession } from "./session";
 import { isBoardDocumentRef } from "./model";
@@ -81,18 +81,18 @@ function PlaceOnBoard({ session, mark }: { session: ComposeSession; mark: Insigh
         event.stopPropagation();
         const board = session.getState().board;
         if (!board) return;
-        const size = DOCUMENT_DEFAULT_SIZE[ref.kind];
-        const element: DocumentElement = {
-          id: getUuid(),
-          type: "document",
-          entityRef: ref,
-          title: target.title,
-          x: board.viewPort.minX + board.viewPort.width / 2 - size.width / 2,
-          y: board.viewPort.minY + board.viewPort.height / 2 - size.height / 2,
-          ...size,
+        const center = {
+          x: board.viewPort.minX + board.viewPort.width / 2,
+          y: board.viewPort.minY + board.viewPort.height / 2,
         };
-        board.apply({ type: "insert_node", path: [board.children.length], node: element });
-        ViewPortTransforms.centerElementsIfNotInViewPort(board, [element]);
+        void insertDocuments(board, [{ entityRef: ref, title: target.title }], {
+          at: center,
+          align: "center",
+        })
+          .then(inserted => {
+            if (inserted.length) ViewPortTransforms.centerElementsIfNotInViewPort(board, inserted);
+          })
+          .catch(() => undefined);
       }}
       className="text-ink-3 hover:text-accent-text ml-auto shrink-0"
     >

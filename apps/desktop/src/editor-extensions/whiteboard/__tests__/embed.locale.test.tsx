@@ -1,4 +1,4 @@
-import { act, createRef } from "react";
+import { act, Activity, createRef } from "react";
 import type { ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { DndProvider } from "react-dnd";
@@ -10,21 +10,17 @@ import { desktopI18n, desktopLocaleSource } from "@/app/i18n/runtime";
 import type { Whiteboard, WhiteboardContent } from "@/types";
 import whiteboardExtension from "..";
 import SelectWhiteboardContentModal from "../components/SelectWhiteboardContentModal";
-import type DesktopWhiteboard from "@/features/shared/whiteboard/DesktopWhiteboard";
+import type { BoardCanvas } from "@/features/whiteboards/components/BoardCanvas";
 
-const io = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), list: vi.fn(), renders: vi.fn() }));
-vi.mock("@/commands", () => ({
-  getWhiteboardContentById: io.read,
-  updateSubWhiteboard: io.update,
-}));
+const io = vi.hoisted(() => ({ list: vi.fn(), renders: vi.fn() }));
 vi.mock("@/commands/white-board", () => ({
   getAllWhiteboards: io.list,
   deleteWhiteboardContent: vi.fn(),
   incrementWhiteboardContentRefCount: vi.fn(),
 }));
 // The embedded canvas is a connector boundary; editor, host embed state, and selector remain real.
-vi.mock("@/features/shared/whiteboard/DesktopWhiteboard", () => ({
-  default: (props: ComponentProps<typeof DesktopWhiteboard>) => {
+vi.mock("@/features/whiteboards/components/BoardCanvas", () => ({
+  BoardCanvas: (props: ComponentProps<typeof BoardCanvas>) => {
     io.renders(props);
     return <div data-embedded-canvas />;
   },
@@ -67,9 +63,6 @@ it("嵌入白板换语保留同一编辑器与画布载体，不重新读取或�
   const root = createRoot(container),
     ref = createRef<EditorRef>();
   const kit = createEditorKit({ extensions: [whiteboardExtension] });
-  io.read.mockResolvedValue(page);
-  io.read.mockClear();
-  io.update.mockClear();
   io.renders.mockClear();
   try {
     await act(async () =>
@@ -98,8 +91,9 @@ it("嵌入白板换语保留同一编辑器与画布载体，不重新读取或�
     if (!editor || !canvas) throw new Error("Embedded canvas unavailable");
     const nodes = editor.children,
       props = io.renders.mock.calls.at(-1)?.[0];
-    expect(props.initData).toBe(page.data.children);
-    expect(props.initViewPort).toBe(page.data.viewPort);
+    expect(props.id).toBe(15);
+    expect(props.standalone).toBe(false);
+    expect(props.readonly).toBe(true);
     const renderCount = io.renders.mock.calls.length;
     for (const language of ["zh-TW", "en-US"]) {
       await act(async () => desktopLocaleSource.setLocale(language));
@@ -107,13 +101,64 @@ it("嵌入白板换语保留同一编辑器与画布载体，不重新读取或�
       expect(editor.children).toBe(nodes);
       expect(container.querySelector("[data-embedded-canvas]")).toBe(canvas);
       expect(io.renders).toHaveBeenCalledTimes(renderCount);
-      expect(io.read).toHaveBeenCalledExactlyOnceWith(15);
-      expect(io.update).not.toHaveBeenCalled();
     }
   } finally {
     await act(async () => root.unmount());
     container.remove();
     desktopLocaleSource.setLocale(locale);
+  }
+});
+
+it("进入和退出全屏保留同一画布实例，退出后返回原嵌入位置", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const kit = createEditorKit({ extensions: [whiteboardExtension] });
+  const render = (visible: boolean) =>
+    root.render(
+      <Activity mode={visible ? "visible" : "hidden"}>
+        <I18nRuntimeProvider runtime={desktopI18n}>
+          <DndProvider backend={HTML5Backend}>
+            <Editor
+              kit={kit}
+              initValue={[
+                {
+                  type: "whiteboard",
+                  id: "fullscreen-embed",
+                  height: 400,
+                  whiteboardContentId: 15,
+                  children: [{ type: "formatted", text: "" }],
+                },
+              ]}
+            />
+          </DndProvider>
+        </I18nRuntimeProvider>
+      </Activity>
+    );
+  try {
+    await act(async () => render(true));
+    const canvas = container.querySelector("[data-embedded-canvas]");
+    if (!canvas) throw new Error("Embedded canvas unavailable");
+    const toggle = () => {
+      const control = canvas.parentElement?.querySelector("button");
+      if (!control) throw new Error("Fullscreen control unavailable");
+      control.click();
+    };
+    await act(async () => toggle());
+    expect(document.querySelector("[data-embedded-canvas]")).toBe(canvas);
+    expect(canvas.isConnected).toBe(true);
+    expect(container.contains(canvas)).toBe(false);
+    await act(async () => render(false));
+    expect(canvas.isConnected).toBe(true);
+    await act(async () => render(true));
+    expect(document.querySelector("[data-embedded-canvas]")).toBe(canvas);
+    await act(async () => toggle());
+    expect(container.querySelector("[data-embedded-canvas]")).toBe(canvas);
+    expect(document.querySelectorAll("[data-embedded-canvas]")).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    expect(document.querySelector("[data-embedded-canvas]")).toBeNull();
+    container.remove();
   }
 });
 

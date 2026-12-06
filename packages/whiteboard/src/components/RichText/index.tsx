@@ -26,6 +26,7 @@ import { Board, EHandlerPosition, Point } from "../../types";
 import { RICHTEXT_TOOL_ID, allowsElementInteraction } from "../../constants/tools";
 import { RichTextElement } from "../../plugins";
 import { PointUtil, deleteEmptyRichText, isRichTextContentEmpty } from "../../utils";
+import { builtinRotation } from "../../utils/tilt";
 import {
   TEXT_BOX,
   TEXT_COLORS,
@@ -411,8 +412,11 @@ const Richtext = (props: RichTextProps) => {
     container: textMode ? null : containerRef.current,
     padding,
     isSelected,
+    x,
+    y,
     width,
     height,
+    rotation: builtinRotation(element),
   });
 
   const fadeStyle = useMemo(

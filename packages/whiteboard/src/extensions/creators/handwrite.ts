@@ -94,7 +94,7 @@ export const handwriteCreateGesture: CustomCreateGesture = {
         const nextElement = buildHandwriteElement(points, style, elementId);
         if (!nextElement) return;
         previewElement = nextElement;
-        if (document?.appendStroke && points.length - committed >= 64) flush();
+        if (document?.appendStroke && points.length - committed >= 256) flush();
         ctx.preview(nextElement, { bounds: false });
       },
       end: () => {

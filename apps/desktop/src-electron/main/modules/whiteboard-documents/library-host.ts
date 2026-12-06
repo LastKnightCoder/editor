@@ -36,6 +36,7 @@ export class LibraryWhiteboardHost {
       () => this.current(),
       () => this.current().stateStore,
       (databaseName, documentId) => {
+        databaseModule.notifyExternalWrite("whiteboard-document:projected", databaseName);
         for (const window of BrowserWindow.getAllWindows())
           if (!window.isDestroyed())
             window.webContents.send("whiteboard-document:projected", { databaseName, documentId });

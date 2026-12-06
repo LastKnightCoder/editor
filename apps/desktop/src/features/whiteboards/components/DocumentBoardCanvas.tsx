@@ -49,7 +49,7 @@ import {
   WhiteboardCollaborationBar,
   WhiteboardShareEntry,
 } from "./WhiteboardCollaborationBar";
-import { usePage } from "@/page/PageProvider";
+import { usePageOptional } from "@/page/PageProvider";
 
 interface Props {
   contentId: number;
@@ -58,6 +58,8 @@ interface Props {
   extensions?: readonly WhiteboardExtension[];
   /** 独立白板页面提供元素树、共享入口和当前白板工具。 */
   standalone?: boolean;
+  /** 外部强制只读（如只读正文里的嵌入式白板）。 */
+  readonly?: boolean;
   /** 显式注册为活跃白板工具宿主时的优先级（如右侧 WhiteboardDock 高于背景白板页） */
   hostPriority?: number;
   hostActive?: boolean;
@@ -162,6 +164,7 @@ function BoundDocumentCanvas({
   pageId,
   documentId,
   standalone,
+  readonly: externalReadonlyProp,
   hostPriority,
   hostActive = true,
   extensions,
@@ -178,10 +181,14 @@ function BoundDocumentCanvas({
   const pluginRuntime = useDesktopPlugins(),
     runtimeRef = useRef(pluginRuntime);
   runtimeRef.current = pluginRuntime;
+  const externalReadonly = Boolean(externalReadonlyProp);
+  const externalReadonlyRef = useRef(externalReadonly);
+  externalReadonlyRef.current = externalReadonly;
   const readReadonly = () => client.getSnapshot().frozen || client.getSnapshot().phase === "error";
-  const readonly = useSyncExternalStore(client.subscribe, readReadonly, readReadonly);
+  const sessionReadonly = useSyncExternalStore(client.subscribe, readReadonly, readReadonly);
+  const readonly = externalReadonly || sessionReadonly;
   useInsertionEffect(() => client.retainModel(), [client]);
-  const { registerLeaveGuard } = usePage();
+  const registerLeaveGuard = usePageOptional()?.registerLeaveGuard;
   const initialPage = useRef(pageId);
   const binding = useMemo(() => {
     const identity = client.identity;
@@ -232,7 +239,10 @@ function BoundDocumentCanvas({
         }
       },
       coalesceLocalGesture: () => whiteboardRemoteSync(client)?.getSnapshot().phase === "local",
-      canWrite: () => !client.getSnapshot().frozen && client.getSnapshot().phase !== "error",
+      canWrite: () =>
+        !externalReadonlyRef.current &&
+        !client.getSnapshot().frozen &&
+        client.getSnapshot().phase !== "error",
     });
   }, [client, catalog, builtins, editor, editorPrepared]);
   useInsertionEffect(
@@ -263,22 +273,21 @@ function BoundDocumentCanvas({
     }),
     [client, binding]
   );
-  useEffect(
-    () =>
-      registerLeaveGuard(async () => {
-        try {
-          if (client.needsReopen || client.isDisposed) {
-            await client.preservePending();
-            return true;
-          }
-          await client.flush();
+  useEffect(() => {
+    if (!registerLeaveGuard) return;
+    return registerLeaveGuard(async () => {
+      try {
+        if (client.needsReopen || client.isDisposed) {
+          await client.preservePending();
           return true;
-        } catch {
-          return false;
         }
-      }),
-    [registerLeaveGuard, client]
-  );
+        await client.flush();
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  }, [registerLeaveGuard, client]);
   const remoteSync = whiteboardRemoteSync(client);
   useLayoutEffect(() => {
     if (!hostActive || (!standalone && hostPriority === undefined)) return;

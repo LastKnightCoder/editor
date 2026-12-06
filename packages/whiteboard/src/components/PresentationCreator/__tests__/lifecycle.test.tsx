@@ -123,7 +123,7 @@ function type(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-it("创建时换语保留序列名、帧和正在调整的视口，保存只提交原始数据", async () => {
+it("创建时换语保留序列名、帧和当前视口，保存只提交原始数据", async () => {
   const { board, source, host, t, button } = await mount();
   await act(async () => board.presentationManager.startCreatingSequence());
   await act(async () =>
@@ -159,20 +159,21 @@ it("创建时换语保留序列名、帧和正在调整的视口，保存只提�
     expect(board.children).toBe(children);
     expect(board.extensions).toBe(installed);
   }
-  await act(async () => button(t("presentation.adjust")).click());
-  const slider = host.querySelector<HTMLInputElement>(
-    `input[aria-label="${t("presentation.padding")}"]`
+  await act(async () =>
+    board.apply(
+      {
+        type: "set_viewport",
+        properties: board.viewPort,
+        newProperties: { minX: 120, minY: 80, zoom: 1.25 },
+      },
+      false
+    )
   );
-  if (!slider) throw new Error("视口调整未开始");
-  await act(async () => type(slider, "75"));
   const viewport = board.viewPort;
   await act(async () => source.setLocale("zh-CN"));
-  expect(host.querySelector(`input[aria-label="${t("presentation.padding")}"]`)).toBe(slider);
-  expect(slider.value).toBe("75");
   expect(board.viewPort).toBe(viewport);
-  expect(button(t("presentation.save")).disabled).toBe(true);
+  expect(button(t("presentation.save")).disabled).toBe(false);
   expect(board.presentationManager.sequences).toEqual([]);
-  await act(async () => button(t("presentation.done")).click());
   await act(async () => button(t("presentation.save")).click());
   expect(
     board.presentationManager.sequences.map(sequence => ({

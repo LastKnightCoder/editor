@@ -4,6 +4,7 @@ import { authorElement, canvasElement, refresh } from "./projection";
 import { compact } from "./commands";
 import { assertWritable } from "./element-access";
 import type { WhiteboardModelCommand } from "@tau/collaboration";
+import { notifyWhiteboardBudgetError } from "../utils/budgetError";
 import type { CanvasBinding } from "./binding";
 
 export function beginGesture(binding: CanvasBinding, options?: { realtime?: boolean }): void {
@@ -79,6 +80,7 @@ export function scheduleGesture(binding: CanvasBinding): void {
       } catch (rollbackError) {
         console.error("白板拖动未能完整回滚", rollbackError);
       }
+      if (binding.board) notifyWhiteboardBudgetError(binding.board, error);
       console.error("白板拖动增量提交失败", error);
     }
   }, delay);

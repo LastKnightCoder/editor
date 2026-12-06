@@ -314,32 +314,42 @@ export class FramePlugin extends CommonPlugin implements IBoardPlugin {
     isPreserveRatio = false,
     isAdsorb = false
   ) {
-    const updatedFrame = Object.assign(
-      {},
-      super.onResize(board, element, position, startPoint, endPoint, isPreserveRatio, isAdsorb)
-    ) as FrameElement;
+    return super.onResize(
+      board,
+      element,
+      position,
+      startPoint,
+      endPoint,
+      isPreserveRatio,
+      isAdsorb
+    );
+  }
 
-    if (Object.keys(updatedFrame).length === 0) return;
+  protected onResizeCommit(board: Board, element: FrameElement, historyGroup?: string) {
+    const newestFrame = BoardUtil.getElementById(board, element.id) as FrameElement | null;
+    if (!newestFrame || newestFrame.type !== "frame") return;
+
+    const framePath = PathUtil.getPathByElement(board, newestFrame);
+    if (!framePath) return;
 
     const ops: Operation[] = [];
-
     const capService = board.capabilityService;
     const newElementsInArea = board.children.filter((boardElement: BoardElement) => {
       // 创建、拖入和扩大画框使用相同的收纳准入。
-      if (!capService.canContain(element, boardElement)) return false;
+      if (!capService.canContain(newestFrame, boardElement)) return false;
 
       // 跳过已经被其他容器包含的元素
       const parent = BoardUtil.getParent(board, boardElement);
       if (parent && capService.isContainer(parent)) return false;
 
-      return capService.isElementInContainer(updatedFrame, boardElement);
+      return capService.isElementInContainer(newestFrame, boardElement);
     });
 
     // 处理移出 frame 的元素 - 使用 move_node 从 frame.children 移动到 board.children
-    const outChildren = element.children.filter(child => {
+    const outChildren = newestFrame.children.filter(child => {
       return !FrameUtil.isElementInFrame(
         child,
-        updatedFrame,
+        newestFrame,
         "partial",
         board.getBounds(child) ?? undefined
       );
@@ -349,35 +359,27 @@ export class FramePlugin extends CommonPlugin implements IBoardPlugin {
       const oldPath = PathUtil.getPathByElement(board, child);
       if (!oldPath) return;
 
-      // 新路径：移动到 board.children 的末尾
-      const newPath = [board.children.length];
-
       ops.push({
         type: "move_node",
         path: oldPath,
-        newPath,
+        newPath: [board.children.length],
       });
     });
-
-    const framePath = PathUtil.getPathByElement(board, element);
-    if (!framePath) return;
 
     // 处理新进入 frame 的元素 - 使用 move_node 从 board.children 移动到 frame.children
     newElementsInArea.forEach(boardElement => {
       const oldPath = PathUtil.getPathByElement(board, boardElement);
       if (!oldPath) return;
 
-      const newPath = [...framePath, element.children.length];
-
       ops.push({
         type: "move_node",
         path: oldPath,
-        newPath,
+        newPath: [...framePath, newestFrame.children.length],
       });
     });
 
     if (ops.length > 0) {
-      board.apply(ops, false);
+      board.apply(ops, true, historyGroup);
     }
   }
 
@@ -442,6 +444,7 @@ export class FramePlugin extends CommonPlugin implements IBoardPlugin {
               onResize={this.onResize.bind(this)}
               onResizeStart={this.onResizeStart.bind(this)}
               onResizeEnd={this.onResizeEnd.bind(this)}
+              onResizeCommit={this.onResizeCommit.bind(this)}
             />
             {children}
           </>

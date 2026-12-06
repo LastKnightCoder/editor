@@ -18,13 +18,17 @@ import {
   type DocumentElement,
   defineWhiteboardExtension,
 } from "@tau/whiteboard";
+import { getWhiteboardDocument } from "@tau/whiteboard/collaboration";
+import type { ContentEntityReference } from "@tau/db-schema/content-identities";
 import { BoardCanvas } from "@/features/whiteboards/components/BoardCanvas";
 import {
   DocumentHostContext,
   type DocumentHost,
 } from "@/features/shared/whiteboard/components/Document/DocumentHostContext";
 import { getEntityContext } from "@/commands/entity-context";
+import { referenceWhiteboardEntity } from "@/commands/whiteboard-document";
 import { useSettingsStore } from "@/app/settingsStore";
+import useSettingStore from "@/stores/useSettingStore";
 import { aiNotifyText } from "@/services/notifications/ai.i18n";
 import {
   currentDatabaseName,
@@ -34,12 +38,13 @@ import {
   registerActiveSurface,
 } from "@/services/notifications/aiNotify";
 import { openEntity } from "@/services/open-content";
-import type { EntityRef, EntityRefKind } from "@/entity/ref";
+import { entityRefKey, type EntityRef, type EntityRefKind } from "@/entity/ref";
 import type { GatherGroup, GatherPhase, GatherResult } from "@/types/compose";
 import {
   LINKED_GROUP_NAME,
   boundsOf,
   collectDocuments,
+  isBoardDocumentRef,
   layoutGather,
   removedGatheredKeys,
 } from "../model";
@@ -176,6 +181,12 @@ interface Placement {
   gathered: boolean;
 }
 
+interface QueuedPlacement extends Placement {
+  databaseName: string;
+  contentId: number;
+  entities?: ReadonlyMap<string, ContentEntityReference>;
+}
+
 export function ComposeBoard({
   contentId,
   hostRef,
@@ -188,25 +199,30 @@ export function ComposeBoard({
   initialIntent: string;
 }) {
   const session = useComposeSessionApi();
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const placementContext = useRef({ databaseName, contentId });
+  placementContext.current = { databaseName, contentId };
   const { board, loading, ensure, setIntent, dismiss } = useComposeBoard(contentId);
   const gather = useGather(contentId);
   const canGather = useGatherEnabled();
   const [status, setStatus] = useState<GatherStatus>({ state: "idle" });
   const phase = useGatherPhase(contentId, status.state === "running");
   /** 画布还没挂上时先排队，按到达顺序摆（已关联的总在召集结果之前） */
-  const queue = useRef<Placement[]>([]);
+  const queue = useRef<QueuedPlacement[]>([]);
+  const flushing = useRef(false);
   const gatherController = useRef<AbortController | null>(null);
 
   const flush = useCallback(() => {
-    const target = session.getState().board;
-    if (!target || !queue.current.length) return;
-    const placements = queue.current;
-    queue.current = [];
-    for (const { groups, gathered } of placements) {
-      const frames = layoutGather(groups, boundsOf(target.children), { gathered });
+    if (flushing.current) return;
+    const applyOne = (
+      target: NonNullable<ReturnType<typeof session.getState>["board"]>,
+      { groups, gathered }: Placement,
+      entities?: ReadonlyMap<string, ContentEntityReference>
+    ) => {
+      const frames = layoutGather(groups, boundsOf(target.children), { gathered, entities });
       if (!frames.length) {
         if (gathered) setStatus({ state: "empty" });
-        continue;
+        return;
       }
       target.apply(
         frames.map((node, index) => ({
@@ -223,19 +239,78 @@ export function ComposeBoard({
           frameIds: frames.map(frame => frame.id),
         });
       }
-    }
+    };
+
+    const runQueue = async () => {
+      flushing.current = true;
+      try {
+        while (queue.current.length) {
+          const next = queue.current[0];
+          const context = placementContext.current;
+          if (
+            next.databaseName !== context.databaseName ||
+            next.databaseName !== useSettingStore.getState().setting.database.active ||
+            next.contentId !== context.contentId
+          ) {
+            queue.current.shift();
+            continue;
+          }
+          const target = session.getState().board;
+          if (!target || !target.captureSubmission()() || !getWhiteboardDocument(target)) return;
+          if (!next.entities) {
+            const refs = new Map<
+              string,
+              EntityRef & { kind: "card" | "article" | "project-item" | "diary-moment" | "pdf" }
+            >();
+            for (const group of next.groups) {
+              for (const item of group.items) {
+                if (isBoardDocumentRef(item.ref)) refs.set(entityRefKey(item.ref), item.ref);
+              }
+            }
+            const entries = [...refs.entries()];
+            const settled = await Promise.allSettled(
+              entries.map(([, ref]) =>
+                referenceWhiteboardEntity(next.databaseName, ref.kind, ref.id)
+              )
+            );
+            if (queue.current[0] !== next) continue;
+            const failure = settled.find(result => result.status === "rejected");
+            if (failure?.status === "rejected") throw failure.reason;
+            const entities = new Map<string, ContentEntityReference>();
+            settled.forEach((result, index) => {
+              if (result.status === "fulfilled") entities.set(entries[index][0], result.value);
+            });
+            next.entities = entities;
+            continue;
+          }
+          applyOne(target, next, next.entities);
+          queue.current.shift();
+        }
+      } finally {
+        flushing.current = false;
+      }
+    };
+
+    if (!queue.current.length) return;
+    void runQueue().catch(error => {
+      console.error("创作素材放入白板失败", error);
+      setStatus({ state: "idle" });
+      toast.error(composeGatherFailure(error));
+    });
   }, [session]);
   const place = useCallback(
     (placement: Placement) => {
-      queue.current.push(placement);
+      queue.current.push({ ...placement, databaseName, contentId });
       flush();
     },
-    [flush]
+    [flush, databaseName, contentId]
   );
 
   useEffect(() => {
     flush();
-    return session.subscribe(state => state.board && flush());
+    return session.subscribe(state => {
+      if (state.board) queueMicrotask(flush);
+    });
   }, [session, flush]);
   useEffect(
     () => registerActiveSurface(`compose:${hostRef.kind}:${hostRef.id}`),
@@ -387,6 +462,7 @@ export function ComposeBoard({
               phase={phase}
               cancel={() => {
                 gatherController.current?.abort();
+                queue.current = queue.current.filter(placement => !placement.gathered);
                 void cancelGather(contentId);
                 setStatus({ state: "idle" });
               }}

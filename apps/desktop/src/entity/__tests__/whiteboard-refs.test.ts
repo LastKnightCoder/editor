@@ -105,6 +105,48 @@ describe("extractWhiteboardRefs", () => {
       })
     ).toEqual([{ dstKind: "card", dstId: 3, via: "entity" }]);
   });
+
+  it("解析 v3 托管投影的稳定 entity、body 行内引用与 recovery 元素", () => {
+    const resolve = (ref: { sourceId: string; kind: string; entityId: string }) => {
+      const table: Record<string, number> = {
+        "lib:card:c1": 11,
+        "lib:content:n1": 22,
+        "lib:article:a1": 33,
+      };
+      return table[`${ref.sourceId}:${ref.kind}:${ref.entityId}`] ?? null;
+    };
+    const v3 = {
+      version: 3,
+      children: [
+        {
+          id: "d1",
+          type: "document",
+          entity: { sourceId: "lib", kind: "card", entityId: "c1" },
+        },
+        {
+          id: "m1",
+          type: "mind-node",
+          entity: { sourceId: "lib", kind: "content", entityId: "n1" },
+          body: [{ type: "paragraph", children: [link("card", 5, 50)] }],
+          children: [],
+        },
+      ],
+      recovery: [
+        {
+          id: "d2",
+          type: "document",
+          entity: { sourceId: "lib", kind: "article", entityId: "a1" },
+        },
+      ],
+    };
+    expect(extractWhiteboardRefs(v3, resolve)).toEqual([
+      { dstKind: "card", dstId: 11, via: "entity" },
+      { dstKind: "content", dstId: 22, via: "mind-node" },
+      { dstKind: "card", dstId: 5, via: "inline" },
+      { dstKind: "content", dstId: 50, via: "inline" },
+      { dstKind: "article", dstId: 33, via: "entity" },
+    ]);
+  });
 });
 
 describe("extractWhiteboardEmbeds", () => {
@@ -119,6 +161,19 @@ describe("extractWhiteboardEmbeds", () => {
       { type: "whiteboard", whiteboardContentId: 5, children: [{ text: "" }] },
     ];
     expect(extractWhiteboardEmbeds(content)).toEqual([5, 6]);
+  });
+
+  it("解析新格式白板块的稳定 entityRef", () => {
+    const content = [
+      {
+        type: "whiteboard",
+        entityRef: { sourceId: "lib", kind: "whiteboard-content", entityId: "p1" },
+        children: [{ text: "" }],
+      },
+    ];
+    expect(extractWhiteboardEmbeds(content, ref => (ref.entityId === "p1" ? 19 : null))).toEqual([
+      19,
+    ]);
   });
 
   it("旧 key 的白板块读入仍指向原页，迁移后只输出新 key", () => {

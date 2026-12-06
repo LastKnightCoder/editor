@@ -74,6 +74,28 @@ describe("compose_boards", () => {
       pageId
     );
     expect(ComposeBoardTable.summary(db, contentId)).toEqual({ documents: 2 });
+
+    // v3 托管投影使用稳定 entity（含 recovery），按去重统计
+    const v3Data = {
+      version: 3,
+      children: [
+        { type: "document", entity: { sourceId: "lib", kind: "card", entityId: "u1" } },
+        {
+          type: "frame",
+          children: [
+            { type: "document", entity: { sourceId: "lib", kind: "card", entityId: "u1" } },
+          ],
+        },
+      ],
+      recovery: [
+        { type: "document", entity: { sourceId: "lib", kind: "article", entityId: "u2" } },
+      ],
+    };
+    db.prepare(`UPDATE white_board_contents SET data = ? WHERE id = ?`).run(
+      JSON.stringify(v3Data),
+      pageId
+    );
+    expect(ComposeBoardTable.summary(db, contentId)).toEqual({ documents: 2 });
   });
 
   it("正文释放后保留素材板；对账只清理正文已不存在的孤儿", () => {

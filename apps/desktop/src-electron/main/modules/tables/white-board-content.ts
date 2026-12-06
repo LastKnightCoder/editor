@@ -370,6 +370,7 @@ export default class WhiteboardTable {
         | undefined;
       if (!row) throw new Error("白板页面不存在");
       return {
+        id,
         name: row.name,
         data:
           row.document_id && row.page_id

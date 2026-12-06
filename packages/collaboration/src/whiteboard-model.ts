@@ -214,6 +214,10 @@ export class WhiteboardModel {
     if (!bindings || !bindings.data) throw new Error("白板文字绑定无效");
     return bindings;
   }
+  private hasRichTextRoot(rootId: string): boolean {
+    const prefix = rootId === "content" ? "node-tree" : `node-tree:roots:${rootId}`;
+    return this.doc.share.has(`${prefix}:nodes`);
+  }
   private root(rootId: string): NodeTree {
     let tree = this.trees.get(rootId);
     if (!tree) {
@@ -229,7 +233,7 @@ export class WhiteboardModel {
   private attachRoots(): void {
     for (const record of this.elements.values()) {
       const body = this.bindings(record).body;
-      if (body?.mode === "richtext") this.root(body.rootId);
+      if (body?.mode === "richtext" && this.hasRichTextRoot(body.rootId)) this.root(body.rootId);
     }
   }
   createUndoManager(options: NodeTreeHistoryOptions): NodeTreeHistory {
@@ -1805,10 +1809,12 @@ export class WhiteboardModel {
           if (mode === "plain")
             this.strings.set(plan.bodyRoot, new Y.Text((command.body as string) ?? ""));
           if (mode === "richtext") {
-            const tree = this.root(plan.bodyRoot);
-            (
-              (command.body as readonly import("./protocol").ContentNode[] | undefined) ?? []
-            ).forEach((node, index) => tree.insertNode(node, null, index, origin));
+            const bodyNodes =
+              (command.body as readonly import("./protocol").ContentNode[] | undefined) ?? [];
+            if (bodyNodes.length > 0) {
+              const tree = this.root(plan.bodyRoot);
+              bodyNodes.forEach((node, index) => tree.insertNode(node, null, index, origin));
+            }
           }
           order.insert(at, [{ id: plan.id, token: plan.token }]);
         });
@@ -1930,25 +1936,62 @@ export class WhiteboardModel {
   }
   private assertBudget(knownEncodedBytes?: number): void {
     const pools = [...this.doc.share.keys()].filter(nodePool);
-    const boundRoots = new Set<string>();
-    for (const record of this.elements.values()) {
-      const body = this.bindings(record).body;
-      if (body?.mode === "richtext") boundRoots.add(body.rootId);
-    }
+    const materializedRoots = new Set<string>();
     for (const pool of pools)
-      boundRoots.add(
+      materializedRoots.add(
         pool === "node-tree:nodes"
           ? "content"
           : pool.slice("node-tree:roots:".length, -":nodes".length)
       );
     const encodedBytes = knownEncodedBytes ?? Y.encodeStateAsUpdate(this.doc).byteLength;
-    assertWhiteboardBudget({
-      pages: this.pages.size,
-      elements: this.elementUsage(),
-      documentBytes: encodedBytes,
-      richTextRoots: boundRoots.size,
-      richTextNodes: pools.reduce((sum, key) => sum + this.doc.getMap(key).size, 0),
-    });
+    const elements = this.elementUsage();
+    const pages = this.pages.size;
+    const richTextRoots = materializedRoots.size;
+    const richTextNodes = pools.reduce((sum, key) => sum + this.doc.getMap(key).size, 0);
+    const exceeds =
+      pages > WHITEBOARD_LIMITS.pages ||
+      elements > WHITEBOARD_LIMITS.elements ||
+      encodedBytes > WHITEBOARD_LIMITS.documentBytes ||
+      richTextRoots > WHITEBOARD_LIMITS.richTextRoots ||
+      richTextNodes > WHITEBOARD_LIMITS.richTextNodes;
+    let reclaimable:
+      | Partial<Record<import("./model-limits").WhiteboardBudgetMetric, boolean>>
+      | undefined;
+    if (exceeds) {
+      let deletedPages = false;
+      for (const page of this.pages.values()) {
+        if (!this.visible(page)) {
+          deletedPages = true;
+          break;
+        }
+      }
+      let deletedElements = false;
+      let deletedRoots = false;
+      for (const record of this.elements.values()) {
+        if (!this.visible(record)) {
+          deletedElements = true;
+          const body = this.bindings(record).body;
+          if (body?.mode === "richtext" && materializedRoots.has(body.rootId)) deletedRoots = true;
+        }
+      }
+      reclaimable = {
+        pages: deletedPages,
+        elements: deletedElements,
+        richTextRoots: deletedRoots,
+        richTextNodes: deletedRoots,
+        documentBytes: deletedPages || deletedElements || deletedRoots,
+      };
+    }
+    assertWhiteboardBudget(
+      {
+        pages,
+        elements,
+        documentBytes: encodedBytes,
+        richTextRoots,
+        richTextNodes,
+      },
+      reclaimable ? { reclaimable } : undefined
+    );
   }
   private validateState(encodedBytes?: number): void {
     if (
@@ -2047,7 +2090,9 @@ export class WhiteboardModel {
         if (body.mode === "plain") {
           if (!(this.strings.get(body.rootId) instanceof Y.Text)) throw new Error("白板正文根缺失");
           stringRoots.add(body.rootId);
-        } else this.root(body.rootId).read();
+        } else if (this.hasRichTextRoot(body.rootId)) {
+          this.root(body.rootId).read();
+        }
       }
       this.order({ kind: "element", id: elementId });
       orderKeys.add(whiteboardParentKey({ kind: "element", id: elementId }));
@@ -2166,7 +2211,9 @@ export class WhiteboardModel {
             body:
               body.mode === "plain"
                 ? (this.strings.get(body.rootId) ?? "").toString()
-                : structuredClone(this.root(body.rootId).read()),
+                : this.hasRichTextRoot(body.rootId)
+                  ? structuredClone(this.root(body.rootId).read())
+                  : [],
           }
         : {}),
       children,
