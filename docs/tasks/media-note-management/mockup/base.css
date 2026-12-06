@@ -339,7 +339,6 @@ code {
 
 /* 表单控件 */
 .inp,
-.sel,
 .ta,
 .c-sel {
   background: var(--surface);
@@ -353,14 +352,12 @@ code {
     background 120ms var(--ease);
 }
 .inp,
-.sel,
 .c-sel {
   height: 32px;
   padding: 0 10px;
   font-size: 12.5px;
 }
 .inp.sm,
-.sel.sm,
 .c-sel.sm {
   height: 28px;
   font-size: 12px;
@@ -409,7 +406,6 @@ code {
   min-height: 68px;
 }
 .inp:focus,
-.sel:focus,
 .ta:focus {
   border-color: var(--accent);
   box-shadow: var(--ring);

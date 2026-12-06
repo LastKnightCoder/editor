@@ -151,20 +151,22 @@
 }
 .import-list {
   border: 1px solid var(--line1);
-  border-radius: 9px;
-  overflow: hidden;
+  border-radius: 10px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--surface);
 }
 .import-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 11px;
-  border-bottom: 1px solid var(--line1);
+  min-height: 44px;
+  padding: 9px 11px;
+  border-radius: 7px;
   font-size: 12px;
-}
-.import-row:last-child {
-  border-bottom: 0;
 }
 .import-row.dup {
   opacity: 0.58;

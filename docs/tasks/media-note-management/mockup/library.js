@@ -235,7 +235,7 @@
         '<div style="font-size:10px;opacity:.68;letter-spacing:.04em">' +
         MM.esc(it.venue || "VIDEO") +
         "</div>" +
-        '<div style="font-size:12px;font-weight:600;line-height:1.35;opacity:.92;padding-bottom:14px">' +
+        '<div style="font-size:12px;font-weight:600;line-height:1.4;opacity:.92;padding-bottom:28px">' +
         MM.esc(it.title.slice(0, 26)) +
         "</div>" +
         "</div>"

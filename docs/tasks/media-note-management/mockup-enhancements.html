@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>音视频笔记管理 · 6 项进阶增强交互设计稿</title>
+  <link rel="stylesheet" href="./mockup/base.css">
+  <link rel="stylesheet" href="./mockup/library.css">
+  <link rel="stylesheet" href="./mockup/overlay.css">
+  <link rel="stylesheet" href="./mockup/enhancements.css">
+</head>
+<body data-theme="light">
+  <header class="doc-head">
+    <div class="doc-title-row">
+      <div>
+        <h1>音视频笔记管理 · 6 项进阶增强交互设计稿</h1>
+        <p class="doc-sub">
+          覆盖剩余 6 项增强：项目反向引用 · 插件合集批量 · 批量转写队列 · 真实封面/波形与异常态 · ⌘K 全局搜索 · 三语 i18n 布局验收 ·
+          <a href="./mockup.html" style="color:var(--accent-text);text-decoration:none">查看一期基础设计稿 ↗</a>
+        </p>
+      </div>
+      <div class="doc-actions">
+        <button class="btn sm" id="btn-theme" type="button">深色模式</button>
+        <button class="btn sm" id="btn-reset" type="button">重置演示</button>
+      </div>
+    </div>
+    <nav class="scene-bar" id="enh-scene-bar" aria-label="6 项增强演示场景">
+      <button class="scene-pill on" data-escene="project-link" type="button">1. 项目反向引用</button>
+      <button class="scene-pill" data-escene="plugin-batch" type="button">2. 插件合集批量</button>
+      <button class="scene-pill" data-escene="batch-transcribe" type="button">3. 批量转写与实时进度</button>
+      <button class="scene-pill" data-escene="visual-covers" type="button">4. 真实封面 / 波形 / 异常态</button>
+      <button class="scene-pill" data-escene="global-search" type="button">5. ⌘K 全局搜索直达</button>
+      <button class="scene-pill" data-escene="i18n-preview" type="button">6. 三语 i18n 实时切换</button>
+    </nav>
+  </header>
+
+  <main class="stage">
+    <div class="win" id="win">
+      <div class="app" id="app"></div>
+      <div class="layer" id="layer">
+        <div class="dlg-mask" id="dlg-mask" hidden></div>
+        <div class="pop-wrap" id="pop-wrap" hidden></div>
+        <div class="toast-wrap" id="toast-wrap" aria-live="polite"></div>
+      </div>
+    </div>
+  </main>
+
+  <section class="notes-grid" aria-label="6 项增强设计要点">
+    <article class="note-card">
+      <h3>1. 项目反向引用 + 解绑安全</h3>
+      <p>与 <code>SelectPdfDialog</code> 同构：项目目录树 <code>+</code> 菜单新增「关联已有音视频」，支持筛选、多选并灰显「已在项目中」防重复；从项目移出只解绑，不删库内资产。</p>
+    </article>
+    <article class="note-card">
+      <h3>2. 在线插件单集与合集批量</h3>
+      <p>复用 <code>useOnlineVideoBatch</code> 三态流（勾选态 / 批量进行态 / 部分失败可重试），自动跳过库内已存在的同源分 P，统一赋予公共层级标签。</p>
+    </article>
+    <article class="note-card">
+      <h3>3. 批量转写与队列可视化</h3>
+      <p>批量栏「批量转写」自动跳过已转写项；入队后顶部出现轻量队列胶囊，卡片与列表实时展示转写百分比，支持单条取消与失败重试。</p>
+    </article>
+    <article class="note-card">
+      <h3>4–6. 封面波形 · ⌘K · 三语验收</h3>
+      <p>视频异步抽帧缓存 + 音频 64 段真实峰值波形 + 禁用插件就地启用；<code>⌘K</code> 搜索标题/讲者/系列/标签直达独立详情页；简体/繁体/英文实时切换检验不换行溢出。</p>
+    </article>
+  </section>
+
+  <script src="./mockup/icons.js"></script>
+  <script src="./mockup/overlay.js"></script>
+  <script src="./mockup/enhancements-data.js"></script>
+  <script src="./mockup/enhancements-scenes.js"></script>
+  <script src="./mockup/enhancements-main.js"></script>
+</body>
+</html>

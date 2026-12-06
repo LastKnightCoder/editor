@@ -1,6 +1,6 @@
 # 桌面端音视频笔记管理
 
-> 状态：实施完成（待用户桌面实测视觉与交互验收） · 交互设计稿：[mockup.html](./mockup.html) · 参照设计：[桌面端 PDF 管理增强](/docs/tasks/pdf-management/README.md)
+> 状态：一期与进阶 6 项均已实现并完成类型/契约验证，待客户端验收 · 一期设计稿：[mockup.html](./mockup.html) · 进阶 6 项设计稿：[mockup-enhancements.html](./mockup-enhancements.html) · 参照设计：[桌面端 PDF 管理增强](/docs/tasks/pdf-management/README.md)
 
 **一句话目标**：为桌面端建立独立的一级「音视频」管理模块（覆盖本地/远程/在线插件视频、本地/远程音频与实时录音），补齐层级标签、观看/收听状态、批量整理、轻量元数据与多源导入，点击条目直接进入与项目内一致的视频/音频笔记详情视图。
 
