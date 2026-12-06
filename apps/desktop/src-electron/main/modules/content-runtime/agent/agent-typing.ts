@@ -8,6 +8,7 @@ import * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
 import {
   NodeTree,
+  ScopedContentEditContext,
   type ScopedContentEdit,
   type ScopedContentResult,
   type ScopedContentSubmission,
@@ -32,7 +33,8 @@ export interface TypingHost {
   session(): TypingSession | undefined;
   submit(
     request: ScopedContentSubmission,
-    assertCanWrite?: () => void
+    assertCanWrite?: () => void,
+    context?: ScopedContentEditContext
   ): Promise<ScopedContentResult>;
   receipt?(operationId: string): Extract<ScopedContentResult, { status: "committed" }> | undefined;
   /** 光标移到已落地文字末尾 */
@@ -134,65 +136,73 @@ export async function typeEdit(
         }
       : undefined;
   };
-  for (const [index, chunk] of chunks.entries()) {
-    const chunkId = `${operationId}.t${index}`;
-    const recorded = host.receipt?.(chunkId);
-    const yielded = () => ({
-      status: "yielded" as const,
-      inverse,
-      typed,
-      remainder: remainder(index),
-    });
-    if (!recorded && (interrupted() || (index > 0 && !boundary))) return yielded();
-    // 第一段替换原文，之后每段插在已落地文字的末尾（相对位置随文档移动，不怕别处同时在改）
-    const piece: TextEdit = index
-      ? {
-          kind: "text",
-          id: `${edit.id}.t${index}`,
-          blockId: edit.blockId,
-          start: boundary?.start ?? "",
-          end: boundary?.end ?? "",
-          expected: [],
-          text: chunk,
-          runs: [{ text: chunk, marks }],
-        }
-      : { ...edit, id: `${edit.id}.t0`, text: chunk, runs: [{ text: chunk, marks }] };
-    let result: ScopedContentResult;
-    try {
-      result =
-        recorded ??
-        (await host.submit(
-          {
-            ...base,
-            operationId: chunkId,
-            scope: { ...scope, edits: [piece] },
-          },
-          () => {
-            if (interrupted()) throw new Error("AGENT_YIELDED");
-            assertPermission?.();
+  const context = new ScopedContentEditContext();
+  try {
+    for (const [index, chunk] of chunks.entries()) {
+      const chunkId = `${operationId}.t${index}`;
+      const recorded = host.receipt?.(chunkId);
+      const yielded = () => ({
+        status: "yielded" as const,
+        inverse,
+        typed,
+        remainder: remainder(index),
+      });
+      if (!recorded && (interrupted() || (index > 0 && !boundary))) return yielded();
+      // 第一段替换原文，之后每段插在已落地文字的末尾（相对位置随文档移动，不怕别处同时在改）
+      const piece: TextEdit = index
+        ? {
+            kind: "text",
+            id: `${edit.id}.t${index}`,
+            blockId: edit.blockId,
+            start: boundary?.start ?? "",
+            end: boundary?.end ?? "",
+            expected: [],
+            text: chunk,
+            runs: [{ text: chunk, marks }],
           }
-        ));
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        ["AGENT_YIELDED", "AGENT_PERMISSION_CHANGED"].includes(error.message)
-      )
+        : { ...edit, id: `${edit.id}.t0`, text: chunk, runs: [{ text: chunk, marks }] };
+      let result: ScopedContentResult;
+      try {
+        result =
+          recorded ??
+          (await host.submit(
+            {
+              ...base,
+              operationId: chunkId,
+              scope: { ...scope, edits: [piece] },
+            },
+            () => {
+              if (interrupted()) throw new Error("AGENT_YIELDED");
+              assertPermission?.();
+            },
+            context
+          ));
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          ["AGENT_YIELDED", "AGENT_PERMISSION_CHANGED"].includes(error.message)
+        )
+          return yielded();
+        if (!index) throw error;
         return yielded();
-      if (!index) throw error;
-      return yielded();
+      }
+      const undo = result.status === "committed" ? result.inverse?.edits[0] : undefined;
+      if (!undo || undo.kind !== "text") {
+        if (!index)
+          return result.status === "committed"
+            ? { status: "atomic" }
+            : { status: "failed", result };
+        return { status: "yielded", inverse, typed, remainder: remainder(index) };
+      }
+      inverse.push(undo);
+      typed += chunk;
+      boundary = undo.continuation;
+      if (!recorded && !signal?.aborted) host.moved({ blockId: edit.blockId, position: undo.end });
+      if (!recorded && !signal?.aborted && index < chunks.length - 1)
+        await host.delay(TYPE_INTERVAL_MS);
     }
-    const undo = result.status === "committed" ? result.inverse?.edits[0] : undefined;
-    if (!undo || undo.kind !== "text") {
-      if (!index)
-        return result.status === "committed" ? { status: "atomic" } : { status: "failed", result };
-      return { status: "yielded", inverse, typed, remainder: remainder(index) };
-    }
-    inverse.push(undo);
-    typed += chunk;
-    boundary = undo.continuation;
-    if (!recorded && !signal?.aborted) host.moved({ blockId: edit.blockId, position: undo.end });
-    if (!recorded && !signal?.aborted && index < chunks.length - 1)
-      await host.delay(TYPE_INTERVAL_MS);
+    return { status: "accepted", inverse };
+  } finally {
+    context.dispose();
   }
-  return { status: "accepted", inverse };
 }

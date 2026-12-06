@@ -2,7 +2,11 @@ import { expect, it } from "vitest";
 import * as Y from "yjs";
 import { createTestDocument } from "./testing/node-document";
 import { NodeTree, observedNodeIds } from "./node-tree";
-import { buildScopedContentUpdate } from "./scoped-content-edit";
+import {
+  buildScopedContentUpdate,
+  captureScopedTextEdit,
+  ScopedContentEditContext,
+} from "./scoped-content-edit";
 import { validateNodeDocument } from "./node-document";
 import type { ContentNode } from "./protocol";
 
@@ -190,6 +194,101 @@ it("恢复位置被无关新块占用时拒绝旧逆操作，不误吞范围外�
       original[1],
     ]);
   } finally {
+    tree.dispose();
+    doc.destroy();
+  }
+});
+
+it("连续候选接续包含段间纯删除和其他块修改，撤销只恢复自己的文字", async () => {
+  const { doc, tree } = await fixture();
+  const context = new ScopedContentEditContext();
+  try {
+    doc.getText("title").insert(0, "标题");
+    const first = await context.prepare(doc, {
+      edits: [captureScopedTextEdit(tree, "first", "cell", 2, 2, "甲")],
+    });
+    Y.applyUpdate(doc, first.update);
+    first.release(true);
+    const vector = Y.encodeStateVector(doc);
+    doc.getText("title").delete(0, 1);
+    expect(Y.encodeStateVector(doc)).toEqual(vector);
+    tree.insertText("tail", 0, "人工", null);
+    const second = await context.prepare(doc, {
+      edits: [captureScopedTextEdit(tree, "second", "cell", 3, 3, "乙")],
+    });
+    expect(second.candidate).toBe(first.candidate);
+    expect(second.candidate.getText("title").toString()).toBe("题");
+    await validateNodeDocument(second.candidate);
+    Y.applyUpdate(doc, second.update);
+    second.release(true);
+    const undo = await buildScopedContentUpdate(
+      doc,
+      {
+        edits: [...(first.inverse?.edits ?? []), ...(second.inverse?.edits ?? [])],
+      },
+      { undo: true }
+    );
+    Y.applyUpdate(doc, undo.update);
+    expect(children(children(children(tree.snapshot()[0])[0])[0])[0].text).toBe("原文");
+    expect(children(tree.nodeSnapshot("tail"))[0].text).toBe("人工尾");
+    expect(doc.getText("title").toString()).toBe("题");
+    context.dispose();
+    expect(second.candidate.isDestroyed).toBe(true);
+  } finally {
+    context.dispose();
+    tree.dispose();
+    doc.destroy();
+  }
+});
+
+it("未提交候选和冲突候选均被废弃，重试不能带入失败文字", async () => {
+  const { doc, tree } = await fixture();
+  const context = new ScopedContentEditContext();
+  try {
+    const edit = captureScopedTextEdit(tree, "edit", "cell", 2, 2, "失败文字");
+    const first = await context.prepare(doc, { edits: [edit] });
+    first.release(false);
+    expect(first.candidate.isDestroyed).toBe(true);
+    const rejected = { ...edit, expected: [{ text: "已过期", marks: {} }] };
+    await expect(context.prepare(doc, { edits: [rejected] })).rejects.toMatchObject({
+      code: "SCOPE_CONFLICT",
+    });
+    const next = await context.prepare(doc, { edits: [{ ...edit, text: "成功" }] });
+    Y.applyUpdate(doc, next.update);
+    next.release(true);
+    expect(children(children(children(tree.snapshot()[0])[0])[0])[0].text).toBe("原文成功");
+    context.dispose();
+    await expect(context.prepare(doc, { edits: [edit] })).rejects.toThrow("上下文不可用");
+  } finally {
+    context.dispose();
+    tree.dispose();
+    doc.destroy();
+  }
+});
+
+it("源文档实例切换后丢弃旧候选，不把旧分支文字带入新会话", async () => {
+  const { doc, tree } = await fixture();
+  const context = new ScopedContentEditContext();
+  const replacement = new Y.Doc({ gc: false });
+  Y.applyUpdate(replacement, Y.encodeStateAsUpdate(doc));
+  const replacementTree = new NodeTree(replacement);
+  try {
+    const edit = captureScopedTextEdit(tree, "edit", "cell", 2, 2, "旧分支");
+    const previous = await context.prepare(doc, { edits: [edit] });
+    Y.applyUpdate(doc, previous.update);
+    previous.release(true);
+    const next = await context.prepare(replacement, { edits: [{ ...edit, text: "新分支" }] });
+    expect(previous.candidate.isDestroyed).toBe(true);
+    Y.applyUpdate(replacement, next.update);
+    next.release(true);
+    expect(children(children(children(replacementTree.snapshot()[0])[0])[0])[0].text).toBe(
+      "原文新分支"
+    );
+    expect(children(children(children(tree.snapshot()[0])[0])[0])[0].text).toBe("原文旧分支");
+  } finally {
+    context.dispose();
+    replacementTree.dispose();
+    replacement.destroy();
     tree.dispose();
     doc.destroy();
   }

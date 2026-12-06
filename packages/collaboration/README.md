@@ -101,3 +101,9 @@ preflight 接收可信绑定的纯候选写入函数，验证后由绑定对真�
 `document-protocol` 的 DocumentProtocolStore 保存当前基线、首次发布身份与已核验修订；DocumentSql 是与调用方共用事务的存储接口。协议记录缺失、版本不受支持或仍带旧格式迁移标记时明确拒绝，不从正文补造记录，也不自动解冻。服务端不提供文档格式升级状态机或路由。
 
 普通编辑由 DocumentOperationLedger 保存幂等回执，与正文及协议修订在同一事务提交。`document-installation` 的 DocumentInstallFingerprint/DocumentInstallReceipt 仅描述当前跨存储安装，供白板首次共享、退出等流程确认候选与回执，不提供历史格式转换。
+
+## 连续范围编辑
+
+`ScopedContentEditContext` 在一次连续编辑内持有候选 Y.Doc 和 NodeTree，`prepare` 先同步当前正文的增量与删除集，再生成本段候选、增量与逆操作；准备期间不能并发使用同一上下文。单次 `buildScopedContentUpdate` 使用同一生成逻辑并自行释放候选。
+
+宿主仍须在串行写入队列内完整校验候选，并核对异步准备、校验期间的源状态没有变化。日志、历史和回执提交且正文接纳后，调用准备结果的 `release(true)` 才允许复用；冲突、重试或失败调用 `release(false)` 丢弃候选。结束、取消或让路时必须 `dispose` 上下文，不跨编辑任务缓存。

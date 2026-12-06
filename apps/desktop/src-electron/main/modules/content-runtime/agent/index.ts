@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 import {
-  buildScopedContentUpdate,
+  ScopedContentEditContext,
   readDocumentIdentity,
   readNodeDocument,
   ScopedContentConflictError,
@@ -115,7 +115,7 @@ export class ContentAgent {
     db: Database.Database,
     contentId: number,
     request: ScopedContentSubmission,
-    options: ScopedWriteOptions = {}
+    options: ScopedWriteOptions & { context?: ScopedContentEditContext } = {}
   ): Promise<ScopedContentResult> {
     options.assertCanWrite?.();
     validateScopedContentEdits(request.scope);
@@ -144,6 +144,7 @@ export class ContentAgent {
     const { undo } = options;
     const store = session.store;
     if (!store) throw new Error("正文日志尚未就绪");
+    const context = options.context ?? new ScopedContentEditContext();
     const key = receiptKey(request);
     let inverse: ScopedContentEdits | undefined;
     try {
@@ -170,9 +171,9 @@ export class ContentAgent {
               inverse = previous.inverse;
               return null;
             }
-            const prepared = await buildScopedContentUpdate(session.doc, request.scope, { undo });
+            const prepared = await context.prepare(session.doc, request.scope, { undo });
             inverse = prepared.inverse;
-            return prepared.update;
+            return prepared;
           },
           commit: () => store.set(key, { hash: updateHash, inverse }),
         },
@@ -183,6 +184,8 @@ export class ContentAgent {
         return { status: "conflict", conflicts: error.conflicts };
       if (error instanceof ScopedUndoLimitError) return { status: "rejected", reason: error.code };
       throw error;
+    } finally {
+      if (!options.context) context.dispose();
     }
     void this.host.save(session).catch(error => this.host.reportSaveFailure(session, error));
     return { status: "committed", inverse };
@@ -204,8 +207,8 @@ export class ContentAgent {
         const current = contentSession(db, contentId);
         return current && { doc: current.doc, awareness: current.awareness };
       },
-      submit: (request, assertCanWrite) =>
-        this.applyScopedEdit(db, contentId, request, { assertCanWrite }),
+      submit: (request, assertCanWrite, context) =>
+        this.applyScopedEdit(db, contentId, request, { assertCanWrite, context }),
       receipt: operationId => {
         const result = session.store?.get<{ inverse?: ScopedContentEdits } | null>(
           receiptKey({

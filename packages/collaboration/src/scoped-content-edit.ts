@@ -125,14 +125,19 @@ export class ScopedUndoLimitError extends CollaborationError {
   }
 }
 
-type RootBlocks = { roots: BlockEdit["expected"]; indices: Map<string, number> };
+type RootBlocks = { roots: () => BlockEdit["expected"]; indices: Map<string, number> };
 type LocatedEdit =
   | { kind: "text"; edit: TextEdit; start: number; end: number; root: number }
   | { kind: "blocks"; edit: BlockEdit; start: number; end: number };
 
 const rootBlocks = (tree: NodeTree): RootBlocks => {
-  const roots = tree.snapshot() as BlockEdit["expected"];
-  return { roots, indices: new Map(roots.map((node, index) => [node.collabId, index])) };
+  const indices = new Map(
+    tree.spans(null).map((span, index) => {
+      if (typeof span.value === "string") throw invalid();
+      return [span.value.node, index];
+    })
+  );
+  return { roots: () => tree.snapshot() as BlockEdit["expected"], indices };
 };
 
 /**
@@ -142,8 +147,9 @@ const rootBlocks = (tree: NodeTree): RootBlocks => {
 function locateScopedEdit(
   tree: NodeTree,
   edit: ScopedContentEdit,
-  { roots, indices }: RootBlocks
+  blocks: RootBlocks
 ): LocatedEdit | null {
+  const { indices } = blocks;
   if (edit.kind === "text") {
     const decode = (position: string) =>
       tree.resolvePosition(Y.createRelativePositionFromJSON(JSON.parse(position)));
@@ -172,6 +178,7 @@ function locateScopedEdit(
     }
     return { kind: "text", edit, start: start.offset, end: end.offset, root };
   }
+  const roots = blocks.roots();
   const start = edit.expected.length
     ? indices.get(edit.expected[0].collabId)
     : edit.left === null
@@ -269,158 +276,251 @@ export function validateScopedContentEdits(value: ScopedContentEdits): void {
     throw invalid();
 }
 
-/** 在写入队列内从同一份正文校验所有前提，候选失败时不触碰原文档。 */
+export interface PreparedScopedContentUpdate {
+  readonly candidate: Y.Doc;
+  readonly update: Uint8Array;
+  readonly acceptedUpdate?: Uint8Array;
+  readonly inverse?: ScopedContentEdits;
+  /** 只有日志和正文均已接纳本段，才可保留候选供下一段复用。 */
+  release(committed: boolean): void;
+}
+
+/** 一次连续范围编辑拥有一份候选；失败尝试不可进入下一段。 */
+export class ScopedContentEditContext {
+  private state?: { source: Y.Doc; candidate: Y.Doc; tree: NodeTree };
+  private active = false;
+  private disposed = false;
+
+  async prepare(
+    current: Y.Doc,
+    request: ScopedContentEdits,
+    { undo = false }: { undo?: boolean } = {}
+  ): Promise<PreparedScopedContentUpdate> {
+    if (this.disposed || this.active) throw new Error("范围编辑上下文不可用");
+    this.active = true;
+    try {
+      validateScopedContentEdits(request);
+      if (current.isDestroyed || current.getMap("meta").get("version") !== NODE_DOCUMENT_VERSION)
+        throw new CollaborationError("UNSUPPORTED_DOCUMENT", "范围编辑只支持正文文档", 400);
+      if (this.state?.source !== current) this.reset();
+      const vector = Y.encodeStateVector(current);
+      if (!this.state) {
+        const candidate = new Y.Doc({ gc: false });
+        try {
+          Y.applyUpdate(candidate, Y.encodeStateAsUpdate(current));
+          this.state = { source: current, candidate, tree: new NodeTree(candidate) };
+        } catch (error) {
+          candidate.destroy();
+          throw error;
+        }
+      } else {
+        // state vector 不包含删除；增量编码仍携带删除集，不能仅按向量相等跳过同步。
+        Y.applyUpdate(
+          this.state.candidate,
+          Y.encodeStateAsUpdate(current, Y.encodeStateVector(this.state.candidate))
+        );
+      }
+      const { candidate, tree } = this.state;
+      const updates: Uint8Array[] = [];
+      const capture = (update: Uint8Array) => updates.push(update);
+      candidate.on("update", capture);
+      let built: { update: Uint8Array; inverse?: ScopedContentEdits };
+      try {
+        built = await buildCandidateUpdate(candidate, tree, vector, request, undo);
+      } finally {
+        candidate.off("update", capture);
+      }
+      let released = false;
+      return {
+        ...built,
+        candidate,
+        acceptedUpdate: updates.length ? Y.mergeUpdates(updates) : undefined,
+        release: committed => {
+          if (released) return;
+          released = true;
+          if (!committed) this.reset();
+          this.active = false;
+        },
+      };
+    } catch (error) {
+      this.reset();
+      this.active = false;
+      throw error;
+    }
+  }
+
+  private reset() {
+    this.state?.tree.dispose();
+    this.state?.candidate.destroy();
+    this.state = undefined;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.reset();
+  }
+}
+
+/** 单次范围编辑与连续打字共用候选生成逻辑。 */
 export async function buildScopedContentUpdate(
   current: Y.Doc,
   request: ScopedContentEdits,
-  { undo = false }: { undo?: boolean } = {}
+  options: { undo?: boolean } = {}
 ): Promise<{ update: Uint8Array; inverse?: ScopedContentEdits }> {
-  validateScopedContentEdits(request);
-  if (current.getMap("meta").get("version") !== NODE_DOCUMENT_VERSION)
-    throw new CollaborationError("UNSUPPORTED_DOCUMENT", "范围编辑只支持正文文档", 400);
-  const candidate = new Y.Doc({ gc: false });
-  const vector = Y.encodeStateVector(current);
-  Y.applyUpdate(candidate, Y.encodeStateAsUpdate(current));
-  const tree = new NodeTree(candidate);
+  const context = new ScopedContentEditContext();
   try {
-    const blocksAtStart = rootBlocks(tree);
-    const conflicts: ScopedContentConflict[] = [];
-    const texts: { edit: TextEdit; start: number; end: number; root: number }[] = [];
-    const blocks: { edit: BlockEdit; start: number; end: number }[] = [];
-    for (const edit of request.edits) {
-      const located = locateScopedEdit(tree, edit, blocksAtStart);
-      if (!located)
-        conflicts.push({
-          opId: edit.id,
-          blockId:
-            edit.kind === "text"
-              ? edit.blockId
-              : (edit.expected[0]?.collabId ?? edit.left ?? edit.right ?? undefined),
-        });
-      else if (located.kind === "blocks") blocks.push(located);
-      else if (
-        !sharedValueEquals(
-          located.edit.expected,
-          located.edit.runs ??
-            (located.edit.text
-              ? [{ text: located.edit.text, marks: located.edit.expected[0]?.marks ?? {} }]
-              : [])
-        )
-      )
-        texts.push(located);
+    const prepared = await context.prepare(current, request, options);
+    try {
+      return { update: prepared.update, inverse: prepared.inverse };
+    } finally {
+      prepared.release(false);
     }
-    if (conflicts.length) throw new ScopedContentConflictError(conflicts);
-    const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) =>
-      a.start === b.start || (a.start < b.end && b.start < a.end);
-    if (
-      texts.some((a, index) =>
-        texts.slice(index + 1).some(b => a.edit.blockId === b.edit.blockId && overlaps(a, b))
-      ) ||
-      blocks.some(
-        (a, index) =>
-          blocks.slice(index + 1).some(b => overlaps(a, b)) ||
-          texts.some(text => text.root >= a.start && text.root < a.end)
+  } finally {
+    context.dispose();
+  }
+}
+
+async function buildCandidateUpdate(
+  candidate: Y.Doc,
+  tree: NodeTree,
+  vector: Uint8Array,
+  request: ScopedContentEdits,
+  undo: boolean
+): Promise<{ update: Uint8Array; inverse?: ScopedContentEdits }> {
+  const blocksAtStart = rootBlocks(tree);
+  const conflicts: ScopedContentConflict[] = [];
+  const texts: { edit: TextEdit; start: number; end: number; root: number }[] = [];
+  const blocks: { edit: BlockEdit; start: number; end: number }[] = [];
+  for (const edit of request.edits) {
+    const located = locateScopedEdit(tree, edit, blocksAtStart);
+    if (!located)
+      conflicts.push({
+        opId: edit.id,
+        blockId:
+          edit.kind === "text"
+            ? edit.blockId
+            : (edit.expected[0]?.collabId ?? edit.left ?? edit.right ?? undefined),
+      });
+    else if (located.kind === "blocks") blocks.push(located);
+    else if (
+      !sharedValueEquals(
+        located.edit.expected,
+        located.edit.runs ??
+          (located.edit.text
+            ? [{ text: located.edit.text, marks: located.edit.expected[0]?.marks ?? {} }]
+            : [])
       )
     )
-      throw new CollaborationError("OVERLAPPING_OPERATIONS", "同批编辑范围重叠", 400);
+      texts.push(located);
+  }
+  if (conflicts.length) throw new ScopedContentConflictError(conflicts);
+  const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) =>
+    a.start === b.start || (a.start < b.end && b.start < a.end);
+  if (
+    texts.some((a, index) =>
+      texts.slice(index + 1).some(b => a.edit.blockId === b.edit.blockId && overlaps(a, b))
+    ) ||
+    blocks.some(
+      (a, index) =>
+        blocks.slice(index + 1).some(b => overlaps(a, b)) ||
+        texts.some(text => text.root >= a.start && text.root < a.end)
+    )
+  )
+    throw new CollaborationError("OVERLAPPING_OPERATIONS", "同批编辑范围重叠", 400);
 
-    await tree.installContracts(request.contracts ?? {}, null);
-    const deletions = new Map<string, string>();
-    candidate.transact(() => {
-      for (const { edit, start, end } of texts.sort((a, b) => b.start - a.start)) {
-        if (end > start) tree.deleteText(edit.blockId, start, end - start, null);
-        let offset = start;
-        for (const run of edit.runs ?? [{ text: edit.text, marks: edit.expected[0]?.marks }]) {
-          if (run.text) tree.insertText(edit.blockId, offset, run.text, null, run.marks);
-          offset += run.text.length;
-        }
+  await tree.installContracts(request.contracts ?? {}, null);
+  const deletions = new Map<string, string>();
+  candidate.transact(() => {
+    for (const { edit, start, end } of texts.sort((a, b) => b.start - a.start)) {
+      if (end > start) tree.deleteText(edit.blockId, start, end - start, null);
+      let offset = start;
+      for (const run of edit.runs ?? [{ text: edit.text, marks: edit.expected[0]?.marks }]) {
+        if (run.text) tree.insertText(edit.blockId, offset, run.text, null, run.marks);
+        offset += run.text.length;
       }
-      for (const { edit, start } of blocks.sort((a, b) => b.start - a.start)) {
-        if (edit.reconcile) {
-          reconcileScopedBlocks(tree, edit.expected, edit.nodes, start, null);
-          continue;
-        }
-        const deletion = tree.removeNodes(observedNodeIds(edit.expected), null);
-        if (deletion) deletions.set(edit.id, deletion);
-        if (edit.restoreDeletion) {
-          if (!undo) throw invalid();
-          // 只撤回本次删除标记，保留删除后送达的文字、属性和其他协作者的删除。
-          if (!tree.restoreRemoval(observedNodeIds(edit.nodes), edit.restoreDeletion, null))
-            throw new ScopedContentConflictError([
-              { opId: edit.id, blockId: String(edit.nodes[0].collabId) },
-            ]);
-        } else {
-          edit.nodes.forEach((node, index) => tree.insertNode(node, null, start + index, null));
-        }
+    }
+    for (const { edit, start } of blocks.sort((a, b) => b.start - a.start)) {
+      if (edit.reconcile) {
+        reconcileScopedBlocks(tree, edit.expected, edit.nodes, start, null);
+        continue;
       }
-    });
-    // 撤销回执只确认恢复结果，保留原操作身份即可继续重试。
-    if (undo || (!texts.length && !blocks.length))
-      return { update: Y.encodeStateAsUpdate(candidate, vector) };
+      const deletion = tree.removeNodes(observedNodeIds(edit.expected), null);
+      if (deletion) deletions.set(edit.id, deletion);
+      if (edit.restoreDeletion) {
+        if (!undo) throw invalid();
+        // 只撤回本次删除标记，保留删除后送达的文字、属性和其他协作者的删除。
+        if (!tree.restoreRemoval(observedNodeIds(edit.nodes), edit.restoreDeletion, null))
+          throw new ScopedContentConflictError([
+            { opId: edit.id, blockId: String(edit.nodes[0].collabId) },
+          ]);
+      } else {
+        edit.nodes.forEach((node, index) => tree.insertNode(node, null, start + index, null));
+      }
+    }
+  });
+  // 撤销回执只确认恢复结果，保留原操作身份即可继续重试。
+  if (undo || (!texts.length && !blocks.length))
+    return { update: Y.encodeStateAsUpdate(candidate, vector) };
 
-    const final = tree.snapshot() as BlockEdit["expected"];
-    const inverse: ScopedContentEdits = {
-      edits: [
-        ...texts.map(({ edit, start }) => {
-          const offset =
-            start +
-            texts.reduce(
-              (shift, other) =>
-                other.edit.blockId === edit.blockId && other.start < start
-                  ? shift + other.edit.text.length - (other.end - other.start)
-                  : shift,
-              0
-            );
-          const end = offset + edit.text.length;
-          const { start: left, end: right } = captureScopedTextEdit(
+  const final = blocks.length ? (tree.snapshot() as BlockEdit["expected"]) : [];
+  const inverse: ScopedContentEdits = {
+    edits: [
+      ...texts.map(({ edit, start }) => {
+        const offset =
+          start +
+          texts.reduce(
+            (shift, other) =>
+              other.edit.blockId === edit.blockId && other.start < start
+                ? shift + other.edit.text.length - (other.end - other.start)
+                : shift,
+            0
+          );
+        const end = offset + edit.text.length;
+        const { start: left, end: right } = captureScopedTextEdit(
+          tree,
+          edit.id,
+          edit.blockId,
+          end,
+          end,
+          ""
+        );
+        return {
+          ...captureScopedTextEdit(
             tree,
             edit.id,
             edit.blockId,
+            offset,
             end,
-            end,
-            ""
+            edit.expected.map(run => run.text).join("")
+          ),
+          runs: edit.expected,
+          continuation: { start: left, end: right },
+        };
+      }),
+      ...blocks.map(({ edit, start }): BlockEdit => {
+        const index =
+          start +
+          blocks.reduce(
+            (shift, other) =>
+              other.start < start
+                ? shift + other.edit.nodes.length - (other.end - other.start)
+                : shift,
+            0
           );
-          return {
-            ...captureScopedTextEdit(
-              tree,
-              edit.id,
-              edit.blockId,
-              offset,
-              end,
-              edit.expected.map(run => run.text).join("")
-            ),
-            runs: edit.expected,
-            continuation: { start: left, end: right },
-          };
-        }),
-        ...blocks.map(({ edit, start }): BlockEdit => {
-          const index =
-            start +
-            blocks.reduce(
-              (shift, other) =>
-                other.start < start
-                  ? shift + other.edit.nodes.length - (other.end - other.start)
-                  : shift,
-              0
-            );
-          return {
-            kind: "blocks",
-            id: edit.id,
-            left: final[index - 1]?.collabId ?? null,
-            right: final[index + edit.nodes.length]?.collabId ?? null,
-            expected: final.slice(index, index + edit.nodes.length),
-            nodes: edit.expected,
-            ...(edit.reconcile ? { reconcile: true } : {}),
-            ...(deletions.has(edit.id) ? { restoreDeletion: deletions.get(edit.id) } : {}),
-          };
-        }),
-      ],
-    };
-    if (new TextEncoder().encode(JSON.stringify(inverse)).byteLength > MAX_INVERSE_BYTES)
-      throw new ScopedUndoLimitError();
-    return { update: Y.encodeStateAsUpdate(candidate, vector), inverse };
-  } finally {
-    tree.dispose();
-    candidate.destroy();
-  }
+        return {
+          kind: "blocks",
+          id: edit.id,
+          left: final[index - 1]?.collabId ?? null,
+          right: final[index + edit.nodes.length]?.collabId ?? null,
+          expected: final.slice(index, index + edit.nodes.length),
+          nodes: edit.expected,
+          ...(edit.reconcile ? { reconcile: true } : {}),
+          ...(deletions.has(edit.id) ? { restoreDeletion: deletions.get(edit.id) } : {}),
+        };
+      }),
+    ],
+  };
+  if (new TextEncoder().encode(JSON.stringify(inverse)).byteLength > MAX_INVERSE_BYTES)
+    throw new ScopedUndoLimitError();
+  return { update: Y.encodeStateAsUpdate(candidate, vector), inverse };
 }

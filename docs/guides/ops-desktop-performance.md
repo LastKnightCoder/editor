@@ -35,6 +35,18 @@ pnpm --filter desktop bench:perf-diagnostics
 
 在目标设备复现时检查 collector.collectionMs 采样事件、事件速率、资源趋势和操作耗时。若采集队列持续丢弃，先缩小高频事件范围或提高聚合程度，再比较相同操作。
 
+## 逐段接纳建议的性能验证
+
+在仓库根目录运行：
+
+```sh
+TAU_PERF_BENCH=1 node apps/desktop/scripts/bench-agent-typing.mjs --baseline=HEAD --rounds=3
+```
+
+基准比较指定提交与工作区的范围编辑、写入队列和逐段打字实现；在独立 Node 进程中使用真实 Yjs、SQLite 日志和历史，按 1、100、500 块合成正文分别写入 40 段，并检查日志重放、历史重放和撤销。结果写入 `apps/desktop/output/agent-typing-performance/comparison.json`。
+
+对比同一规模各轮的计算耗时、编码边界内存最大采样值和累计全量编码字节；人工打字间隔不计入耗时。采样不包含窗口与渲染端，不能视为 Windows 实际峰值或崩溃复现。提交优化后，将 `--baseline` 指向优化前的提交再比较。
+
 ## 项目大目录回归与压力验证
 
 在仓库根目录运行原生基准：
