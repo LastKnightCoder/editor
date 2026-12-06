@@ -1,5 +1,6 @@
 use super::{
-    assistant_tasks, calendar_holidays::HolidayDays, calendar_time::CalendarTimeZone, common,
+    assistant_tasks, calendar::calendar_recurrence, calendar_holidays::HolidayDays,
+    calendar_time::CalendarTimeZone, common, plugin_calendar_recurrence as cal_rec,
     plugin_data::sql_error, plugin_task_dates as dates, plugin_task_snapshots as snapshots,
     todo_calendar_sync,
 };
@@ -638,6 +639,12 @@ pub(super) fn event_dto(
             result["endTimeZone"] = row["end_time_zone"].clone();
         }
     }
+    if let Some(rule) = calendar_recurrence::get_recurrence_by_event_id(conn, id)? {
+        result["recurrence"] = cal_rec::recurrence_rule_json(&rule, zone);
+        result["recurrenceExceptions"] = json!(cal_rec::event_exceptions_json(conn, id, zone)?);
+    } else if let Some(series) = cal_rec::override_series_json(conn, id, zone)? {
+        result["series"] = series;
+    }
     let mut version = result.clone();
     version
         .as_object_mut()
@@ -670,7 +677,7 @@ pub(super) fn query_calendar(
     let (fingerprint, offset, virtual_offset) = cursor(query, zone, "calendar")?;
     let tx = conn.transaction().map_err(sql_error)?;
     let calendars = todo_calendar_sync::ensure_todo_calendars(&tx)?;
-    let mut stmt=tx.prepare("SELECT id FROM calendar_event WHERE COALESCE(start_utc_ms,start_date)<?2 AND COALESCE(end_utc_ms,start_utc_ms,end_date,start_date)>=?1 AND NOT EXISTS(SELECT 1 FROM todo_calendar_mapping m WHERE m.calendar_event_id=calendar_event.id AND m.sync_type='recurring') ORDER BY COALESCE(start_utc_ms,start_date+COALESCE(start_time,0)*60000),id LIMIT 2001 OFFSET ?3").map_err(sql_error)?;
+    let mut stmt=tx.prepare("SELECT id FROM calendar_event WHERE COALESCE(start_utc_ms,start_date)<?2 AND COALESCE(end_utc_ms,start_utc_ms,end_date,start_date)>=?1 AND NOT EXISTS(SELECT 1 FROM todo_calendar_mapping m WHERE m.calendar_event_id=calendar_event.id AND m.sync_type='recurring') AND NOT EXISTS(SELECT 1 FROM calendar_event_recurrence r WHERE r.event_id=calendar_event.id) ORDER BY COALESCE(start_utc_ms,start_date+COALESCE(start_time,0)*60000),id LIMIT 2001 OFFSET ?3").map_err(sql_error)?;
     let ids = stmt
         .query_map(
             params![
@@ -705,7 +712,8 @@ pub(super) fn query_calendar(
             break;
         }
     }
-    let mut virtuals = vec![];
+    let mut virtuals =
+        cal_rec::expand_plugin_recurring_events(&tx, range, query["calendarIds"].as_array(), zone)?;
     for view in ["tasks", "occurrences"] {
         let mut query = json!({"source":if view=="occurrences"{"all"}else{"document"},"view":view,"nonRecurring":view=="tasks","start":dates::day_text(zone.day(range.0)),"end":dates::day_text(zone.day(range.1-1)),"limit":100});
         let mut pages = 0;
@@ -737,9 +745,9 @@ pub(super) fn query_calendar(
         }
     }
     virtuals.sort_by(|a, b| {
-        a["start"]
-            .as_str()
-            .cmp(&b["start"].as_str())
+        dates::timestamp(a["start"].as_str().unwrap_or(""), zone)
+            .unwrap_or(0)
+            .cmp(&dates::timestamp(b["start"].as_str().unwrap_or(""), zone).unwrap_or(0))
             .then(a["id"].as_str().cmp(&b["id"].as_str()))
     });
     virtuals.retain(|event| {
@@ -915,7 +923,12 @@ pub(super) fn write_todo(
         } else if let Some((_, group)) = parent {
             group
         } else {
-            tx.query_row("SELECT id FROM todo_group WHERE is_system=1 AND system_type='normal' AND is_archived=0 ORDER BY id LIMIT 1",[],|row|row.get(0)).map_err(sql_error)?
+            tx.query_row(
+                "SELECT id FROM todo_group WHERE is_system=1 AND system_type IN ('inbox','normal') AND is_archived=0 ORDER BY CASE WHEN system_type='inbox' THEN 0 ELSE 1 END, id LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?
         };
         if !super::todo::is_writable_group(&tx, group)? {
             return Err("清单不存在或已归档".into());
@@ -1302,6 +1315,18 @@ pub(super) fn write_todo(
     tx.commit().map_err(sql_error)?;
     Ok(result)
 }
+pub(super) fn parse_event_target(value: &str) -> Result<(i64, i64, Option<String>), String> {
+    cal_rec::parse_event_target(value)
+}
+pub(super) fn get_event_occurrence(
+    conn: &Connection,
+    id: i64,
+    created: i64,
+    occ_date_str: &str,
+    zone: CalendarTimeZone,
+) -> Result<Value, String> {
+    cal_rec::get_event_occurrence(conn, id, created, occ_date_str, zone)
+}
 pub(super) fn parse_event(value: &str) -> Result<(i64, i64), String> {
     let (id, created) = value.split_once(':').ok_or("日程身份无效")?;
     let id = id.parse::<i64>().map_err(|_| "日程身份无效")?;
@@ -1348,6 +1373,11 @@ pub(super) fn write_calendar(
             )
             .map_err(sql_error)?;
         }
+        if let Some(recurrence) = input.get("recurrence") {
+            if let Some(rule) = cal_rec::parse_calendar_recurrence_rule(recurrence, zone)? {
+                calendar_recurrence::upsert_recurrence_in_tx(&tx, id, Some(&rule))?;
+            }
+        }
         if let Some(reminders) = input.get("reminders") {
             super::plugin_schedule_data::set_reminders(&tx, "event", id, reminders, true)?;
         }
@@ -1358,117 +1388,226 @@ pub(super) fn write_calendar(
             zone,
         )?
     } else {
-        let (id, created) = parse_event(write["id"].as_str().ok_or("日程身份无效")?)?;
+        let (id, created, occ_date_opt) =
+            parse_event_target(write["id"].as_str().ok_or("日程身份无效")?)?;
+        let scope = cal_rec::parse_scope(write)?;
         let row = snapshots::row(&tx, "calendar_event", id)?.ok_or("日程已删除")?;
         if row["create_time"] != created {
             return Err("日程身份已变化".into());
         }
         let current = event_dto(&tx, &row, zone)?;
-        assert_revision(&write["expectedRevision"], &current)?;
         super::calendar::find_writable_user_calendar(&tx, row["calendar_id"].as_i64())?;
-        if action == "delete" {
-            let before = snapshots::capture_events(&tx, &[id])?;
-            super::calendar::delete_event_in_tx(&tx, id, None)?;
-            let after = snapshots::known(&tx, &before)?;
-            snapshots::record(
+        let existing_rule = calendar_recurrence::get_recurrence_by_event_id(&tx, id)?;
+        let is_recurring_master = existing_rule.is_some();
+        let is_detached_override =
+            current.get("series").and_then(|s| s["detached"].as_bool()) == Some(true);
+
+        if let Some(occ_date_str) = occ_date_opt {
+            if action == "notes" {
+                return Err("请对日程本体或拆出的例外日程建立备注".into());
+            }
+            let Some(rule) = existing_rule.as_ref() else {
+                return Err("该日程不是重复日程".into());
+            };
+            let Some(scope) = scope else {
+                return Err("修改或删除重复日程实例须指定 scope（this / following / all）".into());
+            };
+            cal_rec::mutate_occurrence_in_tx(
                 &tx,
                 plugin,
-                "event",
-                write["id"].as_str().ok_or("身份无效")?,
-                row["title"].as_str().unwrap_or(""),
-                &before,
-                &after,
-            )?;
-            Value::Null
-        } else if action == "update" || action == "notes" {
-            if action == "notes" && row["detail_content_id"].as_i64().unwrap_or(0) == 0 {
-                let content = super::plugin_data::create_content_input(
-                    &tx,
-                    plugin,
-                    write.get("notes").ok_or("备注正文尚未准备")?,
-                )?;
-                tx.execute(
-                    "UPDATE calendar_event SET detail_content_id=?1 WHERE id=?2",
-                    params![content, id],
-                )
-                .map_err(sql_error)?;
-            }
-            let empty = json!({});
-            let patch = if action == "notes" {
-                &empty
-            } else {
-                &write["patch"]
-            };
-            if patch.get("title").is_some() && current.get("todoId").is_some() {
-                return Err("关联安排的标题跟随待办，请修改待办标题".into());
-            }
-            let independent = current["kind"] == "event";
-            let temporal_patch = ["start", "end", "allDay", "startTimeZone", "endTimeZone"]
-                .iter()
-                .any(|key| patch.get(key).is_some());
-            let mut merged = current;
-            for (key, value) in patch.as_object().ok_or("日程修改字段无效")? {
-                merged[key] = value.clone();
-            }
-            let calendar = super::calendar::find_writable_user_calendar(
-                &tx,
-                merged["calendarId"]
-                    .as_str()
-                    .map(str::parse::<i64>)
-                    .transpose()
-                    .map_err(|_| "日历身份无效")?,
-            )?;
-            if merged["allDay"] == true
-                && patch.get("startTimeZone").is_none()
-                && patch.get("endTimeZone").is_none()
-            {
-                merged.as_object_mut().unwrap().remove("startTimeZone");
-                merged.as_object_mut().unwrap().remove("endTimeZone");
-            }
-            let only_zones = row["start_utc_ms"].is_number()
-                && ["start", "end", "allDay"]
-                    .iter()
-                    .all(|key| patch.get(key).is_none());
-            let mut fields = if only_zones {
-                let mut fields = row.clone();
-                for (key, column) in [
-                    ("startTimeZone", "start_time_zone"),
-                    ("endTimeZone", "end_time_zone"),
-                ] {
-                    if let Some(zone) = patch.get(key) {
-                        if column == "end_time_zone" && !row["end_utc_ms"].is_number() {
-                            return Err("无结束时间的日程不能指定结束时区".into());
-                        }
-                        fields[column] =
-                            json!(dates::event_zone(zone.as_str().ok_or("时区无效")?)?);
-                    }
-                }
-                fields
-            } else if temporal_patch {
-                dates::schedule(&merged, zone, independent)?
-            } else {
-                row.clone()
-            };
-            if fields["start_utc_ms"].is_number()
-                && fields["start_utc_ms"] == row["start_utc_ms"]
-                && fields["end_utc_ms"] == row["end_utc_ms"]
-            {
-                for name in ["start_date", "end_date", "start_time", "end_time"] {
-                    fields[name] = row[name].clone();
-                }
-            }
-            tx.execute("UPDATE calendar_event SET title=?1,calendar_id=?2,start_date=?3,end_date=?4,start_time=?5,end_time=?6,all_day=?7,update_time=MAX(update_time+1,?8), start_utc_ms=?10,end_utc_ms=?11,start_time_zone=?12,end_time_zone=?13,location=CASE WHEN ?14 THEN ?15 ELSE location END WHERE id=?9",params![merged["title"].as_str(),calendar,fields["start_date"].as_i64(),fields["end_date"].as_i64(),fields["start_time"].as_i64(),fields["end_time"].as_i64(),fields["all_day"].as_i64(),now,id,fields["start_utc_ms"].as_i64(),fields["end_utc_ms"].as_i64(),fields["start_time_zone"].as_str(),fields["end_time_zone"].as_str(),patch.get("location").is_some(),super::calendar::normalize_location(patch["location"].as_str())]).map_err(sql_error)?;
-            if let Some(reminders) = patch.get("reminders") {
-                super::plugin_schedule_data::set_reminders(&tx, "event", id, reminders, true)?;
-            }
-            common::write_operation(&tx, "calendar_event", "update", id, now)?;
-            event_dto(
-                &tx,
-                &snapshots::row(&tx, "calendar_event", id)?.ok_or("日程不存在")?,
+                action,
+                write,
+                id,
+                created,
+                &occ_date_str,
+                scope,
+                &row,
+                &current,
+                rule,
                 zone,
             )?
         } else {
-            return Err("日程动作无效".into());
+            assert_revision(&write["expectedRevision"], &current)?;
+            if is_recurring_master {
+                if action != "notes" {
+                    let Some(scope) = scope else {
+                        return Err(if action == "delete" {
+                            "删除重复日程须显式指定 scope: \"all\"，或使用实例 ID 指定 this / following"
+                        } else {
+                            "修改重复日程须显式指定 scope: \"all\"，或使用实例 ID 指定 this / following"
+                        }
+                        .into());
+                    };
+                    if scope != "all" {
+                        return Err(
+                            "按 this 或 following 操作重复日程时请使用实例 ID（含原定日期）".into(),
+                        );
+                    }
+                }
+            } else if scope.is_some() {
+                return Err(if is_detached_override {
+                    "已偏离的例外日程是独立日程，不支持指定 scope"
+                } else {
+                    "非重复日程不支持指定 scope"
+                }
+                .into());
+            }
+            if action == "delete" {
+                let before = snapshots::capture_events(&tx, &[id])?;
+                super::calendar::delete_event_in_tx(&tx, id, None)?;
+                let after = snapshots::known(&tx, &before)?;
+                snapshots::record(
+                    &tx,
+                    plugin,
+                    "event",
+                    write["id"].as_str().ok_or("身份无效")?,
+                    row["title"].as_str().unwrap_or(""),
+                    &before,
+                    &after,
+                )?;
+                Value::Null
+            } else if action == "update" || action == "notes" {
+                if action == "notes" && row["detail_content_id"].as_i64().unwrap_or(0) == 0 {
+                    let content = super::plugin_data::create_content_input(
+                        &tx,
+                        plugin,
+                        write.get("notes").ok_or("备注正文尚未准备")?,
+                    )?;
+                    tx.execute(
+                        "UPDATE calendar_event SET detail_content_id=?1 WHERE id=?2",
+                        params![content, id],
+                    )
+                    .map_err(sql_error)?;
+                }
+                let empty = json!({});
+                let patch = if action == "notes" {
+                    &empty
+                } else {
+                    &write["patch"]
+                };
+                if patch.get("title").is_some() && current.get("todoId").is_some() {
+                    return Err("关联安排的标题跟随待办，请修改待办标题".into());
+                }
+                let requested_rule = match patch.get("recurrence") {
+                    None => None,
+                    Some(value) => {
+                        let parsed = cal_rec::parse_calendar_recurrence_rule(value, zone)?;
+                        if parsed.is_some() {
+                            if current["kind"] != "event" {
+                                return Err("关联待办的日程不能设置独立重复规则".into());
+                            }
+                            if is_detached_override {
+                                return Err("已偏离的例外日程不能再设置重复规则".into());
+                            }
+                        }
+                        Some(parsed)
+                    }
+                };
+                let independent = current["kind"] == "event";
+                let temporal_patch = ["start", "end", "allDay", "startTimeZone", "endTimeZone"]
+                    .iter()
+                    .any(|key| patch.get(key).is_some());
+                let mut merged = current;
+                for (key, value) in patch.as_object().ok_or("日程修改字段无效")? {
+                    merged[key] = value.clone();
+                }
+                let calendar = super::calendar::find_writable_user_calendar(
+                    &tx,
+                    merged["calendarId"]
+                        .as_str()
+                        .map(str::parse::<i64>)
+                        .transpose()
+                        .map_err(|_| "日历身份无效")?,
+                )?;
+                if merged["allDay"] == true
+                    && patch.get("startTimeZone").is_none()
+                    && patch.get("endTimeZone").is_none()
+                {
+                    merged.as_object_mut().unwrap().remove("startTimeZone");
+                    merged.as_object_mut().unwrap().remove("endTimeZone");
+                }
+                let only_zones = row["start_utc_ms"].is_number()
+                    && ["start", "end", "allDay"]
+                        .iter()
+                        .all(|key| patch.get(key).is_none());
+                let mut fields = if only_zones {
+                    let mut fields = row.clone();
+                    for (key, column) in [
+                        ("startTimeZone", "start_time_zone"),
+                        ("endTimeZone", "end_time_zone"),
+                    ] {
+                        if let Some(zone_val) = patch.get(key) {
+                            if column == "end_time_zone" && !row["end_utc_ms"].is_number() {
+                                return Err("无结束时间的日程不能指定结束时区".into());
+                            }
+                            fields[column] =
+                                json!(dates::event_zone(zone_val.as_str().ok_or("时区无效")?)?);
+                        }
+                    }
+                    fields
+                } else if temporal_patch {
+                    dates::schedule(&merged, zone, independent)?
+                } else {
+                    row.clone()
+                };
+                if fields["start_utc_ms"].is_number()
+                    && fields["start_utc_ms"] == row["start_utc_ms"]
+                    && fields["end_utc_ms"] == row["end_utc_ms"]
+                {
+                    for name in ["start_date", "end_date", "start_time", "end_time"] {
+                        fields[name] = row[name].clone();
+                    }
+                }
+                let next_rule = if let Some(rule_opt) = requested_rule {
+                    Some(rule_opt)
+                } else if let Some(existing) = existing_rule.as_ref() {
+                    let old_start = row["start_utc_ms"]
+                        .as_i64()
+                        .map(|ms| zone.start_of_day(ms))
+                        .or_else(|| row["start_date"].as_i64())
+                        .unwrap_or(0);
+                    let new_start = fields["start_utc_ms"]
+                        .as_i64()
+                        .map(|ms| zone.start_of_day(ms))
+                        .or_else(|| fields["start_date"].as_i64())
+                        .unwrap_or(old_start);
+                    if new_start != old_start {
+                        Some(calendar_recurrence::relocated_rule(
+                            existing,
+                            Some(existing.clone()),
+                            old_start,
+                            new_start,
+                            zone,
+                        )?)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                tx.execute("UPDATE calendar_event SET title=?1,calendar_id=?2,start_date=?3,end_date=?4,start_time=?5,end_time=?6,all_day=?7,update_time=MAX(update_time+1,?8), start_utc_ms=?10,end_utc_ms=?11,start_time_zone=?12,end_time_zone=?13,location=CASE WHEN ?14 THEN ?15 ELSE location END WHERE id=?9",params![merged["title"].as_str(),calendar,fields["start_date"].as_i64(),fields["end_date"].as_i64(),fields["start_time"].as_i64(),fields["end_time"].as_i64(),fields["all_day"].as_i64(),now,id,fields["start_utc_ms"].as_i64(),fields["end_utc_ms"].as_i64(),fields["start_time_zone"].as_str(),fields["end_time_zone"].as_str(),patch.get("location").is_some(),super::calendar::normalize_location(patch["location"].as_str())]).map_err(sql_error)?;
+                if let Some(rule_opt) = next_rule {
+                    calendar_recurrence::upsert_recurrence_in_tx(&tx, id, rule_opt.as_ref())?;
+                    if rule_opt.is_none() {
+                        tx.execute(
+                            "DELETE FROM calendar_event_exception WHERE event_id=?1",
+                            [id],
+                        )
+                        .map_err(sql_error)?;
+                    }
+                }
+                if let Some(reminders) = patch.get("reminders") {
+                    super::plugin_schedule_data::set_reminders(&tx, "event", id, reminders, true)?;
+                }
+                common::write_operation(&tx, "calendar_event", "update", id, now)?;
+                event_dto(
+                    &tx,
+                    &snapshots::row(&tx, "calendar_event", id)?.ok_or("日程不存在")?,
+                    zone,
+                )?
+            } else {
+                return Err("日程动作无效".into());
+            }
         }
     };
     if action == "create" {

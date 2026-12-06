@@ -33,6 +33,7 @@ function toDirectory(
     color: item.color ?? null,
     editable: item.editable,
     ...(!item.editable ? { editReadonlyReason: "系统目录不可编辑" } : {}),
+    ...("kind" in item ? { kind: item.kind } : {}),
     archived,
     writable: item.writable,
     ...(!item.writable ? { readonlyReason: archived ? "已归档" : "系统日历不可写" } : {}),

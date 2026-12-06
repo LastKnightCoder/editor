@@ -197,7 +197,7 @@ fn matches_monthly_nth(d: NaiveDate, nth: i64, weekday: i64) -> bool {
     }
 }
 
-fn relocated_rule(
+pub(crate) fn relocated_rule(
     existing: &CalendarEventRecurrenceDto,
     requested: Option<CalendarEventRecurrenceDto>,
     from: i64,
@@ -572,7 +572,7 @@ fn validate_occurrence(
     Ok(())
 }
 
-fn copy_event_dependencies(
+pub(crate) fn copy_event_dependencies(
     tx: &Transaction<'_>,
     from: i64,
     to: i64,
@@ -621,7 +621,11 @@ fn copy_event_dependencies(
     crate::database::reminders::replace_owner(tx, "event", to, &offsets)
 }
 
-fn prune_exceptions(tx: &Transaction<'_>, master_id: i64, from: i64) -> Result<(), String> {
+pub(crate) fn prune_exceptions(
+    tx: &Transaction<'_>,
+    master_id: i64,
+    from: i64,
+) -> Result<(), String> {
     let ids = {
         let mut stmt = tx.prepare("SELECT override_event_id FROM calendar_event_exception WHERE event_id=?1 AND occurrence_date>=?2 AND override_event_id IS NOT NULL").map_err(|e| e.to_string())?;
         let rows = stmt

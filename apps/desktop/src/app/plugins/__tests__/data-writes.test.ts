@@ -322,4 +322,65 @@ describe("插件写入适配", () => {
     ]);
     await expect(data.notebookResources(context, "x")).rejects.toThrow("ID 无效");
   });
+
+  it("重复日程：暴露 supportsRecurrence，透传 occurrenceDate/scope 并映射 series 与复合 ID", async () => {
+    const adapter = createDesktopData(DATABASE);
+    expect(adapter.schedule?.supportsRecurrence).toBe(true);
+    const occurrence = {
+      eventId: 7,
+      createdAt: 100,
+      revision: "r-occ",
+      title: "例会",
+      calendarId: 2,
+      start: "2026-12-08T09:00:00+08:00",
+      end: "2026-12-08T10:00:00+08:00",
+      allDay: false,
+      recurrence: { type: "weekly", interval: 1, weekdays: [2] },
+      series: { masterId: "7:100", originalDate: "2026-12-08", detached: false },
+    };
+    electron.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === "task-assistant:read") return occurrence;
+      if (channel === "task-assistant:preflight") return args[1];
+      if (channel === "task-assistant:write")
+        return { requestId: "x", status: "succeeded", result: occurrence };
+      throw new Error(`未预期的调用 ${channel}`);
+    });
+
+    const fetched = await adapter.schedule!.get(context, "event", "7:100@2026-12-08");
+    expect(fetched).toMatchObject({
+      id: "7:100@2026-12-08",
+      recurrence: { type: "weekly", interval: 1, weekdays: [2] },
+      series: { masterId: "7:100", originalDate: "2026-12-08", detached: false },
+    });
+    expect(electron.invoke).toHaveBeenCalledWith(
+      "task-assistant:read",
+      "get_task_object",
+      { kind: "event", id: 7, createdAt: 100, occurrenceDate: "2026-12-08" },
+      { databaseName: DATABASE }
+    );
+
+    electron.invoke.mockClear();
+    await adapter.writeCalendar(context, {
+      action: "update",
+      id: "7:100@2026-12-08",
+      patch: { title: "改期" },
+      scope: "this",
+      expectedRevision: "r-occ",
+    });
+    expect(electron.invoke.mock.calls[0]).toEqual([
+      "task-assistant:preflight",
+      "update_calendar_event",
+      [
+        expect.objectContaining({
+          eventId: 7,
+          createdAt: 100,
+          occurrenceDate: "2026-12-08",
+          scope: "this",
+          revision: "r-occ",
+          patch: { title: "改期" },
+        }),
+      ],
+      { databaseName: DATABASE },
+    ]);
+  });
 });

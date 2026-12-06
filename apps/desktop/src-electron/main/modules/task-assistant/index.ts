@@ -15,7 +15,7 @@ import { getPluginPermissionStore } from "../plugin-permissions";
 import type { DataChangesReadRequest } from "@tau/plugins/host";
 import { DEFAULT_CARD_CONTENT } from "@/constants/card";
 import { queryDirectories, readDirectory } from "./catalog";
-import { readCalendarEvent } from "./calendar";
+import { readCalendarEvent, readCalendarEventOccurrence } from "./calendar";
 import { readTask } from "./engine";
 import { resolvePluginContent } from "../tables/plugin-content-input";
 import { replayPluginCreate } from "./create-receipts";
@@ -191,6 +191,14 @@ class TaskAssistantModule {
           if (args.kind === "todo-list" || args.kind === "calendar")
             return readDirectory(bound.db, args.kind, Number(args.id));
           if (args.kind === "event") {
+            if (args.occurrenceDate) {
+              return readCalendarEventOccurrence(
+                bound.db,
+                Number(args.id),
+                Number(args.createdAt),
+                String(args.occurrenceDate)
+              );
+            }
             const row = bound.db
               .prepare("SELECT create_time FROM calendar_event WHERE id=?")
               .get(args.id) as { create_time: number } | undefined;

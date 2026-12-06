@@ -328,6 +328,7 @@ export function createMobileTasks(
     schedule: {
       supportsLocations: true,
       supportsTimeZones: true,
+      supportsRecurrence: true,
       get: (
         context: PluginContext,
         entity: "todo" | "event" | "todo-list" | "calendar",

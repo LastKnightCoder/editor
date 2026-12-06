@@ -147,7 +147,7 @@ use super::*;
 use rusqlite::Connection;
 
 const GROUP_DIRECTORY_SQL: &str =
-    "SELECT id,title,is_archived,(is_archived=0) AS writable,color,create_time,(COALESCE(is_system,0)=0) AS editable FROM todo_group";
+    "SELECT id,title,is_archived,(is_archived=0) AS writable,color,create_time,(COALESCE(is_system,0)=0) AS editable,COALESCE(is_system,0) AS is_system,system_type FROM todo_group";
 
 #[derive(serde::Serialize)]
 pub(crate) struct TodoGroupDirectory {
@@ -159,13 +159,24 @@ pub(crate) struct TodoGroupDirectory {
     #[serde(rename = "createdAt")]
     pub created_at: i64,
     pub editable: bool,
+    pub kind: &'static str,
 }
 
 fn directory_row(row: &Row<'_>) -> rusqlite::Result<TodoGroupDirectory> {
+    let is_system = row.get::<_, Option<bool>>(7)?.unwrap_or(false);
+    let system_type = row.get::<_, Option<String>>(8)?;
+    let kind = if !is_system {
+        "user"
+    } else if system_type.as_deref() == Some("inbox") {
+        "inbox"
+    } else {
+        "system"
+    };
     Ok(TodoGroupDirectory {
         color: row.get(4)?,
         created_at: row.get(5)?,
         editable: row.get::<_, Option<bool>>(6)?.unwrap_or(false),
+        kind,
         id: row.get(0)?,
         title: row.get(1)?,
         archived: row.get::<_, Option<bool>>(2)?.unwrap_or(false),

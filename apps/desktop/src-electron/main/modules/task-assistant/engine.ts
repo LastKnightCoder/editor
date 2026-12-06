@@ -12,6 +12,7 @@ import {
   type TaskRef,
   type TaskOccurrenceRef,
   type TaskRecurrenceRule,
+  type CalendarEventRecurrenceRule,
   type TaskReminder,
   occurrenceKey,
 } from "@tau/shared/task-assistant";
@@ -79,7 +80,7 @@ export interface TaskInput {
   startAt?: string | null;
   description?: import("@/types/plugin-data").PluginContentSource;
   notes?: import("@/types/plugin-data").PluginContentSource;
-  recurrence?: TaskRecurrenceRule;
+  recurrence?: TaskRecurrenceRule | CalendarEventRecurrenceRule;
   document?: { contentId: number; createdAt: number; revision: string; afterTaskId?: string };
   patch?: Record<string, unknown>;
   completed?: boolean;
@@ -99,6 +100,8 @@ export interface TaskInput {
   startTimeZone?: string;
   endTimeZone?: string;
   allDay?: boolean;
+  occurrenceDate?: string;
+  scope?: import("@tau/shared/task-assistant").CalendarEventRecurrenceScope;
   schedule?: { calendarId?: number; start: string; end: string; allDay: boolean };
   operationId?: string;
 }
@@ -348,7 +351,7 @@ export class TaskAssistantEngine {
           };
           pinSnapshot(this.db, pendingId, before.rows);
           let result: unknown;
-          let eventId = input.eventId;
+          const eventIds: number[] = input.eventId ? [input.eventId] : [];
           let ref = input.taskRef;
           if (name === "create_todo") {
             ref = createIndependent(
@@ -358,11 +361,9 @@ export class TaskAssistantEngine {
             );
             todoIds.push(ref.todoId);
             if (input.schedule)
-              eventId = createEvent(
-                this.db,
-                { ...input.schedule, taskRef: ref },
-                input.title
-              ).eventId;
+              eventIds.push(
+                createEvent(this.db, { ...input.schedule, taskRef: ref }, input.title).eventId
+              );
             result = readTask(this.db, ref);
           } else if (name === "create_calendar_event") {
             result = createEvent(
@@ -371,7 +372,7 @@ export class TaskAssistantEngine {
               ref ? readTask(this.db, ref).title : undefined,
               preparedContent
             );
-            eventId = (result as { eventId: number }).eventId;
+            eventIds.push((result as { eventId: number }).eventId);
           } else if (name === "update_calendar_event" || name === "delete_calendar_event") {
             result = mutateEvent(
               this.db,
@@ -379,6 +380,8 @@ export class TaskAssistantEngine {
               name === "delete_calendar_event",
               preparedContent
             );
+            const mutatedEventId = (result as { eventId?: number } | undefined)?.eventId;
+            if (mutatedEventId && !eventIds.includes(mutatedEventId)) eventIds.push(mutatedEventId);
           } else {
             if (ref?.kind !== "todo") return fail("INVALID_ARGUMENT", "缺少待办身份");
             mutateIndependent(
@@ -394,7 +397,7 @@ export class TaskAssistantEngine {
             rows: mergeSnapshots(
               captureKnown(this.db, before.rows),
               captureTodos(this.db, todoIds),
-              captureEvents(this.db, eventId ? [eventId] : [])
+              captureEvents(this.db, eventIds)
             ),
             taskRef: ref,
           };

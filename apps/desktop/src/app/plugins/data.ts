@@ -1,4 +1,4 @@
-import { parseTaskKey } from "@tau/shared/task-assistant";
+import { parseCalendarEventKey, parseTaskKey } from "@tau/shared/task-assistant";
 import type { TodoRecurrenceWrite } from "@tau/plugins/host";
 import type {
   CalendarWrite,
@@ -97,10 +97,14 @@ function parseTodoId(id: string): {
   return target;
 }
 
-function parseEventId(id: string): { eventId: number; createdAt: number } {
-  const match = /^(\d+):(\d+)$/.exec(id.split("@")[0]);
-  if (!match) throw new Error("日程 ID 无效");
-  return { eventId: Number(match[1]), createdAt: Number(match[2]) };
+function parseEventId(id: string): {
+  eventId: number;
+  createdAt: number;
+  occurrenceDate?: string;
+} {
+  const parsed = parseCalendarEventKey(id);
+  if (!parsed) throw new Error("日程 ID 无效");
+  return parsed;
 }
 
 function toEntity(
@@ -219,9 +223,13 @@ function toTodo(task: AssistantTask): PluginTodo {
 }
 
 function toEvent(event: AssistantCalendarEvent): PluginCalendarEvent {
+  const occurrenceDate =
+    event.series && !event.series.detached
+      ? event.series.originalDate
+      : event.occurrence?.occurrenceDate;
   return {
-    id: event.occurrence
-      ? `${event.eventId}:${event.createdAt}@${event.occurrence.occurrenceDate}`
+    id: occurrenceDate
+      ? `${event.eventId}:${event.createdAt}@${occurrenceDate}`
       : `${event.eventId}:${event.createdAt}`,
     revision: event.revision,
     reminders: (event.reminderOffsets ?? []).map(offsetMs => ({ offsetMs })),
@@ -231,6 +239,11 @@ function toEvent(event: AssistantCalendarEvent): PluginCalendarEvent {
     ...(!event.writable ? { readonlyReason: "系统日历或虚拟标记不可写" } : {}),
     title: event.title,
     ...(event.location ? { location: event.location } : {}),
+    ...(event.recurrence !== undefined ? { recurrence: event.recurrence } : {}),
+    ...(event.recurrenceExceptions !== undefined
+      ? { recurrenceExceptions: event.recurrenceExceptions }
+      : {}),
+    ...(event.series !== undefined ? { series: event.series } : {}),
     start: event.start,
     end: event.end,
     allDay: event.allDay,
@@ -408,13 +421,18 @@ export function createDesktopData(databaseName: string): DesktopDataAdapter {
     schedule: {
       supportsLocations: true,
       supportsTimeZones: true,
+      supportsRecurrence: true,
       async get(context, entity, id) {
         const event = entity === "event" ? parseEventId(id) : null;
         const target =
           entity === "todo"
             ? parseTodoId(id)
             : event
-              ? { id: event.eventId, createdAt: event.createdAt }
+              ? {
+                  id: event.eventId,
+                  createdAt: event.createdAt,
+                  ...(event.occurrenceDate ? { occurrenceDate: event.occurrenceDate } : {}),
+                }
               : { id: requireId(id) };
         const result = await bound(context).taskAssistantRequest<
           | AssistantTask
@@ -638,8 +656,11 @@ export function createDesktopData(databaseName: string): DesktopDataAdapter {
           })) as AssistantCalendarEvent
         );
       }
+      const parsed = parseEventId(write.id);
       const event = {
-        ...parseEventId(write.id),
+        eventId: parsed.eventId,
+        createdAt: parsed.createdAt,
+        ...(parsed.occurrenceDate ? { occurrenceDate: parsed.occurrenceDate } : {}),
         revision: write.expectedRevision,
       };
       if (write.action === "notes")
@@ -654,6 +675,7 @@ export function createDesktopData(databaseName: string): DesktopDataAdapter {
         return toEvent(
           (await taskWrite(context, "update_calendar_event", {
             ...event,
+            ...(write.scope ? { scope: write.scope } : {}),
             patch: {
               ...patch,
               ...calendarId(target),
@@ -662,7 +684,10 @@ export function createDesktopData(databaseName: string): DesktopDataAdapter {
           })) as AssistantCalendarEvent
         );
       }
-      const receipt = await taskReceipt(context, "delete_calendar_event", event);
+      const receipt = await taskReceipt(context, "delete_calendar_event", {
+        ...event,
+        ...(write.scope ? { scope: write.scope } : {}),
+      });
       const deleted = (receipt.result as { deleted?: { title?: string } } | undefined)?.deleted;
       if (receipt.operationId)
         await bound(context).recordPluginOperation(databaseName, {

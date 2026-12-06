@@ -1678,3 +1678,167 @@ it("异步对象通知串行处理，回调失败不阻断后续事件", async (
     await current.host.dispose();
   }
 });
+
+it("日程重复规则、作用域与旧宿主能力门禁按契约校验并透传", async () => {
+  const calendarWrites: CalendarWrite[] = [];
+  const calendarGets: string[] = [];
+  const makeHost = (supportsRecurrence: boolean) => {
+    const host = new PluginHost({
+      workspaceId: "work",
+      storage: createMemoryStorage(),
+      permissions: {
+        ensure: async () => undefined,
+        query: async () => "granted",
+        request: async () => true,
+      },
+      data: {
+        schedule: {
+          supportsLocations: true,
+          supportsTimeZones: true,
+          supportsRecurrence,
+          get: async (_ctx, entity, id) => {
+            if (entity === "event") calendarGets.push(id);
+            return null;
+          },
+          directories: async () => ({
+            items: [
+              {
+                id: "1",
+                revision: "r1",
+                title: "收件箱",
+                kind: "inbox",
+                archived: false,
+                writable: true,
+                editable: false,
+              },
+            ],
+          }),
+        },
+        query: async () => ({ items: [] }),
+        get: async () => null,
+        notebookResources: async () => null,
+        todos: async () => ({ items: [] }),
+        calendar: async () => ({ items: [] }),
+        readContent: async () => null,
+        create: async () => card,
+        update: async () => card,
+        remove: async () => undefined,
+        writeTodo: async () => null,
+        writeCalendar: async (_ctx, write) => {
+          calendarWrites.push(write);
+          return {
+            id: "10:1",
+            revision: "r2",
+            title: "周会",
+            start: "2026-12-01",
+            end: "2026-12-02",
+            allDay: true,
+            calendarId: "1",
+            reminders: [],
+            notesRef: null,
+            kind: "event",
+            writable: true,
+          };
+        },
+        contentOwners: async () => ({ owners: [], own: false }),
+        editContent: async () => ({ revision: "r2" }),
+        projectTree: async () => null,
+        createDocument: async () => card,
+        moveDocument: async () => ({ revision: "r2" }),
+      },
+    });
+    let current!: PluginContext;
+    host.registerTrusted({
+      ...definePlugin({
+        id: "recur",
+        name: "recur",
+        version: "0.1.0",
+        create: () => ({
+          activate(ctx) {
+            current = ctx;
+          },
+        }),
+      }),
+      permissions: ["calendar:read", "calendar:write", "calendar:delete", "todos:read"],
+    });
+    return { host, context: () => current };
+  };
+
+  const legacy = makeHost(false);
+  await legacy.host.enable("recur");
+  expect(legacy.context().data.calendar.supportsRecurrence).toBe(false);
+  await expect(
+    legacy.context().data.calendar.create({
+      title: "周会",
+      start: "2026-12-01",
+      end: "2026-12-02",
+      allDay: true,
+      recurrence: { type: "weekly", interval: 1, weekdays: [2] },
+    })
+  ).rejects.toThrow(/升级 Tau/);
+  await expect(
+    legacy.context().data.calendar.delete("10:1", { expectedRevision: "r1", scope: "all" })
+  ).rejects.toThrow(/升级 Tau/);
+  await expect(legacy.context().data.calendar.get("10:1@2026-12-08")).rejects.toThrow(/升级 Tau/);
+  await legacy.host.dispose();
+
+  const modern = makeHost(true);
+  await modern.host.enable("recur");
+  expect(modern.context().data.calendar.supportsRecurrence).toBe(true);
+  expect((await modern.context().data.todoLists.query()).items[0]?.kind).toBe("inbox");
+  await expect(
+    modern.context().data.calendar.create({
+      title: "非法规则",
+      start: "2026-12-01",
+      end: "2026-12-02",
+      allDay: true,
+      recurrence: { type: "monthly", interval: 1, monthDay: 10, monthNth: 2, monthWeekday: 2 },
+    })
+  ).rejects.toThrow(/不能同时指定/);
+  await expect(
+    modern
+      .context()
+      .data.calendar.update(
+        "10:1",
+        { title: "改" },
+        { expectedRevision: "r1", scope: "bad" as never }
+      )
+  ).rejects.toThrow(/作用域/);
+  await expect(
+    modern.context().data.calendar.ensureNotes("10:1@2026-12-08", { expectedRevision: "r1" })
+  ).rejects.toThrow(/本体/);
+
+  await modern.context().data.calendar.create({
+    title: "周会",
+    start: "2026-12-01",
+    end: "2026-12-02",
+    allDay: true,
+    recurrence: { type: "weekly", interval: 1, weekdays: [5, 1, 5] },
+  });
+  await modern.context().data.calendar.get("10:1@2026-12-08");
+  await modern
+    .context()
+    .data.calendar.update(
+      "10:1@2026-12-08",
+      { title: "周会（改期）", recurrence: null },
+      { expectedRevision: "r1", scope: "following" }
+    );
+  await modern.context().data.calendar.delete("10:1", { expectedRevision: "r2", scope: "all" });
+  expect(calendarGets).toEqual(["10:1@2026-12-08"]);
+  expect(calendarWrites[0]).toMatchObject({
+    action: "create",
+    input: { recurrence: { type: "weekly", interval: 1, weekdays: [1, 5] } },
+  });
+  expect(calendarWrites[1]).toMatchObject({
+    action: "update",
+    id: "10:1@2026-12-08",
+    scope: "following",
+    patch: { recurrence: null },
+  });
+  expect(calendarWrites[2]).toMatchObject({
+    action: "delete",
+    id: "10:1",
+    scope: "all",
+  });
+  await modern.host.dispose();
+});

@@ -1,6 +1,7 @@
 mod data_change_events;
 mod data_changes;
 mod document_task_identities;
+mod plugin_calendar_recurrence;
 mod plugin_task_recurrence;
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;

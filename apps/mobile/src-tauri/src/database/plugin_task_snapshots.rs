@@ -56,6 +56,9 @@ fn keys(table: &str) -> Result<Vec<&'static str>, String> {
         | "todo_calendar_mapping"
         | "todo_note_link"
         | "calendar_event"
+        | "calendar_event_recurrence"
+        | "calendar_event_exception"
+        | "calendar_event_note_link"
         | "todo_group"
         | "calendar" => vec!["id"],
         "doc_task_calendar_link" | "todo_schedule_occurrence" => vec!["calendar_event_id"],
@@ -69,6 +72,16 @@ fn keys(table: &str) -> Result<Vec<&'static str>, String> {
         ],
         _ => return Err("恢复快照包含未知表".into()),
     })
+}
+fn is_event_child_table(table: &str) -> bool {
+    matches!(
+        table,
+        "calendar_event_recurrence"
+            | "calendar_event_exception"
+            | "calendar_event_note_link"
+            | "doc_task_calendar_link"
+            | "todo_schedule_occurrence"
+    )
 }
 fn sql_value(value: &Value) -> Result<SqlValue, String> {
     Ok(match value {
@@ -105,29 +118,56 @@ fn dependencies(conn: &Connection, mut snapshot: Value) -> Result<Value, String>
     Ok(snapshot)
 }
 pub(super) fn capture_events(conn: &Connection, ids: &[i64]) -> Result<Value, String> {
+    let mut expanded = std::collections::BTreeSet::new();
+    for id in ids {
+        expanded.insert(*id);
+        for row in rows(
+            conn,
+            "calendar_event_exception",
+            "event_id=?1 AND override_event_id IS NOT NULL",
+            vec![(*id).into()],
+        )? {
+            if let Some(override_id) = row["override_event_id"].as_i64() {
+                expanded.insert(override_id);
+            }
+        }
+    }
+    let all_ids = expanded.into_iter().collect::<Vec<_>>();
     let mut result = json!({});
-    for table in [
-        "calendar_event",
-        "doc_task_calendar_link",
-        "todo_schedule_occurrence",
+    for (table, column) in [
+        ("calendar_event", "id"),
+        ("doc_task_calendar_link", "calendar_event_id"),
+        ("todo_schedule_occurrence", "calendar_event_id"),
+        ("calendar_event_recurrence", "event_id"),
+        ("calendar_event_note_link", "event_id"),
     ] {
         let mut found = vec![];
-        for id in ids {
+        for id in &all_ids {
             found.extend(rows(
                 conn,
                 table,
-                if table == "calendar_event" {
-                    "id=?1"
-                } else {
-                    "calendar_event_id=?1"
-                },
+                &format!("{column}=?1"),
                 vec![(*id).into()],
             )?);
         }
         result[table] = json!(found);
     }
+    let mut exceptions = std::collections::BTreeMap::new();
+    for id in &all_ids {
+        for row in rows(
+            conn,
+            "calendar_event_exception",
+            "event_id=?1 OR override_event_id=?1",
+            vec![(*id).into()],
+        )? {
+            if let Some(exc_id) = row["id"].as_i64() {
+                exceptions.insert(exc_id, row);
+            }
+        }
+    }
+    result["calendar_event_exception"] = json!(exceptions.into_values().collect::<Vec<_>>());
     let mut reminders = vec![];
-    for id in ids {
+    for id in &all_ids {
         reminders.extend(rows(
             conn,
             "item_reminder",
@@ -176,6 +216,24 @@ pub(super) fn capture_todo(conn: &Connection, id: i64) -> Result<Value, String> 
     result["item_reminder"] = json!(reminders);
     dependencies(conn, result)
 }
+pub(super) fn merge_snapshots(base: &Value, extra: &Value) -> Result<Value, String> {
+    let mut merged = base.clone();
+    for (table, list) in extra.as_object().ok_or("快照无效")? {
+        let mut combined = merged[table].as_array().cloned().unwrap_or_default();
+        for item in list.as_array().ok_or("快照行无效")? {
+            let key = identity(table, item)?;
+            if let Some(pos) = combined.iter().position(|existing| {
+                identity(table, existing).is_ok_and(|candidate| candidate == key)
+            }) {
+                combined[pos] = item.clone();
+            } else {
+                combined.push(item.clone());
+            }
+        }
+        merged[table] = json!(combined);
+    }
+    Ok(merged)
+}
 pub(super) fn known(conn: &Connection, snapshot: &Value) -> Result<Value, String> {
     let mut result = json!({});
     for (table, list) in snapshot.as_object().ok_or("快照无效")? {
@@ -213,6 +271,7 @@ fn references(snapshot: &Value) -> std::collections::BTreeMap<i64, i64> {
         ("todo_item", "description_content_id"),
         ("todo_note_link", "content_id"),
         ("calendar_event", "detail_content_id"),
+        ("calendar_event_note_link", "content_id"),
     ] {
         for row in snapshot[table].as_array().into_iter().flatten() {
             if table == "calendar_event"
@@ -267,7 +326,11 @@ pub(super) fn record_mutation(
 ) -> Result<(), String> {
     let operation = uuid::Uuid::new_v4().to_string();
     let now = common::now_millis();
-    for id in references(before).keys() {
+    let mut pin_ids = std::collections::BTreeSet::new();
+    for id in references(before).keys().chain(references(after).keys()) {
+        pin_ids.insert(*id);
+    }
+    for id in pin_ids {
         let created = conn
             .query_row(
                 "SELECT create_time FROM content_snapshots WHERE id=?1",
@@ -461,10 +524,44 @@ pub(super) fn restore(conn: &Connection, operation: &str) -> Result<(), String> 
             }
         }
     }
-    for (table, list) in after["rows"].as_object().ok_or("快照无效")? {
-        if table == "calendar" || table == "todo_group" {
-            continue;
+    let restored_events: std::collections::BTreeSet<i64> = old["calendar_event"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["id"].as_i64())
+        .collect();
+    for table in [
+        "calendar_event_recurrence",
+        "calendar_event_exception",
+        "calendar_event_note_link",
+    ] {
+        for item in old[table].as_array().into_iter().flatten() {
+            if let Some(event_id) = item["event_id"].as_i64() {
+                if !restored_events.contains(&event_id)
+                    && row(conn, "calendar_event", event_id)?.is_none()
+                {
+                    return Err("原主日程已删除，无法恢复关联数据".into());
+                }
+            }
+            if table == "calendar_event_exception" {
+                if let Some(override_id) = item["override_event_id"].as_i64() {
+                    if !restored_events.contains(&override_id)
+                        && row(conn, "calendar_event", override_id)?.is_none()
+                    {
+                        return Err("原例外日程已删除，无法恢复关联关系".into());
+                    }
+                }
+            }
         }
+    }
+    let mut delete_tables: Vec<(&String, &Value)> = after["rows"]
+        .as_object()
+        .ok_or("快照无效")?
+        .iter()
+        .filter(|(table, _)| table.as_str() != "calendar" && table.as_str() != "todo_group")
+        .collect();
+    delete_tables.sort_by_key(|(table, _)| if is_event_child_table(table) { 0 } else { 1 });
+    for (table, list) in delete_tables {
         for row in list.as_array().ok_or("快照行无效")? {
             let key = identity(table, row)?;
             if !old[table]
@@ -494,10 +591,14 @@ pub(super) fn restore(conn: &Connection, operation: &str) -> Result<(), String> 
             }
         }
     }
-    for (table, list) in old.as_object().ok_or("快照无效")? {
-        if table == "calendar" || table == "todo_group" {
-            continue;
-        }
+    let mut restore_tables: Vec<(&String, &Value)> = old
+        .as_object()
+        .ok_or("快照无效")?
+        .iter()
+        .filter(|(table, _)| table.as_str() != "calendar" && table.as_str() != "todo_group")
+        .collect();
+    restore_tables.sort_by_key(|(table, _)| if is_event_child_table(table) { 1 } else { 0 });
+    for (table, list) in restore_tables {
         for item in list.as_array().ok_or("快照行无效")? {
             let fields = item
                 .as_object()
@@ -551,9 +652,12 @@ pub(super) fn restore(conn: &Connection, operation: &str) -> Result<(), String> 
         }
     }
     let previous = references(old);
-    let after = references(&after["rows"]);
-    for (id, count) in previous {
-        let delta = count - after.get(&id).copied().unwrap_or(0);
+    let after_refs = references(&after["rows"]);
+    let ref_ids: std::collections::BTreeSet<i64> =
+        previous.keys().chain(after_refs.keys()).copied().collect();
+    for id in ref_ids {
+        let delta =
+            previous.get(&id).copied().unwrap_or(0) - after_refs.get(&id).copied().unwrap_or(0);
         if delta > 0 {
             let pinned:Option<i64>=conn.query_row("SELECT content_created_at FROM task_assistant_content_pin WHERE operation_id=?1 AND content_id=?2",params![operation,id],|row|row.get(0)).optional().map_err(sql_error)?;
             let Some(created) = pinned else {
@@ -574,6 +678,10 @@ pub(super) fn restore(conn: &Connection, operation: &str) -> Result<(), String> 
                 [id],
             )
             .map_err(sql_error)?;
+        } else if delta < 0 {
+            for _ in 0..(-delta) {
+                common::release_content_reference(conn, id)?;
+            }
         }
     }
     for (owner, id) in &reminder_owners {

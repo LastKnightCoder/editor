@@ -1,4 +1,10 @@
-import { todoPriorities, TaskAssistantError, type TaskRef } from "./contracts";
+import {
+  CALENDAR_EVENT_RECURRENCE_SCOPES,
+  CALENDAR_EVENT_RECURRENCE_TYPES,
+  todoPriorities,
+  TaskAssistantError,
+  type TaskRef,
+} from "./contracts";
 import { MAX_EVENT_LOCATION_LENGTH } from "../utils/eventLocation";
 
 export interface TaskSchema {
@@ -74,6 +80,22 @@ const rule = object(
   },
   ["type", "interval", "startDate"]
 );
+const calendarRecurrenceRule = object(
+  {
+    type: choice(...CALENDAR_EVENT_RECURRENCE_TYPES),
+    interval: { type: "integer", minimum: 1, maximum: 1000 },
+    weekdays: array({ type: "integer", minimum: 0, maximum: 6 }, 7),
+    monthDay: { type: "integer", minimum: 1, maximum: 31 },
+    monthNth: { type: "integer", minimum: -1, maximum: 4 },
+    monthWeekday: { type: "integer", minimum: 0, maximum: 6 },
+    yearMonth: { type: "integer", minimum: 1, maximum: 12 },
+    yearDay: { type: "integer", minimum: 1, maximum: 31 },
+    endDate: nullable(date),
+    maxOccurrences: nullable({ type: "integer", minimum: 1 }),
+  },
+  ["type", "interval"]
+);
+const calendarRecurrenceScope = choice(...CALENDAR_EVENT_RECURRENCE_SCOPES);
 const schedule = object(
   {
     calendarId: id,
@@ -190,6 +212,7 @@ export const TASK_WRITE_SCHEMAS = {
       startTimeZone: text,
       endTimeZone: text,
       location: nullable(location),
+      recurrence: nullable(calendarRecurrenceRule),
       reminderOffsets,
       notes: { type: "object", additionalProperties: true },
     },
@@ -198,6 +221,8 @@ export const TASK_WRITE_SCHEMAS = {
   update_calendar_event: object(
     {
       ...eventTarget,
+      occurrenceDate: date,
+      scope: calendarRecurrenceScope,
       patch: object({
         title: text,
         start: time,
@@ -207,13 +232,21 @@ export const TASK_WRITE_SCHEMAS = {
         endTimeZone: text,
         calendarId: id,
         location: nullable(location),
+        recurrence: nullable(calendarRecurrenceRule),
         reminderOffsets,
         ensureNotes: boolean,
       }),
     },
     ["requestId", "eventId", "createdAt", "revision", "patch"]
   ),
-  delete_calendar_event: object(eventTarget, ["requestId", "eventId", "createdAt", "revision"]),
+  delete_calendar_event: object(
+    {
+      ...eventTarget,
+      occurrenceDate: date,
+      scope: calendarRecurrenceScope,
+    },
+    ["requestId", "eventId", "createdAt", "revision"]
+  ),
   undo_task_operation: object({ ...request, operationId: text }, ["requestId", "operationId"]),
 } satisfies Record<string, TaskSchema>;
 
@@ -315,6 +348,12 @@ export function validateTaskValue(schema: TaskSchema, value: unknown, path = "�
     throw new TaskAssistantError("INVALID_ARGUMENT", `${path}${message}`);
   };
   if (schema.anyOf) {
+    // nullable(inner) 形如 [inner, { type: "null" }]：非空值直接校验 inner 以保留具体错误原因
+    if (schema.anyOf.length === 2 && schema.anyOf[1]?.type === "null") {
+      if (value === null) return;
+      validateTaskValue(schema.anyOf[0], value, path);
+      return;
+    }
     for (const branch of schema.anyOf) {
       try {
         validateTaskValue(branch, value, path);
@@ -373,6 +412,20 @@ export function validateTaskValue(schema: TaskSchema, value: unknown, path = "�
       if (document && "reminderOffsets" in fields) fail("正文待办请使用 reminders");
       if (!document && "reminders" in fields) fail("独立待办请使用 reminderOffsets");
     }
+    if (schema === calendarRecurrenceRule) {
+      const hasNth = record.monthNth !== undefined;
+      const hasWeekday = record.monthWeekday !== undefined;
+      if (hasNth !== hasWeekday) fail("须同时指定 monthNth 与 monthWeekday");
+      if (hasNth && ![1, 2, 3, 4, -1].includes(Number(record.monthNth)))
+        fail("的 monthNth 须为 1–4 或 -1");
+      if (record.monthDay !== undefined && hasNth) fail("的 monthDay 与 monthNth 不能同时指定");
+    }
+    if (
+      schema === TASK_WRITE_SCHEMAS.create_calendar_event &&
+      record.taskRef &&
+      record.recurrence != null
+    )
+      fail("关联待办的日程不能设置独立重复规则");
     if (schema === taskRef) {
       const valid =
         record.kind === "todo"

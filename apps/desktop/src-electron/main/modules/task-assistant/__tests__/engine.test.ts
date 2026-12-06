@@ -9,7 +9,7 @@ import CalendarEventTable from "../../tables/calendar-event";
 import TodoCalendarSyncTable from "../../tables/todo-calendar-sync";
 import ContentTable from "../../tables/content";
 import { TaskAssistantEngine, readTask } from "../engine";
-import { readCalendarEvent } from "../calendar";
+import { readCalendarEvent, readCalendarEventOccurrence } from "../calendar";
 import { revision } from "../common";
 import {
   taskKey,
@@ -17,7 +17,9 @@ import {
   type AssistantTask,
   type TaskRef,
 } from "@tau/shared/task-assistant";
-import { queryTasks } from "../query";
+import { queryDirectories } from "../catalog";
+import { queryEvents, queryTasks } from "../query";
+import CalendarEventNoteLinkTable from "../../tables/calendar-event-note-link";
 import TodoItemTable from "../../tables/todo-item";
 import ItemReminderTable from "../../tables/item-reminder";
 import { must } from "../../../test-support";
@@ -947,6 +949,273 @@ describe("助理任务业务命令", () => {
     );
     expect(changed.status).toBe("succeeded");
     expect((changed.result as AssistantTask).groupId).toBe(other.id);
+  });
+
+  it("缺省待办分组默认落入收件箱，目录列表以 kind 区分 inbox/user/system", () => {
+    const created = engine.execute(
+      "create_todo",
+      { requestId: "inbox-default", title: "快速收集" },
+      "b"
+    );
+    expect(created.status).toBe("succeeded");
+    const inbox = must(TodoGroupTable.getInboxGroup(db), "inbox");
+    expect((created.result as AssistantTask).groupId).toBe(inbox.id);
+    const dirs = queryDirectories(db, "todo-list", { limit: 50 }).items as Array<{
+      id: string;
+      kind?: string;
+    }>;
+    expect(dirs.find(d => d.id === String(inbox.id))?.kind).toBe("inbox");
+    expect(dirs.find(d => d.id === String(groupId))?.kind).toBe("user");
+    expect(dirs.some(d => d.kind === "system")).toBe(true);
+  });
+
+  it("重复日程展开、严格作用域保护、三作用域修改与多笔记快照撤销全链路一致", async () => {
+    const created = engine.execute(
+      "create_calendar_event",
+      {
+        requestId: "rec-create",
+        title: "每周例会",
+        calendarId,
+        start: "2026-12-01T09:00:00+08:00",
+        end: "2026-12-01T10:00:00+08:00",
+        startTimeZone: "Asia/Shanghai",
+        endTimeZone: "Asia/Shanghai",
+        allDay: false,
+        recurrence: { type: "weekly", interval: 1, weekdays: [2] },
+      },
+      "b"
+    );
+    expect(created.status).toBe("succeeded");
+    const master = created.result as AssistantCalendarEvent;
+    expect(master.recurrence).toEqual({ type: "weekly", interval: 1, weekdays: [2] });
+    expect(master.recurrenceExceptions).toEqual([]);
+
+    // display 视图展开区间内实例，stored 视图仅返回主日程本体
+    const display = await queryEvents(db, "main", {
+      start: "2026-12-01",
+      end: "2026-12-22",
+      view: "display",
+      calendarIds: [calendarId],
+    });
+    expect(display.items.map(item => item.series?.originalDate)).toEqual([
+      "2026-12-01",
+      "2026-12-08",
+      "2026-12-15",
+      "2026-12-22",
+    ]);
+    const stored = await queryEvents(db, "main", { view: "stored", calendarIds: [calendarId] });
+    expect(stored.items).toHaveLength(1);
+    expect(stored.items[0].series).toBeUndefined();
+
+    // 严格保护：未指定 scope 的修改与删除均拒绝
+    expect(
+      engine.execute(
+        "update_calendar_event",
+        {
+          requestId: "no-scope-upd",
+          eventId: master.eventId,
+          createdAt: master.createdAt,
+          revision: master.revision,
+          patch: { title: "无作用域" },
+        },
+        "b"
+      )
+    ).toMatchObject({ status: "failed", error: { code: "INVALID_ARGUMENT" } });
+    expect(
+      engine.execute(
+        "delete_calendar_event",
+        {
+          requestId: "no-scope-del",
+          eventId: master.eventId,
+          createdAt: master.createdAt,
+          revision: master.revision,
+        },
+        "b"
+      )
+    ).toMatchObject({ status: "failed", error: { code: "INVALID_ARGUMENT" } });
+
+    // 给主日程关联一篇外部正文（验证多笔记关联在删除与撤销期间的 ref_count 保护）
+    const linkedContentId = ContentTable.createContent(db, {
+      content: [{ type: "paragraph", children: [{ type: "formatted", text: "议程材料" }] }],
+    });
+    CalendarEventNoteLinkTable.attachExisting(db, {
+      eventId: master.eventId,
+      contentId: linkedContentId,
+      title: "议程材料",
+      type: "card",
+    });
+    const refAfterLink = (
+      db.prepare("SELECT ref_count FROM contents WHERE id=?").get(linkedContentId) as {
+        ref_count: number;
+      }
+    ).ref_count;
+
+    // scope=this：拆出独立例外日程，主日程 revision 变化且记录 override 例外
+    const occ2 = must(
+      readCalendarEventOccurrence(db, master.eventId, master.createdAt, "2026-12-08"),
+      "occ2"
+    );
+    const detachedRes = engine.execute(
+      "update_calendar_event",
+      {
+        requestId: "upd-this",
+        eventId: master.eventId,
+        createdAt: master.createdAt,
+        occurrenceDate: "2026-12-08",
+        scope: "this",
+        revision: occ2.revision,
+        patch: { title: "仅此改名" },
+      },
+      "b"
+    );
+    expect(detachedRes.status).toBe("succeeded");
+    const detached = detachedRes.result as AssistantCalendarEvent;
+    expect(detached.series).toEqual({
+      masterId: `${master.eventId}:${master.createdAt}`,
+      originalDate: "2026-12-08",
+      detached: true,
+    });
+    expect(detached.startTimeZone).toBe("Asia/Shanghai");
+    expect(
+      readCalendarEventOccurrence(db, master.eventId, master.createdAt, "2026-12-08")
+    ).toBeNull();
+    const masterAfterThis = readCalendarEvent(db, master.eventId);
+    expect(masterAfterThis.revision).not.toBe(master.revision);
+    expect(masterAfterThis.recurrenceExceptions).toEqual([
+      {
+        originalDate: "2026-12-08",
+        status: "override",
+        eventId: `${detached.eventId}:${detached.createdAt}`,
+      },
+    ]);
+
+    // scope=this 删除另一例 + 撤销恢复
+    const occ3 = must(
+      readCalendarEventOccurrence(db, master.eventId, master.createdAt, "2026-12-15"),
+      "occ3"
+    );
+    const delThis = engine.execute(
+      "delete_calendar_event",
+      {
+        requestId: "del-this",
+        eventId: master.eventId,
+        createdAt: master.createdAt,
+        occurrenceDate: "2026-12-15",
+        scope: "this",
+        revision: occ3.revision,
+      },
+      "b"
+    );
+    expect(delThis.status).toBe("succeeded");
+    expect(
+      readCalendarEvent(db, master.eventId).recurrenceExceptions?.some(
+        e => e.originalDate === "2026-12-15" && e.status === "deleted"
+      )
+    ).toBe(true);
+    expect(
+      engine.execute(
+        "undo_task_operation",
+        { requestId: "undo-del-this", operationId: delThis.operationId },
+        "b"
+      ).status
+    ).toBe("succeeded");
+    expect(
+      readCalendarEventOccurrence(db, master.eventId, master.createdAt, "2026-12-15")
+    ).not.toBeNull();
+
+    // 删除整个重复序列（scope=all）并经 7 天快照恢复：主日程、重复规则、例外日程、多笔记关联与 ref_count 全部还原
+    const latestMaster = readCalendarEvent(db, master.eventId);
+    const activePins = () =>
+      Number(
+        db
+          .prepare("SELECT COUNT(*) FROM task_assistant_content_pin WHERE content_id=?")
+          .pluck()
+          .get(linkedContentId)
+      );
+    const refBeforeDeleteAll = (
+      db.prepare("SELECT ref_count FROM contents WHERE id=?").get(linkedContentId) as {
+        ref_count: number;
+      }
+    ).ref_count;
+    const pinsBeforeDeleteAll = activePins();
+    // detached 复制了一条 note link（+1），另加尚未过期的 upd-this 快照固定引用
+    expect(refBeforeDeleteAll).toBe(refAfterLink + 1 + pinsBeforeDeleteAll);
+    const delAll = engine.execute(
+      "delete_calendar_event",
+      {
+        requestId: "del-all",
+        eventId: master.eventId,
+        createdAt: master.createdAt,
+        scope: "all",
+        revision: latestMaster.revision,
+      },
+      "b"
+    );
+    expect(delAll.status).toBe("succeeded");
+    expect(db.prepare("SELECT COUNT(*) FROM calendar_event").pluck().get()).toBe(0);
+    expect(db.prepare("SELECT COUNT(*) FROM calendar_event_recurrence").pluck().get()).toBe(0);
+    expect(db.prepare("SELECT COUNT(*) FROM calendar_event_exception").pluck().get()).toBe(0);
+    expect(db.prepare("SELECT COUNT(*) FROM calendar_event_note_link").pluck().get()).toBe(0);
+
+    const undoneAll = engine.execute(
+      "undo_task_operation",
+      { requestId: "undo-del-all", operationId: delAll.operationId },
+      "b"
+    );
+    expect(undoneAll.status).toBe("succeeded");
+    const restoredMaster = readCalendarEvent(db, master.eventId);
+    expect(restoredMaster.recurrence).toEqual({ type: "weekly", interval: 1, weekdays: [2] });
+    expect(restoredMaster.recurrenceExceptions).toEqual([
+      {
+        originalDate: "2026-12-08",
+        status: "override",
+        eventId: `${detached.eventId}:${detached.createdAt}`,
+      },
+    ]);
+    expect(readCalendarEvent(db, detached.eventId).title).toBe("仅此改名");
+    expect(CalendarEventNoteLinkTable.list(db, { eventId: master.eventId })).toHaveLength(1);
+    expect(CalendarEventNoteLinkTable.list(db, { eventId: detached.eventId })).toHaveLength(1);
+    expect(
+      (
+        db.prepare("SELECT ref_count FROM contents WHERE id=?").get(linkedContentId) as {
+          ref_count: number;
+        }
+      ).ref_count
+    ).toBe(refBeforeDeleteAll);
+    expect(activePins()).toBe(pinsBeforeDeleteAll);
+
+    // scope=following 拆出新序列并保留后续撤销能力
+    const occ4 = must(
+      readCalendarEventOccurrence(db, master.eventId, master.createdAt, "2026-12-22"),
+      "occ4"
+    );
+    const followRes = engine.execute(
+      "update_calendar_event",
+      {
+        requestId: "upd-following",
+        eventId: master.eventId,
+        createdAt: master.createdAt,
+        occurrenceDate: "2026-12-22",
+        scope: "following",
+        revision: occ4.revision,
+        patch: { title: "年末例会" },
+      },
+      "b"
+    );
+    expect(followRes.status).toBe("succeeded");
+    const nextMaster = followRes.result as AssistantCalendarEvent;
+    expect(nextMaster.eventId).not.toBe(master.eventId);
+    expect(readCalendarEvent(db, master.eventId).recurrence?.endDate).toBe("2026-12-21");
+    expect(nextMaster.recurrence).toEqual({ type: "weekly", interval: 1, weekdays: [2] });
+    expect(
+      engine.execute(
+        "undo_task_operation",
+        { requestId: "undo-following", operationId: followRes.operationId },
+        "b"
+      ).status
+    ).toBe("succeeded");
+    expect(readCalendarEvent(db, master.eventId).recurrence?.endDate).toBeUndefined();
+    expect(() => readCalendarEvent(db, nextMaster.eventId)).toThrow();
   });
   it("助理改期不把继承的旧提醒伪装成显式新提醒，明确的新提醒仍可同次保存", () => {
     const item = TodoItemTable.createItem(db, {

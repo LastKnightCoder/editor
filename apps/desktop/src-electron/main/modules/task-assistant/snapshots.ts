@@ -16,7 +16,17 @@ const KEYS: Record<string, string[]> = {
   calendar: ["id"],
   todo_recurrence_history: ["series_id"],
   todo_occurrence_override: ["todo_item_id", "todo_created_at", "series_id", "occurrence_date"],
+  calendar_event_recurrence: ["id"],
+  calendar_event_exception: ["id"],
+  calendar_event_note_link: ["id"],
 };
+const EVENT_CHILD_TABLES = new Set([
+  "calendar_event_recurrence",
+  "calendar_event_exception",
+  "calendar_event_note_link",
+  "doc_task_calendar_link",
+  "todo_schedule_occurrence",
+]);
 export type Snapshot = Record<string, Row[]>;
 export function normalizeSnapshotRow(table: string, row: Row | undefined): Row | undefined {
   if (table !== "calendar_event" || !row) return row;
@@ -80,6 +90,13 @@ export function captureTodos(db: Database.Database, ids: number[]): Snapshot {
         )
         .all(...events) as Row[])
     : [];
+  result.calendar_event_note_link = events.length
+    ? (db
+        .prepare(
+          `SELECT * FROM calendar_event_note_link WHERE event_id IN (${events.map(() => "?").join(",")})`
+        )
+        .all(...events) as Row[])
+    : [];
   result.item_reminder = db
     .prepare(
       `SELECT * FROM item_reminder WHERE (owner_type='todo' AND owner_id IN (${marks})) OR (owner_type='event' AND owner_id IN (SELECT id FROM calendar_event WHERE todo_item_id IN (${marks}))) ORDER BY owner_type,owner_id,offset_ms`
@@ -88,23 +105,44 @@ export function captureTodos(db: Database.Database, ids: number[]): Snapshot {
   return withDependencies(db, result);
 }
 export function captureEvents(db: Database.Database, ids: number[]): Snapshot {
-  if (!ids.length) return {};
-  const marks = ids.map(() => "?").join(",");
-  return withDependencies(
-    db,
-    Object.fromEntries(
-      ["item_reminder", "calendar_event", "doc_task_calendar_link", "todo_schedule_occurrence"].map(
-        table => [
-          table,
-          db
-            .prepare(
-              `SELECT * FROM ${table} WHERE ${table === "item_reminder" ? "owner_type='event' AND owner_id" : table === "calendar_event" ? "id" : "calendar_event_id"} IN (${marks})`
-            )
-            .all(...ids) as Row[],
-        ]
-      )
+  const baseIds = [...new Set(ids)];
+  if (!baseIds.length) return {};
+  const baseMarks = baseIds.map(() => "?").join(",");
+  const overrideRows = db
+    .prepare(
+      `SELECT override_event_id AS id FROM calendar_event_exception WHERE event_id IN (${baseMarks}) AND override_event_id IS NOT NULL`
     )
-  );
+    .all(...baseIds) as Array<{ id: number }>;
+  const allIds = [...new Set([...baseIds, ...overrideRows.map(row => Number(row.id))])];
+  const marks = allIds.map(() => "?").join(",");
+  const result: Snapshot = {
+    item_reminder: db
+      .prepare(
+        `SELECT * FROM item_reminder WHERE owner_type='event' AND owner_id IN (${marks}) ORDER BY owner_type,owner_id,offset_ms`
+      )
+      .all(...allIds) as Row[],
+    calendar_event: db
+      .prepare(`SELECT * FROM calendar_event WHERE id IN (${marks})`)
+      .all(...allIds) as Row[],
+    doc_task_calendar_link: db
+      .prepare(`SELECT * FROM doc_task_calendar_link WHERE calendar_event_id IN (${marks})`)
+      .all(...allIds) as Row[],
+    todo_schedule_occurrence: db
+      .prepare(`SELECT * FROM todo_schedule_occurrence WHERE calendar_event_id IN (${marks})`)
+      .all(...allIds) as Row[],
+    calendar_event_recurrence: db
+      .prepare(`SELECT * FROM calendar_event_recurrence WHERE event_id IN (${marks})`)
+      .all(...allIds) as Row[],
+    calendar_event_exception: db
+      .prepare(
+        `SELECT * FROM calendar_event_exception WHERE event_id IN (${marks}) OR override_event_id IN (${marks})`
+      )
+      .all(...allIds, ...allIds) as Row[],
+    calendar_event_note_link: db
+      .prepare(`SELECT * FROM calendar_event_note_link WHERE event_id IN (${marks})`)
+      .all(...allIds) as Row[],
+  };
+  return withDependencies(db, result);
 }
 export function mergeSnapshots(...snapshots: Snapshot[]): Snapshot {
   const result: Snapshot = {};
@@ -157,6 +195,7 @@ function references(snapshot: Snapshot): Map<number, number> {
     ["todo_item", "description_content_id"],
     ["todo_note_link", "content_id"],
     ["calendar_event", "detail_content_id"],
+    ["calendar_event_note_link", "content_id"],
   ]) {
     for (const row of snapshot[table] ?? []) {
       // 系统日历标记借用待办描述，未持有额外引用。
@@ -262,6 +301,26 @@ export function restoreSnapshot(
       !db.prepare("SELECT 1 FROM calendar WHERE id=?").get(previous.calendar_id)
     )
       fail("UNDO_CONFLICT", "原日历已删除，无法恢复日程");
+    if (
+      (table === "calendar_event_recurrence" ||
+        table === "calendar_event_exception" ||
+        table === "calendar_event_note_link") &&
+      previous
+    ) {
+      const restoredEvents = new Set((before.calendar_event ?? []).map(row => row.id));
+      if (
+        !restoredEvents.has(previous.event_id) &&
+        !db.prepare("SELECT 1 FROM calendar_event WHERE id=?").get(previous.event_id)
+      )
+        fail("UNDO_CONFLICT", "原主日程已删除，无法恢复关联数据");
+      if (
+        table === "calendar_event_exception" &&
+        previous.override_event_id != null &&
+        !restoredEvents.has(previous.override_event_id) &&
+        !db.prepare("SELECT 1 FROM calendar_event WHERE id=?").get(previous.override_event_id)
+      )
+        fail("UNDO_CONFLICT", "原例外日程已删除，无法恢复关联关系");
+    }
     if (table === "todo_item" && previous) {
       const restoredIds = new Set((before.todo_item ?? []).map(row => row.id));
       if (!db.prepare("SELECT 1 FROM todo_group WHERE id=?").get(previous.group_id))
@@ -289,23 +348,34 @@ export function restoreSnapshot(
     }
   }
   if (validateOnly) return;
-  for (const { table, before: previous, after: next } of changes) {
-    if (!previous) {
-      if (!next) continue;
-      const identity = next;
-      db.prepare(
-        `DELETE FROM ${table} WHERE ${KEYS[table].map(key => `${key}=?`).join(" AND ")}`
-      ).run(...KEYS[table].map(key => identity[key]));
-    } else {
-      const fields = Object.keys(previous);
-      const updates = fields
-        .filter(field => !KEYS[table].includes(field))
-        .map(field => `${field}=excluded.${field}`)
-        .join(",");
-      db.prepare(
-        `INSERT INTO ${table} (${fields.join(",")}) VALUES (${fields.map(() => "?").join(",")}) ON CONFLICT (${KEYS[table].join(",")}) ${updates ? `DO UPDATE SET ${updates}` : "DO NOTHING"}`
-      ).run(...fields.map(field => previous[field]));
-    }
+  // 删除先清子表再删主日程（避免删除触发器改写待还原的例外行），恢复先写主日程再写子表。
+  const deletions = changes
+    .filter(change => !change.before && change.after)
+    .sort(
+      (a, b) => Number(EVENT_CHILD_TABLES.has(b.table)) - Number(EVENT_CHILD_TABLES.has(a.table))
+    );
+  const restorations = changes
+    .filter(change => change.before)
+    .sort(
+      (a, b) => Number(EVENT_CHILD_TABLES.has(a.table)) - Number(EVENT_CHILD_TABLES.has(b.table))
+    );
+  for (const { table, after: next } of deletions) {
+    if (!next) continue;
+    const identity = next;
+    db.prepare(
+      `DELETE FROM ${table} WHERE ${KEYS[table].map(key => `${key}=?`).join(" AND ")}`
+    ).run(...KEYS[table].map(key => identity[key]));
+  }
+  for (const { table, before: previous } of restorations) {
+    if (!previous) continue;
+    const fields = Object.keys(previous);
+    const updates = fields
+      .filter(field => !KEYS[table].includes(field))
+      .map(field => `${field}=excluded.${field}`)
+      .join(",");
+    db.prepare(
+      `INSERT INTO ${table} (${fields.join(",")}) VALUES (${fields.map(() => "?").join(",")}) ON CONFLICT (${KEYS[table].join(",")}) ${updates ? `DO UPDATE SET ${updates}` : "DO NOTHING"}`
+    ).run(...fields.map(field => previous[field]));
   }
   // 恢复首条提醒的触发器会清空追加项，因此最后恢复每个对象的完整提醒集合。
   for (const { owner, id } of reminderOwners.values()) {

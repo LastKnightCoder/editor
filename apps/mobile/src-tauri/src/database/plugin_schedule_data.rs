@@ -212,7 +212,10 @@ pub(super) fn get(
     match kind {
         "todo-list" | "calendar" => directory(conn, kind, id.parse().map_err(|_| "目录身份无效")?),
         "event" => {
-            let (id, created) = plugin_tasks::parse_event(id)?;
+            let (id, created, occ_date) = plugin_tasks::parse_event_target(id)?;
+            if let Some(date) = occ_date {
+                return plugin_tasks::get_event_occurrence(conn, id, created, &date, zone);
+            }
             match snapshots::row(conn, "calendar_event", id)? {
                 Some(row) if row["create_time"] == created => {
                     plugin_tasks::event_dto(conn, &row, zone)
