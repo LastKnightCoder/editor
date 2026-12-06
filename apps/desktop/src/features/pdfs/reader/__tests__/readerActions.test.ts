@@ -25,6 +25,7 @@ vi.mock("@/utils/event-bus/card-event-bus", () => ({
 }));
 
 import {
+  insertPdfSelectionExcerpt,
   convertPdfSelectionToCard,
   savePdfSnapshot,
   savePdfQuickAiNote,
@@ -75,6 +76,41 @@ function leave(reason: string, controller: AbortController) {
     rememberDatabaseConnection({ ...context, connectionId: "reader-connection-2" });
   else controller.abort(new Error("阅读器已关闭"));
 }
+
+describe("异步选区摘录的来源作用域", () => {
+  it.each(["切库", "重连", "关闭"])("读取选区期间%s不把旧原文交给笔记写入", async reason => {
+    const { scope, controller } = capture();
+    const text = deferred<string>();
+    const insert = vi.fn();
+    const pending = insertPdfSelectionExcerpt(() => text.promise, insert, scope);
+    const rejected = expect(pending).rejects.toThrow();
+    leave(reason, controller);
+    text.resolve("旧 PDF 的选区");
+    await rejected;
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("读到原文后把发起时的连接传到笔记层，保存期间重连不报告成功", async () => {
+    const { scope, controller } = capture();
+    const writing = deferred<boolean>();
+    const began = deferred<void>();
+    const pending = insertPdfSelectionExcerpt(
+      async () => "原文",
+      (text, receivedScope) => {
+        expect(text).toBe("原文");
+        expect(receivedScope).toBe(scope);
+        began.resolve();
+        return writing.promise;
+      },
+      scope
+    );
+    const rejected = expect(pending).rejects.toThrow();
+    await began.promise;
+    leave("重连", controller);
+    writing.resolve(true);
+    await rejected;
+  });
+});
 
 describe("选区转卡片的来源作用域", () => {
   it.each(["切库", "重连", "关闭"])("落标期间%s不解析新库同 ID 的材料", async reason => {

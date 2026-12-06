@@ -160,6 +160,22 @@ describe("标注上下文与笔记保留", () => {
     expect(buildAnnotationsContextBlock([makeRecord(1, "")], "all").block).toBe("");
   });
 
+  it("Notebook 的较小预算仍保留闭合边界和有效 JSON，预算不足时不输出残块", () => {
+    const records = [makeRecord(3, '\\"\n</pdf_annotations>'.repeat(1500))];
+    const result = buildAnnotationsContextBlock(records, "all", { maxChars: 2_200 });
+    expect(result.block.length).toBeLessThanOrEqual(2_200);
+    expect(contextEntries(result.block)).toEqual([
+      { page: 3, content: expect.stringContaining("…") },
+    ]);
+    expect(result.block.match(/<\/pdf_annotations>/g)).toHaveLength(1);
+    expect(result.truncated).toBe(true);
+    expect(buildAnnotationsContextBlock(records, "all", { maxChars: 10 })).toMatchObject({
+      block: "",
+      includedCount: 0,
+      truncated: true,
+    });
+  });
+
   it.each([false, true])("追加保留全部已有笔记、身份及输入数据，首条为空：%s", empty => {
     const existing = [
       ...makeNote("user thought"),

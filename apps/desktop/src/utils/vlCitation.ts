@@ -14,6 +14,10 @@ export interface VLCitationTarget {
   startOffset?: number;
   endOffset?: number;
   timeMs?: number;
+  /** PDF 原件页码（1-based） */
+  page?: number;
+  /** 关联的 pdf_annotations 记录 ID */
+  annotationId?: number;
   previewText?: string;
   label?: string;
 }
@@ -44,9 +48,13 @@ export const formatVLCitationLocation = (target: {
   startLine?: number;
   endLine?: number;
   timeMs?: number;
+  page?: number;
 }): string | undefined => {
   if (typeof target.timeMs === "number" && Number.isFinite(target.timeMs) && target.timeMs >= 0) {
     return formatVLCitationTime(target.timeMs);
+  }
+  if (typeof target.page === "number" && Number.isFinite(target.page) && target.page > 0) {
+    return `P${Math.floor(target.page)}`;
   }
   if (
     typeof target.startLine === "number" &&
@@ -106,6 +114,8 @@ export const buildVLCitationDirective = (params: {
   startOffset?: number;
   endOffset?: number;
   timeMs?: number;
+  page?: number;
+  annotationId?: number;
   snippet?: string;
 }): string => {
   const loc = formatVLCitationLocation(params);
@@ -134,6 +144,12 @@ export const buildVLCitationDirective = (params: {
   }
   if (typeof params.timeMs === "number" && params.timeMs >= 0) {
     attrs.push(`timeMs=${Math.floor(params.timeMs)}`);
+  }
+  if (typeof params.page === "number" && params.page > 0) {
+    attrs.push(`page=${Math.floor(params.page)}`);
+  }
+  if (typeof params.annotationId === "number" && params.annotationId > 0) {
+    attrs.push(`annotationId=${Math.floor(params.annotationId)}`);
   }
 
   return `:vlref[${label}]{${attrs.join(" ")}}`;
@@ -230,6 +246,8 @@ export function parseVLCitationDirective(
   const startOffset = parseOptionalNonNegativeInt(attrs.startOffset);
   const endOffset = parseOptionalNonNegativeInt(attrs.endOffset);
   const timeMs = parseOptionalNonNegativeInt(attrs.timeMs);
+  const page = parseOptionalPositiveInt(attrs.page);
+  const annotationId = parseOptionalPositiveInt(attrs.annotationId);
 
   const label = parsedLabel?.label?.trim() || undefined;
   const previewText =
@@ -247,6 +265,8 @@ export function parseVLCitationDirective(
     ...(startOffset !== undefined ? { startOffset } : {}),
     ...(endOffset !== undefined ? { endOffset } : {}),
     ...(timeMs !== undefined ? { timeMs } : {}),
+    ...(page !== undefined ? { page } : {}),
+    ...(annotationId !== undefined ? { annotationId } : {}),
     ...(label ? { label } : {}),
     ...(previewText ? { previewText } : {}),
   };
@@ -286,6 +306,12 @@ export function formatVLCitationDirective(target: VLCitationTarget): string {
   }
   if (typeof target.timeMs === "number" && target.timeMs >= 0) {
     attrs.push(`timeMs=${Math.floor(target.timeMs)}`);
+  }
+  if (typeof target.page === "number" && target.page > 0) {
+    attrs.push(`page=${Math.floor(target.page)}`);
+  }
+  if (typeof target.annotationId === "number" && target.annotationId > 0) {
+    attrs.push(`annotationId=${Math.floor(target.annotationId)}`);
   }
 
   return `:vlref[${label}]{${attrs.join(" ")}}`;

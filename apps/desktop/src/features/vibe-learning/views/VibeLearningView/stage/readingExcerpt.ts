@@ -2,6 +2,10 @@ import type { Descendant } from "slate";
 import { createContent, getContentById, replaceContent } from "@/commands/content";
 import { createVLNote } from "@/commands/vibe-learning";
 import { bindDatabaseCommands } from "@/services/command-context";
+import {
+  assertMaterialActionActive,
+  type MaterialActionScope,
+} from "@/services/material-action-scope";
 import type { VLNote } from "@/types/vibe-learning";
 import { formatVLCitationLocation, type VLCitationTarget } from "@/utils/vlCitation";
 import { getContentLength } from "@/utils/helper";
@@ -24,6 +28,10 @@ export interface ReadingExcerptPayload {
   startOffset?: number;
   endOffset?: number;
   timeMs?: number;
+  page?: number;
+  annotationId?: number;
+  note?: string;
+  imageUrl?: string;
 }
 
 export type ExcerptTargetOption =
@@ -31,17 +39,25 @@ export type ExcerptTargetOption =
   | { kind: "note"; noteId: number }
   | { kind: "new" };
 
+export type ReadingExcerptHandler = (
+  excerpt: ReadingExcerptPayload,
+  target: ExcerptTargetOption,
+  scope?: MaterialActionScope
+) => Promise<boolean> | boolean;
+
 /** 构造带 :vlref 行内角标的 Slate 引用块节点，并在末尾附带一个空段落便于紧接着写感悟。 */
 export function buildExcerptSlateNodes(params: {
   text: string;
   citation: VLCitationTarget;
+  note?: string;
+  imageUrl?: string;
 }): Descendant[] {
-  const { text, citation } = params;
+  const { text, citation, note, imageUrl } = params;
   const paragraphs = text
     .split(/\r?\n+/)
     .map(line => line.trim())
     .filter(line => line.length > 0);
-  const safeParagraphs = paragraphs.length > 0 ? paragraphs : [text.trim()];
+  const safeParagraphs = paragraphs.length > 0 ? paragraphs : text.trim() ? [text.trim()] : [];
 
   const loc = formatVLCitationLocation(citation);
   const cleanName = citation.resourceName?.replace(/\.[^.]+$/, "");
@@ -53,6 +69,7 @@ export function buildExcerptSlateNodes(params: {
       ? `#${citation.resourceId} · ${loc}`
       : `#${citation.resourceId}`;
 
+  const previewSource = safeParagraphs[0] || note?.trim() || shortLabel;
   const citationNode: VLCitationElement = {
     type: "vl-citation",
     ...(citation.databaseName ? { databaseName: citation.databaseName } : {}),
@@ -64,39 +81,65 @@ export function buildExcerptSlateNodes(params: {
     ...(typeof citation.startOffset === "number" ? { startOffset: citation.startOffset } : {}),
     ...(typeof citation.endOffset === "number" ? { endOffset: citation.endOffset } : {}),
     ...(typeof citation.timeMs === "number" ? { timeMs: citation.timeMs } : {}),
+    ...(typeof citation.page === "number" ? { page: citation.page } : {}),
+    ...(typeof citation.annotationId === "number" ? { annotationId: citation.annotationId } : {}),
     label: shortLabel,
-    previewText: safeParagraphs[0].slice(0, 80),
+    previewText: previewSource.slice(0, 80),
     children: [{ type: "formatted", text: "" }],
   };
 
-  const blockquoteChildren: Descendant[] = safeParagraphs.map((paragraph, idx) => {
-    const isLast = idx === safeParagraphs.length - 1;
-    if (!isLast) {
+  const blocks: Descendant[] = [];
+
+  if (imageUrl) {
+    blocks.push({
+      type: "image",
+      url: imageUrl,
+      children: [{ type: "formatted", text: "" }],
+    } as Descendant);
+  }
+
+  if (safeParagraphs.length > 0) {
+    const blockquoteChildren: Descendant[] = safeParagraphs.map((paragraph, idx) => {
+      const isLast = idx === safeParagraphs.length - 1;
+      if (!isLast) {
+        return {
+          type: "paragraph",
+          children: [{ type: "formatted", text: paragraph }],
+        } as Descendant;
+      }
       return {
         type: "paragraph",
-        children: [{ type: "formatted", text: paragraph }],
+        children: [
+          { type: "formatted", text: `${paragraph} ` },
+          citationNode,
+          { type: "formatted", text: "" },
+        ],
       } as Descendant;
-    }
-    return {
-      type: "paragraph",
-      children: [
-        { type: "formatted", text: `${paragraph} ` },
-        citationNode,
-        { type: "formatted", text: "" },
-      ],
-    } as Descendant;
-  });
-
-  return [
-    {
+    });
+    blocks.push({
       type: "blockquote",
       children: blockquoteChildren,
-    } as Descendant,
-    {
+    } as Descendant);
+  } else {
+    blocks.push({
       type: "paragraph",
-      children: [{ type: "formatted", text: "" }],
-    } as Descendant,
-  ];
+      children: [{ type: "formatted", text: "" }, citationNode, { type: "formatted", text: "" }],
+    } as Descendant);
+  }
+
+  if (note?.trim()) {
+    blocks.push({
+      type: "paragraph",
+      children: [{ type: "formatted", text: note.trim() }],
+    } as Descendant);
+  }
+
+  blocks.push({
+    type: "paragraph",
+    children: [{ type: "formatted", text: "" }],
+  } as Descendant);
+
+  return blocks;
 }
 
 function isTrailingEmptyParagraph(node: Descendant | undefined): boolean {
@@ -131,8 +174,19 @@ export async function appendExcerptToNotebookNote(params: {
   preferredNoteId?: number | null;
   defaultTitle: string;
   excerpt: ReadingExcerptPayload;
+  scope?: MaterialActionScope;
 }): Promise<{ note: VLNote; created: boolean }> {
   const { mainDbName, projectId, notes, target, preferredNoteId, defaultTitle, excerpt } = params;
+  const assertActive = () => {
+    if (params.scope) assertMaterialActionActive(params.scope);
+  };
+  assertActive();
+  if (
+    params.scope &&
+    params.scope.databaseName.replace(/\.db$/, "") !== mainDbName.replace(/\.db$/, "")
+  ) {
+    throw new Error("摘录来源与目标笔记不在同一资料库");
+  }
   const citation: VLCitationTarget = {
     databaseName: mainDbName.replace(/\.db$/, ""),
     projectId,
@@ -143,9 +197,16 @@ export async function appendExcerptToNotebookNote(params: {
     startOffset: excerpt.startOffset,
     endOffset: excerpt.endOffset,
     timeMs: excerpt.timeMs,
+    page: excerpt.page,
+    annotationId: excerpt.annotationId,
     previewText: excerpt.text.slice(0, 80),
   };
-  const excerptNodes = buildExcerptSlateNodes({ text: excerpt.text, citation });
+  const excerptNodes = buildExcerptSlateNodes({
+    text: excerpt.text,
+    citation,
+    note: excerpt.note,
+    imageUrl: excerpt.imageUrl,
+  });
 
   const editableNotes = notes.filter(note => note.type === "note" && note.contentId > 0);
   let resolvedTarget: VLNote | undefined;
@@ -162,11 +223,12 @@ export async function appendExcerptToNotebookNote(params: {
 
   const dbCommands = bindDatabaseCommands(
     { createContent, getContentById, replaceContent, createVLNote },
-    { databaseName: mainDbName }
+    params.scope ?? { databaseName: mainDbName }
   );
 
   if (resolvedTarget) {
     const existing = await dbCommands.getContentById(resolvedTarget.contentId);
+    assertActive();
     if (existing && Array.isArray(existing.content)) {
       const baseNodes = [...existing.content];
       while (baseNodes.length > 0 && isTrailingEmptyParagraph(baseNodes[baseNodes.length - 1])) {
@@ -178,6 +240,7 @@ export async function appendExcerptToNotebookNote(params: {
         { nodes: nextNodes },
         existing.revision
       );
+      assertActive();
       if (!updated) {
         throw new Error("Failed to append excerpt to existing note");
       }
@@ -188,6 +251,7 @@ export async function appendExcerptToNotebookNote(params: {
   const title =
     target.kind === "new" ? deriveNewExcerptNoteTitle(defaultTitle, editableNotes) : defaultTitle;
   const contentId = await dbCommands.createContent(excerptNodes, getContentLength(excerptNodes));
+  assertActive();
   if (!contentId) {
     throw new Error("Failed to create excerpt note content");
   }
@@ -197,5 +261,6 @@ export async function appendExcerptToNotebookNote(params: {
     title,
     type: "note",
   });
+  assertActive();
   return { note: createdNote, created: true };
 }

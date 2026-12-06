@@ -1,8 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Node, type Descendant } from "slate";
 import { prepareContentContracts, prepareContentMarkdown } from "@/services/editorKit";
 import type { VLNote } from "@/types/vibe-learning";
 import { appendExcerptToNotebookNote, buildExcerptSlateNodes } from "../readingExcerpt";
+import { captureMaterialActionScope } from "@/services/material-action-scope";
+import { invokingCommandScope, rememberDatabaseConnection } from "@/services/command-context";
+import useSettingStore from "@/stores/useSettingStore";
 
 const createContentMock = vi.hoisted(() => vi.fn());
 const getContentByIdMock = vi.hoisted(() => vi.fn());
@@ -19,11 +22,64 @@ vi.mock("@/commands/vibe-learning", () => ({
   createVLNote: createVLNoteMock,
 }));
 
+const context = {
+  databaseName: "main.db",
+  connectionId: "excerpt-original",
+  directory: "/library",
+  home: "/home",
+  locationId: "excerpt-location",
+};
+let previousSetting: ReturnType<typeof useSettingStore.getState>["setting"];
+
 beforeEach(() => {
   createContentMock.mockReset();
   getContentByIdMock.mockReset();
   replaceContentMock.mockReset();
   createVLNoteMock.mockReset();
+  previousSetting = useSettingStore.getState().setting;
+  useSettingStore.setState({
+    setting: { ...previousSetting, database: { ...previousSetting.database, active: "main.db" } },
+  });
+  rememberDatabaseConnection(context);
+});
+afterEach(() => useSettingStore.setState({ setting: previousSetting }));
+
+it.each(["回调到达前", "读取笔记期间"])("%s重连后不将旧摘录追加到替换连接", async when => {
+  const scope = captureMaterialActionScope({ databaseName: context.databaseName });
+  let resolveRead!: (value: unknown) => void;
+  const read = new Promise(resolve => {
+    resolveRead = resolve;
+  });
+  const readScopes: unknown[] = [];
+  getContentByIdMock.mockImplementation(() => {
+    readScopes.push(invokingCommandScope());
+    return read;
+  });
+  const reconnect = () =>
+    rememberDatabaseConnection({ ...context, connectionId: "excerpt-replacement" });
+  if (when === "回调到达前") reconnect();
+  const pending = appendExcerptToNotebookNote({
+    mainDbName: "main.db",
+    projectId: 7,
+    notes: [{ id: 91, contentId: 501, title: "阅读摘录", type: "note" } as VLNote],
+    target: { kind: "note", noteId: 91 },
+    defaultTitle: "阅读摘录",
+    excerpt: { resourceId: 12, resourceName: "old.pdf", text: "旧连接的原文", page: 6 },
+    scope,
+  });
+  const rejected = expect(pending).rejects.toThrow();
+  if (when === "读取笔记期间") {
+    expect(readScopes).toEqual([expect.objectContaining({ connectionId: context.connectionId })]);
+    reconnect();
+    resolveRead({
+      revision: "old-revision",
+      content: [{ type: "paragraph", children: [{ text: "旧笔记" }] }],
+    });
+  }
+  await rejected;
+  expect(replaceContentMock).not.toHaveBeenCalled();
+  expect(createContentMock).not.toHaveBeenCalled();
+  expect(createVLNoteMock).not.toHaveBeenCalled();
 });
 
 describe("readingExcerpt", () => {
@@ -163,4 +219,35 @@ it("摘录经过真实正文契约与 Markdown 往返后保留完整文本和来
       expect(document.contracts[node.tauContract]).toMatchObject({ type: node.type });
     }
   }
+});
+
+it("原件 PDF 摘录（含页码、标注 ID、批注与区域截图）经 Markdown 往返后保留页码与标注坐标", async () => {
+  const source = {
+    databaseName: "main",
+    projectId: 7,
+    resourceId: 12,
+    resourceName: "Attention.pdf",
+    page: 6,
+    annotationId: 42,
+  };
+  const nodes = buildExcerptSlateNodes({
+    text: "Self-attention connects all positions with O(1) sequential operations.",
+    note: "对比 RNN 的 O(n) 路径",
+    imageUrl: "resources/area-p6.png",
+    citation: source,
+  });
+  expect(nodes[0]).toMatchObject({ type: "image", url: "resources/area-p6.png" });
+  expect(nodes[1]).toMatchObject({ type: "blockquote" });
+  expect(Node.string(nodes[2])).toBe("对比 RNN 的 O(n) 路径");
+
+  const catalog = await prepareContentContracts();
+  const document = await catalog.createDocument(nodes);
+  const processor = await prepareContentMarkdown(document.contracts);
+  const restored = await processor.importDocument(processor.getMarkdown(document.content));
+  const descendants = (content: Descendant[]) =>
+    content.flatMap(node => [node, ...Array.from(Node.descendants(node), ([child]) => child)]);
+  const citation = descendants(restored.content).find(
+    node => "type" in node && node.type === "vl-citation"
+  );
+  expect(citation).toMatchObject(source);
 });

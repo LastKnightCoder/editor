@@ -1,15 +1,36 @@
 /**
- * 阅读区 · 资料：按类型呈现——音视频（带字幕跟读）、网页、图片、笔记（可编辑）、
- * 文档（转换后的文本）。底部一行「基于这份资料」直接起生成，只预选当前这份。
+ * 阅读区 · 资料：按类型呈现——PDF（桌面端默认原件阅读与高亮标注，支持原件/文本切换）、
+ * 音视频（带字幕跟读）、网页、图片、笔记（可编辑）、文档（转换后的文本）。
+ * 原件 PDF 模式将「基于本篇生成」收进头部轻菜单，底部留给 PDF HUD；其余模式保留底部快捷生成栏。
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CornerUpLeft, ExternalLink, ListTree, X } from "lucide-react";
-import { Button, FadeScroll, IconButton, Popover, Tooltip, toast } from "@tau/ui";
+import {
+  BookOpen,
+  CornerUpLeft,
+  ExternalLink,
+  Highlighter,
+  ListTree,
+  MoreHorizontal,
+  X,
+} from "lucide-react";
+import {
+  Button,
+  FadeScroll,
+  IconButton,
+  Menu,
+  Popover,
+  Segmented,
+  Tooltip,
+  cn,
+  toast,
+} from "@tau/ui";
 import type { RegisteredPluginNotebookOutput } from "@/app/plugins/notebook-outputs";
 import { addVLIndexTask } from "@/commands";
 import type { OutlineHeader } from "@/components/ContentOutline";
 import { StageHeader } from "@/components/StageHeader";
+import { isElectron } from "@/electron";
+import type { LeftTab } from "@/features/pdfs/reader/readerPrefs";
 import { notebookTranslator, useNotebookI18n } from "@/features/vibe-learning/i18n";
 import type { GenerateAppKey } from "@/features/vibe-learning/outputs/registry";
 import { useResourceStatus } from "@/hooks/useVibeLearningStatus";
@@ -33,11 +54,13 @@ import {
 } from "../resourceKinds";
 import { extractTranscriptTimeMs } from "../search/notebookSearch";
 import type { CitationJumpRequest, MarkdownReaderRef } from "./MarkdownReader";
-import { QuickGenerateBar } from "./QuickGenerateBar";
-import type { ExcerptTargetOption, ReadingExcerptPayload } from "./readingExcerpt";
+import { GenerateMenuButton, QuickGenerateBar } from "./QuickGenerateBar";
+import type { ReadingExcerptHandler } from "./readingExcerpt";
 import { ResourceBriefCard } from "./ResourceBriefCard";
 import { SelectionActionBar, type SelectionPillState } from "./SelectionActionBar";
 import { useResourceOutline } from "./useResourceOutline";
+import type { PdfStageLiveStatus } from "./viewers/PdfResourceViewer";
+import { canUseNativePdfStage } from "./viewers/pdfResourceBridge";
 import { ResourceViewerBody } from "./viewers/ResourceViewerBody";
 
 const t = notebookTranslator.t;
@@ -88,7 +111,29 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 
 /** 在线视频的来源名取自提供方插件，providers 为当前已启用的提供方。 */
-function metaOf(resource: VLResource, providers: readonly { id: string; name: string }[]) {
+function metaOf(
+  resource: VLResource,
+  providers: readonly { id: string; name: string }[],
+  isNativePdf: boolean,
+  pdfLiveStatus: PdfStageLiveStatus | null
+) {
+  if (isNativePdf) {
+    const parts = ["PDF"];
+    if (pdfLiveStatus) {
+      parts.push(
+        pdfLiveStatus.totalPages
+          ? t("pdf.pageProgress", {
+              page: pdfLiveStatus.currentPage,
+              total: pdfLiveStatus.totalPages,
+            })
+          : t("pdf.pageLocation", { page: pdfLiveStatus.currentPage })
+      );
+      if (pdfLiveStatus.annotationCount > 0) {
+        parts.push(t("pdf.annotationCount", { count: pdfLiveStatus.annotationCount }));
+      }
+    }
+    return parts.join(" · ");
+  }
   const source = resource.sourceType;
   const parts = [
     (source &&
@@ -125,10 +170,7 @@ interface ResourceStageProps {
   /** 当前 Notebook 记忆的摘录目标笔记 ID */
   preferredExcerptNoteId?: number | null;
   /** 划词摘录为带 :vlref 角标的笔记引用块 */
-  onExcerptQuote?: (
-    excerpt: ReadingExcerptPayload,
-    target: ExcerptTargetOption
-  ) => Promise<boolean> | boolean;
+  onExcerptQuote?: ReadingExcerptHandler;
   /** 该资料的轻量名片（供顶部可折叠导读卡渲染） */
   card?: VLResourceCardSummary;
   cardsReady?: boolean;
@@ -136,6 +178,10 @@ interface ResourceStageProps {
   onOpenUpgrade?: () => void;
   /** 音视频点击时间轴目录分段时跳转到对应位置 */
   onJumpSection?: (target: VLCitationTarget) => void;
+  /** 原件 PDF 实时状态上报（页码 / 标注摘要），供 Notebook 对话上下文消费 */
+  onPdfStatusChange?: (status: PdfStageLiveStatus | null) => void;
+  /** 存量老 PDF 惰性绑定 pdfId 后通知宿主刷新资料列表 */
+  onResourceLinked?: () => void;
 }
 
 export function ResourceStage(props: ResourceStageProps) {
@@ -154,6 +200,8 @@ export function ResourceStage(props: ResourceStageProps) {
     cardsReady = false,
     onOpenUpgrade,
     onJumpSection,
+    onPdfStatusChange,
+    onResourceLinked,
   } = props;
   const Icon = resourceIcon(resource);
   const { providers } = useVideoProviders();
@@ -164,6 +212,19 @@ export function ResourceStage(props: ResourceStageProps) {
   const handleDocHeadersChange = useCallback((next: OutlineHeader[]) => {
     setDocHeaders(next);
   }, []);
+
+  const supportsNativePdf = canUseNativePdfStage(resource, isElectron);
+  const [pdfViewMode, setPdfViewMode] = useState<"pdf" | "markdown">("pdf");
+  const [pdfLeftOpen, setPdfLeftOpen] = useState(false);
+  const [pdfLeftTabRequest, setPdfLeftTabRequest] = useState<{
+    tab: LeftTab;
+    nonce: number;
+  } | null>(null);
+  const [pdfBriefOpen, setPdfBriefOpen] = useState(false);
+  const [pdfLiveStatus, setPdfLiveStatus] = useState<PdfStageLiveStatus | null>(null);
+  const [pdfFallbackNotice, setPdfFallbackNotice] = useState<string | null>(null);
+
+  const isNativePdfActive = supportsNativePdf && pdfViewMode === "pdf";
   const isMediaResource = isAudioVideoType(resource.resourceType);
   const { outline: mediaOutline } = useResourceOutline({
     mainDbName,
@@ -180,9 +241,62 @@ export function ResourceStage(props: ResourceStageProps) {
     setSelectionPill(null);
     setTocOpen(false);
     setDocHeaders([]);
+    setPdfViewMode("pdf");
+    setPdfLeftOpen(false);
+    setPdfLeftTabRequest(null);
+    setPdfBriefOpen(false);
+    setPdfLiveStatus(null);
+    setPdfFallbackNotice(null);
   }, [resource.id]);
 
+  // 显式带页码或标注 ID 的引用到达时，自动切回原件 PDF 视图定位
+  useEffect(() => {
+    if (!supportsNativePdf || !jumpTarget) return;
+    if (
+      (typeof jumpTarget.page === "number" && jumpTarget.page > 0) ||
+      (typeof jumpTarget.annotationId === "number" && jumpTarget.annotationId > 0)
+    ) {
+      setPdfFallbackNotice(null);
+      setPdfViewMode("pdf");
+    }
+  }, [supportsNativePdf, jumpTarget]);
+
+  const handlePdfStatusChange = useCallback(
+    (next: PdfStageLiveStatus | null) => {
+      setPdfLiveStatus(next);
+      onPdfStatusChange?.(next);
+    },
+    [onPdfStatusChange]
+  );
+
+  useEffect(() => {
+    if (!isNativePdfActive) {
+      setPdfLiveStatus(null);
+      onPdfStatusChange?.(null);
+    }
+  }, [isNativePdfActive, onPdfStatusChange]);
+
+  const handleSwitchToTextView = useCallback(
+    (notice?: string) => {
+      if (!resource.markdownPath) return;
+      setPdfViewMode("markdown");
+      setPdfFallbackNotice(notice ?? null);
+    },
+    [resource.markdownPath]
+  );
+
+  const handleTogglePdfDrawer = useCallback(() => {
+    if (pdfLeftOpen) {
+      setPdfLeftOpen(false);
+      return;
+    }
+    const targetTab: LeftTab = pdfLiveStatus && pdfLiveStatus.annotationCount > 0 ? "anns" : "toc";
+    setPdfLeftTabRequest({ tab: targetTab, nonce: Date.now() });
+    setPdfLeftOpen(true);
+  }, [pdfLeftOpen, pdfLiveStatus]);
+
   const handleBodyMouseUp = (event: React.MouseEvent) => {
+    if (isNativePdfActive) return;
     if (
       event.target instanceof Element &&
       event.target.closest("button, input, textarea, video, audio, [role=button]")
@@ -239,6 +353,8 @@ export function ResourceStage(props: ResourceStageProps) {
     }
   };
 
+  const canShowBrief =
+    Boolean(card) || (cardsReady && status === "completed" && Boolean(resource.markdownPath));
   const briefCard =
     resource.markdownPath || isMediaResource ? (
       <ResourceBriefCard
@@ -250,32 +366,136 @@ export function ResourceStage(props: ResourceStageProps) {
     ) : null;
 
   const isMarkdownBody =
-    (Boolean(jumpTarget) && Boolean(resource.markdownPath) && !isMediaResource) ||
-    (resource.sourceType !== "note" &&
-      !isInlineMediaType(resource.resourceType) &&
-      !(status === "failed" && !resource.markdownPath));
+    !isNativePdfActive &&
+    ((Boolean(jumpTarget) && Boolean(resource.markdownPath) && !isMediaResource) ||
+      (resource.sourceType !== "note" &&
+        !isInlineMediaType(resource.resourceType) &&
+        !(status === "failed" && !resource.markdownPath)));
 
   const mediaSections =
     mediaOutline?.sections.filter(
       section =>
         typeof section.timeMs === "number" && Number.isFinite(section.timeMs) && section.timeMs >= 0
     ) ?? [];
-  const hasToc = isMarkdownBody
-    ? docHeaders.length > 0
-    : isMediaResource && Boolean(onJumpSection) && mediaSections.length > 0;
+  const hasToc = isNativePdfActive
+    ? false
+    : isMarkdownBody
+      ? docHeaders.length > 0
+      : isMediaResource && Boolean(onJumpSection) && mediaSections.length > 0;
   const minHeaderLevel = docHeaders.reduce((min, h) => Math.min(min, h.level), 6);
 
+  const editableNotes = notes.filter(note => note.type === "note" && note.contentId > 0);
+  const defaultExcerptTitle = t("excerpt.defaultNoteTitle");
+  const resolvedExcerptNote =
+    (typeof preferredExcerptNoteId === "number"
+      ? editableNotes.find(note => note.id === preferredExcerptNoteId)
+      : undefined) ?? editableNotes.find(note => note.title.trim() === defaultExcerptTitle.trim());
+  const pdfExcerptActionLabel = t("excerpt.action", {
+    title: resolvedExcerptNote?.title || defaultExcerptTitle,
+  });
+  const changePdfViewMode = (next: string) => {
+    if (next !== "pdf" && next !== "markdown") return;
+    if (next === "markdown" && !resource.markdownPath) return;
+    setPdfFallbackNotice(null);
+    setPdfViewMode(next);
+  };
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="@container/resource-stage flex h-full min-h-0 min-w-0 flex-col">
       <StageHeader
         icon={<Icon className="size-4" strokeWidth={1.75} />}
         title={resource.name}
-        meta={metaOf(resource, providers)}
+        meta={
+          supportsNativePdf ? (
+            <span className="hidden @[850px]/resource-stage:inline">
+              {metaOf(resource, providers, isNativePdfActive, pdfLiveStatus)}
+            </span>
+          ) : (
+            metaOf(resource, providers, isNativePdfActive, pdfLiveStatus)
+          )
+        }
         chatOpen={props.chatOpen}
         onToggleChat={props.onToggleChat}
         onClose={props.onClose}
         actions={
           <>
+            {supportsNativePdf && (
+              <Segmented
+                label={t("pdf.viewModeLabel")}
+                size="sm"
+                className="hidden shrink-0 @[640px]/resource-stage:inline-flex"
+                value={pdfViewMode}
+                onValueChange={changePdfViewMode}
+              >
+                <Segmented.Item value="pdf" label={t("pdf.modeOriginal")} />
+                <Segmented.Item
+                  value="markdown"
+                  label={t("pdf.modeText")}
+                  disabled={!resource.markdownPath}
+                />
+              </Segmented>
+            )}
+            {isNativePdfActive && resource.markdownPath && (
+              <GenerateMenuButton
+                onGenerate={key => props.onGenerate(key, resource.id)}
+                onGenerateOutput={output => props.onGenerateOutput(output, resource.id)}
+              />
+            )}
+            {isNativePdfActive && (
+              <Tooltip content={t("pdf.toggleAnnotations")} placement="bottom">
+                <button
+                  type="button"
+                  aria-label={t("pdf.toggleAnnotations")}
+                  aria-pressed={pdfLeftOpen}
+                  onClick={handleTogglePdfDrawer}
+                  className={cn(
+                    "text-tau-sm ease-tau-out inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] px-2 font-medium transition-colors duration-[150ms]",
+                    pdfLeftOpen
+                      ? "bg-selected text-accent-text"
+                      : "text-ink-2 hover:bg-hover hover:text-ink-1"
+                  )}
+                >
+                  <Highlighter className="size-3.5" strokeWidth={1.75} />
+                  <span className="hidden tabular-nums @[640px]/resource-stage:inline">
+                    {pdfLiveStatus && pdfLiveStatus.annotationCount > 0
+                      ? t("pdf.annotationsShort", { count: pdfLiveStatus.annotationCount })
+                      : t("pdf.drawerShort")}
+                  </span>
+                </button>
+              </Tooltip>
+            )}
+            {supportsNativePdf && (
+              <Menu
+                align="end"
+                trigger={
+                  <IconButton aria-label={t("common.more")}>
+                    <MoreHorizontal className="size-4" strokeWidth={1.75} />
+                  </IconButton>
+                }
+              >
+                <Menu.RadioGroup value={pdfViewMode} onValueChange={changePdfViewMode}>
+                  <Menu.RadioItem value="pdf">{t("pdf.modeOriginal")}</Menu.RadioItem>
+                  <Menu.RadioItem value="markdown" disabled={!resource.markdownPath}>
+                    {t("pdf.modeText")}
+                  </Menu.RadioItem>
+                </Menu.RadioGroup>
+                {isNativePdfActive && canShowBrief && (
+                  <Menu.CheckboxItem
+                    checked={pdfBriefOpen}
+                    onCheckedChange={setPdfBriefOpen}
+                    icon={<BookOpen className="size-4" strokeWidth={1.75} />}
+                  >
+                    {t("pdf.toggleBrief")}
+                  </Menu.CheckboxItem>
+                )}
+                <Menu.Item
+                  icon={<ExternalLink className="size-4" strokeWidth={1.75} />}
+                  onSelect={() => void openResourceExternally(resource)}
+                >
+                  {t("resource.openOriginal")}
+                </Menu.Item>
+              </Menu>
+            )}
             {hasToc && (
               <Popover
                 open={tocOpen}
@@ -357,7 +577,7 @@ export function ResourceStage(props: ResourceStageProps) {
                 </div>
               </Popover>
             )}
-            {isDocument(resource) && (
+            {isDocument(resource) && !supportsNativePdf && (
               <Tooltip content={t("resource.openOriginal")} placement="bottom">
                 <IconButton
                   aria-label={t("resource.openOriginal")}
@@ -394,6 +614,29 @@ export function ResourceStage(props: ResourceStageProps) {
         </div>
       )}
 
+      {pdfFallbackNotice && !isNativePdfActive && supportsNativePdf && (
+        <div className="border-line-2 bg-accent-soft/45 text-tau-micro text-accent-text flex shrink-0 items-center gap-2 border-b px-4 py-1.5">
+          <span className="min-w-0 flex-1 truncate">{pdfFallbackNotice}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setPdfFallbackNotice(null);
+              setPdfViewMode("pdf");
+            }}
+            className="hover:bg-accent-soft shrink-0 cursor-pointer rounded-[5px] px-1.5 py-0.5 font-medium transition-colors"
+          >
+            {t("pdf.backToOriginal")}
+          </button>
+          <IconButton
+            aria-label={t("citation.dismissReturn")}
+            onClick={() => setPdfFallbackNotice(null)}
+            className="size-5 shrink-0"
+          >
+            <X className="size-3" strokeWidth={1.75} />
+          </IconButton>
+        </div>
+      )}
+
       {status === "failed" && (
         <div role="alert" className="text-danger mx-4 mb-3 flex flex-wrap items-center gap-3">
           <p className="text-tau-meta min-w-0 flex-1 break-words">
@@ -416,6 +659,10 @@ export function ResourceStage(props: ResourceStageProps) {
         </div>
       )}
 
+      {isNativePdfActive && pdfBriefOpen && briefCard && (
+        <div className="shrink-0 px-4 pt-2">{briefCard}</div>
+      )}
+
       <div ref={bodyHostRef} onMouseUp={handleBodyMouseUp} className="flex min-h-0 flex-1 flex-col">
         <ResourceViewerBody
           resource={resource}
@@ -425,24 +672,36 @@ export function ResourceStage(props: ResourceStageProps) {
           jumpTarget={jumpTarget}
           briefCard={briefCard}
           isMarkdownBody={isMarkdownBody}
+          isNativePdfActive={isNativePdfActive}
+          pdfLeftOpen={pdfLeftOpen}
+          onPdfLeftOpenChange={setPdfLeftOpen}
+          pdfLeftTabRequest={pdfLeftTabRequest}
+          pdfExcerptActionLabel={pdfExcerptActionLabel}
+          onAskQuote={onAskQuote}
+          onExcerptQuote={onExcerptQuote}
+          onPdfStatusChange={handlePdfStatusChange}
+          onSwitchToTextView={handleSwitchToTextView}
+          onResourceLinked={onResourceLinked}
           markdownReaderRef={markdownReaderRef}
           onDocHeadersChange={handleDocHeadersChange}
         />
       </div>
 
-      <SelectionActionBar
-        selection={selectionPill}
-        hostRef={bodyHostRef}
-        resourceId={resource.id}
-        resourceName={resource.name}
-        notes={notes}
-        preferredExcerptNoteId={preferredExcerptNoteId}
-        onAskQuote={onAskQuote}
-        onExcerptQuote={onExcerptQuote}
-        onDismiss={dismissSelection}
-      />
+      {!isNativePdfActive && (
+        <SelectionActionBar
+          selection={selectionPill}
+          hostRef={bodyHostRef}
+          resourceId={resource.id}
+          resourceName={resource.name}
+          notes={notes}
+          preferredExcerptNoteId={preferredExcerptNoteId}
+          onAskQuote={onAskQuote}
+          onExcerptQuote={onExcerptQuote}
+          onDismiss={dismissSelection}
+        />
+      )}
 
-      {resource.markdownPath && (
+      {resource.markdownPath && !isNativePdfActive && (
         <QuickGenerateBar
           onGenerate={key => props.onGenerate(key, resource.id)}
           onGenerateOutput={output => props.onGenerateOutput(output, resource.id)}

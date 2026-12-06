@@ -34,11 +34,19 @@ import { usePdfFile, type PdfFileSource } from "./usePdfFile";
 type LayoutPassThrough = Pick<
   ReaderLayoutProps,
   | "jumpTarget"
+  | "jumpTextFallback"
   | "jumpAnnotationId"
   | "initialPosition"
   | "onPositionChange"
+  | "onPageCountChange"
   | "onAskAI"
   | "leftToggleInHud"
+  | "leftOpenControlled"
+  | "onLeftOpenChange"
+  | "leftTabRequest"
+  | "embedded"
+  | "excerptActionLabel"
+  | "onExcerpt"
   | "onOpenChat"
   | "prepareSendToBoard"
   | "onDragToBoard"
@@ -217,10 +225,14 @@ function PdfReaderSession({ pdf, file, index, ...layout }: PdfReaderViewProps) {
 }
 
 /** 独立阅读器（无对话）：左面板开关放进 HUD */
-export function PdfReader({ pdf, ...layout }: { pdf: Pdf } & LayoutPassThrough) {
+export function PdfReader({
+  pdf,
+  fallbackPath,
+  ...layout
+}: { pdf: Pdf; fallbackPath?: string } & LayoutPassThrough) {
   usePdfI18n();
 
-  const file = usePdfFile(pdf);
+  const file = usePdfFile(pdf, fallbackPath);
   const index = usePdfIndex(pdf, file.resolvedPath);
   return <PdfReaderView pdf={pdf} file={file} index={index} leftToggleInHud {...layout} />;
 }

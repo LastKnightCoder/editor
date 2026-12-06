@@ -132,12 +132,43 @@ export function createJumpNavigation({
     }
   };
 
+  /** 无显式页码时在全文档内按渐进片段搜索并闪烁定位；未命中时交由宿主回退。 */
+  const toTextSearch = async (rawSnippet: string): Promise<"found" | "not_found" | "cancelled"> => {
+    const normalized = rawSnippet.replace(/\s+/g, " ").trim();
+    if (normalized.length < 4 || stage.getPageCount() <= 0) return "not_found";
+    const origin = capture();
+    const currentRequest = ++request;
+    let match: SearchHit | undefined;
+    for (const length of [48, 24, 12]) {
+      const snippet = normalized.slice(0, length).trim();
+      if (snippet.length < 4) continue;
+      try {
+        const hits = await search.findAll({ text: snippet }, { snippets: false });
+        if (request !== currentRequest) return "cancelled";
+        match = hits.find(hit => hit.segments.length > 0);
+        if (match) break;
+      } catch (error) {
+        if (request !== currentRequest) return "cancelled";
+        console.warn("[pdf-reader] 全文引用定位失败", error);
+        return "not_found";
+      }
+    }
+    if (request !== currentRequest) return "cancelled";
+    if (!match) return "not_found";
+    const rect = match.bounds ?? match.segments[0].rect;
+    record(match.pageIndex, rect.y, rect.x, origin);
+    stage.reveal(match.pageIndex, { rect, align: { y: "center" }, behavior: "smooth" });
+    onCitationHit(match.pageIndex, match);
+    return "found";
+  };
+
   return {
     record,
     back,
     forward,
     toDestination,
     toCitation,
+    toTextSearch,
     cancel: () => {
       request += 1;
     },

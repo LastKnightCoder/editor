@@ -75,6 +75,8 @@ const citationCoordinates = (target: VLCitationTarget): string =>
     target.startOffset,
     target.endOffset,
     target.timeMs,
+    target.page,
+    target.annotationId,
   ]);
 
 /** 编辑报告只豁免原稿已校验过的定位，不扩大本轮新增引用的资料范围。 */

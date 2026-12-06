@@ -7,10 +7,12 @@ import type { ReaderLayoutProps } from "../ReaderLayout";
 import type { AnyPlugin, Kernel } from "@embedpdf/react/runtime";
 import type { Note, Pdf } from "@/types";
 import { desktopLocaleSource } from "@/app/i18n/runtime";
+import { rememberDatabaseConnection } from "@/services/command-context";
 
 const boundary = vi.hoisted(() => ({
   read: vi.fn(),
   resolve: vi.fn(),
+  fileContext: vi.fn(),
   statuses: vi.fn(),
   ensure: vi.fn(),
   open: vi.fn(),
@@ -30,6 +32,7 @@ vi.mock("@/commands", () => ({
   removePdfBookmark: vi.fn(),
   updatePdfAnnotation: vi.fn(),
 }));
+vi.mock("@/commands/library-storage", () => ({ readLibraryFileContext: boundary.fileContext }));
 vi.mock("../../queries", () => ({
   useDatabaseReady: () => ({ database: "original.db", ready: true }),
   resolvePdfPath: boundary.resolve,
@@ -109,16 +112,25 @@ const pdf: Pdf = {
   tags: [],
 };
 const status = { pdfId: pdf.id, state: "ready", pageCount: 12, updatedAt: 1 };
+const context = {
+  databaseName: "original.db",
+  connectionId: "locale-reader-connection",
+  locationId: "locale-reader-location",
+  directory: "/library",
+  home: "/home",
+};
 let root: Root;
 let host: HTMLDivElement;
 let client: QueryClient;
 let original: string;
 beforeEach(() => {
   vi.useFakeTimers();
+  rememberDatabaseConnection(context);
   original = desktopLocaleSource.getSnapshot();
   capturedPlugins = undefined;
   boundary.read.mockResolvedValue(Uint8Array.of(1, 2));
   boundary.resolve.mockResolvedValue(pdf.filePath);
+  boundary.fileContext.mockResolvedValue(context);
   boundary.statuses.mockResolvedValue([status]);
   boundary.ensure.mockResolvedValue(status);
   boundary.open.mockResolvedValue({});
@@ -164,7 +176,7 @@ it("换语不重读文件、重建注册或重启索引，保留外部阅读实�
     expect(capturedPlugins).toBe(plugins);
     expect(boundary.open).toHaveBeenCalledTimes(1);
     expect(boundary.read).toHaveBeenCalledExactlyOnceWith(pdf.filePath);
-    expect(boundary.resolve).toHaveBeenCalledExactlyOnceWith(pdf);
+    expect(boundary.resolve).toHaveBeenCalledExactlyOnceWith(pdf, context);
     expect(boundary.ensure).toHaveBeenCalledTimes(1);
     expect(
       client

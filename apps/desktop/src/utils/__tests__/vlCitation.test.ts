@@ -249,3 +249,45 @@ it("未闭合的引号属性不能产生部分解析的引用目标", () => {
   expect(parseVLCitationDirective(':vlref[A]{resourceId="1}')).toBeNull();
   expect(parseVLCitationDirective(":vlref[A]{resourceId='1}")).toBeNull();
 });
+
+it("带 PDF 页码与标注 ID 的 :vlref 往返序列化与 remark 解析保留完整坐标", () => {
+  const directive = buildVLCitationDirective({
+    databaseName: "study.db",
+    projectId: 9,
+    resourceId: 14,
+    resourceName: "Attention.pdf",
+    page: 6,
+    annotationId: 88,
+    snippet: "Self-Attention connects all positions with O(1) operations",
+  });
+  expect(directive).toContain("P6");
+  expect(directive).toContain("page=6");
+  expect(directive).toContain("annotationId=88");
+
+  const parsed = parseVLCitationDirective(directive);
+  expect(parsed).toMatchObject({
+    databaseName: "study.db",
+    projectId: 9,
+    resourceId: 14,
+    page: 6,
+    annotationId: 88,
+  });
+  if (!parsed) throw new Error("expected parsed citation");
+
+  const roundTrip = parseVLCitationDirective(formatVLCitationDirective(parsed));
+  expect(roundTrip).toMatchObject({
+    databaseName: "study.db",
+    projectId: 9,
+    resourceId: 14,
+    page: 6,
+    annotationId: 88,
+  });
+
+  const nodes = runPlugin(directive);
+  const citationNode = nodes.find(node => node.type === "vlCitationReference");
+  expect(citationNode?.data?.hProperties).toMatchObject({
+    "data-resource-id": "14",
+    "data-page": "6",
+    "data-annotation-id": "88",
+  });
+});

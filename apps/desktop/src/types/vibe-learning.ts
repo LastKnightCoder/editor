@@ -49,11 +49,18 @@ export interface MaterialSourceMeta {
   refs: MaterialRef[];
 }
 
+/** PDF 原件绑定元信息：与全局 pdfs 表共享实体与高亮/批注 */
+export interface PdfResourceMeta {
+  pdfId: number;
+  linkedFrom?: "library" | "upload" | "lazy";
+}
+
 export type VLResourceSourceMeta =
   | OnlineVideoMetaInfo
   | RemoteSourceMeta
   | NoteSourceMeta
-  | MaterialSourceMeta;
+  | MaterialSourceMeta
+  | PdfResourceMeta;
 
 /**
  * 任务进度（chunk 拆分 / embedding 批次）
@@ -144,6 +151,7 @@ export interface UpdateVLResource {
   markdownPath?: string | null;
   fileSize?: number;
   duration?: number;
+  sourceMetaInfo?: string | null;
 }
 
 export type VLIndexTaskType =

@@ -122,9 +122,11 @@ import { getDatabaseConnection, subscribeDatabaseConnections } from "@/services/
 import {
   captureMaterialActionScope,
   isMaterialActionActive,
+  type MaterialActionScope,
 } from "@/services/material-action-scope";
 import {
   convertPdfSelectionToCard,
+  insertPdfSelectionExcerpt,
   savePdfSnapshot,
   savePdfQuickAiNote,
   preparePdfQuickAiQuote,
@@ -141,11 +143,36 @@ import {
   type ReaderContextValue,
   type ReaderOverlay,
 } from "./readerContext";
-import { useReaderPrefs } from "./readerPrefs";
+import { useReaderPrefs, type LeftTab } from "./readerPrefs";
 import { readStagePosition, restoreStagePosition, type ReadingPosition } from "./readingPosition";
 import { useLinkPreview } from "./useLinkPreview";
 import { useAnnotationSync } from "./useAnnotationSync";
 import { createReaderInteraction, type ReaderSnapshot } from "./readerInteraction";
+
+export interface PdfEmbeddedExcerptPayload {
+  pdfId: number;
+  pageNumber: number;
+  text: string;
+  note?: string;
+  annotationId?: number;
+  imageUrl?: string;
+}
+
+export interface PdfEmbeddedOptions {
+  /** 左面板使用组件局部状态且默认收起，不修改全局 useReaderPrefs().leftOpen */
+  defaultLeftOpen?: boolean;
+  /** 隐藏 PDF 域的「关联」页签与全局 AssistDock 伴写入口 */
+  hideRelatedAndDock?: boolean;
+  /** 页边批注使用局部状态并默认收起为页内图钉，不挤压三栏阅读宽度 */
+  defaultMarginOpen?: boolean;
+}
+
+export interface PdfTextSearchJump {
+  seq: number;
+  snippet: string;
+  onFound?: () => void;
+  onNotFound?: () => void;
+}
 
 export interface ReaderLayoutProps {
   pdf: Pdf;
@@ -155,16 +182,31 @@ export interface ReaderLayoutProps {
   mainDbName: string;
   index: ReturnType<typeof usePdfIndex>;
   jumpTarget?: PdfCitationTarget | null;
+  /** 无显式页码时在原件内按文本片段搜索定位（兼容 Notebook 老 :vlref 引用） */
+  jumpTextFallback?: PdfTextSearchJump | null;
   /** 定位到某条标注（材料打开到原处 / 白板摘录回跳）；支持带 nonce 重复定位同一条 */
   jumpAnnotationId?: number | { id: number; nonce: number } | null;
   /** 打开时还原到的阅读位置（只在挂载时读取） */
   initialPosition?: ReadingPosition | null;
   getInitialPosition?: () => ReadingPosition | null;
   onPositionChange?: (position: ReadingPosition) => void;
+  onPageCountChange?: (totalPages: number) => void;
   /** 不传则隐藏所有「问 AI」进入右侧对话栏的入口 */
   onAskAI?: (quote: PdfQuote, followUp?: { actionLabel: string; answer: string }) => void;
   /** 宿主没有面包屑开关时，左面板开关放进 HUD */
   leftToggleInHud?: boolean;
+  /** 受控左面板开关与页签请求（供嵌入式宿主头部联动） */
+  leftOpenControlled?: boolean;
+  onLeftOpenChange?: (open: boolean) => void;
+  leftTabRequest?: { tab: LeftTab; nonce: number } | null;
+  /** 嵌入式模式配置（如 Notebook 三栏阅读区） */
+  embedded?: PdfEmbeddedOptions;
+  /** 宿主自定义摘录动作（如 Notebook 摘录到笔记） */
+  excerptActionLabel?: string;
+  onExcerpt?: (
+    payload: PdfEmbeddedExcerptPayload,
+    scope: MaterialActionScope
+  ) => Promise<boolean> | boolean;
   /** 对话关着时 HUD 末尾给出开关 */
   onOpenChat?: () => void;
   /** 宿主是白板时给出：划线工具条与标注工具条多一个「放到白板」，交出落库后的标注 */
@@ -198,19 +240,66 @@ export function ReaderLayout({
   mainDbName,
   index,
   jumpTarget,
+  jumpTextFallback,
   jumpAnnotationId,
   initialPosition,
   getInitialPosition,
   onPositionChange,
+  onPageCountChange,
   onAskAI,
   prepareSendToBoard,
   onDragToBoard,
   leftToggleInHud,
+  leftOpenControlled,
+  onLeftOpenChange,
+  leftTabRequest,
+  embedded,
+  excerptActionLabel,
+  onExcerpt,
   onOpenChat,
 }: ReaderLayoutProps) {
   usePdfI18n();
 
   const prefs = useReaderPrefs();
+  const isEmbedded = Boolean(embedded);
+  const [localLeftOpen, setLocalLeftOpen] = useState(embedded?.defaultLeftOpen ?? false);
+  const [localLeftTab, setLocalLeftTab] = useState<LeftTab>("toc");
+  const useLocalMargin = embedded?.defaultMarginOpen !== undefined;
+  const [localMarginOpen, setLocalMarginOpen] = useState(embedded?.defaultMarginOpen ?? false);
+  const leftOpen =
+    leftOpenControlled !== undefined
+      ? leftOpenControlled
+      : isEmbedded
+        ? localLeftOpen
+        : prefs.leftOpen;
+  const setLeftOpen = useMemoizedFn((next: boolean) => {
+    if (onLeftOpenChange) {
+      onLeftOpenChange(next);
+      return;
+    }
+    if (isEmbedded) setLocalLeftOpen(next);
+    else prefs.setLeftOpen(next);
+  });
+  const toggleLeft = useMemoizedFn(() => setLeftOpen(!leftOpen));
+  const leftTab = isEmbedded ? localLeftTab : prefs.leftTab;
+  const setLeftTab = useMemoizedFn((next: LeftTab) => {
+    if (isEmbedded) {
+      setLocalLeftTab(next);
+      setLeftOpen(true);
+    } else {
+      prefs.setLeftTab(next);
+    }
+  });
+  useEffect(() => {
+    if (!leftTabRequest) return;
+    setLeftTab(leftTabRequest.tab);
+  }, [leftTabRequest, setLeftTab]);
+  const marginOpen = useLocalMargin ? localMarginOpen : prefs.marginOpen;
+  const toggleMargin = useMemoizedFn(() => {
+    if (useLocalMargin) setLocalMarginOpen(prev => !prev);
+    else useReaderPrefs.getState().toggleMargin();
+  });
+
   const annotations = useReaderAnnotations(pdf.id);
   const bookmarkStore = useReaderBookmarks(pdf.id);
   const sourceFingerprint = usePdfSourceFingerprint(fileBytes);
@@ -221,7 +310,7 @@ export function ReaderLayout({
   const [projectDocModalOpen, setProjectDocModalOpen] = useState(false);
   const [docPickerOpen, setDocPickerOpen] = useState(false);
   const [wbPickerOpen, setWbPickerOpen] = useState(false);
-  const allowDockCompanion = !prepareSendToBoard;
+  const allowDockCompanion = !prepareSendToBoard && !embedded?.hideRelatedAndDock;
   const activeDocKey =
     dockTarget?.kind === "content" ? `${dockTarget.entityKind}:${dockTarget.entityId}` : null;
   const activeWhiteboardId = dockTarget?.kind === "whiteboard" ? dockTarget.whiteboardId : null;
@@ -302,6 +391,9 @@ export function ReaderLayout({
   const currentPageRef = useRef(currentPage);
   currentPageRef.current = currentPage;
   const layoutReady = stageState.pageCount > 0;
+  useEffect(() => {
+    if (stageState.pageCount > 0) onPageCountChange?.(stageState.pageCount);
+  }, [stageState.pageCount, onPageCountChange]);
 
   const pageIndexByObjNum = useMemo(() => {
     const map = new Map<number, number>();
@@ -524,7 +616,7 @@ export function ReaderLayout({
     spreadMode === "none" &&
     stageState.viewRotation === 0 &&
     (!splitOpen || prefs.splitDirection === "vertical");
-  const marginActive = prefs.marginOpen && marginAvailable;
+  const marginActive = marginOpen && marginAvailable;
   const marginWidth = marginActive
     ? viewportWidth > 0
       ? Math.round(Math.min(MARGIN_MAX_PX, Math.max(MARGIN_MIN_PX, viewportWidth * 0.27)))
@@ -633,6 +725,7 @@ export function ReaderLayout({
     forward: handleJumpForward,
     toDestination: jumpToDestination,
     toCitation: navigateToTarget,
+    toTextSearch: navigateToTextSearch,
   } = jumpNavigation;
 
   const {
@@ -713,6 +806,27 @@ export function ReaderLayout({
     handledJump.current = jumpTarget;
     void navigateToTarget(jumpTarget);
   }, [jumpTarget, layoutReady, navigateToTarget]);
+
+  const handledTextJumpSeq = useRef<number | null>(null);
+  useEffect(() => {
+    if (!jumpTextFallback || !layoutReady || handledTextJumpSeq.current === jumpTextFallback.seq) {
+      return;
+    }
+    handledTextJumpSeq.current = jumpTextFallback.seq;
+    let active = true;
+    let completed = false;
+    void navigateToTextSearch(jumpTextFallback.snippet).then(outcome => {
+      if (!active) return;
+      completed = outcome !== "cancelled";
+      if (outcome === "found") jumpTextFallback.onFound?.();
+      if (outcome === "not_found") jumpTextFallback.onNotFound?.();
+    });
+    return () => {
+      active = false;
+      jumpNavigation.cancel();
+      if (!completed) handledTextJumpSeq.current = null;
+    };
+  }, [jumpTextFallback, layoutReady, navigateToTextSearch, jumpNavigation]);
 
   const jumpToRecord = useMemoizedFn((record: PdfAnnotation) => {
     selection.clear();
@@ -1210,11 +1324,36 @@ export function ReaderLayout({
         }
       : undefined,
     insertToDocLabel:
-      allowDockCompanion && dockTarget?.kind === "content"
-        ? pdfText("dock.insertTo", { title: pdfValue(dockTarget.title) })
-        : undefined,
-    insertSelectionToDoc:
-      allowDockCompanion && dockTarget?.kind === "content"
+      onExcerpt && excerptActionLabel
+        ? excerptActionLabel
+        : allowDockCompanion && dockTarget?.kind === "content"
+          ? pdfText("dock.insertTo", { title: pdfValue(dockTarget.title) })
+          : undefined,
+    insertSelectionToDoc: onExcerpt
+      ? () => {
+          const scope = captureActionScope();
+          const selectedPages = selection.listSelectedPages();
+          const firstPageRef = selectedPages[0];
+          const pageIndex = firstPageRef
+            ? (pageIndexByObjNumRef.current.get(firstPageRef.objectNumber) ??
+              currentPageRef.current - 1)
+            : currentPageRef.current - 1;
+          void insertPdfSelectionExcerpt(
+            readSelectedText,
+            (text, actionScope) =>
+              onExcerpt({ pdfId: pdf.id, pageNumber: pageIndex + 1, text }, actionScope),
+            scope
+          )
+            .then(ok => {
+              if (ok) selection.clear();
+            })
+            .catch(error => {
+              if (!isMaterialActionActive(scope)) return;
+              console.error("[pdf-reader] 摘录选区失败", error);
+              toast.error(pdfText("feedback.noteSaveFailed"));
+            });
+        }
+      : allowDockCompanion && dockTarget?.kind === "content"
         ? () => {
             const targetDoc = dockTarget;
             const selectedPages = selection.listSelectedPages();
@@ -1238,8 +1377,30 @@ export function ReaderLayout({
             });
           }
         : undefined,
-    insertNewAreaToDoc:
-      allowDockCompanion && dockTarget?.kind === "content"
+    insertNewAreaToDoc: onExcerpt
+      ? () => {
+          const scope = captureActionScope();
+          void uploadPdfSnapshot(captureSnapshotInfo, scope)
+            .then(async area => {
+              if (!area || !isMaterialActionActive(scope)) return;
+              const ok = await onExcerpt(
+                {
+                  pdfId: pdf.id,
+                  pageNumber: area.pageIndex + 1,
+                  text: "",
+                  imageUrl: area.captureUrl,
+                },
+                scope
+              );
+              if (ok && isMaterialActionActive(scope)) readerInteraction.clearSnapshot();
+            })
+            .catch(error => {
+              if (!isMaterialActionActive(scope)) return;
+              console.error("[pdf-reader] 截图上传并摘录失败", error);
+              toast.error(pdfText("feedback.captureUploadFailed"));
+            });
+        }
+      : allowDockCompanion && dockTarget?.kind === "content"
         ? () => {
             const targetDoc = dockTarget;
             const scope = captureActionScope();
@@ -1264,8 +1425,23 @@ export function ReaderLayout({
               });
           }
         : undefined,
-    insertRecordToDoc:
-      allowDockCompanion && dockTarget?.kind === "content"
+    insertRecordToDoc: onExcerpt
+      ? record => {
+          const scope = captureActionScope();
+          if (!isMaterialActionActive(scope)) return;
+          void onExcerpt(
+            {
+              pdfId: pdf.id,
+              pageNumber: annotationPage(record),
+              text: record.type === "area" ? "" : annotationText(record.annotation),
+              note: noteText(record) || undefined,
+              imageUrl: record.areaData?.captureUrl,
+              annotationId: record.id,
+            },
+            scope
+          );
+        }
+      : allowDockCompanion && dockTarget?.kind === "content"
         ? record => {
             const targetDoc = dockTarget;
             void Promise.resolve(
@@ -1692,7 +1868,7 @@ export function ReaderLayout({
           break;
         case "m":
         case "M":
-          useReaderPrefs.getState().toggleMargin();
+          toggleMargin();
           break;
         case "h":
         case "H":
@@ -1730,6 +1906,7 @@ export function ReaderLayout({
     toggleContinuousHighlight,
     toggleSplitView,
     toggleSpread,
+    toggleMargin,
     readerInteraction,
     sync,
     handleJumpBack,
@@ -1753,9 +1930,9 @@ export function ReaderLayout({
       <SelectionClipboard target={rootRef} />
       <div ref={rootRef} className="bg-surface flex min-h-0 min-w-0 flex-1">
         <LeftPanel
-          open={prefs.leftOpen}
-          tab={prefs.leftTab}
-          onTabChange={prefs.setLeftTab}
+          open={leftOpen}
+          tab={leftTab}
+          onTabChange={setLeftTab}
           outline={outline}
           outlineSource={outlineSource}
           onBuildIndexForOutline={
@@ -2094,14 +2271,14 @@ export function ReaderLayout({
               onRotate={() => stage.rotateViewBy(90)}
               night={prefs.nightPage}
               onToggleNight={prefs.toggleNightPage}
-              margin={prefs.marginOpen}
+              margin={marginOpen}
               marginAvailable={marginAvailable}
               marginUnavailableLabel={pdfText(
                 splitOpen && prefs.splitDirection === "horizontal"
                   ? "note.marginUnavailableSplit"
                   : "note.marginUnavailable"
               )}
-              onToggleMargin={prefs.toggleMargin}
+              onToggleMargin={toggleMargin}
               onFullscreen={toggleFullscreen}
               onExport={() => setExportDialog({ open: true, initialTab: "pdf" })}
               nativeAnnotationCount={nativeCandidates.length}
@@ -2117,8 +2294,8 @@ export function ReaderLayout({
                     }
                   : undefined
               }
-              onToggleLeft={leftToggleInHud ? prefs.toggleLeft : undefined}
-              leftOpen={prefs.leftOpen}
+              onToggleLeft={leftToggleInHud ? toggleLeft : undefined}
+              leftOpen={leftOpen}
               related={allowDockCompanion ? related : undefined}
               activeDocKey={activeDocKey}
               activeWhiteboardId={activeWhiteboardId}

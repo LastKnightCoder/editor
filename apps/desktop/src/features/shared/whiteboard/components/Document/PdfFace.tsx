@@ -10,7 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import { FileWarning } from "lucide-react";
 import { cn, toast } from "@tau/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { bindDatabaseCommands } from "@/services/command-context";
+import { getDatabaseConnection } from "@/services/command-context";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
 import { getPdfById, recordPdfPage } from "@/commands";
 import { useDatabaseReady } from "@/features/pdfs/queries";
 import {
@@ -33,6 +34,7 @@ import {
 
 /** A4 宽（PDF 点）：标注坐标按它换算到卡面 */
 const PAGE_POINTS = 595;
+const PAGE_TURN_COMMANDS = { getPdfById, recordPdfPage };
 /** 位图按卡片在屏幕上的宽度渲染，再乘设备像素比 */
 const pixelWidth = (element: DocumentElement, zoom: number) =>
   element.width * zoom * (typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
@@ -169,26 +171,27 @@ export function PdfPageTurnLayer() {
   const board = useBoard();
   const client = useQueryClient();
   const { database } = useDatabaseReady();
+  const { commands, connectionId } = useDatabaseCommands(PAGE_TURN_COMMANDS, database);
   useEffect(() => {
     let active = true;
-    const commands = bindDatabaseCommands(
-      { getPdfById, recordPdfPage },
-      { databaseName: database }
-    );
+    const isCurrentConnection = () =>
+      active && getDatabaseConnection(database)?.connectionId === connectionId;
     const onTurn = async ({ id, delta }: { id: string; delta: number }) => {
       const element = board.getElement(id) as DocumentElement | undefined;
       const ref = element?.entityRef;
       if (ref?.kind !== "pdf") return;
       const pdf = await commands.getPdfById(ref.id).catch(() => null);
-      if (!pdf || !active) return;
+      if (!pdf || !isCurrentConnection()) return;
       const pageCount = pdf.pageCount || (await getPdfPageCount(database, pdf).catch(() => null));
-      if (!active) return;
+      if (!isCurrentConnection()) return;
       if (!pageCount) return toast.error(documentReaderTranslator.t("pdf.pageCountFailed"));
       const current =
-        client.getQueryData<number>(lastPageKey(database, pdf.id)) ?? pdf.lastPage ?? 1;
+        client.getQueryData<number>(lastPageKey(database, pdf.id, connectionId)) ??
+        pdf.lastPage ??
+        1;
       const next = Math.max(1, Math.min(pageCount, Math.min(current, pageCount) + delta));
       if (next === current) return;
-      syncLastPage(client, database, pdf.id, next);
+      syncLastPage(client, database, pdf.id, next, connectionId);
       await commands
         .recordPdfPage(pdf.id, next)
         .catch(() => toast.error(documentReaderTranslator.t("pdf.pageSaveFailed")));
@@ -198,6 +201,6 @@ export function PdfPageTurnLayer() {
       active = false;
       board.off(DOCUMENT_TURN_PAGE_EVENT, onTurn);
     };
-  }, [board, client, database]);
+  }, [board, client, database, commands, connectionId]);
   return null;
 }

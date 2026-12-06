@@ -11,6 +11,7 @@ import {
   NotebookPen,
   type LucideIcon,
 } from "lucide-react";
+import { isElectron } from "@/electron";
 import type { VLResource, VLResourceType } from "@/types/vibe-learning";
 import { remoteResourceToLocal } from "@/utils";
 import { openFileWithDefaultApp } from "@/commands/file";
@@ -61,11 +62,12 @@ export const isDocument = (resource: VLResource) =>
   resource.sourceType !== "material" &&
   DOCUMENT_TYPES.includes(resource.resourceType);
 
-/** 能在阅读区打开：音视频 / 网页 / 图片 / 笔记 / 外部材料，以及已转换出文本的文档 */
+/** 能在阅读区打开：音视频 / 网页 / 图片 / 笔记 / 外部材料 / 桌面端原件 PDF，以及已转换出文本的文档 */
 export const canOpenInStage = (resource: VLResource) =>
   resource.sourceType === "note" ||
   resource.sourceType === "material" ||
   isInlineMediaType(resource.resourceType) ||
+  (isElectron && resource.resourceType === "pdf" && Boolean(resource.originalPath)) ||
   (isDocument(resource) && !!resource.markdownPath);
 
 export async function openResourceExternally(resource: VLResource) {

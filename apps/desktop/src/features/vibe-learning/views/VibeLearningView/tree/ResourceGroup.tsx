@@ -12,6 +12,7 @@ import {
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import {
+  BookOpen,
   Check,
   Clapperboard,
   FileText,
@@ -31,6 +32,7 @@ import { useMemoizedFn } from "ahooks";
 import { useDrag, useDrop } from "react-dnd";
 import { ConfirmDialog, IconButton, Menu, Tooltip, cn, toast } from "@tau/ui";
 
+import { isElectron } from "@/electron";
 import type { VLResource, VLResourceCardSummary, VLResourceStatus } from "@/types/vibe-learning";
 import { useResourcesStatus, statusConfig } from "@/hooks/useVibeLearningStatus";
 import {
@@ -56,6 +58,9 @@ const t = notebookTranslator.t;
 
 const ADD_SOURCES: { tab: AddResourceTab; icon: typeof FileText; label: NotebookMessageKey }[] = [
   { tab: "file", icon: FileText, label: "resource.addFile" },
+  ...(isElectron
+    ? [{ tab: "pdf" as const, icon: BookOpen, label: "resource.addPdfLibrary" as const }]
+    : []),
   { tab: "url", icon: Globe, label: "resource.addWeb" },
   { tab: "video", icon: Clapperboard, label: "resource.addVideo" },
   { tab: "note", icon: NotebookPen, label: "resource.addNote" },

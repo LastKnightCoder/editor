@@ -84,6 +84,7 @@ vi.mock("../../reader/PdfReader", () => ({
   },
 }));
 vi.mock("@/commands", () => ({
+  getPdfById: async (id: number) => fixture.pdfs.get(id) ?? null,
   recordPdfOpen: fixture.recordOpen,
   recordPdfPage: fixture.recordPage,
   patchPdfMeta: fixture.patchMeta,

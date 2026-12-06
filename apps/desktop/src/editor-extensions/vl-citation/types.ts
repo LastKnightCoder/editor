@@ -12,6 +12,8 @@ export interface VLCitationElement {
   startOffset?: number;
   endOffset?: number;
   timeMs?: number;
+  page?: number;
+  annotationId?: number;
   label?: string;
   previewText?: string;
   children: FormattedText[];

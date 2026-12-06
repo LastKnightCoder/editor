@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { MoreHorizontal, Sparkles } from "lucide-react";
+import { ChevronDown, MoreHorizontal, Sparkles } from "lucide-react";
 import { Button, IconButton, Menu, Tooltip } from "@tau/ui";
 import {
   notebookOutputIcon,
@@ -15,12 +15,70 @@ import {
 
 const t = notebookTranslator.t;
 
-interface QuickGenerateBarProps {
+interface QuickGenerateProps {
   onGenerate: (key: GenerateAppKey) => void;
   onGenerateOutput: (output: RegisteredPluginNotebookOutput) => void;
 }
 
-export function QuickGenerateBar({ onGenerate, onGenerateOutput }: QuickGenerateBarProps) {
+/** 原件 PDF 模式下收进 StageHeader 右侧的轻菜单，把底部空间完全让给 PDF HUD。 */
+export function GenerateMenuButton({ onGenerate, onGenerateOutput }: QuickGenerateProps) {
+  useNotebookI18n();
+  const outputs = useNotebookOutputs();
+
+  return (
+    <Menu
+      align="end"
+      trigger={
+        <button
+          type="button"
+          aria-label={t("pdf.generateAction")}
+          className="text-tau-sm bg-accent-soft text-accent-text hover:bg-selected inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] px-2.5 font-medium whitespace-nowrap transition-colors"
+        >
+          <Sparkles className="size-3.5" strokeWidth={1.75} />
+          <span className="hidden @[480px]/resource-stage:inline">{t("pdf.generateAction")}</span>
+          <ChevronDown
+            className="hidden size-3 opacity-75 @[480px]/resource-stage:block"
+            strokeWidth={2}
+          />
+        </button>
+      }
+    >
+      {QUICK_GENERATE_OUTPUTS.map(app => (
+        <Menu.Item
+          key={app.key}
+          icon={<app.icon className="size-4" strokeWidth={1.75} />}
+          onSelect={() => onGenerate(app.key)}
+        >
+          {app.label}
+        </Menu.Item>
+      ))}
+      <Menu.Separator />
+      {MORE_GENERATE_OUTPUTS.map(app => (
+        <Menu.Item
+          key={app.key}
+          icon={<app.icon className="size-4" strokeWidth={1.75} />}
+          onSelect={() => onGenerate(app.key)}
+        >
+          {app.label}
+        </Menu.Item>
+      ))}
+      {outputs.map(output => {
+        const Icon = notebookOutputIcon(output);
+        return (
+          <Menu.Item
+            key={output.id}
+            icon={<Icon className="size-4" strokeWidth={1.75} />}
+            onSelect={() => onGenerateOutput(output)}
+          >
+            {output.definition.title}
+          </Menu.Item>
+        );
+      })}
+    </Menu>
+  );
+}
+
+export function QuickGenerateBar({ onGenerate, onGenerateOutput }: QuickGenerateProps) {
   useNotebookI18n();
   const outputs = useNotebookOutputs();
 

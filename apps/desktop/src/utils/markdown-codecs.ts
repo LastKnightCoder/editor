@@ -109,6 +109,8 @@ const vlCitationSerializer: Serializer = {
       startOffset: typeof element.startOffset === "number" ? element.startOffset : undefined,
       endOffset: typeof element.endOffset === "number" ? element.endOffset : undefined,
       timeMs: typeof element.timeMs === "number" ? element.timeMs : undefined,
+      page: typeof element.page === "number" ? element.page : undefined,
+      annotationId: typeof element.annotationId === "number" ? element.annotationId : undefined,
       label: typeof element.label === "string" ? element.label : undefined,
       previewText: typeof element.previewText === "string" ? element.previewText : undefined,
     } satisfies VLCitationTarget),

@@ -76,6 +76,8 @@ export const markdownCustomDirectives: Record<
     const startOffset = nonNegativeInt(attributes.startOffset);
     const endOffset = nonNegativeInt(attributes.endOffset);
     const timeMs = nonNegativeInt(attributes.timeMs);
+    const page = positiveInt(attributes.page);
+    const annotationId = positiveInt(attributes.annotationId);
 
     return {
       type: "vl-citation",
@@ -87,6 +89,8 @@ export const markdownCustomDirectives: Record<
       ...(startOffset !== undefined ? { startOffset } : {}),
       ...(endOffset !== undefined ? { endOffset } : {}),
       ...(timeMs !== undefined ? { timeMs } : {}),
+      ...(page !== undefined ? { page } : {}),
+      ...(annotationId !== undefined ? { annotationId } : {}),
       children: [{ type: "formatted", text: "" }],
     } as unknown as Descendant;
   },

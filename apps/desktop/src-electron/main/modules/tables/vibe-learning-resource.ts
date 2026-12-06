@@ -277,7 +277,8 @@ export default class VibeLearningResourceTable {
         original_path = ?,
         markdown_path = ?,
         file_size = ?,
-        duration = ?
+        duration = ?,
+        source_meta_info = ?
       WHERE id = ?
     `);
 
@@ -288,6 +289,7 @@ export default class VibeLearningResourceTable {
       params.markdownPath !== undefined ? params.markdownPath : existing.markdownPath,
       params.fileSize ?? existing.fileSize,
       params.duration ?? existing.duration,
+      params.sourceMetaInfo !== undefined ? params.sourceMetaInfo : existing.sourceMetaInfo,
       params.id
     );
 

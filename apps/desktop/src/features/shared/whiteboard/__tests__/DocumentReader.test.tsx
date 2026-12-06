@@ -268,7 +268,8 @@ describe("文档阅读纸", () => {
     await act(async () => {
       for (const node of [first, next])
         board.apply({ type: "insert_node", path: [board.children.length], node });
-      syncLastPage(client, "db", 42, 8);
+      syncLastPage(client, "db", 41, 2, undefined);
+      syncLastPage(client, "db", 42, 8, undefined);
       getDocumentReaderStore(board).setState({ focus: { annotationId: 77, nonce: 1 } });
       board.select([first.id]);
       board.emit(DOCUMENT_OPEN_EVENT, first.id);

@@ -136,4 +136,19 @@ describe("跳转导航", () => {
     expect(ctx.position()?.x).toBeCloseTo(origin?.x ?? 0, 1);
     expect(ctx.position()?.y).toBeCloseTo(origin?.y ?? 0, 1);
   });
+
+  it("无页码全文搜索命中后记录跳转历史，未命中返回 not_found，取消返回 cancelled", async () => {
+    const ctx = setup();
+    const found = await ctx.navigation.toTextSearch("target citation appears here");
+    expect(found).toBe("found");
+    expect(ctx.history().entries.length).toBe(2);
+    expect(ctx.history().entries.at(-1)?.y).toBeGreaterThan(600);
+
+    const missing = await ctx.navigation.toTextSearch("phrase definitely absent from fixture");
+    expect(missing).toBe("not_found");
+
+    const pending = ctx.navigation.toTextSearch("alpha beta");
+    ctx.navigation.cancel();
+    expect(await pending).toBe("cancelled");
+  });
 });

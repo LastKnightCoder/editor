@@ -190,3 +190,26 @@ it("报告导出可独立阅读且不携带定位身份或桥接脚本", () => {
   expect(html).not.toMatch(/:vlref|private\.db|data-vlref|postMessage/);
   expect(doc.querySelector("script, button")).toBeNull();
 });
+
+it("报告编辑不能借用保留引用的身份改写范围外 PDF 页码或标注", () => {
+  const origin = { databaseName: "main.db", projectId: 1 };
+  const old = ":vlref[原引用]{resourceId=1 page=3 annotationId=99}";
+  const html = sanitizeVLCitationsInHtml(
+    `<p>${old} :vlref[改页码]{resourceId=1 page=200 annotationId=99} :vlref[改标注]{resourceId=1 page=3 annotationId=8888} :vlref[范围内]{resourceId=2 page=5}</p>`,
+    {
+      ...origin,
+      allowedResourceIds: [2],
+      retainedCitations: collectReportCitations(`<p>${old}</p>`, origin),
+    }
+  );
+  expect(
+    collectReportCitations(html, origin).map(({ resourceId, page, annotationId }) => ({
+      resourceId,
+      page,
+      annotationId,
+    }))
+  ).toEqual([
+    { resourceId: 1, page: 3, annotationId: 99 },
+    { resourceId: 2, page: 5, annotationId: undefined },
+  ]);
+});

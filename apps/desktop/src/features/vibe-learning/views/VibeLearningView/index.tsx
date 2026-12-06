@@ -38,15 +38,15 @@ import { OutputGroup, type OutputGroupRef } from "./tree/OutputGroup";
 import { TaskStage } from "./stage/TaskStage";
 import { useNoteTask, usePluginOutputTask, useVLTaskStore } from "./tasks/store";
 import { ResourceStage } from "./stage/ResourceStage";
-import {
-  appendExcerptToNotebookNote,
-  type ExcerptTargetOption,
-  type ReadingExcerptPayload,
-} from "./stage/readingExcerpt";
+import { appendExcerptToNotebookNote, type ReadingExcerptHandler } from "./stage/readingExcerpt";
 import type { CitationJumpRequest } from "./stage/MarkdownReader";
 import NoteEditorView from "./stage/NoteEditorView";
 import { PluginOutputStage } from "./stage/PluginOutputStage";
+import { isElectron } from "@/electron";
 import { canOpenInStage, isInlineMediaType, openResourceExternally } from "./resourceKinds";
+import type { PdfStageLiveStatus } from "./stage/viewers/PdfResourceViewer";
+import { isMaterialActionActive } from "@/services/material-action-scope";
+import { canUseNativePdfStage } from "./stage/viewers/pdfResourceBridge";
 import { useNotebookChatScope } from "./useNotebookChatScope";
 import { useResourceCards } from "./useResourceCards";
 import { NotebookSearchDialog } from "./search/NotebookSearchDialog";
@@ -127,6 +127,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
     `vibe-learning-opened-${mainDbName}-${projectId}`,
     { defaultValue: null }
   );
+  const [activePdfStatus, setActivePdfStatus] = useState<PdfStageLiveStatus | null>(null);
   const [preferredExcerptNoteId, setPreferredExcerptNoteId] = useLocalStorageState<number | null>(
     `vibe-learning-excerpt-note-${mainDbName}-${projectId}`,
     { defaultValue: null }
@@ -251,6 +252,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
     if (
       !resource.markdownPath &&
       !isInlineMediaType(resource.resourceType) &&
+      !canUseNativePdfStage(resource, isElectron) &&
       resource.sourceType !== "note"
     ) {
       toast.info(t("citation.unavailable"));
@@ -274,6 +276,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
 
   useEffect(() => {
     setChatQuote(null);
+    setActivePdfStatus(null);
   }, [mainDbName, projectId, opened?.kind, openedId]);
 
   useEffect(() => {
@@ -302,8 +305,8 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
     setChatOpen(true);
   });
 
-  const handleExcerptQuote = useMemoizedFn(
-    async (excerpt: ReadingExcerptPayload, target: ExcerptTargetOption) => {
+  const handleExcerptQuote = useMemoizedFn<ReadingExcerptHandler>(
+    async (excerpt, target, scope) => {
       try {
         const result = await appendExcerptToNotebookNote({
           mainDbName,
@@ -313,7 +316,9 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
           preferredNoteId: preferredExcerptNoteId ?? null,
           defaultTitle: t("excerpt.defaultNoteTitle"),
           excerpt,
+          scope,
         });
+        if (scope && !isMaterialActionActive(scope)) return false;
         setPreferredExcerptNoteId(result.note.id);
         setDraftNote(result.note);
         void refreshNotes();
@@ -325,6 +330,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
         });
         return true;
       } catch (error) {
+        if (scope && !isMaterialActionActive(scope)) return false;
         console.error("Failed to save reading excerpt:", error);
         toast.error(t("excerpt.saveFailed"));
         return false;
@@ -489,6 +495,14 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
         id: openedResource.id,
         title: openedResource.name,
         resourceType: openedResource.resourceType,
+        ...(activePdfStatus
+          ? {
+              currentPage: activePdfStatus.currentPage,
+              totalPages: activePdfStatus.totalPages,
+              pdfAnnotationCount: activePdfStatus.annotationCount,
+              pdfAnnotationsBlock: activePdfStatus.annotationsBlock,
+            }
+          : {}),
       }
     : openedNote
       ? {
@@ -668,6 +682,8 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
                     cardsReady={resourceCardsStatus === "ready"}
                     onOpenUpgrade={() => resourceGroupRef.current?.openUpgrade("cards-only")}
                     onJumpSection={handleCitationClick}
+                    onPdfStatusChange={setActivePdfStatus}
+                    onResourceLinked={refreshResources}
                   />
                 ) : openedPluginOutput ? (
                   <PluginOutputStage

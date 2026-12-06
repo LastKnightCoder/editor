@@ -23,6 +23,7 @@ export const VLCitation = memo(({ attributes, element, children }: VLCitationPro
     startLine: element.startLine,
     endLine: element.endLine,
     timeMs: element.timeMs,
+    page: element.page,
   });
 
   const shortLabel = element.label?.trim()
@@ -55,6 +56,8 @@ export const VLCitation = memo(({ attributes, element, children }: VLCitationPro
       startOffset: element.startOffset,
       endOffset: element.endOffset,
       timeMs: element.timeMs,
+      page: element.page,
+      annotationId: element.annotationId,
       label: element.label,
       previewText: element.previewText,
     });

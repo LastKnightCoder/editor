@@ -15,6 +15,20 @@ import type { PdfQuote } from "./annotationModel";
 
 type TakeSnapshot = ReturnType<typeof createReaderInteraction>["takeSnapshot"];
 
+export async function insertPdfSelectionExcerpt(
+  readText: () => Promise<string>,
+  insert: (text: string, scope: MaterialActionScope) => Promise<boolean> | boolean,
+  scope: MaterialActionScope
+): Promise<boolean> {
+  assertMaterialActionActive(scope);
+  const text = await readText();
+  assertMaterialActionActive(scope);
+  if (!text) return false;
+  const saved = await insert(text, scope);
+  assertMaterialActionActive(scope);
+  return saved;
+}
+
 export async function preparePdfQuickAiQuote(bubble: QuickAiBubbleState): Promise<PdfQuote> {
   assertMaterialActionActive(bubble.scope);
   let imageUrl = bubble.sourceImageUrl;

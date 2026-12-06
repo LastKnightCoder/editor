@@ -7,6 +7,7 @@ import {
 } from "@/features/vibe-learning/i18n";
 import { memo, useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 import {
+  BookOpen,
   Check,
   Clapperboard,
   FileText,
@@ -49,7 +50,25 @@ import {
 import { useVideoSelectorI18n } from "@/services/video-selector.i18n";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { buildOnlineVideoMeta } from "@/types/online-video";
+import { importPdf, savePdfThumbnail } from "@/commands";
+import { isElectron } from "@/electron";
+import { SelectPdfDialog } from "@/features/pdfs/components/SelectPdfDialog";
+import { sanitizePdfMetadata } from "@/features/pdfs/model";
+import { invalidatePdfMeta } from "@/features/pdfs/queries";
+import { pdfSourceFingerprint } from "@/features/pdfs/reader/nativeAnnotationSource";
+import { inspectPdfForImport } from "@/features/pdfs/thumbnails";
+import { queryClient } from "@/queryClient";
+import { bindDatabaseCommands } from "@/services/command-context";
+import { captureLibraryFiles } from "@/services/library-files";
+import {
+  assertMaterialActionActive,
+  captureMaterialActionScope,
+  isMaterialActionActive,
+} from "@/services/material-action-scope";
+import { useDatabaseConnectionId } from "@/hooks/useDatabaseCommands";
+import type { Pdf } from "@/types";
 import type { VLResource, VLResourceType, NoteSourceMeta } from "@/types/vibe-learning";
+import { parsePdfResourceMeta, serializePdfResourceMeta } from "./stage/viewers/pdfResourceBridge";
 const t = notebookTranslator.t;
 
 const ACCEPTED_UPLOAD_TYPES =
@@ -67,7 +86,7 @@ interface AddResourceModalProps {
   initialTab?: AddResourceTab;
 }
 
-export type AddResourceTab = "file" | "url" | "video" | "note";
+export type AddResourceTab = "file" | "pdf" | "url" | "video" | "note";
 type TabType = AddResourceTab;
 type ProcessingStep = "idle" | "fetching" | "extracting" | "saving" | "done";
 type VideoPhase = "idle" | "adding" | "done";
@@ -173,6 +192,8 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
   } = props;
   const notifySuccess = useMemoizedFn(() => onSuccess());
   const closeModal = useMemoizedFn(() => onClose());
+  const connectionId = useDatabaseConnectionId(mainDbName);
+  const sessionRef = useRef<AbortController | null>(null);
 
   // Tab 状态
   const [activeTab, setActiveTab] = useState<TabType>("file");
@@ -275,8 +296,16 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
     videoBatch.running
   );
 
-  // 笔记：关掉本弹窗后打开公共检索（EntityPicker）
+  // 笔记：关掉本弹窗后打开公共检索（EntityPicker）；PDF 库：打开 SelectPdfDialog
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pdfPickerOpen, setPdfPickerOpen] = useState(false);
+  useEffect(() => {
+    const session = new AbortController();
+    sessionRef.current = session;
+    setUploadingCount(0);
+    setPdfPickerOpen(false);
+    return () => session.abort();
+  }, [mainDbName, connectionId]);
 
   // Webview 相关状态（用于加载 SPA 等动态网页）
   const webviewRef = useRef<WebviewRef>(null);
@@ -376,10 +405,23 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
 
   // 文件上传处理
   const handleUpload = useMemoizedFn(async (file: File) => {
+    const scope = captureMaterialActionScope({
+      databaseName: mainDbName,
+      connectionId,
+      signal: sessionRef.current?.signal ?? AbortSignal.abort(),
+    });
+    const commands = bindDatabaseCommands(
+      { captureLibraryFiles, importPdf, savePdfThumbnail, createVLResource, addVLIndexTask },
+      scope
+    );
     setUploadingCount(count => count + 1);
     try {
-      // 1. 上传到云存储
-      const uploadedUrl = await uploadResource(file);
+      assertMaterialActionActive(scope);
+      const { context } = await commands.captureLibraryFiles();
+      assertMaterialActionActive(scope);
+      // 1. 上传到云存储 / 拷贝到库本地资源目录
+      const uploadedUrl = await uploadResource(file, scope.signal, context);
+      assertMaterialActionActive(scope);
       if (!uploadedUrl) {
         // uploadResource 内部吞掉了异常只返回 null，这里给出可行动的指向
         throw new NotebookUiError(
@@ -388,18 +430,67 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
         );
       }
 
+      const resourceType = getResourceType(file.name);
+      const isRemote = /^https?:\/\//i.test(uploadedUrl);
+      let sourceMetaInfo: string | undefined;
+
+      // PDF 上传同步按 SHA-256 去重入库 pdfs 表，Notebook 与 PDF 库共享原件与标注
+      if (resourceType === "pdf" && isElectron) {
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          assertMaterialActionActive(scope);
+          const contentHash = await pdfSourceFingerprint(bytes);
+          const inspected = await inspectPdfForImport(bytes).catch(() => ({
+            metadata: {},
+            image: null,
+            pageCount: null,
+          }));
+          assertMaterialActionActive(scope);
+          const embedded = sanitizePdfMetadata(inspected.metadata, file.name);
+          const imported = await commands.importPdf({
+            fileName: file.name,
+            filePath: isRemote ? "" : uploadedUrl,
+            isLocal: !isRemote,
+            remoteUrl: isRemote ? uploadedUrl : "",
+            tags: [],
+            category: "",
+            title: embedded.title,
+            author: embedded.author,
+            contentHash,
+          });
+          assertMaterialActionActive(scope);
+          if (imported.created && inspected.image && inspected.pageCount != null) {
+            void commands
+              .savePdfThumbnail(imported.pdf.id, inspected.image, inspected.pageCount)
+              .catch(err =>
+                console.warn(`[notebook-pdf] 保存缩略图失败: id=${imported.pdf.id}`, err)
+              );
+          }
+          sourceMetaInfo = serializePdfResourceMeta({
+            pdfId: imported.pdf.id,
+            linkedFrom: "upload",
+          });
+          void invalidatePdfMeta(queryClient, mainDbName);
+        } catch (pdfError) {
+          assertMaterialActionActive(scope);
+          console.warn("[notebook-pdf] 上传时同步入库 PDF 失败，将在阅读时重试绑定:", pdfError);
+        }
+      }
+
       // 2. 创建资源记录
-      const resource = await createVLResource({
+      const resource = await commands.createVLResource({
         projectId,
         name: file.name,
         originalPath: uploadedUrl,
-        resourceType: getResourceType(file.name),
+        resourceType,
         fileSize: file.size,
-        sourceType: "local",
+        sourceType: isRemote ? "remote" : "local",
+        ...(sourceMetaInfo ? { sourceMetaInfo } : {}),
       });
+      assertMaterialActionActive(scope);
 
       // 3. 添加索引任务
-      await addVLIndexTask({
+      await commands.addVLIndexTask({
         resourceId: resource.id,
         projectId,
         mainDbName,
@@ -407,11 +498,13 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
         resourceName: file.name,
         type: "full",
       });
+      assertMaterialActionActive(scope);
 
       setUploadedFiles(prev => [...prev, file.name]);
       toast.success(t("resource.uploadSuccess", { name: file.name }));
       onSuccess();
     } catch (error) {
+      if (!isMaterialActionActive(scope)) return false;
       console.error("Upload failed:", error);
       // 带上原因：只说「上传失败」的话，图床配错、网络不通、超时都长一个样
       toast.error(
@@ -421,7 +514,7 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
         })
       );
     } finally {
-      setUploadingCount(count => Math.max(0, count - 1));
+      if (isMaterialActionActive(scope)) setUploadingCount(count => Math.max(0, count - 1));
     }
 
     return false; // 阻止默认上传行为
@@ -850,6 +943,74 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
       </div>
     );
 
+  const linkedPdfIds = useMemo(
+    () =>
+      resources
+        .map(r => parsePdfResourceMeta(r.sourceMetaInfo)?.pdfId)
+        .filter((id): id is number => typeof id === "number" && id > 0),
+    [resources]
+  );
+
+  const handleAddFromPdfLibrary = useMemoizedFn(async (pdf: Pdf) => {
+    const scope = captureMaterialActionScope({
+      databaseName: mainDbName,
+      connectionId,
+      signal: sessionRef.current?.signal ?? AbortSignal.abort(),
+    });
+    const commands = bindDatabaseCommands({ createVLResource, addVLIndexTask }, scope);
+    assertMaterialActionActive(scope);
+    const originalPath = pdf.isLocal ? pdf.filePath : pdf.remoteUrl;
+    if (!originalPath) {
+      toast.error(t("resource.addFailed"));
+      return;
+    }
+    const baseName = pdf.fileName?.trim() || `${(pdf.title || "PDF").trim()}.pdf`;
+    const resourceName = baseName.toLowerCase().endsWith(".pdf") ? baseName : `${baseName}.pdf`;
+    const resource = await commands.createVLResource({
+      projectId,
+      name: resourceName,
+      originalPath,
+      resourceType: "pdf",
+      sourceType: pdf.isLocal ? "local" : "remote",
+      sourceMetaInfo: serializePdfResourceMeta({
+        pdfId: pdf.id,
+        linkedFrom: "library",
+      }),
+    });
+    assertMaterialActionActive(scope);
+    await commands.addVLIndexTask({
+      resourceId: resource.id,
+      projectId,
+      mainDbName,
+      originalPath,
+      resourceName,
+      type: "full",
+    });
+    assertMaterialActionActive(scope);
+    setPdfPickerOpen(false);
+    onSuccess();
+    toast.success(t("resource.pdfLibraryAdded", { name: resourceName }));
+  });
+
+  const pdfLibraryTab = (
+    <div className="flex flex-col items-center gap-3 px-6 py-6 text-center">
+      <BookOpen className="text-ink-2 size-5" strokeWidth={1.75} />
+      <p className="text-tau-meta text-ink-2 m-0 max-w-[36ch] leading-relaxed">
+        {t("resource.pickPdfHint")}
+      </p>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={() => {
+          onClose();
+          setPdfPickerOpen(true);
+        }}
+      >
+        {t("resource.pickPdf")}
+      </Button>
+    </div>
+  );
+
   const noteTab = (
     <div className="flex flex-col items-center gap-3 px-6 py-6 text-center">
       <NotebookPen className="text-ink-2 size-5" strokeWidth={1.75} />
@@ -984,11 +1145,15 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
                 disabled={busy}
               >
                 <Segmented.Item value="file" icon={FileText} label={t("resource.file")} />
+                {isElectron && (
+                  <Segmented.Item value="pdf" icon={BookOpen} label={t("resource.pdfLibrary")} />
+                )}
                 <Segmented.Item value="url" icon={Globe} label={t("resource.web")} />
                 <Segmented.Item value="video" icon={Clapperboard} label={t("resource.video")} />
                 <Segmented.Item value="note" icon={NotebookPen} label={t("kind.note")} />
               </Segmented>
               {activeTab === "file" && fileTab}
+              {activeTab === "pdf" && pdfLibraryTab}
               {activeTab === "url" && urlTab}
               {activeTab === "video" && videoTab}
               {activeTab === "note" && noteTab}
@@ -1012,6 +1177,22 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
           }
         }}
       />
+      {pdfPickerOpen && (
+        <SelectPdfDialog
+          open={pdfPickerOpen}
+          title={t("resource.pickPdfTitle")}
+          excludeIds={linkedPdfIds}
+          onCancel={() => setPdfPickerOpen(false)}
+          onConfirm={async pdf => {
+            try {
+              await handleAddFromPdfLibrary(pdf);
+            } catch (err) {
+              toast.error(notebookError(err, "resource.addFailed"));
+              throw err;
+            }
+          }}
+        />
+      )}
     </>
   );
 });

@@ -30,7 +30,17 @@ import {
 import type { ExtraProps } from "react-markdown";
 import { useMemoizedFn } from "ahooks";
 import "katex/dist/katex.min.css";
-import { Check, ChevronDown, Eye, FilePlus2, Layers, Loader2, SquarePen, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Eye,
+  FilePlus2,
+  Highlighter,
+  Layers,
+  Loader2,
+  SquarePen,
+  X,
+} from "lucide-react";
 
 import type { EditTextHandle } from "@tau/ui";
 import ChatDropdownSelector from "@/components/ChatDropdownSelector";
@@ -57,6 +67,7 @@ import type { NotebookChatScope } from "./useNotebookChatScope";
 
 import { useVibeLearningChat } from "./useVibeLearningChat";
 import { useResourceCards } from "./useResourceCards";
+import LocalImage from "@/components/LocalImage";
 import { IconButton, Loading, Popover, Tooltip, cn, toast } from "@tau/ui";
 const t = notebookTranslator.t;
 
@@ -110,9 +121,11 @@ function VlCitationBadge({
   const startOffset = toOptionalInt(data["data-start-offset"]);
   const endOffset = toOptionalInt(data["data-end-offset"]);
   const timeMs = toOptionalInt(data["data-time-ms"]);
+  const page = toOptionalInt(data["data-page"]);
+  const annotationId = toOptionalInt(data["data-annotation-id"]);
   const label = String(data["data-label"] || textOf(children)).trim();
   const previewText = String(data["data-preview-text"] || "").trim();
-  const locationText = formatVLCitationLocation({ startLine, endLine, timeMs });
+  const locationText = formatVLCitationLocation({ startLine, endLine, timeMs, page });
   const shortName = resource?.name.replace(/\.[^.]+$/, "");
   const markerText = shortName
     ? locationText
@@ -130,6 +143,8 @@ function VlCitationBadge({
     startOffset,
     endOffset,
     timeMs,
+    page,
+    annotationId,
     previewText: previewText || label || undefined,
     label: label || undefined,
   };
@@ -210,6 +225,10 @@ export interface ActiveReadingContext {
   id: number;
   title: string;
   resourceType?: string;
+  currentPage?: number;
+  totalPages?: number | null;
+  pdfAnnotationCount?: number;
+  pdfAnnotationsBlock?: string;
 }
 
 export interface NotebookChatQuote {
@@ -217,6 +236,7 @@ export interface NotebookChatQuote {
   sourceName: string;
   locationLabel?: string;
   text: string;
+  imageUrl?: string;
 }
 
 const textOf = (node: ReactNode): string => {
@@ -232,7 +252,7 @@ const toOptionalInt = (value: unknown): number | undefined => {
   return Number.isInteger(parsed) ? parsed : undefined;
 };
 
-/** 将当前划词引用片段合并到本次发送的消息前 */
+/** 将当前划词引用片段（含可选区域截图）合并到本次发送的消息前 */
 const applyQuoteToMessage = (
   content: MessageContentItem[],
   quote: NotebookChatQuote
@@ -245,19 +265,32 @@ const applyQuoteToMessage = (
   const excerpt = quote.text
     .trim()
     .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
     .map(line => `> ${line}`)
     .join("\n");
-  const prefix = `${header}\n${excerpt}\n\n`;
+  const prefix = excerpt ? `${header}\n${excerpt}\n\n` : `${header}\n\n`;
 
   const firstTextIndex = content.findIndex(item => item.type === "text");
+  let next: MessageContentItem[];
   if (firstTextIndex < 0) {
-    return [{ type: "text", text: prefix.trimEnd() }, ...content];
+    next = [{ type: "text", text: prefix.trimEnd() }, ...content];
+  } else {
+    const firstText = content[firstTextIndex];
+    if (firstText?.type === "text" && firstText.text.startsWith(prefix)) {
+      next = [...content];
+    } else {
+      next = content.map((item, idx) =>
+        idx === firstTextIndex && item.type === "text"
+          ? { ...item, text: prefix + item.text }
+          : item
+      );
+    }
   }
-  const firstText = content[firstTextIndex];
-  if (firstText?.type === "text" && firstText.text.startsWith(prefix)) return content;
-  return content.map((item, idx) =>
-    idx === firstTextIndex && item.type === "text" ? { ...item, text: prefix + item.text } : item
-  );
+  if (quote.imageUrl) {
+    next = [...next, { type: "image", image: quote.imageUrl, path: quote.imageUrl }];
+  }
+  return next;
 };
 
 /**
@@ -328,16 +361,33 @@ const buildVLTurnContext = (params: {
   isScoped: boolean;
   totalReadyCount: number;
   activeReading: ActiveReadingContext | null;
+  includePdfAnnotations?: boolean;
   cardMap?: Map<number, VLResourceCardSummary>;
 }): string | null => {
-  const { resources, isScoped, totalReadyCount, activeReading, cardMap } = params;
+  const {
+    resources,
+    isScoped,
+    totalReadyCount,
+    activeReading,
+    includePdfAnnotations = true,
+    cardMap,
+  } = params;
   const blocks: string[] = [];
 
   if (activeReading) {
     if (activeReading.kind === "resource") {
+      const pageHint =
+        typeof activeReading.currentPage === "number" && activeReading.currentPage > 0
+          ? activeReading.totalPages
+            ? `，当前第 ${activeReading.currentPage}/${activeReading.totalPages} 页`
+            : `，当前第 ${activeReading.currentPage} 页`
+          : "";
       blocks.push(
-        `当前正在阅读：资料「${shorten(activeReading.title, 160)}」（resourceId: ${activeReading.id}${activeReading.resourceType ? `, 类型: ${activeReading.resourceType}` : ""}）。当用户提到「这份资料 / 这一篇 / 当前文档」时，默认指向该资料。`
+        `当前正在阅读：资料「${shorten(activeReading.title, 160)}」（resourceId: ${activeReading.id}${activeReading.resourceType ? `, 类型: ${activeReading.resourceType}` : ""}${pageHint}）。当用户提到「这份资料 / 这一篇 / 当前文档」时，默认指向该资料。`
       );
+      if (includePdfAnnotations && activeReading.pdfAnnotationsBlock?.trim()) {
+        blocks.push(activeReading.pdfAnnotationsBlock.trim());
+      }
     } else {
       blocks.push(`当前正在阅读：Notebook 产物笔记「${shorten(activeReading.title, 160)}」。`);
     }
@@ -447,11 +497,13 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const isConnected = useDatabaseConnected();
 
-  // 当前阅读上下文默认附带，点胶囊 × 可临时屏蔽，切换阅读条目时恢复附带
+  // 当前阅读上下文与 PDF 标注默认附带，点胶囊可临时屏蔽，切换阅读条目时恢复附带
   const [includeReading, setIncludeReading] = useState(true);
+  const [includePdfAnnotations, setIncludePdfAnnotations] = useState(true);
   const activeReadingKey = activeReading ? `${activeReading.kind}:${activeReading.id}` : "";
   useEffect(() => {
     setIncludeReading(true);
+    setIncludePdfAnnotations(true);
   }, [activeReadingKey]);
 
   const [scopePopoverOpen, setScopePopoverOpen] = useState(false);
@@ -492,6 +544,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
       isScoped: scope.isScoped,
       totalReadyCount: scope.readyResources.length,
       activeReading: includeReading ? (activeReading ?? null) : null,
+      includePdfAnnotations,
       cardMap: resourceCardMap,
     })
   );
@@ -703,12 +756,21 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
         {quote && (
           <div className="flex flex-col gap-1.5">
             <div className="bg-surface border-line-1 rounded-tau-md flex items-start gap-2 border px-2.5 py-2">
+              {quote.imageUrl && (
+                <LocalImage
+                  url={quote.imageUrl}
+                  alt={quote.sourceName}
+                  className="border-line-2 size-10 shrink-0 rounded-[5px] border object-cover"
+                />
+              )}
               <div className="min-w-0 flex-1">
                 <div className="text-tau-meta text-ink-3 truncate tabular-nums">
                   {quote.sourceName}
                   {quote.locationLabel ? ` · ${quote.locationLabel}` : ""}
                 </div>
-                <div className="text-tau-sm text-ink-2 line-clamp-2">{quote.text}</div>
+                {quote.text && (
+                  <div className="text-tau-sm text-ink-2 line-clamp-2">{quote.text}</div>
+                )}
               </div>
               <IconButton
                 title={t("reading.removeQuote")}
@@ -815,6 +877,9 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
                   <Eye className="text-accent-text size-3 shrink-0" strokeWidth={1.75} />
                   <span className="truncate">
                     {t("reading.current", { title: activeReading.title })}
+                    {typeof activeReading.currentPage === "number" && activeReading.currentPage > 0
+                      ? ` · P${activeReading.currentPage}`
+                      : ""}
                   </span>
                   <button
                     type="button"
@@ -837,6 +902,33 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
                   <span className="truncate">{t("reading.ignored")}</span>
                 </button>
               ))}
+
+            {activeReading &&
+              includeReading &&
+              typeof activeReading.pdfAnnotationCount === "number" &&
+              activeReading.pdfAnnotationCount > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={includePdfAnnotations}
+                  title={
+                    includePdfAnnotations
+                      ? t("pdf.chatAnnotationsOnHint")
+                      : t("pdf.chatAnnotationsOffHint")
+                  }
+                  onClick={() => setIncludePdfAnnotations(prev => !prev)}
+                  className={cn(
+                    "text-tau-micro ease-tau-out inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 transition-colors duration-[150ms]",
+                    includePdfAnnotations
+                      ? "border-accent/30 bg-accent-soft text-accent-text font-medium"
+                      : "border-line-1 text-ink-3 hover:bg-hover hover:text-ink-2 border-dashed"
+                  )}
+                >
+                  <Highlighter className="size-3 shrink-0" strokeWidth={1.75} />
+                  <span className="tabular-nums">
+                    {t("pdf.chatAnnotationsPill", { count: activeReading.pdfAnnotationCount })}
+                  </span>
+                </button>
+              )}
           </div>
         )}
       </div>

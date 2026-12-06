@@ -4,7 +4,7 @@ import { Popover } from "@tau/ui";
 import { notebookTranslator, useNotebookI18n } from "@/features/vibe-learning/i18n";
 import type { VLNote } from "@/types/vibe-learning";
 import type { NotebookChatQuote } from "../ChatPanel";
-import type { ExcerptTargetOption, ReadingExcerptPayload } from "./readingExcerpt";
+import type { ExcerptTargetOption, ReadingExcerptHandler } from "./readingExcerpt";
 
 const t = notebookTranslator.t;
 
@@ -26,10 +26,7 @@ interface SelectionActionBarProps {
   notes: VLNote[];
   preferredExcerptNoteId: number | null;
   onAskQuote?: (quote: NotebookChatQuote) => void;
-  onExcerptQuote?: (
-    excerpt: ReadingExcerptPayload,
-    target: ExcerptTargetOption
-  ) => Promise<boolean> | boolean;
+  onExcerptQuote?: ReadingExcerptHandler;
   onDismiss: () => void;
 }
 

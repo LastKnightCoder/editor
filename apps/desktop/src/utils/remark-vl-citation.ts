@@ -142,6 +142,8 @@ const remarkVlCitation = function (this: Processor) {
         const startOffset = toOptionalNonNegativeInt(attrs.startOffset);
         const endOffset = toOptionalNonNegativeInt(attrs.endOffset);
         const timeMs = toOptionalNonNegativeInt(attrs.timeMs);
+        const page = toOptionalPositiveInt(attrs.page);
+        const annotationId = toOptionalPositiveInt(attrs.annotationId);
 
         newNodes.push({
           type: "vlCitationReference",
@@ -159,6 +161,8 @@ const remarkVlCitation = function (this: Processor) {
               ...(startOffset !== undefined ? { "data-start-offset": String(startOffset) } : {}),
               ...(endOffset !== undefined ? { "data-end-offset": String(endOffset) } : {}),
               ...(timeMs !== undefined ? { "data-time-ms": String(timeMs) } : {}),
+              ...(page !== undefined ? { "data-page": String(page) } : {}),
+              ...(annotationId !== undefined ? { "data-annotation-id": String(annotationId) } : {}),
               "data-preview-text": parsed.previewText,
               "data-label": parsed.label,
             },

@@ -313,7 +313,7 @@ function PdfReaderPage({ pdf, annotationId }: { pdf: Pdf; annotationId: number |
     useReadingPositions.getState().save(pdf.id, position);
     if (position.page === savedPage.current.page) return;
     savedPage.current.page = position.page;
-    syncLastPage(client, database, pdf.id, position.page);
+    syncLastPage(client, database, pdf.id, position.page, connectionId);
     void persistPage(position.page);
   }, [pdf.id, client, database, connectionId, persistPage, isCurrentConnection]);
   // 卸载或保活隐藏（effect 停驻）时立即写回
