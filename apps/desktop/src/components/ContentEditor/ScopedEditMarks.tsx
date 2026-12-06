@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Editor, Element, Text, type NodeEntry, type Range } from "slate";
 import * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
@@ -15,6 +15,11 @@ import { resolveHistoricalTextRange } from "./suggestionPreview";
 
 /** 痕迹样式：del 待处理改动的原文；recent 刚接受的新文字；anchor 提问锚点 */
 type MarkStyle = "del" | "recent" | "anchor";
+export interface ActiveSuggestionView {
+  id: string;
+  agent: string;
+  style: MarkStyle;
+}
 interface MarkData {
   id: string;
   agent: string;
@@ -231,7 +236,39 @@ export function useScopedEditMarks(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc, article, suggestion, activeId]);
 
-  const hasTargets = targets.texts.size > 0 || targets.blocks.length > 0 || activity.length > 0;
+  const hasSuggestionMarks = targets.texts.size > 0 || targets.blocks.length > 0;
+  const activeView = useMemo<ActiveSuggestionView | null>(() => {
+    if (!hasSuggestionMarks || !suggestion) return null;
+    const style: MarkStyle =
+      suggestion.kind === "question"
+        ? "anchor"
+        : suggestion.status === "accepted"
+          ? "recent"
+          : "del";
+    return { id: suggestion.id, agent: agentNameOf(suggestion), style };
+  }, [hasSuggestionMarks, suggestion]);
+
+  // 切页（Activity 隐藏）、卸载或切换正文时清除当前实例展示的聚焦改动；微任务核对避免 StrictMode 同帧重演误清。
+  const liveViewRef = useRef<{ id: string; contentId: number | undefined } | null>(null);
+  useEffect(() => {
+    const viewId = activeView?.id;
+    if (!viewId) return;
+    const current = { id: viewId, contentId };
+    liveViewRef.current = current;
+    return () => {
+      if (liveViewRef.current === current) liveViewRef.current = null;
+      queueMicrotask(() => {
+        if (
+          liveViewRef.current?.id === current.id &&
+          liveViewRef.current?.contentId === current.contentId
+        )
+          return;
+        useSuggestionFocus.getState().clear(current.id);
+      });
+    };
+  }, [activeView?.id, contentId]);
+
+  const hasTargets = hasSuggestionMarks || activity.length > 0;
   const decorateScoped = (entry: NodeEntry): Range[] => {
     const ranges = decorate?.(entry) ?? [];
     const [node, path] = entry;
@@ -379,5 +416,6 @@ export function useScopedEditMarks(
   return {
     decorate: hasTargets ? decorateScoped : decorate,
     leafWrapper: hasTargets ? wrapLeaf : wrapper,
+    activeView,
   };
 }

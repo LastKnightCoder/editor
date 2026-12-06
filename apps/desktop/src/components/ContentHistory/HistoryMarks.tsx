@@ -47,11 +47,14 @@ export function useHistoryMarks(
     return map;
   }, [changes]);
 
+  const getEditorRef = useRef(getEditor);
+  getEditorRef.current = getEditor;
+
   const decorate = useMemo(
     () =>
       targets.size
         ? (entry: NodeEntry): Range[] => {
-            const editor = getEditor();
+            const editor = getEditorRef.current();
             const [node, path] = entry;
             if (!editor || !Text.isText(node) || !path.length) return [];
             if (!Editor.hasPath(editor, path) || !node.text.length) return [];
@@ -71,7 +74,7 @@ export function useHistoryMarks(
             return [];
           }
         : undefined,
-    [targets, getEditor]
+    [targets]
   );
 
   const leafWrapper = useMemo(() => (targets.size ? HistoryMarkLeaf : undefined), [targets]);
@@ -81,7 +84,7 @@ export function useHistoryMarks(
   const markedRef = useRef<HTMLElement[]>([]);
   useEffect(() => {
     markedRef.current = [];
-    const editor = getEditor();
+    const editor = getEditorRef.current();
     if (!editor || !changes) return;
     const marked: HTMLElement[] = [];
     changes.forEach((change, index) => {
@@ -111,7 +114,7 @@ export function useHistoryMarks(
     };
     // changesKey 压平依赖：changes 数组随每次预览查询新造
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [getEditor, changesKey]);
+  }, [changesKey]);
 
   return { decorate, leafWrapper };
 }

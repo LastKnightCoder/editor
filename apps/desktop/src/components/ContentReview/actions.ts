@@ -111,20 +111,32 @@ export const useSuggestionFocus = create<{
 /** 正文里一条建议痕迹的 DOM 锚（ScopedEditMarks 渲染时挂上） */
 export const SUGGESTION_MARK_ATTR = "data-suggestion-mark";
 
+const escapeAttrValue = (value: string) =>
+  typeof CSS !== "undefined" && typeof CSS.escape === "function"
+    ? CSS.escape(value)
+    : value.replace(/["\\]/g, "\\$&");
+
+const findSuggestionMarks = (id: string) =>
+  document.querySelectorAll(`[${SUGGESTION_MARK_ATTR}="${escapeAttrValue(id)}"]`);
+
 export function scrollToSuggestionMark(id: string) {
-  const marks = document.querySelectorAll(`[${SUGGESTION_MARK_ATTR}="${CSS.escape(id)}"]`);
+  const marks = findSuggestionMarks(id);
   const mark = Array.from(marks).find(element => element.getClientRects().length > 0);
   mark?.scrollIntoView({ behavior: "smooth", block: "center" });
   return Boolean(mark);
 }
 
-/** 只定位当前窗口已有的对应正文，换选后停止之前的滚动。 */
+/** 只定位当前窗口已有的对应正文，换选后停止之前的滚动；超时仍无任何对应标记则清理残留聚焦。 */
 export function focusSuggestionInDocument(id: string) {
   useSuggestionFocus.getState().focus(id, "card");
   let attempts = 0;
   const locate = () => {
     if (useSuggestionFocus.getState().focused?.id !== id) return;
-    if (scrollToSuggestionMark(id) || ++attempts >= 30) return;
+    if (scrollToSuggestionMark(id)) return;
+    if (++attempts >= 30) {
+      if (findSuggestionMarks(id).length === 0) useSuggestionFocus.getState().clear(id);
+      return;
+    }
     setTimeout(locate, 100);
   };
   setTimeout(locate, 0);

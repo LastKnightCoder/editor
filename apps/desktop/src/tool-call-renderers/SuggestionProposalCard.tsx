@@ -15,6 +15,7 @@ import {
   isApplying,
   needsReview,
   useSuggestionActions,
+  useSuggestionFocus,
 } from "@/components/ContentReview";
 import {
   openSuggestionTarget,
@@ -108,6 +109,16 @@ export function SuggestionProposalCard({
   const handled = items.length - open.length;
   const showList = !collapsible || expanded;
 
+  const toggleExpanded = () => {
+    if (expanded) {
+      const activeId = useSuggestionFocus.getState().focused?.id;
+      if (activeId && items.some(item => item.id === activeId)) {
+        useSuggestionFocus.getState().clear(activeId);
+      }
+    }
+    setExpanded(value => !value);
+  };
+
   return (
     <ToolCard isDark={isDark}>
       <div
@@ -115,7 +126,7 @@ export function SuggestionProposalCard({
           "text-tau-body flex items-center gap-1.5 px-3 py-2.5",
           collapsible && "hover:bg-hover cursor-pointer"
         )}
-        onClick={collapsible ? () => setExpanded(value => !value) : undefined}
+        onClick={collapsible ? toggleExpanded : undefined}
       >
         <AgentAvatar name={agent} size={20} status={!finished ? "waiting" : undefined} />
         <AgentName name={agent} />

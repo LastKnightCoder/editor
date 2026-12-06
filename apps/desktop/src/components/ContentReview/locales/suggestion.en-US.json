@@ -34,5 +34,9 @@
   "action.acceptDirect": "Let it keep going",
   "action.accept": "Accept",
   "action.continue": "Continue editing",
-  "action.undo": "Undo"
+  "action.undo": "Undo",
+  "view.recent": "Viewing {{agent}}'s change",
+  "view.del": "Viewing {{agent}}'s suggestion",
+  "view.anchor": "Viewing {{agent}}'s question",
+  "view.exit": "Exit view"
 }

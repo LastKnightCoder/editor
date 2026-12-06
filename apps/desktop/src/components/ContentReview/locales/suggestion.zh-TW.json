@@ -34,5 +34,9 @@
   "action.acceptDirect": "讓它接著改",
   "action.accept": "接受",
   "action.continue": "繼續修改",
-  "action.undo": "撤銷"
+  "action.undo": "撤銷",
+  "view.recent": "正在檢視 {{agent}} 的改動",
+  "view.del": "正在檢視 {{agent}} 的建議",
+  "view.anchor": "正在檢視 {{agent}} 的提問",
+  "view.exit": "退出檢視"
 }

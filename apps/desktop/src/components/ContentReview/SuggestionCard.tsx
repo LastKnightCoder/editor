@@ -300,13 +300,17 @@ function EditBody({
   actions,
   composer,
   setComposer,
+  focused,
   onLocate,
+  onExitFocus,
 }: {
   item: ContentSuggestion;
   actions: SuggestionActions;
   composer: Composer;
   setComposer(next: Composer): void;
+  focused: boolean;
   onLocate?: () => void;
+  onExitFocus: () => void;
 }) {
   const { t } = useSuggestionI18n();
   const busyOn = actions.busyOn(item);
@@ -321,7 +325,7 @@ function EditBody({
       : item.status === "applying"
         ? (item.error ?? t("edit.applyingFallback"))
         : undefined;
-  const showLocate = Boolean(onLocate && canLocate);
+  const showLocate = focused || Boolean(onLocate && canLocate);
   return (
     <>
       <SuggestionDiff item={item} muted={muted} />
@@ -357,14 +361,28 @@ function EditBody({
           {showLocate ? (
             <button
               type="button"
+              aria-pressed={focused}
               onClick={event => {
                 event.stopPropagation();
-                onLocate?.();
+                if (focused) onExitFocus();
+                else onLocate?.();
               }}
-              className="hover:text-ink-1 ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1"
+              className={cn(
+                "ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1",
+                focused ? "text-accent-text hover:underline" : "hover:text-ink-1"
+              )}
             >
-              <Crosshair size={11} strokeWidth={1.75} />
-              {t("edit.locate")}
+              {focused ? (
+                <>
+                  <X size={11} strokeWidth={1.75} />
+                  {t("view.exit")}
+                </>
+              ) : (
+                <>
+                  <Crosshair size={11} strokeWidth={1.75} />
+                  {t("edit.locate")}
+                </>
+              )}
             </button>
           ) : null}
         </div>
@@ -491,10 +509,12 @@ export function SuggestionCard({
     <div
       style={agentColorStyle(agent)}
       data-suggestion-card={item.id}
+      aria-current={focused ? "true" : undefined}
       ref={row}
       className={cn(
         "group/suggestion text-tau-sm text-ink-1 relative flex gap-2",
         isEdit && "cursor-pointer",
+        focused && "rounded-tau-sm bg-[color-mix(in_oklch,var(--agent)_8%,transparent)]",
         item.status === "superseded" && "opacity-60"
       )}
       onClick={
@@ -518,7 +538,9 @@ export function SuggestionCard({
             actions={actions}
             composer={composer}
             setComposer={setComposer}
+            focused={Boolean(focused)}
             onLocate={onLocate}
+            onExitFocus={() => useSuggestionFocus.getState().clear(item.id)}
           />
         ) : (
           <QuestionBody item={item} actions={actions} />

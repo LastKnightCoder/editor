@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Editor as SlateEditor } from "slate";
 import { useOverlayDismiss } from "@/page/PageProvider";
@@ -60,7 +60,8 @@ export function useContentHistory({
   getEditor,
 }: UseContentHistoryOptions): ContentHistoryController {
   const [isOpen, setOpen] = useState(false);
-  const [selected, setSelected] = useState<number>();
+  // undefined = 沿用最新一条；null = 用户主动取消选中（不画正文高亮）
+  const [selected, setSelected] = useState<number | null | undefined>(undefined);
   const [confirming, setConfirming] = useState<DocumentHistoryAction>();
   const [filterActor, setFilterActor] = useState<string | undefined>();
   const { entry, error: sessionError } = useContentSession(contentId, source);
@@ -78,7 +79,7 @@ export function useContentHistory({
     enabled: Boolean(id) && isOpen,
   });
   const rows = history.data?.pages.flat() ?? [];
-  const current = selected ?? rows[0]?.sequence;
+  const current = selected === null ? undefined : (selected ?? rows[0]?.sequence);
   const preview = useQuery({
     queryKey: [...key, current],
     queryFn: () => api.historyPreview.call(id, current ?? 0),
@@ -118,19 +119,45 @@ export function useContentHistory({
 
   useOverlayDismiss(() => setOpen(false), isOpen);
 
-  const marks = useHistoryMarks(isOpen ? detail : undefined, getEditor);
+  // 切页（Activity 隐藏）、卸载或切换正文时收起历史面板，避免返回后残留旧着色；微任务核对兼容 StrictMode 与会话初载。
+  const visibleHistoryRef = useRef<{ id: string } | null>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    const active = { id };
+    visibleHistoryRef.current = active;
+    return () => {
+      if (visibleHistoryRef.current === active) visibleHistoryRef.current = null;
+      queueMicrotask(() => {
+        const next = visibleHistoryRef.current;
+        if (next && (!active.id || next.id === active.id)) return;
+        setConfirming(undefined);
+        setSelected(undefined);
+        setOpen(false);
+      });
+    };
+  }, [isOpen, id]);
+
+  const marks = useHistoryMarks(isOpen && current !== undefined ? detail : undefined, getEditor);
   const visibleRows = useMemo(
     () => (filterActor ? rows.filter(row => row.actorId === filterActor) : rows),
     [rows, filterActor]
   );
 
   return {
-    open: () => setOpen(true),
+    open: () => {
+      setSelected(undefined);
+      setOpen(true);
+    },
     close: () => {
       setConfirming(undefined);
+      setSelected(undefined);
       setOpen(false);
     },
-    toggle: () => setOpen(previous => !previous),
+    toggle: () => {
+      if (isOpen) setConfirming(undefined);
+      setSelected(undefined);
+      setOpen(previous => !previous);
+    },
     isOpen,
     error: sessionError
       ? { cause: sessionError, fallback: "error.load" }
@@ -154,7 +181,7 @@ export function useContentHistory({
       apply.reset();
     },
     clearSelection: () => {
-      setSelected(undefined);
+      setSelected(null);
       setConfirming(undefined);
     },
     preview: detail,

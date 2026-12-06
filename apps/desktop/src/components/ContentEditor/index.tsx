@@ -22,6 +22,8 @@ import { DocTaskReminderAccessContext } from "@/editor-extensions/doc-tasks/remi
 import { VideoRefHostContext } from "@/editor-extensions/video-ref/context";
 import { DocTasksStatusBar } from "./DocTasksStatusBar";
 import { useScopedEditMarks } from "./ScopedEditMarks";
+import { SuggestionViewBar } from "./SuggestionViewBar";
+import { useSuggestionFocus } from "@/components/ContentReview/actions";
 import { createAgentCommentExtension, type AgentCommentTarget } from "./AgentCommentExtension";
 import { isMainWindow } from "@/utils/window-role";
 import { Loading } from "@tau/ui";
@@ -409,6 +411,7 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
         <Loading minHeight={160} />
       );
     }
+    const activeSuggestionView = editMarks.activeView;
     const view = (
       <DecorationViewContext.Provider value={decorations.view}>
         {at && !pageViewport?.hasPosition && !swapping && !frozen && (
@@ -418,6 +421,12 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
             editor={
               locationEditor?.contentId === contentId ? (locationEditor?.editor ?? null) : null
             }
+          />
+        )}
+        {activeSuggestionView && (
+          <SuggestionViewBar
+            view={activeSuggestionView}
+            onExit={() => useSuggestionFocus.getState().clear(activeSuggestionView.id)}
           />
         )}
         {error && (
