@@ -22,7 +22,7 @@
   "server.pomodoro-tools.name": "Pomodoro focus tools",
   "server.pomodoro-tools.description": "Inspect timer status, presets, and focus stats; control sessions, bindings, ambient sounds, and presets.",
   "server.media-note-tools.name": "Audio & video note tools",
-  "server.media-note-tools.description": "Search video and audio note transcripts and read passages by time range.",
+  "server.media-note-tools.description": "Search video and audio note transcripts, read passages by time range, and rename media note items.",
   "server.whiteboard-tools.name": "Whiteboard & mindmap tools",
   "server.whiteboard-tools.description": "List, create, update metadata for, and delete whiteboards, and read or edit elements and native mindmaps on the currently open whiteboard.",
   "server.project-document-tools.name": "Project & document tools",

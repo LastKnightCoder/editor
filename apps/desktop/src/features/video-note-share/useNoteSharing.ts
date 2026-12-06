@@ -6,11 +6,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { toast } from "@tau/ui";
+import { getAudioNoteItemById } from "@/commands/audio-notes";
 import { buildArticleFromContent } from "@/commands/article";
 import { buildCardFromContent } from "@/commands/card";
 import { getVideoNoteSharing } from "@/commands/video-source";
 import { getVideoNoteItemById } from "@/commands/video-note-item";
-import type { VideoNoteItem } from "@/types";
+import type { AudioNoteItem, VideoNoteItem } from "@/types";
 import { on, off } from "@/electron";
 import type { EntityRef } from "@/entity/ref";
 import useDatabaseConnected from "@/hooks/useDatabaseConnected";
@@ -25,9 +26,14 @@ const databaseId = (database: string) => database.replace(/\.db$/, "");
 const sharingKey = (database: string, contentId: number) =>
   ["video-note-sharing", databaseId(database), contentId] as const;
 
-export function useVideoNoteItemUpdates(
-  videoNoteId: number,
-  update: (item: VideoNoteItem) => void
+function useMediaNoteItemUpdates<Item, Payload extends { databaseName: string }>(
+  channel: string,
+  ownerId: number,
+  getItemId: (payload: Payload) => number,
+  readItem: (id: number) => Promise<Item | null>,
+  belongsToOwner: (item: Item, ownerId: number) => boolean,
+  errorLabel: string,
+  update: (item: Item) => void
 ) {
   const database = useSettingStore(state => state.setting.database.active);
   const callback = useRef(update);
@@ -36,35 +42,68 @@ export function useVideoNoteItemUpdates(
     let disposed = false;
     let sequence = 0;
     const pending = new Map<number, number>();
-    const handleUpdate = async (
-      _event: unknown,
-      payload: { databaseName: string; videoNoteItemId: number }
-    ) => {
+    const handleUpdate = async (_event: unknown, payload: Payload) => {
       if (databaseId(payload.databaseName) !== databaseId(database)) return;
+      const itemId = getItemId(payload);
       const ticket = ++sequence;
-      pending.set(payload.videoNoteItemId, ticket);
+      pending.set(itemId, ticket);
       try {
-        const item = await getVideoNoteItemById(payload.videoNoteItemId);
-        if (
-          !disposed &&
-          pending.get(payload.videoNoteItemId) === ticket &&
-          item?.videoNoteId === videoNoteId
-        )
+        const item = await readItem(itemId);
+        if (!disposed && pending.get(itemId) === ticket && item && belongsToOwner(item, ownerId))
           callback.current(item);
       } catch (error) {
-        if (!disposed) console.error("[video-note] 回读笔记标题失败", error);
+        if (!disposed) console.error(errorLabel, error);
       } finally {
-        if (pending.get(payload.videoNoteItemId) === ticket)
-          pending.delete(payload.videoNoteItemId);
+        if (pending.get(itemId) === ticket) pending.delete(itemId);
       }
     };
-    on("video-note-item:updated", handleUpdate);
+    on(channel, handleUpdate);
     return () => {
       disposed = true;
       pending.clear();
-      off("video-note-item:updated", handleUpdate);
+      off(channel, handleUpdate);
     };
-  }, [database, videoNoteId]);
+  }, [channel, database, errorLabel, getItemId, ownerId, readItem, belongsToOwner]);
+}
+
+const getVideoNoteItemId = (payload: { databaseName: string; videoNoteItemId: number }) =>
+  payload.videoNoteItemId;
+const isVideoNoteOwner = (item: VideoNoteItem, videoNoteId: number) =>
+  item.videoNoteId === videoNoteId;
+
+export function useVideoNoteItemUpdates(
+  videoNoteId: number,
+  update: (item: VideoNoteItem) => void
+) {
+  useMediaNoteItemUpdates(
+    "video-note-item:updated",
+    videoNoteId,
+    getVideoNoteItemId,
+    getVideoNoteItemById,
+    isVideoNoteOwner,
+    "[video-note] 回读笔记标题失败",
+    update
+  );
+}
+
+const getAudioNoteItemId = (payload: { databaseName: string; audioNoteItemId: number }) =>
+  payload.audioNoteItemId;
+const isAudioNoteOwner = (item: AudioNoteItem, audioNoteId: number) =>
+  item.audioNoteId === audioNoteId;
+
+export function useAudioNoteItemUpdates(
+  audioNoteId: number,
+  update: (item: AudioNoteItem) => void
+) {
+  useMediaNoteItemUpdates(
+    "audio-note-item:updated",
+    audioNoteId,
+    getAudioNoteItemId,
+    getAudioNoteItemById,
+    isAudioNoteOwner,
+    "[audio-note] 回读笔记标题失败",
+    update
+  );
 }
 
 on("entity-context:changed", (_event, { databaseName }: { databaseName: string }) => {

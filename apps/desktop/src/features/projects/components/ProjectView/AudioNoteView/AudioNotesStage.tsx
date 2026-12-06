@@ -29,6 +29,7 @@ import {
 } from "@/components/VideoNotePanel/extensions/insertion";
 import type { MediaController } from "@/components/VideoNotePanel/VideoController";
 import type { VideoRefStamp } from "@/editor-extensions/video-ref/types";
+import { useAudioNoteItemUpdates } from "@/features/video-note-share/useNoteSharing";
 import {
   MediaNotesStage,
   type MediaNoteItemsApi,
@@ -36,15 +37,12 @@ import {
 } from "@/components/MediaNote/MediaNotesStage";
 import type { NoteMarker } from "@/components/MediaNote/noteMarkers";
 
-/** 音频笔记条目更新不跨窗口广播标题，打开中的列表以本窗口写入为准 */
-const noUpdates = () => undefined;
-
 const audioNoteItems: MediaNoteItemsApi<AudioNoteItem> = {
   list: getAudioNoteItemsByAudioNoteId,
   create: (audioNoteId, contentId) => createAudioNoteItem({ audioNoteId, contentId, title: "" }),
   rename: (id, title) => updateAudioNoteItem({ id, title }),
   remove: deleteAudioNoteItem,
-  useUpdates: noUpdates,
+  useUpdates: useAudioNoteItemUpdates,
 };
 
 /** 书签单独成段：只有时间，不跟文字 */

@@ -1,6 +1,8 @@
-import { getAudioNoteById } from "@/commands/audio-notes";
+import { getAudioNoteById, updateAudioNoteItem } from "@/commands/audio-notes";
 import { searchAudioNoteContent, searchVideoNoteContent } from "@/commands/video-note-index";
+import { updateVideoNoteItem } from "@/commands/video-note-item";
 import { getVideoNoteById } from "@/commands/video-notes";
+import { queryClient } from "@/queryClient";
 import { bindDatabaseCommands } from "@/services/command-context";
 import useSettingStore from "@/stores/useSettingStore";
 import type { ToolDefinition, ToolExecutionContext, TranscriptSegment } from "@/types";
@@ -10,6 +12,11 @@ type MediaKind = "video" | "audio";
 
 const resolveDatabaseName = (context?: ToolExecutionContext): string =>
   context?.databaseName || useSettingStore.getState().setting.database.active;
+
+const isActiveDatabase = (name: string): boolean => {
+  const active = useSettingStore.getState().setting.database.active;
+  return active.replace(/\.db$/, "") === name.replace(/\.db$/, "");
+};
 
 const parsePositiveInt = (value: unknown): number | null => {
   const parsed = Number(value);
@@ -292,12 +299,75 @@ const createTools = (): ToolDefinition[] => [
       };
     },
   },
+  {
+    name: "update_media_note_item_title",
+    displayName: "修改音视频笔记标题",
+    risk: "write",
+    description:
+      "修改已有视频笔记项（video_note_item）或音频笔记项（audio_note_entries）的标题，同时同步更新共用同一正文的文章、项目文档及已打开的协作会话。" +
+      "noteItemId 是笔记项实体 ID（video_note_item.id 或 audio_note_entries.id），不是视频/音频主记录 noteId，也不是正文 contentId，可用只读 sql_query 查询对应表取得。",
+    parameters: {
+      type: "object",
+      properties: {
+        media: {
+          type: "string",
+          enum: ["video", "audio"],
+          description: "媒体类型：video（视频笔记项）或 audio（音频笔记项）。",
+        },
+        noteItemId: {
+          type: "integer",
+          minimum: 1,
+          description:
+            "笔记项实体 ID（video_note_item.id 或 audio_note_entries.id），不是视频/音频主记录 noteId，也不是 contentId。",
+        },
+        title: {
+          type: "string",
+          minLength: 1,
+          description: "新的笔记标题（非空文本）。",
+        },
+      },
+      required: ["media", "noteItemId", "title"],
+      additionalProperties: false,
+    },
+    executor: async (args, context) => {
+      if (!context?.databaseName) throw new Error("工具缺少数据库身份，请重新发起操作");
+      const media = parseMedia(args.media);
+      if (!media) throw new Error("media 必须为 video 或 audio");
+      const noteItemId = parsePositiveInt(args.noteItemId);
+      if (!noteItemId) throw new Error("noteItemId 必须是正整数笔记项 ID");
+      if (typeof args.title !== "string" || !args.title.trim()) {
+        throw new Error("title 必须是有效非空文本");
+      }
+      const nextTitle = args.title.trim();
+      const commands = bindDatabaseCommands({ updateVideoNoteItem, updateAudioNoteItem }, context);
+      const updated =
+        media === "audio"
+          ? await commands.updateAudioNoteItem({ id: noteItemId, title: nextTitle })
+          : await commands.updateVideoNoteItem({ id: noteItemId, title: nextTitle });
+      if (isActiveDatabase(context.databaseName)) {
+        for (const key of ["articles", "projects", "media-notes"]) {
+          void queryClient.invalidateQueries({ queryKey: [key] });
+        }
+      }
+      return {
+        content: JSON.stringify({
+          success: true,
+          media,
+          noteItemId: updated.id,
+          noteId: "videoNoteId" in updated ? updated.videoNoteId : updated.audioNoteId,
+          contentId: updated.contentId,
+          title: updated.title,
+        }),
+      };
+    },
+  },
 ];
 
 export const mediaNoteToolsProvider: MCPProviderDefinition = {
   id: "media-note-tools",
   name: "音视频笔记工具",
-  description: "检索视频笔记与音频笔记的转录文本，并按时间范围读取完整上下文。",
+  description:
+    "检索视频笔记与音频笔记的转录文本、按时间范围读取完整上下文，并修改音视频笔记项标题。",
   defaultEnabled: true,
   tools: createTools,
 };

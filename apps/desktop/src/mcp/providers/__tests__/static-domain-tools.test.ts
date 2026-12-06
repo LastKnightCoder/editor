@@ -259,6 +259,74 @@ describe("static domain MCP providers (pdf / media-note / whiteboard)", () => {
     }
   });
 
+  it.each([
+    [
+      "video",
+      "video-note-item:update",
+      { id: 15, videoNoteId: 7, contentId: 42, title: "第一章总结" },
+    ],
+    [
+      "audio",
+      "audio-note-item:update",
+      { id: 18, audioNoteId: 9, contentId: 51, title: "访谈纪要" },
+    ],
+  ] as const)(
+    "update_media_note_item_title 按 %s 路由写入对应笔记项标题并保持数据库隔离",
+    async (media, channel, updatedRow) => {
+      mocks.activeDb = "library-b.db";
+      rememberDatabaseConnection({ databaseName: mocks.activeDb, connectionId: "connection-b" });
+      responses.set(channel, updatedRow);
+
+      const res = await executeTool(
+        mediaNoteToolsProvider,
+        "update_media_note_item_title",
+        { media, noteItemId: updatedRow.id, title: `  ${updatedRow.title}  ` },
+        { databaseName: "library-a.db" }
+      );
+      expect(transport.invoke).toHaveBeenCalledWith(
+        channel,
+        { id: updatedRow.id, title: updatedRow.title },
+        expect.objectContaining({
+          toolDatabaseName: "library-a.db",
+          toolDatabaseConnection: "connection-a",
+        })
+      );
+      expect(JSON.parse(res.content)).toEqual({
+        success: true,
+        media,
+        noteItemId: updatedRow.id,
+        noteId: "videoNoteId" in updatedRow ? updatedRow.videoNoteId : updatedRow.audioNoteId,
+        contentId: updatedRow.contentId,
+        title: updatedRow.title,
+      });
+    }
+  );
+
+  it("update_media_note_item_title 拒绝空白标题、非法 ID 与缺少数据库上下文", async () => {
+    await expect(
+      executeTool(mediaNoteToolsProvider, "update_media_note_item_title", {
+        media: "video",
+        noteItemId: 1,
+        title: "   ",
+      })
+    ).rejects.toThrow("title");
+    await expect(
+      executeTool(mediaNoteToolsProvider, "update_media_note_item_title", {
+        media: "video",
+        noteItemId: 0,
+        title: "有效标题",
+      })
+    ).rejects.toThrow("noteItemId");
+    await expect(
+      executeTool(
+        mediaNoteToolsProvider,
+        "update_media_note_item_title",
+        { media: "video", noteItemId: 1, title: "有效标题" },
+        { databaseName: undefined }
+      )
+    ).rejects.toThrow("数据库身份");
+  });
+
   it("whiteboard-tools 无活跃白板时返回结构化 NO_ACTIVE_WHITEBOARD，切页释放后旧句柄立即失效", async () => {
     const context = { databaseName: "libA" };
     const getCtx = (databaseName = "libA") =>

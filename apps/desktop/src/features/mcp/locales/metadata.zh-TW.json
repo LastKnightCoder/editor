@@ -22,7 +22,7 @@
   "server.pomodoro-tools.name": "番茄專注工具",
   "server.pomodoro-tools.description": "查詢番茄鐘狀態、預設與統計，控制專注計時、綁定待辦/行程、切換白噪音及管理預設。",
   "server.media-note-tools.name": "影音筆記工具",
-  "server.media-note-tools.description": "檢索影片筆記與音訊筆記的轉錄文字，並依時間範圍讀取完整上下文。",
+  "server.media-note-tools.description": "檢索影片筆記與音訊筆記的轉錄文字、依時間範圍讀取完整上下文，並修改影音筆記項標題。",
   "server.whiteboard-tools.name": "白板與心智圖工具",
   "server.whiteboard-tools.description": "列出、新增、修改中繼資料與刪除白板，並讀取編輯目前開啟的白板元素與原生心智圖。",
   "server.project-document-tools.name": "專案與文件工具",
