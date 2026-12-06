@@ -30,6 +30,7 @@ import {
   getAbsoluteMarkdownPath,
 } from "./markdown-store";
 import { sendToAllWindows, resourceTaskStatus } from "./broadcast";
+import { normalizeMainDbBase } from "../utils/index-db-storage";
 import { scheduleResourceCardGeneration, cancelResourceCardGeneration } from "./resource-card";
 import {
   invalidateUpgradeBatches,
@@ -217,8 +218,12 @@ export function addTask(
   task: Omit<IndexTask, "status" | "retryCount" | "generation">
 ): AddTaskResult {
   // 检查是否已存在相同资源的任务
+  const targetDb = normalizeMainDbBase(task.mainDbName);
   const existingTask = manager.queue.find(
-    t => t.resourceId === task.resourceId && t.mainDbName === task.mainDbName && !t.superseded
+    t =>
+      t.resourceId === task.resourceId &&
+      normalizeMainDbBase(t.mainDbName) === targetDb &&
+      !t.superseded
   );
 
   if (existingTask) {
@@ -355,7 +360,7 @@ export async function processQueue(manager: VibeLearningIndexQueue): Promise<voi
             other =>
               other !== t &&
               other.resourceId === t.resourceId &&
-              other.mainDbName === t.mainDbName &&
+              normalizeMainDbBase(other.mainDbName) === normalizeMainDbBase(t.mainDbName) &&
               !["pending", "completed", "failed"].includes(other.status)
           )
       );
@@ -672,6 +677,35 @@ export async function processTask(
   }
 }
 
+/** 项目删除或关库时，使匹配作用域的全部排队与在途任务失效，防止继续写回孤儿文件与索引 */
+export function invalidateTasksForScope(
+  manager: Pick<
+    VibeLearningIndexQueue,
+    "queue" | "processingStatus" | "taskProgressMap" | "resourceFailures"
+  >,
+  scope: { mainDbName: string; projectId?: number; resourceId?: number }
+): number {
+  const targetDb = normalizeMainDbBase(scope.mainDbName);
+  let invalidated = 0;
+  for (let i = manager.queue.length - 1; i >= 0; i -= 1) {
+    const task = manager.queue[i];
+    if (normalizeMainDbBase(task.mainDbName) !== targetDb) continue;
+    if (scope.projectId !== undefined && task.projectId !== scope.projectId) continue;
+    if (scope.resourceId !== undefined && task.resourceId !== scope.resourceId) continue;
+    task.superseded = true;
+    updateUpgradeTaskState(task, "index", "cancelled");
+    manager.processingStatus.delete(task.resourceId);
+    manager.taskProgressMap.delete(task.resourceId);
+    manager.resourceFailures.delete(task.resourceId);
+    sendToAllWindows("vibe-learning-status-change", resourceTaskStatus(task, "cancelled"));
+    if (task.status === "pending") {
+      manager.queue.splice(i, 1);
+    }
+    invalidated += 1;
+  }
+  return invalidated;
+}
+
 /** 取消该项目仍在排队（未开始执行）的索引任务，保留正在进行的任务 */
 export function cancelPendingProjectTasks(
   manager: Pick<
@@ -682,13 +716,13 @@ export function cancelPendingProjectTasks(
   projectId: number,
   batchId: string
 ): number {
-  const targetDb = mainDbName.replace(/\.db$/, "");
+  const targetDb = normalizeMainDbBase(mainDbName);
   let cancelled = 0;
   for (let i = manager.queue.length - 1; i >= 0; i -= 1) {
     const task = manager.queue[i];
     if (
       task.projectId === projectId &&
-      task.mainDbName.replace(/\.db$/, "") === targetDb &&
+      normalizeMainDbBase(task.mainDbName) === targetDb &&
       task.upgradeBatchId === batchId &&
       task.status === "pending"
     ) {
@@ -698,7 +732,7 @@ export function cancelPendingProjectTasks(
       const hasRunningTask = manager.queue.some(
         other =>
           other.resourceId === task.resourceId &&
-          other.mainDbName.replace(/\.db$/, "") === targetDb &&
+          normalizeMainDbBase(other.mainDbName) === targetDb &&
           !other.superseded &&
           !["pending", "completed", "failed"].includes(other.status)
       );
@@ -724,6 +758,7 @@ export async function deleteResourceComplete(
   }
 ): Promise<boolean> {
   const { resourceId, projectId, mainDbName, markdownPath } = params;
+  const targetDb = normalizeMainDbBase(mainDbName);
 
   log.info(
     `[VibeLearningIndexQueue] Deleting resource complete: resourceId=${resourceId}, projectId=${projectId}`
@@ -733,7 +768,8 @@ export async function deleteResourceComplete(
     // 1. 使队列中所有匹配任务失效（含正在执行的任务），避免完成后写回孤儿文件与索引
     for (let index = manager.queue.length - 1; index >= 0; index -= 1) {
       const queued = manager.queue[index];
-      if (queued.resourceId !== resourceId || queued.mainDbName !== mainDbName) continue;
+      if (queued.resourceId !== resourceId || normalizeMainDbBase(queued.mainDbName) !== targetDb)
+        continue;
       queued.superseded = true;
       updateUpgradeTaskState(queued, "index", "cancelled");
       sendToAllWindows("vibe-learning-status-change", resourceTaskStatus(queued, "cancelled"));

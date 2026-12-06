@@ -109,6 +109,38 @@ interface Runtime {
   cancelled: boolean;
 }
 const runtimes = new Map<string, Runtime>();
+/** 仅保留最近有限数量的已结束运行时以支持重跑，避免长会话无限累积内存 */
+const MAX_RETAINED_FINISHED_RUNTIMES = 24;
+
+async function closeRuntimeWorkspace(runtime: Runtime): Promise<void> {
+  const ppt = runtime.ppt;
+  if (!ppt) return;
+  runtime.ppt = undefined;
+  try {
+    await ppt.workspace.close();
+  } catch (error) {
+    console.error("[vl-task] 关闭 PPT 临时工作区失败", error);
+  }
+}
+
+function evictOldFinishedRuntimes(keepTaskId: string): void {
+  const tasks = useVLTaskStore.getState().tasks;
+  const finishedIds: string[] = [];
+  for (const [id] of runtimes) {
+    if (id === keepTaskId) continue;
+    const status = tasks[id]?.status;
+    if (!status || status !== "running") {
+      finishedIds.push(id);
+    }
+  }
+  const overflow = finishedIds.length - MAX_RETAINED_FINISHED_RUNTIMES;
+  if (overflow <= 0) return;
+  for (const id of finishedIds.slice(0, overflow)) {
+    const stale = runtimes.get(id);
+    runtimes.delete(id);
+    if (stale) void closeRuntimeWorkspace(stale);
+  }
+}
 
 const commandsFor = (databaseName: string, signal?: AbortSignal) =>
   bindDatabaseCommands(
@@ -559,6 +591,7 @@ async function executeInner(
     writer.flush();
     store().patch(taskId, { ...patch, phaseSource: "builtin", finishedAt: Date.now() });
     store().bumpProducts(input.projectId);
+    evictOldFinishedRuntimes(taskId);
     const completedTask = store().tasks[taskId];
     const title = completedTask?.title || input.title || aiNotifyText("notebook.untitledProduct");
     const isOnNotebook = () =>
@@ -738,6 +771,7 @@ async function executeInner(
     });
   } catch (error) {
     await stopLiveSave();
+    await closeRuntimeWorkspace(runtime);
     // 已写出的正文照常落库（仅半截也可用的类型），产物不白费
     const partial = store().tasks[taskId]?.output ?? "";
     if (partial && KEEP_PARTIAL.includes(input.kind)) {
@@ -770,6 +804,7 @@ async function executeInner(
     await persist(taskId, runtime, content);
     finish({ status: "succeeded", phase: "completed" });
   } catch (error) {
+    await closeRuntimeWorkspace(runtime);
     await failPluginOutput(runtime, error);
     if (runtime.cancelled) finish({ status: "cancelled", phase: "stopped" });
     else

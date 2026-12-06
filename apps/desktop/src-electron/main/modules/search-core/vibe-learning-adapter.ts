@@ -1,8 +1,13 @@
+import { Jieba } from "@node-rs/jieba";
+import { dict } from "@node-rs/jieba/dict";
 import databaseModule from "../database";
 import vibeLearningDBManager from "../vibe-learning-db";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
 import { ParsedQuery, SearchAdapter, SearchCandidate } from "./types";
 import { calculateLexicalScore } from "./retriever";
+
+const jieba = Jieba.withDict(dict);
+const WORD_CHAR_PATTERN = /[\p{L}\p{N}\u4e00-\u9fff]/u;
 
 type VibeLearningFTSRow = {
   resourceId: number;
@@ -55,14 +60,11 @@ export function createVibeLearningAdapter(): SearchAdapter<
       context: VibeLearningAdapterContext,
       limit: number
     ): Promise<SearchCandidate<VibeLearningSearchPayload>[]> {
+      const tokens = tokenizeFTSQuery(queryText).map(token => token.toLowerCase());
       const query: ParsedQuery = {
         raw: queryText,
         normalized: queryText,
-        tokens: queryText
-          .toLowerCase()
-          .split(/\s+/)
-          .map(token => token.trim())
-          .filter(Boolean),
+        tokens,
         isEmpty: !queryText.trim(),
       };
       const ftsResults = queryFTS(context, queryText, limit);
@@ -191,19 +193,39 @@ function getChunkMetadata(
   );
 }
 
-function buildFTSQuery(queryText: string): string {
+// 与 indexing.ts 写入 vl_content_fts 时的 jieba.cutForSearch 保持一致，避免无空格中文查询无法命中。
+function tokenizeFTSQuery(queryText: string): string[] {
   const normalized = queryText.trim();
   if (!normalized) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  const push = (raw: string) => {
+    const token = raw.trim();
+    if (!token || !WORD_CHAR_PATTERN.test(token)) return;
+    const key = token.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    tokens.push(token);
+  };
+  for (const part of jieba.cutForSearch(normalized, true)) {
+    push(part);
+  }
+  if (tokens.length === 0) {
+    for (const part of normalized.split(/[^\p{L}\p{N}\u4e00-\u9fff]+/u)) {
+      push(part);
+    }
+  }
+  return tokens;
+}
+
+export function buildFTSQuery(queryText: string): string {
+  const tokens = tokenizeFTSQuery(queryText);
+  if (tokens.length === 0) {
     return "";
   }
-  const tokens = normalized
-    .split(/[^\p{L}\p{N}\u4e00-\u9fff]+/u)
-    .map(token => token.trim())
-    .filter(Boolean);
-  if (tokens.length === 0) {
-    return normalized;
-  }
-  return tokens.join(" ");
+  return tokens.map(token => `"${token.replace(/"/g, '""')}"`).join(" OR ");
 }
 
 function mapFTSRowToCandidate(

@@ -155,13 +155,21 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
   const isReport = currentNote?.type === "report";
 
   useEffect(() => {
+    let cancelled = false;
     if (currentNote?.contentId) {
-      isContentIsCard(currentNote.contentId).then(setIsCard);
-      isContentIsArticle(currentNote.contentId).then(setIsArticle);
+      isContentIsCard(currentNote.contentId).then(result => {
+        if (!cancelled) setIsCard(result);
+      });
+      isContentIsArticle(currentNote.contentId).then(result => {
+        if (!cancelled) setIsArticle(result);
+      });
     } else {
       setIsCard(false);
       setIsArticle(false);
     }
+    return () => {
+      cancelled = true;
+    };
   }, [currentNote?.contentId]);
 
   // 思维导图的 Markdown 内容
@@ -272,6 +280,12 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
   }, []);
 
   useEffect(() => {
+    // 新建笔记首次落库后由父组件回传同一实体：跳过重新拉取与 Loading 闪烁，保持编辑上下文连续
+    if (note && currentNoteRef.current?.id === note.id) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
     const loadContent = async () => {
       setLoading(true);
       try {
@@ -285,6 +299,7 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
           titleChangedRef.current = false;
           contentDirtyRef.current = false;
           const contentData = await getContentById(note.contentId);
+          if (cancelled) return;
           if (contentData) {
             setContent(contentData.content);
             latestContentRef.current = contentData.content;
@@ -302,13 +317,17 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
           latestContentRef.current = DEFAULT_CONTENT;
         }
       } catch (error) {
+        if (cancelled) return;
         console.error("Failed to load note content:", error);
         toast.error(t("note.loadFailed"));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     loadContent();
+    return () => {
+      cancelled = true;
+    };
   }, [note]);
 
   // 处理 VLNote 的 title 更新和新建笔记（去重并发保存，避免退出/失焦重复创建）
@@ -1060,7 +1079,6 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
               <>
                 <Editor
                   contentId={contentId || undefined}
-                  key={currentNote?.id || "new"}
                   ref={editorRef}
                   initValue={content}
                   onChange={handleContentChange}

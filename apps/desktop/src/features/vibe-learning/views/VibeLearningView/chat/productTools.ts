@@ -6,23 +6,21 @@
  * 风格按名称选、这里换算成模板 id；缺必要信息时返回参数错误，引导模型用 ask-question 问用户。
  */
 
-import { createContent } from "@/commands";
 import { bindDatabaseCommands } from "@/services/command-context";
-import { recordLineage } from "@/commands/lineage";
 import { chatIdFromSessionKey } from "@/services/piChatSession";
-import { createVLNote, getVLResourcesByProjectId } from "@/commands/vibe-learning";
+import { getVLResourcesByProjectId } from "@/commands/vibe-learning";
 import { PPT_TEMPLATES } from "@/constants/ppt-templates";
 import { REPORT_TEMPLATES } from "@/constants/report-templates";
 import type { ToolDefinition, ToolExecutionResult } from "@/types";
 import type { VideoEbookRewriteStyle } from "@/constants/prompts/video-ebook-rewrite";
 import type { VLNoteType } from "@/types/vibe-learning";
-import { getContentLength, importFromMarkdown } from "@/utils";
 import { ASK_QUESTION_TOOL_NAME } from "@tau/shared/chat-core";
 import { GENERATE_APPS, type GenerateAppKey } from "../appMeta";
 import { ARTICLE_STYLES } from "../generate/styles";
 import { startVLTask } from "../tasks/runner";
 import { useVLTaskStore } from "../tasks/store";
 import { VL_PRODUCT_RENDERER_KEY, type VLProductPayload } from "./productPayload";
+import { saveNotebookMarkdownNote } from "./saveNotebookNote";
 
 const SAVE_TYPES: { type: VLNoteType; label: string; hint: string }[] = [
   { type: "note", label: "笔记", hint: "普通 Markdown" },
@@ -209,7 +207,11 @@ function createGenerateTool(
   };
 }
 
-function createSaveNoteTool(projectId: number, mainDbName: string): ToolDefinition {
+function createSaveNoteTool(
+  projectId: number,
+  mainDbName: string,
+  allowedResourceIds?: number[]
+): ToolDefinition {
   return {
     name: "vibe_learning_save_note",
     risk: "write",
@@ -231,10 +233,6 @@ function createSaveNoteTool(projectId: number, mainDbName: string): ToolDefiniti
       additionalProperties: false,
     },
     executor: async (args, context) => {
-      const commands = bindDatabaseCommands(
-        { createContent, createVLNote, recordLineage },
-        { ...context, databaseName: mainDbName }
-      );
       const meta = SAVE_TYPES.find(t => t.type === asString(args.type));
       if (!meta) {
         return paramError(`不支持的类型。可选：${SAVE_TYPES.map(t => t.type).join("、")}`);
@@ -243,21 +241,30 @@ function createSaveNoteTool(projectId: number, mainDbName: string): ToolDefiniti
       if (!markdown) return paramError("markdown 不能为空。");
       const title = asString(args.title) || meta.label;
 
-      const content = importFromMarkdown(markdown);
-      const contentId = await commands.createContent(content, getContentLength(content));
-      if (!contentId) return { content: "保存失败：创建内容失败" };
-      const note = await commands.createVLNote({ projectId, contentId, title, type: meta.type });
+      let effectiveResourceIds = allowedResourceIds;
+      if (effectiveResourceIds === undefined && meta.type !== "mindmap") {
+        const commands = bindDatabaseCommands(
+          { getVLResourcesByProjectId },
+          { ...context, databaseName: mainDbName }
+        );
+        const resources = await commands.getVLResourcesByProjectId(projectId);
+        effectiveResourceIds = resources.map(resource => resource.id);
+      }
+
       const chatId = context?.conversationKey
         ? chatIdFromSessionKey(context.conversationKey)
         : null;
-      // 产物记得它存自哪段对话；工具调用拿不到所在消息的 entry id，只记会话
-      if (chatId) {
-        await commands.recordLineage({
-          src: { kind: "chat-session", id: chatId },
-          dst: { kind: "vl-note", id: note.id },
-          relation: "saved_from",
-        });
-      }
+      const note = await saveNotebookMarkdownNote({
+        projectId,
+        mainDbName,
+        title,
+        markdown,
+        type: meta.type,
+        allowedResourceIds: effectiveResourceIds ?? [],
+        chatId,
+        commandContext: context,
+      });
+      if (!note) return { content: "保存失败：创建内容失败" };
       useVLTaskStore.getState().bumpProducts(projectId);
       return productResult(
         {
@@ -279,5 +286,5 @@ export const createVibeLearningProductTools = (
   allowedResourceIds?: number[]
 ): ToolDefinition[] => [
   createGenerateTool(projectId, mainDbName, allowedResourceIds),
-  createSaveNoteTool(projectId, mainDbName),
+  createSaveNoteTool(projectId, mainDbName, allowedResourceIds),
 ];

@@ -162,6 +162,38 @@ describe("vibe_learning_save_note", () => {
       relation: "saved_from",
     });
   });
+
+  // 回归：工具保存笔记必须与 UI 保存按钮一致，按资料范围清洗跨源 :vlref，导图去除引用指令。
+  it("保存产物时按资料范围清洗跨源引用，导图移除全部引用指令", async () => {
+    createContentMock.mockResolvedValue(9);
+    createVLNoteMock.mockResolvedValue({ id: 52 });
+    const [, scopedSave] = createVibeLearningProductTools(7, "main", [2]);
+
+    await scopedSave.executor({
+      type: "outline",
+      title: "带引用大纲",
+      markdown:
+        "有效 :vlref[第二章｜有效摘要]{databaseName=main projectId=7 resourceId=2 startLine=1 endLine=2} " +
+        "越界 :vlref[外源｜越界摘要]{databaseName=main projectId=99 resourceId=1 startLine=1 endLine=2}",
+    });
+    const savedOutlineNodes = createContentMock.mock.calls[0]?.[0] as Array<{
+      children: Array<{ text: string }>;
+    }>;
+    const savedOutlineText = savedOutlineNodes[0]?.children[0]?.text ?? "";
+    expect(savedOutlineText).toContain("resourceId=2");
+    expect(savedOutlineText).not.toContain("projectId=99");
+
+    createContentMock.mockClear();
+    await scopedSave.executor({
+      type: "mindmap",
+      title: "导图",
+      markdown: "- 根\n  - 节点 :vlref[第二章｜摘要]{databaseName=main projectId=7 resourceId=2}",
+    });
+    const savedMapNodes = createContentMock.mock.calls[0]?.[0] as Array<{
+      children: Array<{ text: string }>;
+    }>;
+    expect(savedMapNodes[0]?.children[0]?.text ?? "").not.toContain(":vlref");
+  });
 });
 
 it("换语只改变风格显示，工具schema与原风格名称协议保持一致", async () => {

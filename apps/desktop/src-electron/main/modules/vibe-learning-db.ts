@@ -73,13 +73,6 @@ class VibeLearningDBManager implements Module {
       return true;
     });
 
-    ipcMain.handle(
-      "vl-check-index-exists",
-      async (_event, mainDbName: string, projectId: number, resourceId: number) => {
-        return this.checkIndexExists(mainDbName, projectId, resourceId);
-      }
-    );
-
     log.info("[VibeLearningDBManager] Module initialized");
   }
 
@@ -1116,30 +1109,38 @@ class VibeLearningDBManager implements Module {
 
       const db = this.getDatabase(mainDbName, projectId);
 
-      // sqlite-vec 虚拟表 KNN 查询不支持普通 IN 预过滤，按范围过滤时放大 k 后再截断
-      const fetchLimit = allowedSet ? Math.min(Math.max(limit * 5, 50), 400) : limit;
+      // sqlite-vec 虚拟表 KNN 查询不支持普通 IN 预过滤，按范围过滤时先放大 k，命中不足再逐级扩窗至全表
       const stmt = db.prepare(`
         SELECT resource_id, chunk_index, content, distance
         FROM vl_vec_documents
         WHERE distance < ? AND vec_embedding MATCH ? AND k = ?
         ORDER BY distance
       `);
+      const serializedEmbedding = JSON.stringify(queryEmbedding);
+      const runKnn = (k: number) =>
+        stmt.all(maxDistance, serializedEmbedding, BigInt(k)) as Array<{
+          resource_id: number;
+          chunk_index: number;
+          content: string;
+          distance: number;
+        }>;
 
-      // 使用 BigInt 确保 sqlite-vec 接收到真正的整数类型
-      const results = stmt.all(
-        maxDistance,
-        JSON.stringify(queryEmbedding),
-        BigInt(fetchLimit)
-      ) as Array<{
-        resource_id: number;
-        chunk_index: number;
-        content: string;
-        distance: number;
-      }>;
-
-      const filtered = allowedSet
+      let fetchLimit = allowedSet ? Math.min(Math.max(limit * 5, 50), 400) : limit;
+      let results = runKnn(fetchLimit);
+      let filtered = allowedSet
         ? results.filter(r => allowedSet.has(r.resource_id)).slice(0, limit)
         : results;
+
+      if (allowedSet && filtered.length < limit && results.length === fetchLimit) {
+        const totalRows = (
+          db.prepare("SELECT COUNT(*) as count FROM vl_vec_documents").get() as { count: number }
+        ).count;
+        while (filtered.length < limit && results.length === fetchLimit && fetchLimit < totalRows) {
+          fetchLimit = Math.min(totalRows, fetchLimit * 4);
+          results = runKnn(fetchLimit);
+          filtered = results.filter(r => allowedSet.has(r.resource_id)).slice(0, limit);
+        }
+      }
 
       return filtered.map(r => ({
         resourceId: r.resource_id,

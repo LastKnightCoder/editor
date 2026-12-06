@@ -13,6 +13,8 @@ import {
  */
 
 import {
+  createContext,
+  useContext,
   useState,
   useMemo,
   useEffect,
@@ -46,15 +48,11 @@ import type { MessageContentItem } from "@tau/shared";
 import type { VLNote, VLResource, VLResourceCardSummary } from "@/types/vibe-learning";
 import {
   formatVLCitationLocation,
-  sanitizeVLCitationsInMarkdown,
   stripVLCitationDirectives,
   type VLCitationTarget,
 } from "@/utils/vlCitation";
-import { createContent } from "@/commands";
-import { createVLNote } from "@/commands/vibe-learning";
-import { bindDatabaseCommands } from "@/services/command-context";
-import { getContentLength, importFromMarkdown } from "@/utils";
 import { buildVLGoalSection } from "./chatGoal";
+import { saveNotebookMarkdownNote } from "./chat/saveNotebookNote";
 import type { NotebookChatScope } from "./useNotebookChatScope";
 
 import { useVibeLearningChat } from "./useVibeLearningChat";
@@ -63,6 +61,149 @@ import { IconButton, Loading, Popover, Tooltip, cn, toast } from "@tau/ui";
 const t = notebookTranslator.t;
 
 const ChatContainer = lazy(() => import("@/components/ChatSidebar/ChatContainer"));
+
+interface NotebookCitationContextValue {
+  mainDbName: string;
+  projectId: number;
+  resourceMap: Map<number, VLResource>;
+  onCitationClick: (target: VLCitationTarget) => void;
+}
+
+const NotebookCitationContext = createContext<NotebookCitationContextValue | null>(null);
+
+function VlCitationBadge({
+  children,
+  className,
+  node,
+}: {
+  children?: ReactNode;
+  className?: string;
+  node?: ExtraProps["node"];
+}) {
+  useNotebookI18n();
+  const ctx = useContext(NotebookCitationContext);
+  if (!ctx) {
+    return <span className={className}>{children}</span>;
+  }
+  const { mainDbName, projectId, resourceMap, onCitationClick } = ctx;
+  const data = node?.properties ?? {};
+  let citationDatabase: string | undefined;
+  try {
+    citationDatabase =
+      typeof data["data-database-name"] === "string"
+        ? decodeURIComponent(data["data-database-name"])
+        : undefined;
+  } catch {
+    citationDatabase = undefined;
+  }
+  const citationProject = toOptionalInt(data["data-project-id"]);
+  const resourceId = toOptionalInt(data["data-resource-id"]);
+  if (!resourceId || resourceId <= 0) {
+    return <span className={className}>{children}</span>;
+  }
+  const sameOrigin =
+    citationDatabase?.replace(/\.db$/, "") === mainDbName.replace(/\.db$/, "") &&
+    citationProject === projectId;
+  const resource = sameOrigin ? resourceMap.get(resourceId) : undefined;
+  const startLine = toOptionalInt(data["data-start-line"]);
+  const endLine = toOptionalInt(data["data-end-line"]);
+  const startOffset = toOptionalInt(data["data-start-offset"]);
+  const endOffset = toOptionalInt(data["data-end-offset"]);
+  const timeMs = toOptionalInt(data["data-time-ms"]);
+  const label = String(data["data-label"] || textOf(children)).trim();
+  const previewText = String(data["data-preview-text"] || "").trim();
+  const locationText = formatVLCitationLocation({ startLine, endLine, timeMs });
+  const shortName = resource?.name.replace(/\.[^.]+$/, "");
+  const markerText = shortName
+    ? locationText
+      ? `${shortName.slice(0, 10)}${shortName.length > 10 ? "…" : ""} · ${locationText}`
+      : shortName.slice(0, 12) + (shortName.length > 12 ? "…" : "")
+    : label || `#${resourceId}`;
+
+  const target: VLCitationTarget = {
+    databaseName: citationDatabase,
+    projectId: citationProject,
+    resourceId,
+    resourceName: resource?.name,
+    startLine,
+    endLine,
+    startOffset,
+    endOffset,
+    timeMs,
+    previewText: previewText || label || undefined,
+    label: label || undefined,
+  };
+
+  return (
+    <Tooltip
+      placement="top"
+      delay={200}
+      content={
+        <span className="block max-w-[280px]">
+          <span className="mb-0.5 flex items-baseline justify-between gap-2 font-medium">
+            <span className="truncate">{resource?.name ?? t("citation.missing")}</span>
+            {locationText && (
+              <span className="font-mono text-[11px] tabular-nums opacity-75">{locationText}</span>
+            )}
+          </span>
+          {previewText && <span className="line-clamp-3 block opacity-85">{previewText}</span>}
+          {resource && (
+            <span className="mt-1 block text-[11px] opacity-65">{t("citation.jump")}</span>
+          )}
+        </span>
+      }
+    >
+      <button
+        type="button"
+        className={cn(
+          "rounded-tau-sm ease-tau-out text-tau-tiny mx-px inline-flex translate-y-[-0.15em] items-center px-1.5 py-px leading-none font-medium tabular-nums transition-colors duration-[140ms]",
+          resource
+            ? "bg-accent-soft text-accent-text hover:bg-selected cursor-pointer"
+            : "bg-hover text-ink-3 cursor-not-allowed line-through"
+        )}
+        aria-label={
+          resource ? `${resource.name} ${locationText ?? ""}`.trim() : t("citation.missing")
+        }
+        onMouseDown={event => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onClick={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!resource) {
+            toast.info(t("citation.missing"));
+            return;
+          }
+          onCitationClick(target);
+        }}
+      >
+        {markerText}
+      </button>
+    </Tooltip>
+  );
+}
+
+// 保持 span 组件身份跨渲染稳定，避免资料列表变化时重挂整条对话区的所有普通 span
+function NotebookMarkdownSpan({
+  children,
+  className,
+  node,
+  ...props
+}: ComponentPropsWithoutRef<"span"> & ExtraProps) {
+  if (className !== "vl-citation") {
+    return (
+      <span className={className} {...props}>
+        {children}
+      </span>
+    );
+  }
+  return (
+    <VlCitationBadge className={className} node={node}>
+      {children}
+    </VlCitationBadge>
+  );
+}
 
 export interface ActiveReadingContext {
   kind: "resource" | "note";
@@ -392,26 +533,17 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
       if (!markdown.trim() || savingMessageIndex !== null) return;
       setSavingMessageIndex(messageIndex);
       try {
-        const sanitized = sanitizeVLCitationsInMarkdown(markdown.trim(), {
-          databaseName: mainDbName,
+        const noteTitle = deriveNoteTitleFromMarkdown(markdown);
+        const created = await saveNotebookMarkdownNote({
           projectId,
-          allowedResourceIds: resources.map(resource => resource.id),
-        });
-        if (!sanitized.trim()) return;
-        const nodes = importFromMarkdown(sanitized);
-        const noteTitle = deriveNoteTitleFromMarkdown(sanitized);
-        const dbCommands = bindDatabaseCommands(
-          { createContent, createVLNote },
-          { databaseName: mainDbName }
-        );
-        const contentId = await dbCommands.createContent(nodes, getContentLength(nodes));
-        if (!contentId) throw new Error("Failed to create note content");
-        const created = await dbCommands.createVLNote({
-          projectId,
-          contentId,
+          mainDbName,
           title: noteTitle,
+          markdown,
           type: "note",
+          allowedResourceIds: resources.map(resource => resource.id),
+          chatId: currentChat?.id,
         });
+        if (!created) return;
         toast.success(t("chat.savedToNote"));
         onAnswerSavedToNote?.(created);
       } catch (error) {
@@ -525,131 +657,27 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
 
   // 资源 ID → 名称索引（供 :vlref 角标解析实时标题与判断是否存在）
   const resourceMap = useMemo(() => new Map(resources.map(r => [r.id, r])), [resources]);
-  const onCitationClickRef = useRef(onCitationClick);
-  onCitationClickRef.current = onCitationClick;
+  const handleStableCitationClick = useMemoizedFn((target: VLCitationTarget) => {
+    onCitationClick(target);
+  });
+  const citationContextValue = useMemo<NotebookCitationContextValue>(
+    () => ({
+      mainDbName,
+      projectId,
+      resourceMap,
+      onCitationClick: handleStableCitationClick,
+    }),
+    [mainDbName, projectId, resourceMap, handleStableCitationClick]
+  );
 
   // 代码 / 链接渲染与对话页共用；扩展 span 渲染 :vlref 行内引用角标
   const baseMarkdownComponents = useChatMarkdownComponents({ isDark, idPrefix: "vl-block" });
   const markdownComponents = useMemo(
     () => ({
       ...baseMarkdownComponents,
-      span: function VlCitationSpan({
-        children,
-        className,
-        node,
-        ...props
-      }: ComponentPropsWithoutRef<"span"> & ExtraProps) {
-        useNotebookI18n();
-        if (className !== "vl-citation") {
-          return (
-            <span className={className} {...props}>
-              {children}
-            </span>
-          );
-        }
-        const data = node?.properties ?? {};
-        let citationDatabase: string | undefined;
-        try {
-          citationDatabase =
-            typeof data["data-database-name"] === "string"
-              ? decodeURIComponent(data["data-database-name"])
-              : undefined;
-        } catch {
-          citationDatabase = undefined;
-        }
-        const citationProject = toOptionalInt(data["data-project-id"]);
-        const resourceId = toOptionalInt(data["data-resource-id"]);
-        if (!resourceId || resourceId <= 0) {
-          return <span className={className}>{children}</span>;
-        }
-        const sameOrigin =
-          citationDatabase?.replace(/\.db$/, "") === mainDbName.replace(/\.db$/, "") &&
-          citationProject === projectId;
-        const resource = sameOrigin ? resourceMap.get(resourceId) : undefined;
-        const startLine = toOptionalInt(data["data-start-line"]);
-        const endLine = toOptionalInt(data["data-end-line"]);
-        const startOffset = toOptionalInt(data["data-start-offset"]);
-        const endOffset = toOptionalInt(data["data-end-offset"]);
-        const timeMs = toOptionalInt(data["data-time-ms"]);
-        const label = String(data["data-label"] || textOf(children)).trim();
-        const previewText = String(data["data-preview-text"] || "").trim();
-        const locationText = formatVLCitationLocation({ startLine, endLine, timeMs });
-        const shortName = resource?.name.replace(/\.[^.]+$/, "");
-        const markerText = shortName
-          ? locationText
-            ? `${shortName.slice(0, 10)}${shortName.length > 10 ? "…" : ""} · ${locationText}`
-            : shortName.slice(0, 12) + (shortName.length > 12 ? "…" : "")
-          : label || `#${resourceId}`;
-
-        const target: VLCitationTarget = {
-          databaseName: citationDatabase,
-          projectId: citationProject,
-          resourceId,
-          resourceName: resource?.name,
-          startLine,
-          endLine,
-          startOffset,
-          endOffset,
-          timeMs,
-          previewText: previewText || label || undefined,
-          label: label || undefined,
-        };
-
-        return (
-          <Tooltip
-            placement="top"
-            delay={200}
-            content={
-              <span className="block max-w-[280px]">
-                <span className="mb-0.5 flex items-baseline justify-between gap-2 font-medium">
-                  <span className="truncate">{resource?.name ?? t("citation.missing")}</span>
-                  {locationText && (
-                    <span className="font-mono text-[11px] tabular-nums opacity-75">
-                      {locationText}
-                    </span>
-                  )}
-                </span>
-                {previewText && (
-                  <span className="line-clamp-3 block opacity-85">{previewText}</span>
-                )}
-                {resource && (
-                  <span className="mt-1 block text-[11px] opacity-65">{t("citation.jump")}</span>
-                )}
-              </span>
-            }
-          >
-            <button
-              type="button"
-              className={cn(
-                "rounded-tau-sm ease-tau-out text-tau-tiny mx-px inline-flex translate-y-[-0.15em] items-center px-1.5 py-px leading-none font-medium tabular-nums transition-colors duration-[140ms]",
-                resource
-                  ? "bg-accent-soft text-accent-text hover:bg-selected cursor-pointer"
-                  : "bg-hover text-ink-3 cursor-not-allowed line-through"
-              )}
-              aria-label={
-                resource ? `${resource.name} ${locationText ?? ""}`.trim() : t("citation.missing")
-              }
-              onMouseDown={event => {
-                event.preventDefault();
-                event.stopPropagation();
-              }}
-              onClick={event => {
-                event.preventDefault();
-                event.stopPropagation();
-                if (!resource) {
-                  toast.info(t("citation.missing"));
-                  return;
-                }
-                onCitationClickRef.current(target);
-              }}
-            >
-              {markerText}
-            </button>
-          </Tooltip>
-        );
-      },
+      span: NotebookMarkdownSpan,
     }),
-    [baseMarkdownComponents, resourceMap, mainDbName, projectId]
+    [baseMarkdownComponents]
   );
 
   const quickAsks = [
@@ -819,61 +847,63 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
   }
 
   return (
-    <MarkdownProvider isDark={isDark} isVisible={isVisible}>
-      <div className="box-border h-full min-h-0">
-        <div className={cn("box-border flex h-full flex-col pb-3", docked ? "px-3" : "px-5")}>
-          <div className="flex h-[52px] shrink-0 items-center gap-1">
-            <div className="min-w-0 flex-1">
-              <ChatDropdownSelector
-                chats={rows}
-                currentChat={currentChat}
-                onChatSelect={handleChatSelect}
-                onTitleChange={onTitleChange}
-                onChatDelete={handleChatDelete}
-                titleRef={editTitleRef}
-              />
+    <NotebookCitationContext.Provider value={citationContextValue}>
+      <MarkdownProvider isDark={isDark} isVisible={isVisible}>
+        <div className="box-border h-full min-h-0">
+          <div className={cn("box-border flex h-full flex-col pb-3", docked ? "px-3" : "px-5")}>
+            <div className="flex h-[52px] shrink-0 items-center gap-1">
+              <div className="min-w-0 flex-1">
+                <ChatDropdownSelector
+                  chats={rows}
+                  currentChat={currentChat}
+                  onChatSelect={handleChatSelect}
+                  onTitleChange={onTitleChange}
+                  onChatDelete={handleChatDelete}
+                  titleRef={editTitleRef}
+                />
+              </div>
+              <IconButton
+                title={t("chat.new")}
+                aria-label={t("chat.new")}
+                onClick={newChat}
+                className="size-7"
+              >
+                <SquarePen size={15} strokeWidth={1.75} />
+              </IconButton>
             </div>
-            <IconButton
-              title={t("chat.new")}
-              aria-label={t("chat.new")}
-              onClick={newChat}
-              className="size-7"
-            >
-              <SquarePen size={15} strokeWidth={1.75} />
-            </IconButton>
-          </div>
 
-          <Suspense fallback={<Loading minHeight={0} />}>
-            <ChatContainer
-              ref={chatContainerRef}
-              currentChat={currentChat}
-              isDark={isDark}
-              markdownComponents={markdownComponents}
-              isVisible={isVisible}
-              chatScope={`vibe-learning-chat:${projectId}`}
-              toolScope={toolScope}
-              sendLoading={sendLoading}
-              setSendLoading={setSendLoading}
-              titleRef={editTitleRef}
-              onCreateNewMessage={newChat}
-              createMessageLoading={false}
-              onChatCreated={select}
-              customSystemPrompt={systemPrompt}
-              beforeSendUserMessage={beforeSendUserMessage}
-              queueBlocked={scope.isEmptySelection}
-              composerAccessory={composerAccessory}
-              prepareUserContent={prepareUserContent}
-              beforeSubmitUserMessage={beforeSubmitUserMessage}
-              onUserContentSubmitted={onUserContentSubmitted}
-              getTurnContext={getTurnContext}
-              renderAssistantExtraActions={renderAssistantExtraActions}
-              compact={docked}
-              contentMaxWidth={docked ? undefined : 760}
-            />
-          </Suspense>
+            <Suspense fallback={<Loading minHeight={0} />}>
+              <ChatContainer
+                ref={chatContainerRef}
+                currentChat={currentChat}
+                isDark={isDark}
+                markdownComponents={markdownComponents}
+                isVisible={isVisible}
+                chatScope={`vibe-learning-chat:${projectId}`}
+                toolScope={toolScope}
+                sendLoading={sendLoading}
+                setSendLoading={setSendLoading}
+                titleRef={editTitleRef}
+                onCreateNewMessage={newChat}
+                createMessageLoading={false}
+                onChatCreated={select}
+                customSystemPrompt={systemPrompt}
+                beforeSendUserMessage={beforeSendUserMessage}
+                queueBlocked={scope.isEmptySelection}
+                composerAccessory={composerAccessory}
+                prepareUserContent={prepareUserContent}
+                beforeSubmitUserMessage={beforeSubmitUserMessage}
+                onUserContentSubmitted={onUserContentSubmitted}
+                getTurnContext={getTurnContext}
+                renderAssistantExtraActions={renderAssistantExtraActions}
+                compact={docked}
+                contentMaxWidth={docked ? undefined : 760}
+              />
+            </Suspense>
+          </div>
         </div>
-      </div>
-    </MarkdownProvider>
+      </MarkdownProvider>
+    </NotebookCitationContext.Provider>
   );
 };
 

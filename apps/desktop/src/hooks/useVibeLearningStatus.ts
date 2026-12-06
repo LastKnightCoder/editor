@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { checkMarkdownExists, checkVLIndexExists, getVLResourceStatuses } from "@/commands";
+import { computeVLResourceStatuses, getVLResourceStatuses } from "@/commands";
 import { useMemoizedFn } from "ahooks";
 import type {
   VLResource,
@@ -12,14 +12,19 @@ import { on, off } from "@/electron";
 
 interface StatusChangeData {
   resourceId: number;
+  mainDbName?: string;
   status: VLResourceTaskStatus["status"];
   error?: string;
   needsAssets?: boolean;
   taskProgress?: TaskProgress;
 }
 
+const normalizeDbName = (dbName: string | undefined): string =>
+  (dbName ?? "").trim().replace(/\.db$/, "");
+
 const normalizeQueueStatus = (status: unknown): VLResourceStatus | null => {
   if (status === "embedding") return "indexing";
+  if (status === "need_embedding") return "need_index";
   if (status === null || status === undefined || status === "completed" || status === "cancelled")
     return null;
   if (typeof status === "string" && Object.hasOwn(statusConfig, status))
@@ -28,11 +33,30 @@ const normalizeQueueStatus = (status: unknown): VLResourceStatus | null => {
   return null;
 };
 
-const useIndexingStatus = (resourceIds?: number[]) => {
+const normalizeComputedStatus = (status: unknown): VLResourceStatus => {
+  if (status === "embedding") return "indexing";
+  if (status === "need_embedding") return "need_index";
+  if (typeof status === "string" && Object.hasOwn(statusConfig, status)) {
+    return status as VLResourceStatus;
+  }
+  return "pending";
+};
+
+const toStatusRequestItem = (resource: VLResource) => ({
+  id: resource.id,
+  projectId: resource.projectId,
+  markdownPath: resource.markdownPath,
+  originalPath: resource.originalPath,
+  sourceType: resource.sourceType,
+  sourceMetaInfo: resource.sourceMetaInfo,
+});
+
+const useIndexingStatus = (resourceIds?: number[], mainDbName?: string) => {
   const [statusMap, setStatusMap] = useState<Map<number, VLResourceStatus>>(new Map());
   const [progressMap, setProgressMap] = useState<Map<number, TaskProgress>>(new Map());
   const [failureMap, setFailureMap] = useState<Map<number, VLResourceFailure>>(new Map());
   const eventVersions = useRef(new Map<number, number>());
+  const normalizedTargetDb = normalizeDbName(mainDbName);
   const normalizedResourceIds = useMemo(
     () =>
       Array.from(new Set(resourceIds || []))
@@ -44,6 +68,13 @@ const useIndexingStatus = (resourceIds?: number[]) => {
 
   useEffect(() => {
     const handler = (_: unknown, data: StatusChangeData) => {
+      if (
+        normalizedTargetDb &&
+        data.mainDbName &&
+        normalizeDbName(data.mainDbName) !== normalizedTargetDb
+      ) {
+        return;
+      }
       eventVersions.current.set(
         data.resourceId,
         (eventVersions.current.get(data.resourceId) ?? 0) + 1
@@ -93,7 +124,7 @@ const useIndexingStatus = (resourceIds?: number[]) => {
     return () => {
       off("vibe-learning-status-change", handler);
     };
-  }, []);
+  }, [normalizedTargetDb]);
 
   useEffect(() => {
     if (normalizedResourceIds.length === 0) {
@@ -181,51 +212,36 @@ export const computeResourceStatus = async (
   mainDbName: string,
   queueStatus: VLResourceStatus | null
 ): Promise<VLResourceStatus> => {
-  // 1. 先检查是否在处理队列中（内存状态）
   if (queueStatus) {
     return queueStatus;
   }
-
-  // 2. 检查是否有 markdown_path
-  if (!resource.markdownPath) {
-    return "pending";
-  }
-
-  // 3. 检查 Markdown 文件是否存在
-  try {
-    const mdExists = await checkMarkdownExists(resource.markdownPath);
-    if (!mdExists) {
-      return "need_convert";
-    }
-  } catch {
-    return "need_convert";
-  }
-
-  // 4. 检查索引数据库中是否有记录
-  try {
-    const indexExists = await checkVLIndexExists(mainDbName, resource.projectId, resource.id);
-    if (!indexExists) {
-      return "need_index";
-    }
-  } catch {
-    return "need_index";
-  }
-
-  return "completed";
+  const result = await computeVLResourceStatuses({
+    mainDbName,
+    resources: [toStatusRequestItem(resource)],
+  });
+  return normalizeComputedStatus(result[resource.id]);
 };
 
 export const useResourceStatus = (resource: VLResource | null, mainDbName: string) => {
   const [status, setStatus] = useState<VLResourceStatus>("pending");
   const [loading, setLoading] = useState(true);
+  const requestSeqRef = useRef(0);
 
   const { statusMap: indexingStatus, failureMap } = useIndexingStatus(
-    resource ? [resource.id] : []
+    resource ? [resource.id] : [],
+    mainDbName
   );
   const queueStatus = resource ? indexingStatus.get(resource.id) || null : null;
 
   const computeStatus = useMemoizedFn(async () => {
+    const seq = ++requestSeqRef.current;
     if (!resource) {
       setStatus("pending");
+      setLoading(false);
+      return;
+    }
+    if (queueStatus) {
+      setStatus(queueStatus);
       setLoading(false);
       return;
     }
@@ -233,19 +249,21 @@ export const useResourceStatus = (resource: VLResource | null, mainDbName: strin
     setLoading(true);
     try {
       const computed = await computeResourceStatus(resource, mainDbName, queueStatus);
+      if (seq !== requestSeqRef.current) return;
       setStatus(computed);
     } catch (error) {
+      if (seq !== requestSeqRef.current) return;
       console.error("Failed to compute resource status:", error);
       setStatus("pending");
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) setLoading(false);
     }
   });
 
   // 当资源或队列状态变化时重新计算
   useEffect(() => {
     computeStatus();
-  }, [resource?.id, resource?.markdownPath, queueStatus, computeStatus]);
+  }, [resource?.id, resource?.markdownPath, mainDbName, queueStatus, computeStatus]);
 
   return {
     status,
@@ -267,44 +285,67 @@ export const useResourcesStatus = (
 ) => {
   const [statusMap, setStatusMap] = useState<Map<number, VLResourceStatus>>(new Map());
   const [loading, setLoading] = useState(true);
+  const requestSeqRef = useRef(0);
 
   const resourceIds = useMemo(() => resources.map(resource => resource.id), [resources]);
-  const { statusMap: indexingStatus, progressMap, failureMap } = useIndexingStatus(resourceIds);
+  const {
+    statusMap: indexingStatus,
+    progressMap,
+    failureMap,
+  } = useIndexingStatus(resourceIds, mainDbName);
 
   const computeAllStatus = useMemoizedFn(async () => {
+    const seq = ++requestSeqRef.current;
     if (resources.length === 0) {
       setStatusMap(new Map());
       setLoading(false);
       return;
     }
 
+    const nextMap = new Map<number, VLResourceStatus>();
+    const pendingLookup: VLResource[] = [];
+    for (const resource of resources) {
+      const queueStatus = indexingStatus.get(resource.id);
+      if (queueStatus) {
+        nextMap.set(resource.id, queueStatus);
+      } else {
+        pendingLookup.push(resource);
+      }
+    }
+
+    if (pendingLookup.length === 0) {
+      setStatusMap(nextMap);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     try {
-      const newMap = new Map<number, VLResourceStatus>();
-
-      await Promise.all(
-        resources.map(async resource => {
-          const queueStatus = indexingStatus.get(resource.id) || null;
-          const status = await computeResourceStatus(resource, mainDbName, queueStatus);
-          newMap.set(resource.id, status);
-        })
-      );
-
-      setStatusMap(newMap);
+      const computed = await computeVLResourceStatuses({
+        mainDbName,
+        resources: pendingLookup.map(toStatusRequestItem),
+      });
+      if (seq !== requestSeqRef.current) return;
+      for (const resource of pendingLookup) {
+        nextMap.set(resource.id, normalizeComputedStatus(computed[resource.id]));
+      }
+      setStatusMap(nextMap);
     } catch (error) {
+      if (seq !== requestSeqRef.current) return;
       console.error("Failed to compute resources status:", error);
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) setLoading(false);
     }
   });
 
   // 当资源列表或队列状态变化时重新计算
   useEffect(() => {
     computeAllStatus();
-  }, [resources, indexingStatus, computeAllStatus]);
+  }, [resources, mainDbName, indexingStatus, computeAllStatus]);
 
   // 解构 options 以便在 useEffect 中使用
   const { projectId: filterProjectId, onResourceUpdate } = options || {};
+  const normalizedTargetDb = normalizeDbName(mainDbName);
 
   // 监听资源更新完成事件（后端完成转换/索引后触发）
   useEffect(() => {
@@ -312,6 +353,13 @@ export const useResourcesStatus = (
       _: unknown,
       data: { resourceId: number; projectId: number; mainDbName: string }
     ) => {
+      if (
+        normalizedTargetDb &&
+        data.mainDbName &&
+        normalizeDbName(data.mainDbName) !== normalizedTargetDb
+      ) {
+        return;
+      }
       // 如果指定了 projectId，只处理匹配的项目
       if (filterProjectId !== undefined && data.projectId !== filterProjectId) {
         return;
@@ -323,7 +371,7 @@ export const useResourcesStatus = (
     return () => {
       off("vibe-learning-resource-updated", handler);
     };
-  }, [filterProjectId, onResourceUpdate]);
+  }, [filterProjectId, normalizedTargetDb, onResourceUpdate]);
 
   const getStatus = useCallback(
     (resourceId: number): VLResourceStatus => {

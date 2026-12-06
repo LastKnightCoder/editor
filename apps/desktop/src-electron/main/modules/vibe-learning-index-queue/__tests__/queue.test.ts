@@ -44,6 +44,7 @@ import {
   deleteResourceComplete,
   getResourceStatus,
   getResourceStatuses,
+  invalidateTasksForScope,
   isTaskStale,
   processQueue,
   processTask,
@@ -247,4 +248,23 @@ it("合并排队任务时保留显式名片选择，后续显式选择可以覆�
   expect(queue.queue[0]).toMatchObject({ skipCardGeneration: true, forceCardRefresh: true });
   addTask(queue, { ...task, skipCardGeneration: false, forceCardRefresh: false });
   expect(queue.queue[0]).toMatchObject({ skipCardGeneration: false, forceCardRefresh: false });
+});
+
+// 回归：删除项目或关库时应跨 .db 别名作废该项目的排队与运行中任务，不影响其他项目。
+it("按项目作用域失效任务时会取消排队与在途任务并保留其他项目", () => {
+  const queue = createQueue();
+  queue.maxConcurrency = 0;
+  addTask(queue, { ...task, resourceId: 1, projectId: 10, mainDbName: "test.db" });
+  addTask(queue, { ...task, resourceId: 2, projectId: 10, mainDbName: "test" });
+  addTask(queue, { ...task, resourceId: 3, projectId: 20, mainDbName: "test.db" });
+  queue.queue[0].status = "converting";
+  const running = queue.queue[0];
+
+  const invalidated = invalidateTasksForScope(queue, { mainDbName: "test", projectId: 10 });
+
+  expect(invalidated).toBe(2);
+  expect(running.superseded).toBe(true);
+  expect(queue.queue.map(item => item.resourceId)).toEqual([1, 3]);
+  expect(queue.queue[1]).toMatchObject({ resourceId: 3, projectId: 20 });
+  expect(queue.queue[1].superseded).toBeFalsy();
 });

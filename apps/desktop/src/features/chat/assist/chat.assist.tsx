@@ -10,5 +10,5 @@ export default defineAssistView({
   component: ChatDock,
   keepAlive: true,
   feature: "chat",
-  hiddenOn: ({ key }) => key === "chat",
+  hiddenOn: ({ key }) => key === "chat" || key === "vibe-learning-detail",
 });

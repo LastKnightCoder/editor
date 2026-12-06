@@ -34,7 +34,7 @@ vi.mock("../../tables/vibe-learning-resource", () => ({
   },
 }));
 
-import { createVibeLearningAdapter } from "../vibe-learning-adapter";
+import { buildFTSQuery, createVibeLearningAdapter } from "../vibe-learning-adapter";
 
 describe("search-core/vibe-learning-adapter", () => {
   beforeEach(() => {
@@ -174,5 +174,17 @@ describe("search-core/vibe-learning-adapter", () => {
     expect(results[0]?.payload.startOffset).toBe(100);
     expect(results[0]?.payload.endOffset).toBe(168);
     expect(results[0]?.payload.charCount).toBe(68);
+  });
+
+  // 回归：查询侧必须与建索引一致做 Jieba 分词并安全转义 FTS5 操作符。
+  it("buildFTSQuery 应对中文分词并安全引号包裹 FTS5 关键字", () => {
+    const query = buildFTSQuery("机器学习算法");
+    expect(query).toContain('"机器"');
+    expect(query).toContain('"学习"');
+    expect(query).toContain('"算法"');
+    expect(query).toContain(" OR ");
+
+    const escaped = buildFTSQuery('NOT OR "NEAR"');
+    expect(escaped).toBe('"NOT" OR "OR" OR "NEAR"');
   });
 });

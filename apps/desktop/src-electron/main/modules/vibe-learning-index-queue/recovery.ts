@@ -233,20 +233,18 @@ export async function reinitAllVecTables(
       return false;
     }
 
-    // 检查是否有 vibe_learning_projects 表
+    // 检查是否有 vibe_learning_project 表
     const tableExists = db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='vibe_learning_projects'"
-      )
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='vibe_learning_project'")
       .get();
 
     if (!tableExists) {
-      log.info("[VibeLearningIndexQueue] vibe_learning_projects table not found, skipping");
+      log.info("[VibeLearningIndexQueue] vibe_learning_project table not found, skipping");
       return true;
     }
 
     // 获取所有项目 ID
-    const projects = db.prepare("SELECT id FROM vibe_learning_projects").all() as Array<{
+    const projects = db.prepare("SELECT id FROM vibe_learning_project").all() as Array<{
       id: number;
     }>;
 

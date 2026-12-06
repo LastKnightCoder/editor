@@ -1,4 +1,7 @@
 import Database from "better-sqlite3";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
@@ -20,6 +23,7 @@ import ChatSessionTable from "../tables/chat-session";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
 import VLNoteTable from "../tables/vl-note";
 import VLQuizTable from "../tables/vl-quiz";
+import vibeLearningDBManager from "../vibe-learning-db";
 
 function createTestDatabase() {
   const db = new Database(":memory:");
@@ -189,5 +193,57 @@ describe("VibeLearningProjectTable.remove", () => {
     expect(VLNoteTable.listByProjectId(db, projectB.id)).toHaveLength(0);
     expect(VLQuizTable.listQuizSets(db, projectB.id)).toHaveLength(0);
     expect(VibeLearningResourceTable.getResourcesByProjectId(db, projectB.id)).toHaveLength(0);
+  });
+
+  // 回归：删除项目时应清理仅属于该项目的浏览器剪藏文件，但不能误删其他项目仍在引用的剪藏。
+  it("删除项目时清理独有剪藏文件并保留其他项目引用的剪藏文件", () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vl-project-delete-"));
+    const diskDb = new Database(join(tempDir, "main.db"));
+    const deleteDbSpy = vi
+      .spyOn(vibeLearningDBManager, "deleteDatabase")
+      .mockImplementation(() => undefined);
+    try {
+      diskDb.exec(MAIN_SCHEMA_SQL);
+      const resourcesDir = join(tempDir, "resources");
+      mkdirSync(resourcesDir, { recursive: true });
+      const exclusiveRel = "resources/clip-exclusive.md";
+      const sharedRel = "resources/clip-shared.md";
+      writeFileSync(join(tempDir, exclusiveRel), "# exclusive");
+      writeFileSync(join(tempDir, sharedRel), "# shared");
+
+      const projectA = VibeLearningProjectTable.create(diskDb, { title: "A", desc: [] });
+      const projectB = VibeLearningProjectTable.create(diskDb, { title: "B", desc: [] });
+      const resAExclusive = VibeLearningResourceTable.createResource(diskDb, {
+        projectId: projectA.id,
+        name: "clip-a.md",
+        originalPath: "~/.editor/resources/clip-exclusive.md",
+        resourceType: "md",
+      });
+      VibeLearningResourceTable.updateMarkdownPath(diskDb, resAExclusive.id, exclusiveRel);
+      const resAShared = VibeLearningResourceTable.createResource(diskDb, {
+        projectId: projectA.id,
+        name: "clip-shared.md",
+        originalPath: "~/.editor/resources/clip-shared.md",
+        resourceType: "md",
+      });
+      VibeLearningResourceTable.updateMarkdownPath(diskDb, resAShared.id, sharedRel);
+      const resBShared = VibeLearningResourceTable.createResource(diskDb, {
+        projectId: projectB.id,
+        name: "clip-shared.md",
+        originalPath: "~/.editor/resources/clip-shared.md",
+        resourceType: "md",
+      });
+      VibeLearningResourceTable.updateMarkdownPath(diskDb, resBShared.id, sharedRel);
+
+      VibeLearningProjectTable.remove(diskDb, projectA.id);
+
+      expect(deleteDbSpy).toHaveBeenCalledWith("main.db", projectA.id);
+      expect(existsSync(join(tempDir, exclusiveRel))).toBe(false);
+      expect(existsSync(join(tempDir, sharedRel))).toBe(true);
+    } finally {
+      deleteDbSpy.mockRestore();
+      diskDb.close();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

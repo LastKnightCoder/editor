@@ -111,24 +111,6 @@ export const reorderVLResources = async (
 };
 
 /**
- * 检查 Markdown 文件是否存在
- */
-export const checkMarkdownExists = async (markdownPath: string): Promise<boolean> => {
-  return await invoke("vl-check-markdown-exists", markdownPath);
-};
-
-/**
- * 检查资源索引是否存在
- */
-export const checkVLIndexExists = async (
-  mainDbName: string,
-  projectId: number,
-  resourceId: number
-): Promise<boolean> => {
-  return await invoke("vl-check-index-exists", mainDbName, projectId, resourceId);
-};
-
-/**
  * 添加索引任务到队列
  */
 export const addVLIndexTask = async (params: {
@@ -147,6 +129,20 @@ export const getVLResourceStatuses = async (
   resourceIds: number[]
 ): Promise<Record<number, VLResourceProcessingStatus>> => {
   return await invoke("vl-get-resource-statuses", resourceIds);
+};
+
+export const computeVLResourceStatuses = async (params: {
+  mainDbName: string;
+  resources: Array<{
+    id: number;
+    projectId: number;
+    markdownPath: string | null;
+    originalPath?: string;
+    sourceType?: string | null;
+    sourceMetaInfo?: string | null;
+  }>;
+}): Promise<Record<number, VLResourceStatus>> => {
+  return await invoke("vl-compute-resource-statuses", params);
 };
 
 export const getVLActiveTasks = async (): Promise<VLResourceTaskStatus[]> => {

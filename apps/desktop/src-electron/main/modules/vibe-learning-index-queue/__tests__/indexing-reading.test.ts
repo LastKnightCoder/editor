@@ -9,6 +9,7 @@ import Database from "better-sqlite3";
 
 const boundary = vi.hoisted(() => ({
   dir: "",
+  mainDb: null as Database.Database | null,
   resources: [] as Array<{
     id: number;
     projectId: number;
@@ -33,7 +34,12 @@ vi.mock("../../../utils/sqlite-vec-loader", async () => {
   const vec = await import("sqlite-vec");
   return { loadSqliteVecExtension: vec.load };
 });
-vi.mock("../../database", () => ({ default: { getDatabase: () => ({}) } }));
+vi.mock("../../database", () => ({
+  default: {
+    getDatabase: () => boundary.mainDb ?? {},
+    getCurrentDatabaseName: () => "main.db",
+  },
+}));
 vi.mock("../../tables/vibe-learning-resource", () => ({
   default: {
     getResourcesByProjectId: (_db: unknown, projectId: number) =>
@@ -50,6 +56,8 @@ vi.mock("../../embedding-service", () => ({ default: { embedTexts: boundary.embe
 
 import manager, { computeResourceContentHash } from "../../vibe-learning-db";
 import { createEmbeddingOnly, createIndex } from "../indexing";
+import { reinitAllVecTables } from "../recovery";
+import { buildFTSQuery } from "../../search-core/vibe-learning-adapter";
 import {
   getResourceCards,
   getResourceOutlines,
@@ -469,5 +477,85 @@ describe("Notebook 索引与读取契约", () => {
     expect((preview.content?.length ?? 0) + JSON.stringify(preview.outline).length).toBeLessThan(
       12000
     );
+  });
+
+  // 回归：建索引时按 jieba 分词，查询侧未分词曾导致无空格中文检索返回 0 命中。
+  it("中文无空格查询与含 FTS5 关键字的查询应命中已分词索引", async () => {
+    manager.reinitVecTable("main.db", 1, 2);
+    boundary.embed.mockImplementation(async (_t, texts) => texts.map(() => [1, 0]));
+    await resource(1, "# 深度学习\n注意力机制的工作原理与机器学习算法在长文本中非常关键。");
+    await createIndex(
+      indexingHost,
+      "main.db",
+      1,
+      1,
+      "# 深度学习\n注意力机制的工作原理与机器学习算法在长文本中非常关键。"
+    );
+
+    const hits = manager.searchFTS("main.db", 1, buildFTSQuery("机器学习算法"), 5);
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0]?.resourceId).toBe(1);
+
+    const operatorQuery = buildFTSQuery('NOT OR "NEAR" 注意力机制');
+    const operatorHits = manager.searchFTS("main.db", 1, operatorQuery, 5);
+    expect(operatorHits.length).toBeGreaterThan(0);
+  });
+
+  // 回归：scoped 向量检索原固定 k=400，目标资料排在全局 400 块之后会漏召回至 0。
+  it("大 Notebook 缩小资料范围时向量检索应逐级扩窗召回目标资料", () => {
+    const prevDim = manager.getVecDimensions();
+    try {
+      manager.setVecDimensions(2);
+      const bulkChunks = Array.from({ length: 420 }, (_, idx) => ({
+        text: `bulk ${idx}`,
+        embedding: [1, 0],
+      }));
+      expect(manager.createIndex("main.db", 1, 1, "bulk", bulkChunks)).toBe(true);
+      expect(
+        manager.createIndex("main.db", 1, 2, "target", [
+          { text: "target a", embedding: [0.8, 0.6] },
+          { text: "target b", embedding: [0.85, 0.52] },
+        ])
+      ).toBe(true);
+
+      const hits = manager.searchVec("main.db", 1, [1, 0], 2, 0.9, [2]);
+      expect(hits.map(hit => hit.resourceId)).toEqual([2, 2]);
+    } finally {
+      manager.setVecDimensions(prevDim);
+    }
+  });
+
+  // 回归：reinitAllVecTables 曾误查复数表 vibe_learning_projects，导致切换维度永远跳过重建。
+  it("切换 Embedding 维度时应识别单数表 vibe_learning_project 并重建向量表", async () => {
+    const prevDim = manager.getVecDimensions();
+    const mainDb = new Database(":memory:");
+    try {
+      manager.setVecDimensions(2);
+      expect(
+        manager.createIndex("main.db", 1, 1, "hello", [{ text: "hello", embedding: [1, 0] }])
+      ).toBe(true);
+
+      mainDb.exec("CREATE TABLE vibe_learning_project (id INTEGER PRIMARY KEY)");
+      mainDb.prepare("INSERT INTO vibe_learning_project (id) VALUES (1)").run();
+      boundary.mainDb = mainDb;
+
+      const ok = await reinitAllVecTables(
+        { clearEmbeddingConfigCache: vi.fn() } as unknown as Parameters<
+          typeof reinitAllVecTables
+        >[0],
+        4,
+        "main.db"
+      );
+      expect(ok).toBe(true);
+      expect(manager.getVecDimensions()).toBe(4);
+      expect(
+        manager.createIndex("main.db", 1, 1, "hello", [{ text: "hello", embedding: [1, 0, 0, 0] }])
+      ).toBe(true);
+      expect(manager.searchVec("main.db", 1, [1, 0, 0, 0], 5, 0.9)).toHaveLength(1);
+    } finally {
+      boundary.mainDb = null;
+      mainDb.close();
+      manager.setVecDimensions(prevDim);
+    }
   });
 });

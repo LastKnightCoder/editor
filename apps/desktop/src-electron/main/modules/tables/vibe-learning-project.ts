@@ -164,20 +164,50 @@ export default class VibeLearningProjectTable {
     const existing = this.getById(db, id);
     if (!existing) return 0;
 
+    // 收集该项目独有的浏览器伴读剪藏文件（resources/clip-*.md），删除记录后再一并清理磁盘文件
+    const clipRelativePaths = this.collectOrphanClipMarkdownPaths(db, id);
+
     VibeLearningResourceTable.deleteResourcesByProjectId(db, id);
     // 学习项目的对话（目录行 + 会话文件）随项目一起删
     ChatSessionTable.removeByDomain(db, "vibe-learning-chat", String(id));
     VLNoteTable.deleteByProjectId(db, id);
     VLQuizTable.deleteByProjectId(db, id);
-    this.removeDiskArtifacts(db, id);
+    this.removeDiskArtifacts(db, id, clipRelativePaths);
 
     const changes = db.prepare(`DELETE FROM vibe_learning_project WHERE id = ?`).run(id).changes;
     Operation.insertOperation(db, "vibe-learning-project", "delete", id, Date.now());
     return changes;
   }
 
-  /** 删除按项目 id 命名的磁盘产物：per-project 索引库 + markdown 目录 */
-  private static removeDiskArtifacts(db: Database.Database, id: number) {
+  private static collectOrphanClipMarkdownPaths(
+    db: Database.Database,
+    projectId: number
+  ): string[] {
+    const candidates = db
+      .prepare(
+        `SELECT DISTINCT markdown_path FROM vibe_learning_resources
+         WHERE project_id = ? AND markdown_path LIKE 'resources/clip-%.md'`
+      )
+      .all(projectId) as Array<{ markdown_path: string }>;
+    if (candidates.length === 0) return [];
+    const stillUsedStmt = db.prepare(
+      `SELECT 1 FROM vibe_learning_resources
+       WHERE project_id != ? AND markdown_path = ? LIMIT 1`
+    );
+    return candidates
+      .map(row => row.markdown_path)
+      .filter(
+        relPath =>
+          /^resources\/clip-[^/\\]+\.md$/.test(relPath) && !stillUsedStmt.get(projectId, relPath)
+      );
+  }
+
+  /** 删除按项目 id 命名的磁盘产物：per-project 索引库 + markdown 目录 + 独有剪藏文件 */
+  private static removeDiskArtifacts(
+    db: Database.Database,
+    id: number,
+    clipRelativePaths: string[] = []
+  ) {
     const dbList = db.pragma("database_list") as Array<{
       name: string;
       file: string;
@@ -188,8 +218,20 @@ export default class VibeLearningProjectTable {
     const mainDbName = basename(mainDbFile);
     vibeLearningDBManager.deleteDatabase(mainDbName, id);
 
+    const libraryRoot = dirname(db.name);
+    for (const relPath of clipRelativePaths) {
+      const clipFile = join(libraryRoot, relPath);
+      if (!existsSync(clipFile)) continue;
+      try {
+        rmSync(clipFile, { force: true });
+        log.info(`[VibeLearningProjectTable] Deleted clip markdown file: ${clipFile}`);
+      } catch (error) {
+        log.error(`[VibeLearningProjectTable] Error deleting clip markdown file: ${error}`);
+      }
+    }
+
     const dbNameWithoutExt = mainDbName.replace(/\.db$/, "");
-    const markdownDir = join(dirname(db.name), "vibe-learning", dbNameWithoutExt, String(id));
+    const markdownDir = join(libraryRoot, "vibe-learning", dbNameWithoutExt, String(id));
     if (!existsSync(markdownDir)) return;
     try {
       rmSync(markdownDir, { recursive: true, force: true });

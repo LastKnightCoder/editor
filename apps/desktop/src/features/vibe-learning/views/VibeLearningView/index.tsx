@@ -734,6 +734,11 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
         projectId={projectId}
         mainDbName={mainDbName}
         notebookTitle={project.title}
+        scopedResourceIds={
+          chatScope.isScoped && !chatScope.isEmptySelection
+            ? chatScope.selectedResourceIds
+            : undefined
+        }
         onTaskStarted={handleTaskStarted}
       />
       <NotebookSearchDialog

@@ -6,6 +6,7 @@ import log from "electron-log";
 import { libraryMediaCache } from "../library-media-cache";
 import databaseModule from "../database";
 import { onContentWritten } from "../content-events";
+import vibeLearningDBManager from "../vibe-learning-db";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
 import type { Module } from "../../types/module";
 import type {
@@ -13,6 +14,7 @@ import type {
   VLSearchResult,
   VLResourceFailure,
   VLResourceProcessingStatus,
+  VLResourceStatus,
 } from "@/types/vibe-learning";
 import {
   getEmbeddingConfig,
@@ -35,6 +37,7 @@ import {
   getQueueStatus,
   processQueue,
   processTask,
+  invalidateTasksForScope,
   deleteResourceComplete,
 } from "./queue";
 import {
@@ -51,7 +54,6 @@ import {
   reinitAllVecTables,
   reembeddingAllResources,
 } from "./recovery";
-import { checkMarkdownExists } from "./markdown-store";
 import { initializeResourceCardQueue } from "./resource-card";
 import { cancelProjectUpgrade, getProjectUpgradeStatus, upgradeProjectResources } from "./upgrade";
 import type { VLProjectUpgradeCancelRequest, VLProjectUpgradeRequest } from "@/types/vibe-learning";
@@ -167,11 +169,48 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
       return this.getResourceStatuses(resourceIds);
     });
 
-    ipcMain.handle("vl-check-markdown-exists", async (event, relativePath: string) => {
-      return runLibraryRequest(event, () =>
-        this.checkMarkdownExists(relativePath, libraryExecution.paths().location.name)
-      );
-    });
+    ipcMain.handle(
+      "vl-compute-resource-statuses",
+      async (
+        _event,
+        params: {
+          mainDbName: string;
+          resources: Array<{
+            id: number;
+            projectId: number;
+            markdownPath: string | null;
+            originalPath?: string;
+            sourceType?: string | null;
+            sourceMetaInfo?: string | null;
+          }>;
+        }
+      ): Promise<Record<number, VLResourceStatus>> => {
+        const result: Record<number, VLResourceStatus> = {};
+        if (
+          !params?.mainDbName ||
+          !Array.isArray(params.resources) ||
+          params.resources.length === 0
+        ) {
+          return result;
+        }
+        const entries = await Promise.all(
+          params.resources.map(async resource => {
+            const raw = await this.computeResourceStatus(resource, params.mainDbName);
+            const normalized: VLResourceStatus =
+              raw === "embedding"
+                ? "indexing"
+                : raw === "need_embedding"
+                  ? "need_index"
+                  : (raw as VLResourceStatus);
+            return [resource.id, normalized] as const;
+          })
+        );
+        for (const [id, status] of entries) {
+          result[id] = status;
+        }
+        return result;
+      }
+    );
 
     ipcMain.handle("vl-search-content", async (_event, params) => {
       return this.searchContent(params);
@@ -417,6 +456,13 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
       this.scheduleNoteResourceSync(dbName, contentId);
     });
 
+    // 项目删除或主库关闭时立即作废该作用域内的排队与在途索引任务，防止写回孤儿文件与索引
+    vibeLearningDBManager.onIndexInvalidated(scope => {
+      if (scope.resourceId === undefined) {
+        invalidateTasksForScope(this, scope);
+      }
+    });
+
     log.info("[VibeLearningIndexQueue] Module initialized");
   }
 
@@ -639,10 +685,6 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     > & { resourceName?: string }
   ): Promise<void> {
     return createEmbeddingOnly(this, mainDbName, projectId, resourceId, task);
-  }
-
-  checkMarkdownExists(relativePath: string, mainDbName: string): Promise<boolean> {
-    return checkMarkdownExists(relativePath, mainDbName);
   }
 
   deleteResourceComplete(params: {

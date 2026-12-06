@@ -625,7 +625,9 @@ export default class EntitySearchTable {
           ...base,
           contentId: null,
           title: (notebook.title as string | null) || "无标题 Notebook",
-          excerpt: ((notebook.d as string | null) || "").slice(0, EXCERPT),
+          excerpt: blockLines(parseJsonArray(notebook.d, "vibe_learning_project.d"))
+            .join(" ")
+            .slice(0, EXCERPT),
         };
       }
       case "pdf": {

@@ -32,13 +32,15 @@ interface GenerationHostProps {
   projectId: number;
   mainDbName: string;
   notebookTitle: string;
+  /** 左栏已勾选且非空的资料范围；未显式指定单份资料时作为生成弹窗默认预选 */
+  scopedResourceIds?: number[];
   /** 任务已启动：页面在阅读区打开它的执行过程 */
   onTaskStarted: (started: TaskStarted) => void;
 }
 
 const GenerationHost = memo(
   forwardRef<GenerationHostRef, GenerationHostProps>(
-    ({ projectId, mainDbName, notebookTitle, onTaskStarted }, ref) => {
+    ({ projectId, mainDbName, notebookTitle, scopedResourceIds, onTaskStarted }, ref) => {
       const [active, setActive] = useState<{
         kind: VLTaskKind;
         note?: VLNote;
@@ -46,24 +48,30 @@ const GenerationHost = memo(
         seq: number;
       } | null>(null);
 
-      useImperativeHandle(ref, () => ({
-        open: (kind, resourceId) => {
-          setVLGenerationScope(resourceId === undefined ? null : [resourceId]);
-          setActive({ kind, seq: Date.now() });
-        },
-        openOutput: (output, resourceId) => {
-          setVLGenerationScope(resourceId === undefined ? null : [resourceId]);
-          setActive({ kind: "plugin", output, seq: Date.now() });
-        },
-        editPPT: note => {
-          setVLGenerationScope(null);
-          setActive({ kind: "ppt_edit", note, seq: Date.now() });
-        },
-        editReport: note => {
-          setVLGenerationScope(null);
-          setActive({ kind: "report_edit", note, seq: Date.now() });
-        },
-      }));
+      useImperativeHandle(ref, () => {
+        const resolveInitialScope = (resourceId?: number): number[] | null => {
+          if (resourceId !== undefined) return [resourceId];
+          return scopedResourceIds && scopedResourceIds.length > 0 ? scopedResourceIds : null;
+        };
+        return {
+          open: (kind, resourceId) => {
+            setVLGenerationScope(resolveInitialScope(resourceId));
+            setActive({ kind, seq: Date.now() });
+          },
+          openOutput: (output, resourceId) => {
+            setVLGenerationScope(resolveInitialScope(resourceId));
+            setActive({ kind: "plugin", output, seq: Date.now() });
+          },
+          editPPT: note => {
+            setVLGenerationScope(null);
+            setActive({ kind: "ppt_edit", note, seq: Date.now() });
+          },
+          editReport: note => {
+            setVLGenerationScope(null);
+            setActive({ kind: "report_edit", note, seq: Date.now() });
+          },
+        };
+      }, [scopedResourceIds]);
 
       if (!active) return null;
       return (
