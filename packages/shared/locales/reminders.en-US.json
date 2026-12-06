@@ -61,5 +61,6 @@
   "ui.busy": "Document session is switching. Please try again shortly.",
   "ui.unavailable": "Reminders are unavailable for this checklist item. If you converted it to a standalone task, edit its reminders in task details.",
   "ui.missing": "This checklist item no longer exists",
-  "ui.saveFailed": "Failed to save reminders. Please try again."
+  "ui.saveFailed": "Failed to save reminders. Please try again.",
+  "ui.nonexistentTime": "This time does not exist; no reminder that day"
 }

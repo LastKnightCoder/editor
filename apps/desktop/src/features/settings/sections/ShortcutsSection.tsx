@@ -1,5 +1,5 @@
 /**
- * 快捷键设置分区 —— 只读展示全部电脑版快捷键。
+ * 快捷键设置分区 —— 展示电脑版快捷键，快速待办支持改绑。
  *
  * 与「就地速查浮层」共用 features/shortcuts/registry.ts 单一事实源；
  * 支持按场景筛选、搜索操作/按键以及直接按下键盘组合键反查。
@@ -14,16 +14,17 @@ import { useFeatures } from "@/app/featureQueries";
 import { useSettingsStore } from "@/app/settingsStore";
 import { useShortcutsStore } from "@/app/shortcutsStore";
 import { useFindOwner } from "@/components/GlobalFindBar/findOwner";
+import { useShortcutScopes } from "@/features/shortcuts/queries";
 import { useShortcutsI18n } from "@/features/shortcuts/i18n";
 import {
   entryMatchesCombo,
   formatShortcutLabel,
   scopeEntries,
-  visibleShortcutScopes,
   type ShortcutScopeId,
 } from "@/features/shortcuts/registry";
 import { PressedLookupBanner, ShortcutRow } from "@/features/shortcuts/components/ShortcutParts";
 import { entryMatchesSearch, useKeyPressLookup } from "@/features/shortcuts/lookup";
+import { QuickTodoShortcutSetting } from "@/features/shortcuts/components/QuickTodoShortcutSetting";
 import { SettingsGroup, SettingsNote } from "../components/SettingsGroup";
 
 export function ShortcutsSection() {
@@ -33,7 +34,7 @@ export function ShortcutsSection() {
   const closeSettings = useSettingsStore(s => s.closeSettings);
   const openShortcuts = useShortcutsStore(s => s.openShortcuts);
 
-  const visibleScopes = useMemo(() => visibleShortcutScopes(isEnabled), [isEnabled]);
+  const visibleScopes = useShortcutScopes(isEnabled);
   const totalCount = useMemo(
     () => visibleScopes.reduce((sum, scope) => sum + scopeEntries(scope).length, 0),
     [visibleScopes]
@@ -98,6 +99,7 @@ export function ShortcutsSection() {
 
   return (
     <div ref={containerRef}>
+      {isEnabled("todos") && <QuickTodoShortcutSetting />}
       {/* 搜索 + 作用域 chips + 快捷提示 */}
       <div className="mb-6 space-y-3">
         <div className="flex flex-wrap items-center gap-2.5">

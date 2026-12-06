@@ -7,7 +7,7 @@
  * 系统日历日程（番茄钟 / 待办同步）锁定日历、全天、时间、颜色，不可删除；
  * 待办日程（系统物化 + 用户日历里的安排）另锁标题——标题跟随待办（改待办标题时主进程同步）。
  * 删除不二次确认，走 pendingDeleteStore 的 Toast 撤销。
- * 新建时可切到「待办」：建普通待办（项目 + 优先级）并把它安排进这个时段，提醒 / 颜色 / 备注不适用。
+ * 新建时可切到「待办」：建普通待办（项目 + 优先级）并把它安排进这个时段，颜色 / 备注不适用。
  */
 
 import { scheduleText, scheduleValue, useScheduleI18n } from "../../i18n";
@@ -235,8 +235,8 @@ export function useEventForm(
   const isTodoEvent = editingEvent
     ? kinds.get(editingEvent.calendarId) === "todo" || editingEvent.todoItemId != null
     : false;
-  // 待办的日程跟随待办自身的提醒，系统日历（番茄钟记录等）不设提醒
-  const remindable = !isTodoEvent && !isSystemCalendarEvent;
+  // 系统日历（待办截止/周期标记、番茄钟记录）不可设独立日程提醒；用户日历里的普通日程与待办安排均可设提醒
+  const remindable = !isSystemCalendarEvent;
   const singleDayOnly = asTodo || (!isSystemCalendarEvent && editingEvent?.todoItemId != null);
   const reminderTargetId =
     editingEvent && editingEvent.id !== 0
@@ -524,6 +524,7 @@ export function useEventForm(
         title: title.trim(),
         priority,
         schedule,
+        eventReminders: reminders,
       });
       assertCurrentDatabase();
       useScheduleStore.getState().setLastTodoGroupId(effectiveGroupId);
@@ -791,7 +792,7 @@ export function useEventForm(
         </>
       )}
 
-      {remindable && !asTodo && (
+      {remindable && (
         <FieldRow icon={Bell} label={scheduleText("field.reminders")}>
           <ReminderMenu
             allDay={allDay}

@@ -8,7 +8,7 @@
  * 日程走 calendar 命令与 schedule page。
  */
 
-import type { TodoPriority } from "@/types";
+import type { TodoItemType, TodoPriority } from "@/types";
 
 /* ---------- 今天 / 继续（HomeSnapshot） ---------- */
 
@@ -23,6 +23,7 @@ export interface TodayEvent {
 export interface TodoTodayItem {
   id: number;
   title: string;
+  type: TodoItemType;
   dueAt?: number;
   overdue: boolean;
   priority?: TodoPriority;

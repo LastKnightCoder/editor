@@ -1,3 +1,4 @@
+import { toggleTodoWithUndo, showTodoMutationError, useNow } from "../queries";
 import { todosTranslator, todosNumber, todosCount, useTodosI18n } from "@/features/todos/i18n";
 import { monthDay, dayWord } from "@/utils/date-format";
 /**
@@ -117,11 +118,9 @@ export function HabitSection({
                   state: CELL_TITLE[cell.state],
                 })}
                 onClick={() =>
-                  void mutations.setOccurrence(
-                    entry,
-                    cell.day,
-                    cell.state === "done" ? null : "done"
-                  )
+                  void mutations
+                    .setOccurrence(entry, cell.day, cell.state === "done" ? null : "done")
+                    .catch(error => showTodoMutationError(error))
                 }
                 className={cn(
                   "block size-[11px] rounded-[3px] disabled:cursor-default",
@@ -139,7 +138,7 @@ export function HabitSection({
                 size="sm"
                 variant={checked ? "secondary" : "primary"}
                 icon={checked ? Undo2 : Check}
-                onClick={() => void mutations.setOccurrence(entry, now, checked ? null : "done")}
+                onClick={() => void toggleTodoWithUndo(entry, mutations, now)}
               >
                 {checked ? t("habit.undoToday") : t("habit.today")}
               </Button>
@@ -148,7 +147,11 @@ export function HabitSection({
                   size="sm"
                   variant="ghost"
                   icon={skipped ? Undo2 : SkipForward}
-                  onClick={() => void mutations.setOccurrence(entry, now, skipped ? null : "skip")}
+                  onClick={() =>
+                    void mutations
+                      .setOccurrence(entry, now, skipped ? null : "skip")
+                      .catch(error => showTodoMutationError(error))
+                  }
                 >
                   {skipped ? t("habit.undoSkip") : t("habit.skip")}
                 </Button>
@@ -190,11 +193,14 @@ export function SubtaskSection({
   onOpen(entry: TodoEntry): void;
 }) {
   useTodosI18n();
+  const now = useNow();
+  const isDone = (child: TodoEntry) =>
+    child.type === "recurring" ? doneToday(child, now) : child.isCompleted;
   const [draft, setDraft] = useState("");
   const children = entry.childIds
     .map(id => snapshot.byId.get(id))
     .filter((c): c is TodoEntry => Boolean(c));
-  const done = children.filter(c => c.isCompleted).length;
+  const done = children.filter(isDone).length;
 
   return (
     <>
@@ -209,16 +215,17 @@ export function SubtaskSection({
         >
           <TodoCheck
             size="sm"
-            checked={child.isCompleted}
-            label={child.isCompleted ? t("common.uncheck") : t("common.complete")}
-            onToggle={() => void mutations.setCompleted(child, !child.isCompleted)}
+            checked={isDone(child)}
+            recurring={child.type === "recurring"}
+            label={isDone(child) ? t("common.uncheck") : t("common.complete")}
+            onToggle={() => void toggleTodoWithUndo(child, mutations, now)}
           />
           <button
             type="button"
             onClick={() => onOpen(child)}
             className={cn(
               "text-tau-meta min-w-0 flex-1 truncate text-left",
-              child.isCompleted && "text-ink-3 line-through"
+              isDone(child) && "text-ink-3 line-through"
             )}
           >
             {child.title || t("common.untitled")}

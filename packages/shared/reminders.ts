@@ -31,6 +31,13 @@ export type ReminderOpenTarget = { databaseName: string } & (
   | { documentTask: { contentId: number; taskId: string } }
 );
 
+/** 编辑开始时的待办身份和提醒基准，与偏移列表一起参与条件写入。 */
+export interface TodoReminderAnchor {
+  type: string;
+  dueAt: number | null;
+  createTime: number;
+}
+
 export interface ReminderPreset {
   offset: number;
 }
@@ -55,6 +62,34 @@ export const ALL_DAY_REMINDER_PRESETS: ReminderPreset[] = [
   { offset: TWO_DAYS_BEFORE_AT_NINE },
   { offset: WEEK_BEFORE_AT_NINE },
 ];
+
+/** 自然日首个有效时刻也包含零点跳时后的日界。 */
+export function isDateOnlyTimestamp(ts: number): boolean {
+  const date = new Date(ts);
+  date.setHours(0, 0, 0, 0);
+  return date.getTime() === ts;
+}
+
+/** 全天偏移按当地日历钟点：跳时中不存在的钟点跳过，重叠钟点取较早一次；日界取首个有效时刻。 */
+export function reminderInstant(anchor: number, offset: number, allDay = false): number | null {
+  if (!allDay) return anchor - offset;
+  const date = new Date(anchor);
+  const days = Math.floor(-offset / DAY);
+  const clock = -offset - days * DAY;
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+  const at = new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 0, 0, 0, clock);
+  if (clock === 0) return at.getTime();
+  const actualClock =
+    at.getHours() * HOUR + at.getMinutes() * MINUTE + at.getSeconds() * 1000 + at.getMilliseconds();
+  if (
+    at.getFullYear() !== target.getFullYear() ||
+    at.getMonth() !== target.getMonth() ||
+    at.getDate() !== target.getDate() ||
+    actualClock !== clock
+  )
+    return null;
+  return at.getTime();
+}
 
 export function reminderPresets(allDay = false): ReminderPreset[] {
   return allDay ? ALL_DAY_REMINDER_PRESETS : TIMED_REMINDER_PRESETS;

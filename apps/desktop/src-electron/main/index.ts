@@ -32,6 +32,7 @@ import {
   shouldStartInBackground,
   shouldKeepBackgroundAlive,
 } from "./services/background-preferences";
+import { initializeQuickTodoShortcut } from "./services/quick-todo-shortcut";
 import { initializeHardwareAcceleration } from "./services/hardware-acceleration";
 
 initializeHardwareAcceleration();
@@ -309,9 +310,7 @@ if (!gotTheLock) {
       registerShortcut("CommandOrControl+Shift+N", () => {
         createQuickCardWindow();
       });
-      registerShortcut("CommandOrControl+Shift+T", () => {
-        showQuickTodoWindow();
-      });
+      await initializeQuickTodoShortcut(showQuickTodoWindow);
 
       // 注册DPR调整快捷键
       registerShortcut("Ctrl+=", () => {

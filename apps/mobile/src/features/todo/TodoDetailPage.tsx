@@ -1,3 +1,4 @@
+import type { TodoReminderAnchor } from "@tau/shared/reminders";
 import { useTodoI18n, todoTranslator } from "./i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMobileContentKit } from "../../services/editorKit";
@@ -54,6 +55,7 @@ import { useOptionalPageInstanceContext } from "../../router/pageLifecycle";
 import { useMobileEntityHostRevision } from "../../services/pluginEntities";
 import { useI18n } from "@tau/i18n/react";
 import {
+  isDateOnlyTimestamp,
   reminderMessages,
   summarizeClockReminders,
   summarizeReminders,
@@ -161,6 +163,7 @@ export function TodoDetailPage({ todoId, onBack, onError }: TodoDetailPageProps)
   const [expectedReminderOffsets, setExpectedReminderOffsets] = useState<number[] | undefined>(
     undefined
   );
+  const [expectedReminderAnchor, setExpectedReminderAnchor] = useState<TodoReminderAnchor>();
   // 任何提醒或待办更新都会刷新 updateTime，避免只改第 2 条提醒时漏刷新
   const reminders = useReminders("todo", todoId, current?.updateTime);
 
@@ -460,14 +463,21 @@ export function TodoDetailPage({ todoId, onBack, onError }: TodoDetailPageProps)
       ]
     : [];
 
+  const dueAllDay = current?.dueAt != null && isDateOnlyTimestamp(current.dueAt);
   const reminderOffsets =
     current?.remindBefore != null ? (reminders.data ?? [current.remindBefore]) : [];
   const reminderLabel =
     current?.type === "recurring"
       ? summarizeClockReminders(reminderOffsets, { locale })
-      : summarizeReminders(reminderOffsets, false, { locale });
+      : summarizeReminders(reminderOffsets, dueAllDay, { locale });
 
   const openReminderSheet = () => {
+    if (!current) return;
+    setExpectedReminderAnchor({
+      type: current.type,
+      dueAt: current.dueAt ?? null,
+      createTime: current.createTime,
+    });
     setExpectedReminderOffsets([...reminderOffsets]);
     setReminderSheetOpen(true);
   };
@@ -475,13 +485,19 @@ export function TodoDetailPage({ todoId, onBack, onError }: TodoDetailPageProps)
   const handleSaveTodoReminders = async (offsets: number[]): Promise<boolean> => {
     if (!current) return false;
     try {
-      const saved = await saveReminders("todo", current.id, offsets, expectedReminderOffsets);
+      const saved = await saveReminders(
+        "todo",
+        current.id,
+        offsets,
+        expectedReminderOffsets,
+        expectedReminderAnchor
+      );
       setExpectedReminderOffsets(saved);
       return true;
     } catch (error) {
       if (isReminderConflictError(error)) {
-        const refreshed = await reminders.refetch();
-        if (refreshed.data) setExpectedReminderOffsets([...refreshed.data]);
+        setReminderSheetOpen(false);
+        void reminders.refetch();
         toast.info(reminderT("ui.conflict"));
         return false;
       }
@@ -945,6 +961,7 @@ export function TodoDetailPage({ todoId, onBack, onError }: TodoDetailPageProps)
         <ReminderSheet
           open={reminderSheetOpen}
           value={reminderOffsets}
+          allDay={dueAllDay}
           anchor={current.dueAt ?? null}
           onChange={offsets => {
             void handleSaveTodoReminders(offsets);
@@ -1026,15 +1043,20 @@ export function TodoDetailPage({ todoId, onBack, onError }: TodoDetailPageProps)
         value={current.dueAt ?? null}
         defaultHour={18}
         onConfirm={timestamp => {
+          const anchorKindChanged =
+            current.dueAt != null &&
+            isDateOnlyTimestamp(current.dueAt) !== isDateOnlyTimestamp(timestamp);
           void handleUpdateItemField({
             dueAt: timestamp,
             ...(current.type === "normal" ? { type: "deadline" as const } : {}),
+            ...(anchorKindChanged ? { remindBefore: null } : {}),
           });
           setDueTimeSheetOpen(false);
         }}
         onClear={() => {
           void handleUpdateItemField({
             dueAt: null,
+            remindBefore: null,
             ...(current.type === "deadline" ? { type: "normal" as const } : {}),
           });
           setDueTimeSheetOpen(false);

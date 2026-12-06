@@ -5,10 +5,19 @@ import { dueDateText, eventTime } from "../../format";
  */
 
 import clsx from "clsx";
+import { useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { usePage } from "@/page/PageProvider";
 import { EmptyNote, Panel, PanelAction, PanelNote, PanelTitle } from "@tau/ui";
-import { PriorityBadge } from "@/features/todos/components/TodoBits";
+import { PriorityBadge, TodoCheck } from "@/features/todos/components/TodoBits";
+import { useTodosI18n } from "@/features/todos/i18n";
+import { doneToday } from "@/features/todos/model";
+import {
+  toggleTodoWithUndo,
+  useNow,
+  useTodoMutations,
+  useTodoSnapshot,
+} from "@/features/todos/queries";
 import { useHomeSnapshot } from "../../queries";
 import type { ReviewDeckLite } from "../../types";
 
@@ -56,10 +65,31 @@ export function ReviewPanel() {
 
 export function TodosPanel() {
   const { t, locale } = useHomeI18n();
+  const { t: tTodos } = useTodosI18n();
   const number = new Intl.NumberFormat(locale);
   const { data } = useHomeSnapshot();
+  const { snapshot } = useTodoSnapshot();
+  const mutations = useTodoMutations();
+  const pendingRef = useRef(new Set<number>());
+  const [pending, setPending] = useState<ReadonlySet<number>>(() => new Set());
+  const now = useNow();
   const { navigator } = usePage();
   if (!data) return null;
+
+  const toggleTodo = async (id: number) => {
+    const entry = snapshot?.byId.get(id);
+    if (!entry || pendingRef.current.has(id)) return;
+    const day = Date.now();
+    pendingRef.current.add(id);
+    setPending(new Set(pendingRef.current));
+    try {
+      await toggleTodoWithUndo(entry, mutations, day);
+    } finally {
+      pendingRef.current.delete(id);
+      setPending(new Set(pendingRef.current));
+    }
+  };
+
   return (
     <Panel variant="outline" pad="compact">
       <PanelTitle className="mb-2.5">
@@ -76,39 +106,64 @@ export function TodosPanel() {
         </PanelAction>
       </PanelTitle>
       {data.todos.length > 0 ? (
-        data.todos.map(todo => (
-          <button
-            key={todo.id}
-            type="button"
-            className={clsx(ROW, "group flex items-center gap-2.5 px-2 py-[7px]")}
-            onClick={() => navigator.push("todos", { selectedId: todo.id })}
-          >
-            <span
-              className={clsx(
-                "border-ink-3 ease-tau-out group-hover:border-accent size-4 shrink-0 rounded-full border-[1.5px] transition-[border-color] duration-[160ms]",
-                todo.overdue && "border-danger"
-              )}
-            />
-            <PriorityBadge priority={todo.priority} compact />
-            <span className="text-tau-meta min-w-0 flex-1 truncate font-medium">
-              {todo.title || t("panels.todos")}
-            </span>
-            {(todo.overdue || todo.dueAt != null) && (
-              <small
-                className={clsx(
-                  "text-ink-3 shrink-0 whitespace-nowrap text-[10.5px]",
-                  todo.overdue && "text-danger"
-                )}
+        data.todos.map(todo => {
+          const entry = snapshot?.byId.get(todo.id);
+          const recurring = todo.type === "recurring";
+          const checked = entry ? (recurring ? doneToday(entry, now) : entry.isCompleted) : false;
+          return (
+            <div
+              key={todo.id}
+              className={clsx(ROW, "group flex items-center gap-2.5 px-2 py-[7px]")}
+            >
+              <TodoCheck
+                size="md"
+                checked={checked}
+                recurring={recurring}
+                overdue={todo.overdue}
+                disabled={!entry || pending.has(todo.id)}
+                label={
+                  recurring
+                    ? tTodos("habit.today")
+                    : checked
+                      ? tTodos("common.uncheck")
+                      : tTodos("common.complete")
+                }
+                onToggle={() => void toggleTodo(todo.id)}
+              />
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                onClick={() => navigator.push("todos", { selectedId: todo.id })}
               >
-                {todo.overdue
-                  ? t("todos.overdue", { date: todo.dueAt == null ? "" : dueDateText(todo.dueAt) })
-                  : todo.dueAt == null
-                    ? ""
-                    : dueDateText(todo.dueAt)}
-              </small>
-            )}
-          </button>
-        ))
+                <PriorityBadge priority={todo.priority} compact />
+                <span
+                  className={clsx(
+                    "text-tau-meta min-w-0 flex-1 truncate font-medium",
+                    checked && "text-ink-3 line-through"
+                  )}
+                >
+                  {todo.title || t("panels.todos")}
+                </span>
+                {(todo.overdue || todo.dueAt != null) && (
+                  <small
+                    className={clsx(
+                      "text-ink-3 shrink-0 whitespace-nowrap text-[10.5px]",
+                      todo.overdue && "text-danger"
+                    )}
+                  >
+                    {todo.overdue
+                      ? t("todos.overdue", {
+                          date: todo.dueAt == null ? "" : dueDateText(todo.dueAt),
+                        })
+                      : todo.dueAt == null
+                        ? ""
+                        : dueDateText(todo.dueAt)}
+                  </small>
+                )}
+              </button>
+            </div>
+          );
+        })
       ) : (
         <EmptyNote>{t("todos.empty")}</EmptyNote>
       )}

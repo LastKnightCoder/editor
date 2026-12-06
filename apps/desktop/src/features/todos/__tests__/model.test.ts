@@ -92,6 +92,12 @@ describe("周期规则", () => {
     expect(nextOccurrence(rule({ type: "weekly", weekdays: [1] }), NOW)).toBe(at(9, 28));
     expect(nextOccurrence(rule({ type: "monthly", monthDay: 25 }), NOW)).toBe(at(9, 25));
     expect(nextOccurrence(rule({ type: "daily" }), NOW, 1)).toBe(at(9, 25));
+    expect(
+      nextOccurrence(rule({ type: "daily", startDate: at(9, 22), maxOccurrences: 3 }), NOW)
+    ).toBe(at(9, 24));
+    expect(
+      nextOccurrence(rule({ type: "daily", startDate: at(9, 21), maxOccurrences: 3 }), NOW)
+    ).toBeNull();
   });
 });
 

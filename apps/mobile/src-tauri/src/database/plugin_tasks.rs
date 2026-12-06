@@ -1123,7 +1123,25 @@ pub(super) fn write_todo(
                     };
                     let recurring = row["type"] == "recurring";
                     let (priority, tags) = todo_metadata(patch)?;
-                    tx.execute("UPDATE todo_item SET title=?1,due_at=?2,type=?3,priority=COALESCE(?6,priority),tags=COALESCE(?7,tags),remind_before=CASE WHEN ?2 IS NULL AND ?3<>'recurring' THEN NULL ELSE remind_before END,update_time=MAX(update_time+1,?4) WHERE id=?5",params![patch["title"].as_str().unwrap_or(row["title"].as_str().unwrap_or("")),due,if recurring{"recurring"}else if due.is_some(){"deadline"}else{"normal"},now,id,priority,tags]).map_err(sql_error)?;
+                    super::todo::update_item_in_tx(
+                        &tx,
+                        &super::todo::UpdateTodoItemPayload {
+                            id,
+                            title: patch["title"].as_str().map(str::to_owned),
+                            item_type: None,
+                            description_content_id: None,
+                            start_at: None,
+                            due_at: patch.get("dueAt").map(|_| due),
+                            remind_before: None,
+                            priority: priority.map(str::to_owned),
+                            tags: tags
+                                .map(|value| {
+                                    serde_json::from_str(&value).map_err(|e| e.to_string())
+                                })
+                                .transpose()?,
+                        },
+                        zone,
+                    )?;
                     if let Some(reminders) = patch.get("reminders") {
                         if recurring
                             && reminders.as_array().is_some_and(|v| {
@@ -1700,6 +1718,30 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn plugin_anchor_changes_clear_inherited_reminders_and_accept_fresh_lists() {
+        let mut db = database();
+        let midnight = ZONE.day_start(dates::day("2026-06-02").unwrap());
+        let task = write_todo(&mut db, "fixture", &json!({"action":"create","input":{
+            "title":"全天", "dueAt":dates::iso(midnight).unwrap(), "reminders":[{"offsetMs":-32400000},{"offsetMs":14400000}]
+        }}), ZONE, &HolidayDays::new()).unwrap();
+        let changed = write_todo(
+            &mut db,
+            "fixture",
+            &json!({"action":"update","id":task["id"],"expectedRevision":task["revision"],"patch":{
+                "dueAt":dates::iso(midnight+14*3600000).unwrap()
+            }}),
+            ZONE,
+            &HolidayDays::new(),
+        )
+        .unwrap();
+        assert_eq!(changed["reminders"], json!([]));
+        let fresh = write_todo(&mut db, "fixture", &json!({"action":"update","id":changed["id"],"expectedRevision":changed["revision"],"patch":{
+            "dueAt":dates::iso(midnight).unwrap(),"reminders":[{"offsetMs":-32400000}]
+        }}), ZONE, &HolidayDays::new()).unwrap();
+        assert_eq!(fresh["reminders"], json!([{"offsetMs":-32400000}]));
+    }
+
     #[test]
     fn series_tags_and_priority_are_inherited_and_partial_edits_preserve_the_other_field() {
         let mut db = database();

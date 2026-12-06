@@ -35,6 +35,8 @@ const item: TodoItem = {
 const snapshot = [
   {
     id: 17,
+    action: "setPriority",
+    expectedFingerprint: "committed-state",
     groupId: 7,
     parentId: null,
     dueAt: 1,

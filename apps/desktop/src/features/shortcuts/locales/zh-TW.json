@@ -62,6 +62,8 @@
   "action.global.find": "在目前頁面尋找",
   "action.global.quickNote": "彈出速記卡片視窗",
   "note.global.quickNote": "系統級 · 背景可用",
+  "action.global.quickTodo": "彈出快速待辦視窗",
+  "note.global.quickTodo": "系統級 · 背景可用",
   "action.global.history": "後退 / 前進",
   "hint.global.history": "也支援滑鼠側鍵；編輯文字時讓位游標",
   "action.global.dismiss": "關閉彈窗、面板等浮層",
@@ -148,5 +150,11 @@
   "action.daily.walkHistory": "漫步：前後瀏覽過的內容",
   "action.daily.dbRowNav": "資料庫詳情：上一筆 / 下一筆",
   "action.daily.mdSource": "Markdown 視窗：切換原始碼模式",
-  "action.daily.mdSaveOpen": "Markdown 視窗：立即儲存 / 開啟"
+  "action.daily.mdSaveOpen": "Markdown 視窗：立即儲存 / 開啟",
+  "settings.quickTodoHint": "點擊按鍵後輸入新組合。如與系統或其他應用程式衝突，可在這裡更改。",
+  "settings.pressShortcut": "請按下新的快捷鍵",
+  "settings.saveShortcut": "儲存快捷鍵",
+  "settings.resetShortcut": "恢復預設",
+  "settings.shortcutLoadFailed": "讀取快捷鍵失敗，請重新開啟設定。",
+  "settings.shortcutUnavailable": "無法註冊或儲存快捷鍵，請選擇其他組合後重試。"
 }

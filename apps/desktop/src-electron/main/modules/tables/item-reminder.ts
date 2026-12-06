@@ -4,6 +4,7 @@ import {
   normalizeReminders,
   offsetsDigest,
   splitTodoReminders,
+  type TodoReminderAnchor,
 } from "@tau/shared/reminders";
 
 export type ReminderOwner = "todo" | "event";
@@ -19,8 +20,20 @@ export default class ItemReminderTable {
         this.getTodoReminders(db, todoId),
       "todo:update-reminders": (
         db: Database.Database,
-        payload: { todoId: number; offsets: number[]; expectedOffsets?: number[] }
-      ) => this.setTodoReminders(db, payload.todoId, payload.offsets, payload.expectedOffsets),
+        payload: {
+          todoId: number;
+          offsets: number[];
+          expectedOffsets?: number[];
+          expectedAnchor?: TodoReminderAnchor;
+        }
+      ) =>
+        this.setTodoReminders(
+          db,
+          payload.todoId,
+          payload.offsets,
+          payload.expectedOffsets,
+          payload.expectedAnchor
+        ),
       "calendar-event:get-reminders": (db: Database.Database, eventId: number) =>
         this.list(db, "event", eventId),
       "calendar-event:update-reminders": (
@@ -73,10 +86,23 @@ export default class ItemReminderTable {
     db: Database.Database,
     todoId: number,
     offsets: readonly number[],
-    expectedOffsets?: readonly number[]
+    expectedOffsets?: readonly number[],
+    expectedAnchor?: TodoReminderAnchor
   ) {
     const { first, extras } = splitTodoReminders(offsets);
     db.transaction(() => {
+      if (expectedAnchor) {
+        const current = db
+          .prepare("SELECT type,due_at,create_time FROM todo_item WHERE id=?")
+          .get(todoId) as { type: string; due_at: number | null; create_time: number } | undefined;
+        if (
+          !current ||
+          current.type !== expectedAnchor.type ||
+          current.due_at !== expectedAnchor.dueAt ||
+          current.create_time !== expectedAnchor.createTime
+        )
+          throw new Error("REMINDER_CONFLICT: reminder anchor changed externally");
+      }
       if (expectedOffsets !== undefined) {
         const current = this.getTodoReminders(db, todoId);
         if (offsetsDigest(current) !== offsetsDigest(expectedOffsets)) {

@@ -64,6 +64,7 @@ export interface DatePickerPanelProps {
   value: string | null;
   /** 确定提交：day 点日期 / minute 确定 / 预设 / 今天 / 清空 */
   onCommit: (value: string | null) => void;
+  clearable?: boolean;
   precision?: DatePrecision;
   presets?: readonly DatePickerPreset[];
   timeStep?: number;
@@ -77,6 +78,7 @@ export interface DatePickerPanelProps {
 export function DatePickerPanel({
   value,
   onCommit,
+  clearable = true,
   precision = "day",
   presets,
   timeStep = 15,
@@ -200,13 +202,15 @@ export function DatePickerPanel({
             onSubmit={applyMinute}
             disabled={disabled}
           />
-          <button
-            type="button"
-            onClick={() => onCommit(null)}
-            className="text-ink-2 hover:bg-hover hover:text-ink-1 h-[28px] cursor-pointer rounded-[8px] px-3 text-[12px] outline-none focus-visible:shadow-[var(--tau-focus-ring)]"
-          >
-            {t("common.clear")}
-          </button>
+          {clearable && (
+            <button
+              type="button"
+              onClick={() => onCommit(null)}
+              className="text-ink-2 hover:bg-hover hover:text-ink-1 h-[28px] cursor-pointer rounded-[8px] px-3 text-[12px] outline-none focus-visible:shadow-[var(--tau-focus-ring)]"
+            >
+              {t("common.clear")}
+            </button>
+          )}
           <button
             type="button"
             disabled={!minuteReady}
@@ -225,13 +229,15 @@ export function DatePickerPanel({
           >
             {t("common.today")}
           </button>
-          <button
-            type="button"
-            onClick={() => onCommit(null)}
-            className="text-ink-2 hover:bg-hover hover:text-ink-1 cursor-pointer rounded-[7px] px-2.5 py-1 text-[12px] outline-none focus-visible:shadow-[var(--tau-focus-ring)]"
-          >
-            {t("common.clear")}
-          </button>
+          {clearable && (
+            <button
+              type="button"
+              onClick={() => onCommit(null)}
+              className="text-ink-2 hover:bg-hover hover:text-ink-1 cursor-pointer rounded-[7px] px-2.5 py-1 text-[12px] outline-none focus-visible:shadow-[var(--tau-focus-ring)]"
+            >
+              {t("common.clear")}
+            </button>
+          )}
         </div>
       )}
     </div>

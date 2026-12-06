@@ -6,7 +6,7 @@
 
 `AppShell` 装配侧栏、标题栏、PageHost 与右侧 `AssistDock`。页面内容在自己的纸面和滚动区内布局；标题栏面包屑由活动页通过 `usePageBreadcrumb` 提供，页面底部信息由页面自身承载。侧栏条目和设置分区分别以 `app/navigation.ts`、`features/settings/sections.tsx` 为事实源。
 
-设置由壳层承载为整窗浮层，不进入 Page 栈；开闭状态归 `app/settingsStore.ts`，子页即时保存。设置打开时接管页内查找，关闭归还焦点；命令面板及设置内的子浮层仍可使用。快捷键速查同属壳层浮层（`app/shortcutsStore.ts`），由 `Mod+Shift+/` 或非输入态 `?` 唤起，与「设置 › 快捷键」共用 `features/shortcuts/registry.ts` 只读注册表，按当前页面自动置顶对应分组。
+设置由壳层承载为整窗浮层，不进入 Page 栈；开闭状态归 `app/settingsStore.ts`，子页即时保存。设置打开时接管页内查找，关闭归还焦点；命令面板及设置内的子浮层仍可使用。快捷键速查同属壳层浮层（`app/shortcutsStore.ts`），由 `Mod+Shift+/` 或非输入态 `?` 唤起，与「设置 › 快捷键」共用 `features/shortcuts/registry.ts` 注册表，按当前页面自动置顶对应分组。快速待办的全局快捷键可在设置中改绑，主进程持久化本机偏好并公开注册状态；注册失败不会替换仍有效的原绑定，速查与设置读取同一实际组合。
 
 缺少前置条件（未下载转录模型、功能未分配大模型、未配置语音服务等）的提示，经 `services/prerequisites.ts` 或 `openSettingsAt` 打开设置并定位：设置行以 `settingsRowId(focus)` 挂 DOM id，落点滚动到该行并短暂浅底提示；页头下一行显示来由回执与「返回」。分区在条件满足时调用 `settleArrival(focus)`，`pending` 清空后回执转为就绪，动作变成调用方给的 `resume`（如继续转录）。回执只活到关闭设置或切换分区。toast 只带一个文字动作，不加按钮。
 

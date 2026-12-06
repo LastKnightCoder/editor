@@ -37,9 +37,8 @@ import type {
   PomodoroEventBinding,
   TodoCalendarEventSource,
   TodoScheduleSummary,
-  TodoScheduleSlot,
   TodoItem,
-  CreateTodoItem,
+  CreateScheduledTodoItem,
   TodoScheduleUndo,
 } from "@/types";
 import { useScheduleStore } from "./uiStore";
@@ -362,7 +361,7 @@ export function useScheduleMutations() {
         return result;
       },
       /** 新建普通待办并安排进该时段（日程页新建弹窗的「待办」） */
-      async createTodoEvent(input: CreateTodoItem & { schedule: TodoScheduleSlot }) {
+      async createTodoEvent(input: CreateScheduledTodoItem) {
         assertCurrentDatabase();
         const result = await commands.createTodoWithSchedule(input);
         assertCurrentDatabase();

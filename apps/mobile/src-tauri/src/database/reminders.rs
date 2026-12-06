@@ -118,12 +118,22 @@ pub struct ReminderOwnerPayload {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TodoReminderAnchor {
+    pub r#type: String,
+    pub due_at: Option<i64>,
+    pub create_time: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SetRemindersPayload {
     pub kind: String,
     pub id: i64,
     pub offsets: Vec<i64>,
     #[serde(default)]
     pub expected_offsets: Option<Vec<i64>>,
+    #[serde(default)]
+    pub expected_anchor: Option<TodoReminderAnchor>,
 }
 
 fn owner_type(kind: &str) -> Result<&'static str, String> {
@@ -140,6 +150,26 @@ pub(super) fn reminder_set_in_tx(
 ) -> Result<Vec<i64>, String> {
     match owner_type(&payload.kind)? {
         "todo" => {
+            if let Some(expected) = &payload.expected_anchor {
+                let current: (String, Option<i64>, i64) = tx
+                    .query_row(
+                        "SELECT type,due_at,create_time FROM todo_item WHERE id=?1",
+                        params![payload.id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .map_err(|_| {
+                        "REMINDER_CONFLICT: reminder owner changed externally".to_string()
+                    })?;
+                if current
+                    != (
+                        expected.r#type.clone(),
+                        expected.due_at,
+                        expected.create_time,
+                    )
+                {
+                    return Err("REMINDER_CONFLICT: reminder anchor changed externally".into());
+                }
+            }
             if let Some(expected) = payload.expected_offsets.as_deref() {
                 let current = stored_todo_reminders(tx, payload.id)?;
                 if normalize(&current) != normalize(expected) {
@@ -281,9 +311,44 @@ fn open_occurrences(
     Ok(occurrences)
 }
 
+fn all_day_reminder_at(anchor: i64, offset: i64, zone: CalendarTimeZone) -> Option<i64> {
+    let wall = offset.checked_neg()?;
+    let day = zone.day(anchor) + wall.div_euclid(86_400_000);
+    let clock = wall.rem_euclid(86_400_000);
+    if clock == 0 {
+        return Some(zone.day_start(day));
+    }
+    zone.event_instant(zone.day_start(day), clock / MINUTE, None)
+        .ok()
+        .map(|at| at + clock % MINUTE)
+}
+
+fn eligible_event_ids(conn: &Connection) -> Result<HashSet<i64>, String> {
+    let mut stmt = conn
+        .prepare(
+            "WITH RECURSIVE system_groups(id) AS (
+           SELECT id FROM calendar_group WHERE is_system = 1
+           UNION SELECT g.id FROM calendar_group g JOIN system_groups s ON g.parent_group_id = s.id
+         ) SELECT e.id FROM calendar_event e JOIN calendar c ON c.id = e.calendar_id
+         WHERE c.archived = 0
+           AND (c.group_id IS NULL OR c.group_id NOT IN (SELECT id FROM system_groups))
+           AND (e.todo_item_id IS NULL OR EXISTS (
+             SELECT 1 FROM todo_item t
+             WHERE t.id = e.todo_item_id AND t.is_completed = 0 AND t.is_archived = 0
+           ))",
+        )
+        .map_err(|e| db_err("REMINDER_QUERY_FAILED", "prepare eligible events", e))?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, i64>(0))
+        .map_err(|e| db_err("REMINDER_QUERY_FAILED", "query eligible events", e))?;
+    rows.collect::<Result<HashSet<_>, _>>()
+        .map_err(|e| db_err("REMINDER_QUERY_FAILED", "read eligible events", e))
+}
+
 fn deadline_todos(
     conn: &Connection,
     window: &Window,
+    zone: CalendarTimeZone,
     list: &mut Vec<UpcomingReminder>,
     owners: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -311,11 +376,20 @@ fn deadline_todos(
         let (id, title, due, first, extra) =
             row.map_err(|e| db_err("REMINDER_QUERY_FAILED", "read todos", e))?;
         owners.insert(format!("todo:{id}"));
+        let all_day = zone.day_start(zone.day(due)) == due;
         // 每行带出首个提醒；LEFT JOIN 让有追加提醒的待办出现多行，首个只记一次
         for offset in std::iter::once(first).chain(extra) {
             if !seen.insert((id, offset)) {
                 continue;
             }
+            let remind_at = if all_day {
+                let Some(at) = all_day_reminder_at(due, offset, zone) else {
+                    continue;
+                };
+                at
+            } else {
+                due - offset
+            };
             window.push(
                 list,
                 UpcomingReminder {
@@ -326,8 +400,8 @@ fn deadline_todos(
                     task_id: None,
                     title: title.clone(),
                     anchor: Some(due),
-                    remind_at: due - offset,
-                    all_day: false,
+                    remind_at,
+                    all_day,
                     end_at: None,
                     recurring: false,
                 },
@@ -413,14 +487,17 @@ fn recurring_todos(
 fn events(
     conn: &Connection,
     window: &Window,
+    zone: CalendarTimeZone,
+    eligible: &HashSet<i64>,
     list: &mut Vec<UpcomingReminder>,
     owners: &mut BTreeSet<String>,
 ) -> Result<(), String> {
     let mut stmt = conn
         .prepare(
             "SELECT e.id, e.title, e.start_date, e.start_time, e.end_date, e.end_time, e.all_day, r.offset_ms,e.start_utc_ms,e.end_utc_ms
-             FROM item_reminder r JOIN calendar_event e ON r.owner_type = 'event' AND r.owner_id = e.id
-             WHERE e.todo_item_id IS NULL
+             FROM item_reminder r
+             JOIN calendar_event e ON r.owner_type = 'event' AND r.owner_id = e.id
+             WHERE 1 = 1
                AND NOT EXISTS (SELECT 1 FROM calendar_event_recurrence r WHERE r.event_id=e.id)",
         )
         .map_err(|e| db_err("REMINDER_QUERY_FAILED", "prepare events", e))?;
@@ -453,21 +530,39 @@ fn events(
             start_ms,
             end_ms,
         ) = row.map_err(|e| db_err("REMINDER_QUERY_FAILED", "read events", e))?;
+        if !eligible.contains(&id) {
+            continue;
+        }
         owners.insert(format!("event:{id}"));
         let all_day = all_day || start_time.is_none();
-        let anchor = start_ms.unwrap_or(
+        let anchor = if all_day {
             start_date
-                + if all_day {
-                    0
-                } else {
-                    start_time.unwrap_or(0) * MINUTE
+        } else {
+            match start_ms {
+                Some(at) => at,
+                None => match zone.event_instant(start_date, start_time.unwrap_or(0), None) {
+                    Ok(at) => at,
+                    Err(_) => continue,
                 },
-        );
-        let end_at = match (all_day, end_time) {
-            (false, Some(end)) => {
-                Some(end_ms.unwrap_or(end_date.unwrap_or(start_date) + end * MINUTE))
             }
-            _ => None,
+        };
+        let end_at = if all_day {
+            None
+        } else {
+            end_ms.or_else(|| {
+                end_time.and_then(|minute| {
+                    zone.event_instant(end_date.unwrap_or(start_date), minute, None)
+                        .ok()
+                })
+            })
+        };
+        let remind_at = if all_day {
+            let Some(at) = all_day_reminder_at(anchor, offset, zone) else {
+                continue;
+            };
+            at
+        } else {
+            anchor - offset
         };
         window.push(
             list,
@@ -479,7 +574,7 @@ fn events(
                 task_id: None,
                 title,
                 anchor: Some(anchor),
-                remind_at: anchor - offset,
+                remind_at,
                 all_day,
                 end_at,
                 recurring: false,
@@ -495,6 +590,7 @@ fn recurring_events(
     tx: &Transaction<'_>,
     window: &Window,
     zone: CalendarTimeZone,
+    eligible: &HashSet<i64>,
     list: &mut Vec<UpcomingReminder>,
     owners: &mut BTreeSet<String>,
 ) -> Result<(), String> {
@@ -526,6 +622,9 @@ fn recurring_events(
             continue;
         }
         let master = event.recurring_master_id.unwrap_or(event.id);
+        if !eligible.contains(&master) {
+            continue;
+        }
         let Some(offsets) = offsets.get(&master) else {
             continue;
         };
@@ -550,6 +649,14 @@ fn recurring_events(
             })
         };
         for offset in offsets {
+            let remind_at = if all_day {
+                let Some(at) = all_day_reminder_at(anchor, *offset, zone) else {
+                    continue;
+                };
+                at
+            } else {
+                anchor - offset
+            };
             window.push(
                 list,
                 UpcomingReminder {
@@ -563,7 +670,7 @@ fn recurring_events(
                     task_id: None,
                     title: event.title.clone(),
                     anchor: Some(anchor),
-                    remind_at: anchor - offset,
+                    remind_at,
                     all_day,
                     end_at,
                     recurring: true,
@@ -711,7 +818,7 @@ fn document_tasks(
 }
 
 /// (from, to] 区间内待送达的提醒，按时间升序截断到 limit。
-/// 包含截止任务、周期待办、独立日程（待办安排出的日程跟随待办自身的提醒）与正文待办。
+/// 包含截止任务、周期待办、用户日历日程（含未完成待办的时间块安排）与正文待办。
 pub(crate) fn upcoming(
     tx: &Transaction<'_>,
     from: i64,
@@ -723,10 +830,11 @@ pub(crate) fn upcoming(
     let window = Window { from, to };
     let mut list = Vec::new();
     let mut owners = BTreeSet::new();
-    deadline_todos(tx, &window, &mut list, &mut owners)?;
+    deadline_todos(tx, &window, zone, &mut list, &mut owners)?;
     recurring_todos(tx, &window, zone, holidays, &mut list, &mut owners)?;
-    events(tx, &window, &mut list, &mut owners)?;
-    recurring_events(tx, &window, zone, &mut list, &mut owners)?;
+    let eligible = eligible_event_ids(tx)?;
+    events(tx, &window, zone, &eligible, &mut list, &mut owners)?;
+    recurring_events(tx, &window, zone, &eligible, &mut list, &mut owners)?;
     document_tasks(tx, &window, zone, holidays, &mut list, &mut owners)?;
     list.sort_by(|a, b| {
         a.remind_at
@@ -1056,6 +1164,7 @@ mod tests {
                 id: 1,
                 offsets: vec![-28_800_000, -72_000_000],
                 expected_offsets: Some(initial.clone()),
+                expected_anchor: None,
             },
         )
         .unwrap();
@@ -1068,6 +1177,7 @@ mod tests {
                 id: 1,
                 offsets: vec![-28_800_000],
                 expected_offsets: Some(initial),
+                expected_anchor: None,
             },
         );
         assert!(conflict.unwrap_err().starts_with("REMINDER_CONFLICT:"));
@@ -1140,5 +1250,191 @@ mod tests {
         assert_eq!(updated.remind_before, None);
         assert!(list_owner(&tx, "todo", 1).unwrap().is_empty());
         tx.commit().unwrap();
+    }
+
+    #[test]
+    fn all_day_deadline_and_scheduled_todo_event_reminders_follow_completion() {
+        let mut conn = db();
+        // 全天截止待办（UTC 零点 + -9h 偏移 => 当天 09:00，all_day = true）
+        conn.execute(
+            "UPDATE todo_item SET due_at = ?1, remind_before = -32400000 WHERE id = 1",
+            [2 * DAY],
+        )
+        .unwrap();
+        // 用户日历里关联该待办的日程设置提前 15 分钟提醒
+        conn.execute_batch(
+            "UPDATE calendar_event SET todo_item_id = 1 WHERE id = 1;
+             INSERT INTO item_reminder(owner_type, owner_id, offset_ms) VALUES('event', 1, 900000);",
+        )
+        .unwrap();
+
+        let open = run(&mut conn, 0, 5 * DAY, 20);
+        let todo_rem = open.items.iter().find(|r| r.owner == "todo:1").unwrap();
+        assert!(todo_rem.all_day);
+        assert_eq!(todo_rem.remind_at, 2 * DAY + 9 * 3_600_000);
+        assert!(open.items.iter().any(|r| r.owner == "event:1"));
+
+        // 关联待办完成后，待办日程提醒同步停止
+        conn.execute("UPDATE todo_item SET is_completed = 1 WHERE id = 1", [])
+            .unwrap();
+        let closed = run(&mut conn, 0, 5 * DAY, 20);
+        assert!(closed
+            .items
+            .iter()
+            .all(|r| r.owner != "event:1" && r.owner != "todo:1"));
+    }
+    #[test]
+    fn all_day_deadlines_and_linked_time_blocks_keep_their_wall_clock_on_dst_days() {
+        let zone = CalendarTimeZone(chrono_tz::America::New_York);
+        for (date, morning, event_start) in [
+            ("2026-03-08", "2026-03-08T13:00:00Z", "2026-03-08T14:00:00Z"),
+            ("2026-11-01", "2026-11-01T14:00:00Z", "2026-11-01T15:00:00Z"),
+        ] {
+            let mut conn = db();
+            let day = super::super::plugin_task_dates::day(date).unwrap();
+            let midnight = zone.day_start(day);
+            conn.execute(
+                "UPDATE todo_item SET due_at=?1,remind_before=-32400000 WHERE id=1",
+                [midnight],
+            )
+            .unwrap();
+            conn.execute("UPDATE calendar_event SET todo_item_id=1,start_date=?1,start_time=600,end_time=660 WHERE id=1", [midnight]).unwrap();
+            conn.execute("INSERT INTO item_reminder VALUES('event',1,0)", [])
+                .unwrap();
+            let tx = conn.transaction().unwrap();
+            let result = upcoming(
+                &tx,
+                midnight,
+                midnight + 2 * DAY,
+                20,
+                zone,
+                &HolidayDays::new(),
+            )
+            .unwrap();
+            let todo = result.items.iter().find(|r| r.owner == "todo:1").unwrap();
+            assert!(todo.all_day);
+            assert_eq!(Some(todo.remind_at), parse_time(morning));
+            let event = result.items.iter().find(|r| r.owner == "event:1").unwrap();
+            assert_eq!(event.anchor, parse_time(event_start));
+        }
+        let zone = CalendarTimeZone(chrono_tz::America::Santiago);
+        let midnight = zone.day_start(super::super::plugin_task_dates::day("2026-09-06").unwrap());
+        assert_eq!(
+            all_day_reminder_at(midnight, -32400000, zone),
+            parse_time("2026-09-06T12:00:00Z")
+        );
+        assert_eq!(all_day_reminder_at(midnight, 0, zone), Some(midnight));
+    }
+
+    #[test]
+    fn archived_and_nested_system_calendars_cancel_single_and_recurring_reminders() {
+        for recurring in [false, true] {
+            let mut conn = db();
+            conn.execute("INSERT INTO item_reminder VALUES('event',1,0)", [])
+                .unwrap();
+            if recurring {
+                conn.execute("INSERT INTO calendar_event_recurrence(event_id,type,interval,create_time,update_time) VALUES(1,'daily',1,1,1)", []).unwrap();
+            }
+            assert!(run(&mut conn, 0, 5 * DAY, 20)
+                .items
+                .iter()
+                .any(|r| r.kind == "event"));
+            conn.execute("UPDATE calendar SET archived=1 WHERE id=1", [])
+                .unwrap();
+            assert!(run(&mut conn, 0, 5 * DAY, 20)
+                .items
+                .iter()
+                .all(|r| r.kind != "event"));
+            conn.execute_batch("INSERT INTO calendar_group(id,name,is_system,parent_group_id,order_index,create_time,update_time) VALUES(900,'系统',1,NULL,0,0,0),(901,'子组',0,900,0,0,0),(902,'孙组',0,901,0,0,0); UPDATE calendar SET archived=0,group_id=902 WHERE id=1;").unwrap();
+            assert!(run(&mut conn, 0, 5 * DAY, 20)
+                .items
+                .iter()
+                .all(|r| r.kind != "event"));
+        }
+    }
+
+    #[test]
+    fn changing_deadline_anchor_clears_first_and_orphan_extra_reminders() {
+        let mut conn = db();
+        let tx = conn.transaction().unwrap();
+        tx.execute("UPDATE todo_item SET due_at=?1 WHERE id=1", [2 * DAY])
+            .unwrap();
+        set_todo_reminders(&tx, 1, &[-32400000, 14400000]).unwrap();
+        let update: super::super::todo::UpdateTodoItemPayload =
+            serde_json::from_value(serde_json::json!({"id":1,"dueAt":2 * DAY + 18 * 3600000}))
+                .unwrap();
+        let item = super::super::todo::update_item_in_tx(&tx, &update, UTC).unwrap();
+        assert_eq!(item.remind_before, None);
+        assert!(list_owner(&tx, "todo", 1).unwrap().is_empty());
+        replace_owner(&tx, "todo", 1, &[900000]).unwrap();
+        let clear: super::super::todo::UpdateTodoItemPayload =
+            serde_json::from_value(serde_json::json!({"id":1,"dueAt":null})).unwrap();
+        let item = super::super::todo::update_item_in_tx(&tx, &clear, UTC).unwrap();
+        assert_eq!(item.due_at, None);
+        assert!(list_owner(&tx, "todo", 1).unwrap().is_empty());
+    }
+    #[test]
+    fn fresh_explicit_reminders_survive_anchor_and_type_changes() {
+        let mut conn = db();
+        let tx = conn.transaction().unwrap();
+        let zone = CalendarTimeZone(chrono_tz::UTC);
+        tx.execute("UPDATE todo_item SET due_at=?1 WHERE id=1", [2 * DAY])
+            .unwrap();
+        set_todo_reminders(&tx, 1, &[-32_400_000, 14_400_000]).unwrap();
+        for patch in [
+            serde_json::json!({"id":1,"dueAt":2*DAY+14*3_600_000,"remindBefore":900_000}),
+            serde_json::json!({"id":1,"type":"recurring","remindBefore":-32_400_000}),
+        ] {
+            let expected = patch["remindBefore"].as_i64().unwrap();
+            let payload = serde_json::from_value(patch).unwrap();
+            super::super::todo::update_item_in_tx(&tx, &payload, zone).unwrap();
+            assert_eq!(stored_todo_reminders(&tx, 1).unwrap(), vec![expected]);
+        }
+    }
+
+    #[test]
+    fn unchanged_empty_reminders_do_not_allow_stale_anchor_edits() {
+        let mut conn = db();
+        let tx = conn.transaction().unwrap();
+        let zone = CalendarTimeZone(chrono_tz::UTC);
+        tx.execute("UPDATE todo_item SET due_at=?1 WHERE id=1", [2 * DAY])
+            .unwrap();
+        let payload =
+            serde_json::from_value(serde_json::json!({"id":1,"dueAt":2*DAY+14*3_600_000})).unwrap();
+        super::super::todo::update_item_in_tx(&tx, &payload, zone).unwrap();
+        let stale: SetRemindersPayload = serde_json::from_value(serde_json::json!({
+            "kind":"todo", "id":1, "offsets":[-32_400_000], "expectedOffsets":[],
+            "expectedAnchor":{"type":"deadline","dueAt":2*DAY,"createTime":1}
+        }))
+        .unwrap();
+        assert!(reminder_set_in_tx(&tx, &stale)
+            .unwrap_err()
+            .starts_with("REMINDER_CONFLICT:"));
+        assert_eq!(stored_todo_reminders(&tx, 1).unwrap(), Vec::<i64>::new());
+        let fresh: SetRemindersPayload = serde_json::from_value(serde_json::json!({
+            "kind":"todo", "id":1, "offsets":[900_000], "expectedOffsets":[],
+            "expectedAnchor":{"type":"deadline","dueAt":2*DAY+14*3_600_000,"createTime":1}
+        }))
+        .unwrap();
+        assert_eq!(reminder_set_in_tx(&tx, &fresh).unwrap(), vec![900_000]);
+    }
+
+    #[test]
+    fn all_day_gap_times_are_skipped_and_fold_times_use_the_earlier_instant() {
+        let zone = CalendarTimeZone(chrono_tz::America::New_York);
+        let spring = zone.day_start(super::super::plugin_task_dates::day("2026-03-08").unwrap());
+        let autumn = zone.day_start(super::super::plugin_task_dates::day("2026-11-01").unwrap());
+        assert_eq!(all_day_reminder_at(spring, -150 * MINUTE, zone), None);
+        assert_eq!(
+            all_day_reminder_at(autumn, -90 * MINUTE, zone),
+            parse_time("2026-11-01T05:30:00Z")
+        );
+        let zone = CalendarTimeZone(chrono_tz::America::Santiago);
+        let midnight = zone.day_start(super::super::plugin_task_dates::day("2026-09-06").unwrap());
+        assert_eq!(all_day_reminder_at(midnight, -30 * MINUTE, zone), None);
+        assert_eq!(
+            all_day_reminder_at(midnight, 0, zone),
+            parse_time("2026-09-06T04:00:00Z")
+        );
     }
 }

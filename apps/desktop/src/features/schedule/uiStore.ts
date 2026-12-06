@@ -98,6 +98,8 @@ export function sanitizeSchedulePreferences(value: unknown): SchedulePreferences
 
 interface ScheduleState extends SchedulePreferences {
   sessionRevision: number;
+  /** 显式「今天」跳转计数器：仅在挂载与 goToToday 时滚回当前时刻，避免同周切换日期重滚 */
+  todayJumpToken: number;
   currentDate: number;
   editingEvent: CalendarEvent | null;
   mergeModeEnabled: boolean;
@@ -136,6 +138,7 @@ export const useScheduleStore = create<ScheduleState>()(
       return {
         ...defaults,
         sessionRevision: 0,
+        todayJumpToken: 0,
         currentDate: Date.now(),
         editingEvent: null,
         mergeModeEnabled: false,
@@ -143,7 +146,8 @@ export const useScheduleStore = create<ScheduleState>()(
         setCurrentView: currentView =>
           set({ currentView: currentView === "day" ? "month" : currentView }),
         setCurrentDate: currentDate => set({ currentDate }),
-        goToToday: () => set({ currentDate: Date.now() }),
+        goToToday: () =>
+          set(state => ({ currentDate: Date.now(), todayJumpToken: state.todayJumpToken + 1 })),
         goToPrevious: () => shiftDate(-1),
         goToNext: () => shiftDate(1),
         setEditingEvent: editingEvent => set({ editingEvent }),
@@ -171,6 +175,7 @@ export const useScheduleStore = create<ScheduleState>()(
         resetSession: () =>
           set(state => ({
             sessionRevision: state.sessionRevision + 1,
+            todayJumpToken: state.todayJumpToken + 1,
             currentDate: Date.now(),
             editingEvent: null,
             mergeModeEnabled: false,

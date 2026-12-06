@@ -53,5 +53,6 @@
   "ui.busy": "正文正在切換，請稍後重試",
   "ui.unavailable": "這條正文待辦不參與提醒。已轉為獨立待辦的項目可在待辦詳情裡設定。",
   "ui.missing": "原文中已找不到這個勾選項",
-  "ui.saveFailed": "提醒儲存失敗，請重試"
+  "ui.saveFailed": "提醒儲存失敗，請重試",
+  "ui.nonexistentTime": "該鐘點不存在，當天不提醒"
 }

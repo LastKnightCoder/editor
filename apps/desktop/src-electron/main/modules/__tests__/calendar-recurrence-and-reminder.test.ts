@@ -8,6 +8,7 @@ vi.mock("../video-note-index-queue");
 
 import INDEX_SCHEMA_SQL from "../../../../../../packages/db-schema/schema/index.sql?raw";
 import databaseModule from "../database";
+import holidayService from "../holiday-service";
 import * as windows from "../../windows";
 import { reindexDocTasks } from "../doc-tasks/indexer";
 import { promoteDocTask } from "../doc-tasks/settings";
@@ -21,6 +22,7 @@ import ItemReminderTable from "../tables/item-reminder";
 import TodoGroupTable from "../tables/todo-group";
 import TodoItemTable from "../tables/todo-item";
 import TodoRecurrenceTable from "../tables/todo-recurrence";
+import TodoRecurrenceCompletionTable from "../tables/todo-recurrence-completion";
 import TodoNoteLinkTable from "../tables/todo-note-link";
 import TodoCalendarSyncTable from "../tables/todo-calendar-sync";
 import todoReminderModule, {
@@ -818,5 +820,480 @@ describe("P1 核心契约：重复日程状态机、提醒持久化与批量撤�
     } finally {
       index.close();
     }
+  });
+
+  it("用户日历的待办日程在待办未完成时按时提醒，待办完成后自动停响", () => {
+    const todo = TodoItemTable.createItem(db, { groupId, title: "写季度复盘" });
+    const scheduled = CalendarEventTable.createEvent(db, {
+      calendarId,
+      title: todo.title,
+      detailContentId: 0,
+      startDate: day(6, 2),
+      endDate: null,
+      startTime: 600,
+      endTime: 660,
+      color: null,
+      allDay: false,
+      todoItemId: todo.id,
+    });
+    ItemReminderTable.replace(db, "event", scheduled.id, [900_000]);
+
+    const before = eventReminders(db, at(6, 2, 9, 44), at(6, 2, 9, 46));
+    expect(before.map(r => r.eventId)).toEqual([scheduled.id]);
+
+    TodoItemTable.toggleCompleteCascade(db, { id: todo.id, isCompleted: true });
+    expect(eventReminders(db, at(6, 2, 9, 44), at(6, 2, 9, 46))).toEqual([]);
+  });
+
+  it("全天截止待办（00:00）按全天时刻触发，不落到午夜", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(at(6, 2, 9, 0));
+    const todo = TodoItemTable.createItem(db, {
+      groupId,
+      title: "交房租",
+      type: "deadline",
+      dueAt: day(6, 2),
+    });
+    ItemReminderTable.setTodoReminders(db, todo.id, [-9 * 3_600_000]);
+    vi.spyOn(databaseModule, "getCurrentDatabase").mockReturnValue(db);
+    vi.spyOn(databaseModule, "getCurrentDatabaseName").mockReturnValue("review");
+    vi.spyOn(databaseModule, "getIndexDatabase").mockReturnValue(undefined);
+    vi.spyOn(databaseModule, "onDatabaseChange").mockReturnValue(vi.fn());
+    const send = vi.spyOn(windows, "routeNotification").mockReturnValue("system");
+    try {
+      await todoReminderModule.init();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0].body).not.toContain("00:00");
+    } finally {
+      todoReminderModule.destroy();
+    }
+  });
+
+  it("批量完成支持级联子任务与今日周期待办，撤销后无损恢复", () => {
+    const parent = TodoItemTable.createItem(db, { groupId, title: "父任务" });
+    const openChild = TodoItemTable.createItem(db, {
+      groupId,
+      parentId: parent.id,
+      title: "未完成子任务",
+    });
+    const doneChild = TodoItemTable.createItem(db, {
+      groupId,
+      parentId: parent.id,
+      title: "已完成子任务",
+    });
+    TodoItemTable.toggleCompleteCascade(db, { id: doneChild.id, isCompleted: true });
+    const origDoneAt = TodoItemTable.getItemById(db, doneChild.id)?.completedAt ?? null;
+
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const recurring = TodoItemTable.createWithRecurrence(db, {
+      groupId,
+      title: "每日复盘",
+      recurrence: { type: "daily", interval: 1, startDate: todayStart.getTime() },
+    });
+    const rec = must(
+      TodoRecurrenceTable.getRecurrenceByItemId(db, { todoItemId: recurring.id }),
+      "recurrence"
+    );
+
+    const res = TodoItemTable.batchUpdate(db, {
+      action: "complete",
+      ids: [parent.id, recurring.id],
+    });
+    expect(res.updatedIds).toEqual([parent.id, recurring.id]);
+    expect(TodoItemTable.getItemById(db, parent.id)?.isCompleted).toBe(true);
+    expect(TodoItemTable.getItemById(db, openChild.id)?.isCompleted).toBe(true);
+    expect(
+      TodoRecurrenceCompletionTable.getCompletion(db, {
+        recurrenceId: rec.id,
+        scheduledDate: todayStart.getTime(),
+      })
+    ).toMatchObject({ completedAt: expect.any(Number), skipped: false });
+
+    TodoItemTable.batchUpdate(db, { action: "restoreSnapshot", snapshot: res.undoSnapshot });
+    expect(TodoItemTable.getItemById(db, parent.id)?.isCompleted).toBe(false);
+    expect(TodoItemTable.getItemById(db, openChild.id)?.isCompleted).toBe(false);
+    expect(TodoItemTable.getItemById(db, doneChild.id)?.isCompleted).toBe(true);
+    expect(TodoItemTable.getItemById(db, doneChild.id)?.completedAt).toBe(origDoneAt);
+    expect(
+      TodoRecurrenceCompletionTable.getCompletion(db, {
+        recurrenceId: rec.id,
+        scheduledDate: todayStart.getTime(),
+      })
+    ).toBeNull();
+  });
+  it("完成后撤销保留父子重叠选择之前的状态，拒绝覆盖后续完成操作", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(at(6, 2, 12));
+    const parent = TodoItemTable.createItem(db, { groupId, title: "父" });
+    const child = TodoItemTable.createItem(db, { groupId, parentId: parent.id, title: "子" });
+    const finished = TodoItemTable.createItem(db, {
+      groupId,
+      parentId: parent.id,
+      title: "已完成",
+    });
+    TodoItemTable.toggleCompleteCascade(db, { id: finished.id, isCompleted: true });
+    const before = TodoItemTable.getItemById(db, finished.id);
+    const result = TodoItemTable.batchUpdate(db, {
+      action: "complete",
+      ids: [child.id, parent.id, finished.id],
+    });
+    TodoItemTable.batchUpdate(db, { action: "restoreSnapshot", snapshot: result.undoSnapshot });
+    expect(TodoItemTable.getItemById(db, parent.id)?.isCompleted).toBe(false);
+    expect(TodoItemTable.getItemById(db, child.id)?.isCompleted).toBe(false);
+    expect(TodoItemTable.getItemById(db, finished.id)).toMatchObject({
+      isCompleted: true,
+      completedAt: before?.completedAt,
+    });
+    const next = TodoItemTable.batchUpdate(db, { action: "complete", ids: [parent.id] });
+    TodoItemTable.toggleCompleteCascade(db, { id: child.id, isCompleted: false });
+    vi.setSystemTime(at(6, 2, 12, 1));
+    TodoItemTable.toggleCompleteCascade(db, { id: child.id, isCompleted: true });
+    expect(() =>
+      TodoItemTable.batchUpdate(db, { action: "restoreSnapshot", snapshot: next.undoSnapshot })
+    ).toThrow("TODO_UNDO_CONFLICT");
+    expect(TodoItemTable.getItemById(db, parent.id)?.isCompleted).toBe(true);
+    expect(TodoItemTable.getItemById(db, child.id)?.completedAt).toBe(at(6, 2, 12, 1));
+  });
+
+  it("已改期的周期实例不会重复完成，未完成与跳过实例撤销后恢复原始记录", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(at(6, 2, 12));
+    const item = TodoItemTable.createWithRecurrence(db, {
+      groupId,
+      title: "复盘",
+      recurrence: {
+        type: "weekly",
+        interval: 1,
+        weekdays: [1],
+        startDate: day(6, 1),
+      },
+    });
+    const rec = must(
+      TodoRecurrenceTable.getRecurrenceByItemId(db, { todoItemId: item.id }),
+      "recurrence"
+    );
+    const segment = must(rec.segments?.[0], "segment");
+    const state = {
+      scheduledAt: "2026-06-02",
+      skipped: true,
+      completedAt: null,
+      title: "本次复盘",
+    };
+    db.prepare("INSERT INTO todo_occurrence_override VALUES(?,?,?,?,?,?)").run(
+      item.id,
+      item.createTime,
+      segment.seriesId,
+      "2026-06-01",
+      JSON.stringify(state),
+      123
+    );
+    TodoRecurrenceCompletionTable.skipRecurrence(db, {
+      recurrenceId: rec.id,
+      scheduledDate: day(6, 1),
+      originalOccurrence: true,
+    });
+    const before = TodoRecurrenceCompletionTable.getCompletion(db, {
+      recurrenceId: rec.id,
+      scheduledDate: day(6, 1),
+    });
+    const batch = TodoItemTable.batchUpdate(db, { action: "complete", ids: [item.id] });
+    expect(batch.updatedIds).toEqual([item.id]);
+    expect(
+      TodoRecurrenceCompletionTable.getCompletion(db, {
+        recurrenceId: rec.id,
+        scheduledDate: day(6, 1),
+      })
+    ).toMatchObject({ completedAt: at(6, 2, 12), skipped: false });
+    TodoItemTable.batchUpdate(db, { action: "restoreSnapshot", snapshot: batch.undoSnapshot });
+    expect(
+      TodoRecurrenceCompletionTable.getCompletion(db, {
+        recurrenceId: rec.id,
+        scheduledDate: day(6, 1),
+      })
+    ).toEqual(before);
+    const restored = db
+      .prepare("SELECT state_json FROM todo_occurrence_override WHERE todo_item_id=?")
+      .get(item.id) as { state_json: string };
+    expect(JSON.parse(restored.state_json)).toEqual(state);
+    expect(
+      db
+        .prepare("SELECT update_time FROM todo_occurrence_override WHERE todo_item_id=?")
+        .get(item.id)
+    ).toEqual({ update_time: at(6, 2, 12) });
+    TodoRecurrenceCompletionTable.completeRecurrence(db, {
+      recurrenceId: rec.id,
+      scheduledDate: day(6, 1),
+      originalOccurrence: true,
+    });
+    const done = TodoRecurrenceCompletionTable.getCompletion(db, {
+      recurrenceId: rec.id,
+      scheduledDate: day(6, 1),
+    });
+    expect(
+      TodoItemTable.batchUpdate(db, { action: "complete", ids: [item.id] }).undoSnapshot
+    ).toEqual([]);
+    expect(
+      TodoRecurrenceCompletionTable.getCompletion(db, {
+        recurrenceId: rec.id,
+        scheduledDate: day(6, 1),
+      })
+    ).toEqual(done);
+  });
+
+  it("排除节假日的批量打卡使用已加载的假期数据，非计划日不写完成记录", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(at(6, 2, 12));
+    vi.spyOn(holidayService, "cachedHolidayWindow").mockReturnValue(new Set([day(6, 2)]));
+    const item = TodoItemTable.createWithRecurrence(db, {
+      groupId,
+      title: "工作日",
+      recurrence: {
+        type: "daily",
+        interval: 1,
+        startDate: day(6, 2),
+        excludeHolidays: true,
+      },
+    });
+    expect(
+      TodoItemTable.batchUpdate(db, { action: "complete", ids: [item.id] }).updatedIds
+    ).toEqual([]);
+    vi.setSystemTime(at(6, 3, 12));
+    expect(
+      TodoItemTable.batchUpdate(db, { action: "complete", ids: [item.id] }).updatedIds
+    ).toEqual([item.id]);
+  });
+
+  it("清空截止日期或切换全天与定时会清理完整提醒，首值为空也不残留追加提醒", () => {
+    const item = TodoItemTable.createItem(db, {
+      groupId,
+      title: "交租",
+      type: "deadline",
+      dueAt: day(6, 2),
+    });
+    ItemReminderTable.setTodoReminders(db, item.id, [-9 * 3_600_000, 4 * 3_600_000]);
+    TodoItemTable.updateItem(db, { id: item.id, dueAt: at(6, 2, 18) });
+    expect(ItemReminderTable.getTodoReminders(db, item.id)).toEqual([]);
+    ItemReminderTable.replace(db, "todo", item.id, [900_000]);
+    TodoItemTable.batchUpdate(db, { action: "reschedule", ids: [item.id], dueAt: null });
+    expect(ItemReminderTable.list(db, "todo", item.id)).toEqual([]);
+    expect(TodoItemTable.getItemById(db, item.id)).toMatchObject({
+      type: "normal",
+      dueAt: null,
+      remindBefore: null,
+    });
+  });
+
+  it("归档及深层系统日历的普通与重复提醒均停响", () => {
+    const event = series();
+    ItemReminderTable.replace(db, "event", event.id, [0]);
+    expect(eventReminders(db, day(6, 1), day(6, 3)).length).toBeGreaterThan(0);
+    db.prepare("UPDATE calendar SET archived=1 WHERE id=?").run(calendarId);
+    expect(eventReminders(db, day(6, 1), day(6, 3))).toEqual([]);
+    db.exec(
+      "INSERT INTO calendar_group(id,name,is_system,parent_group_id,order_index,create_time,update_time) VALUES(900,'系统',1,NULL,0,0,0),(901,'子组',0,900,0,0,0),(902,'孙组',0,901,0,0,0)"
+    );
+    db.prepare("UPDATE calendar SET archived=0,group_id=902 WHERE id=?").run(calendarId);
+    expect(eventReminders(db, day(6, 1), day(6, 3))).toEqual([]);
+  });
+  it("批量撤销跳过已删除的子任务，不复活删除项", () => {
+    const parent = TodoItemTable.createItem(db, { groupId, title: "父" });
+    const child = TodoItemTable.createItem(db, { groupId, parentId: parent.id, title: "子" });
+    const result = TodoItemTable.batchUpdate(db, { action: "complete", ids: [parent.id] });
+    TodoItemTable.deleteItemCascade(db, { id: child.id });
+    TodoItemTable.batchUpdate(db, { action: "restoreSnapshot", snapshot: result.undoSnapshot });
+    expect(TodoItemTable.getItemById(db, parent.id)?.isCompleted).toBe(false);
+    expect(db.prepare("SELECT id FROM todo_item WHERE id=?").get(child.id)).toBeUndefined();
+  });
+
+  it.each(["complete", "archive"])(
+    "关联待办 %s 后，原窗口之外的推迟提醒不会重新唤醒",
+    async state => {
+      vi.useFakeTimers();
+      vi.setSystemTime(at(6, 4, 10));
+      const item = TodoItemTable.createItem(db, { groupId, title: "安排" });
+      const event = CalendarEventTable.createEventForTodo(db, {
+        todoItemId: item.id,
+        calendarId,
+        startDate: day(6, 2),
+        startTime: 600,
+        endTime: 660,
+      });
+      ItemReminderTable.replace(db, "event", event.id, [0]);
+      const key = `event-${event.id}-${at(6, 2, 10)}`;
+      upsertReminderDelivery(db, {
+        reminderKey: key,
+        ownerType: "event",
+        ownerId: event.id,
+        status: "snoozed",
+        snoozeUntil: at(6, 4, 10),
+      });
+      if (state === "complete")
+        TodoItemTable.toggleCompleteCascade(db, { id: item.id, isCompleted: true });
+      else TodoItemTable.archiveItem(db, { id: item.id, isArchived: true });
+      vi.spyOn(databaseModule, "getCurrentDatabase").mockReturnValue(db);
+      vi.spyOn(databaseModule, "getCurrentDatabaseName").mockReturnValue("review");
+      vi.spyOn(databaseModule, "getIndexDatabase").mockReturnValue(undefined);
+      vi.spyOn(databaseModule, "onDatabaseChange").mockReturnValue(vi.fn());
+      const send = vi.spyOn(windows, "routeNotification").mockReturnValue("system");
+      await todoReminderModule.init();
+      expect(send).not.toHaveBeenCalled();
+      expect(
+        db.prepare("SELECT status FROM reminder_delivery WHERE reminder_key=?").get(key)
+      ).toEqual({ status: "dismissed" });
+    }
+  );
+  it.each(["setPriority", "addTags", "reschedule", "moveGroup"] as const)(
+    "%s 的过期撤销原子拒绝，不覆盖后续提醒或其他条目",
+    action => {
+      const first = TodoItemTable.createItem(db, { groupId, title: "甲", dueAt: at(6, 2, 14) });
+      const second = TodoItemTable.createItem(db, { groupId, title: "乙", dueAt: at(6, 2, 14) });
+      const target = must(TodoGroupTable.createGroup(db, { title: "目标" }), "target");
+      const ids = [first.id, second.id];
+      const result =
+        action === "setPriority"
+          ? TodoItemTable.batchUpdate(db, { action, ids, priority: "high" })
+          : action === "addTags"
+            ? TodoItemTable.batchUpdate(db, { action, ids, tags: ["追加"] })
+            : action === "reschedule"
+              ? TodoItemTable.batchUpdate(db, { action, ids, dueAt: at(6, 3, 14) })
+              : TodoItemTable.batchUpdate(db, { action, ids, groupId: target.id });
+      ItemReminderTable.setTodoReminders(db, second.id, [0, 900000]);
+      const after = TodoItemTable.getItemById(db, first.id);
+      expect(() =>
+        TodoItemTable.batchUpdate(db, {
+          action: "restoreSnapshot",
+          snapshot: result.undoSnapshot,
+        })
+      ).toThrow("TODO_UNDO_CONFLICT");
+      expect(TodoItemTable.getItemById(db, first.id)).toEqual(after);
+      expect(ItemReminderTable.getTodoReminders(db, second.id)).toEqual([0, 900000]);
+    }
+  );
+
+  it("移动子树的撤销也校验子节点，拒绝覆盖后来单独移动的子任务", () => {
+    const parent = TodoItemTable.createItem(db, { groupId, title: "父" });
+    const child = TodoItemTable.createItem(db, { groupId, parentId: parent.id, title: "子" });
+    const target = must(TodoGroupTable.createGroup(db, { title: "目标" }), "target");
+    const result = TodoItemTable.batchUpdate(db, {
+      action: "moveGroup",
+      ids: [parent.id],
+      groupId: target.id,
+    });
+    TodoItemTable.moveAndReorder(db, { id: child.id, toGroupId: groupId, toParentId: null });
+    expect(() =>
+      TodoItemTable.batchUpdate(db, { action: "restoreSnapshot", snapshot: result.undoSnapshot })
+    ).toThrow("TODO_UNDO_CONFLICT");
+    expect(TodoItemTable.getItemById(db, parent.id)?.groupId).toBe(target.id);
+    expect(TodoItemTable.getItemById(db, child.id)).toMatchObject({ groupId, parentId: null });
+  });
+
+  it.each([false, true])(
+    "父任务与周期子任务重叠完成后，撤销同时恢复条目和实例，子先选=%s",
+    childFirst => {
+      vi.useFakeTimers();
+      vi.setSystemTime(at(6, 2, 12));
+      const parent = TodoItemTable.createItem(db, { groupId, title: "父" });
+      const child = TodoItemTable.createWithRecurrence(db, {
+        groupId,
+        parentId: parent.id,
+        title: "周期子项",
+        recurrence: { type: "daily", interval: 1, startDate: day(6, 2) },
+      });
+      const rec = must(
+        TodoRecurrenceTable.getRecurrenceByItemId(db, { todoItemId: child.id }),
+        "recurrence"
+      );
+      TodoRecurrenceCompletionTable.skipRecurrence(db, {
+        recurrenceId: rec.id,
+        scheduledDate: day(6, 2),
+      });
+      const before = TodoRecurrenceCompletionTable.getCompletion(db, {
+        recurrenceId: rec.id,
+        scheduledDate: day(6, 2),
+      });
+      const result = TodoItemTable.batchUpdate(db, {
+        action: "complete",
+        ids: childFirst ? [child.id, parent.id] : [parent.id, child.id],
+      });
+      TodoItemTable.batchUpdate(db, { action: "restoreSnapshot", snapshot: result.undoSnapshot });
+      expect(TodoItemTable.getItemById(db, child.id)?.isCompleted).toBe(false);
+      expect(TodoItemTable.getItemById(db, parent.id)?.isCompleted).toBe(false);
+      expect(
+        TodoRecurrenceCompletionTable.getCompletion(db, {
+          recurrenceId: rec.id,
+          scheduledDate: day(6, 2),
+        })
+      ).toEqual(before);
+    }
+  );
+
+  it("改变截止时间口径时保留同次明确设置的新提醒，并清理继承的追加提醒", () => {
+    const item = TodoItemTable.createItem(db, { groupId, title: "日期任务", dueAt: day(6, 2) });
+    ItemReminderTable.setTodoReminders(db, item.id, [-32400000, 14400000]);
+    TodoItemTable.updateItem(db, { id: item.id, dueAt: at(6, 2, 14), remindBefore: 900000 });
+    expect(ItemReminderTable.getTodoReminders(db, item.id)).toEqual([900000]);
+    TodoItemTable.updateItem(db, { id: item.id, type: "recurring", remindBefore: -32400000 });
+    expect(ItemReminderTable.getTodoReminders(db, item.id)).toEqual([-32400000]);
+  });
+
+  it("提醒列表未变但截止基准变化时，旧编辑也必须冲突", () => {
+    const item = TodoItemTable.createItem(db, { groupId, title: "日期任务", dueAt: day(6, 2) });
+    TodoItemTable.updateItem(db, { id: item.id, dueAt: at(6, 2, 14) });
+    const expected = { type: item.type, dueAt: item.dueAt ?? null, createTime: item.createTime };
+    expect(() =>
+      ItemReminderTable.setTodoReminders(db, item.id, [-32400000], [], expected)
+    ).toThrow("REMINDER_CONFLICT");
+    expect(ItemReminderTable.getTodoReminders(db, item.id)).toEqual([]);
+    expect(
+      ItemReminderTable.setTodoReminders(db, item.id, [900000], [], {
+        ...expected,
+        dueAt: at(6, 2, 14),
+      })
+    ).toEqual([900000]);
+  });
+  it("撤销移动拒绝原项目身份被替换，周期打卡撤销也校验历史规则", () => {
+    const item = TodoItemTable.createItem(db, { groupId, title: "移动任务" });
+    const target = must(TodoGroupTable.createGroup(db, { title: "目标" }), "target");
+    const move = TodoItemTable.batchUpdate(db, {
+      action: "moveGroup",
+      ids: [item.id],
+      groupId: target.id,
+    });
+    db.prepare("UPDATE todo_group SET create_time=create_time+1 WHERE id=?").run(groupId);
+    expect(() =>
+      TodoItemTable.batchUpdate(db, { action: "restoreSnapshot", snapshot: move.undoSnapshot })
+    ).toThrow("TODO_UNDO_CONFLICT");
+    expect(TodoItemTable.getItemById(db, item.id)?.groupId).toBe(target.id);
+    vi.useFakeTimers();
+    vi.setSystemTime(at(6, 2, 12));
+    const habit = TodoItemTable.createWithRecurrence(db, {
+      groupId,
+      title: "周期",
+      recurrence: { type: "daily", interval: 1, startDate: day(6, 2) },
+    });
+    const rule = must(
+      TodoRecurrenceTable.getRecurrenceByItemId(db, { todoItemId: habit.id }),
+      "rule"
+    );
+    const segment = must(rule.segments?.[0], "segment");
+    db.prepare("INSERT INTO todo_recurrence_history VALUES(?,?,?,?,?,?)").run(
+      segment.seriesId,
+      habit.id,
+      habit.createTime,
+      segment.effectiveDate,
+      JSON.stringify(segment.rule),
+      Date.now()
+    );
+    const completion = TodoItemTable.batchUpdate(db, { action: "complete", ids: [habit.id] });
+    db.prepare(
+      "UPDATE todo_recurrence_history SET rule_json=json_set(rule_json,'$.interval',2) WHERE todo_item_id=?"
+    ).run(habit.id);
+    expect(() =>
+      TodoItemTable.batchUpdate(db, {
+        action: "restoreSnapshot",
+        snapshot: completion.undoSnapshot,
+      })
+    ).toThrow("TODO_UNDO_CONFLICT");
   });
 });

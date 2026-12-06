@@ -1,3 +1,4 @@
+import type { TodoReminderAnchor } from "@tau/shared/reminders";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import { countTextWords } from "@tau/db-schema/content-metrics";
 import { mobileContentMetrics, mobileContentPlugins } from "../app/plugins/content";
@@ -1725,7 +1726,8 @@ export function reminderSet(
   kind: ReminderOwnerKind,
   id: number,
   offsets: number[],
-  expectedOffsets?: number[]
+  expectedOffsets?: number[],
+  expectedAnchor?: TodoReminderAnchor
 ) {
   return trackedInvoke<number[]>("reminder_set", {
     payload: {
@@ -1733,6 +1735,7 @@ export function reminderSet(
       id,
       offsets,
       ...(expectedOffsets !== undefined ? { expectedOffsets } : {}),
+      ...(expectedAnchor !== undefined ? { expectedAnchor } : {}),
     },
   });
 }

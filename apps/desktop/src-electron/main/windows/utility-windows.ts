@@ -100,7 +100,7 @@ function quickTodoBounds() {
   };
 }
 
-/** 全局快录待办辅助窗（Cmd/Ctrl+Shift+T）：常驻隐藏零冷启动，居中偏上弹出，失焦或提交即隐 */
+/** 全局快录待办辅助窗（Cmd/Ctrl+Alt+T）：常驻隐藏零冷启动，居中偏上弹出，失焦或提交即隐 */
 function ensureQuickTodoWindow(): BrowserWindow {
   const existing = findWindow(QUICK_TODO_KEY);
   if (existing) return existing;

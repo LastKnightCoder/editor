@@ -17,6 +17,11 @@ import PathUtil from "../utils/PathUtil";
 import { NEW_USER_SETTING } from "../../../shared/new-user-setting";
 import { registerModelStorageCommands } from "../services/model-storage-host";
 import { registerLibraryStorageCommands } from "../services/library-storage/host";
+import { quickTodoShortcutCommands } from "@/commands/contracts/quick-todo-shortcut";
+import {
+  quickTodoShortcutSnapshot,
+  updateQuickTodoShortcut,
+} from "../services/quick-todo-shortcut";
 import { Module } from "../types/module";
 
 class SettingModule implements Module {
@@ -28,6 +33,14 @@ class SettingModule implements Module {
   async init() {
     registerModelStorageCommands();
     registerLibraryStorageCommands();
+    quickTodoShortcutCommands.read.register(() => quickTodoShortcutSnapshot());
+    quickTodoShortcutCommands.update.register((event, combo) => {
+      const sender = event.sender as WebContents;
+      const window = BrowserWindow.fromWebContents(sender);
+      if (!window || event.senderFrame !== sender.mainFrame || !window.isFocused())
+        throw new Error("请在前台设置页修改快速待办快捷键");
+      return updateQuickTodoShortcut(combo);
+    });
     hardwareAccelerationCommands.read.register(() => hardwareAccelerationSnapshot());
     hardwareAccelerationCommands.update.register((event, enabled) => {
       const sender = event.sender as WebContents;

@@ -39,6 +39,7 @@ import {
   NumberInput,
   Popover,
   Segmented,
+  Select,
   Switch,
   cn,
   toast,
@@ -61,7 +62,7 @@ import { useI18n } from "@tau/i18n/react";
 import { desktopI18n } from "@/app/i18n/runtime";
 import { ReminderMenu } from "@/components/ReminderMenu";
 import { TaskRemindersPopover } from "@/components/TaskRemindersPopover";
-import { priorityOf, tagsOf, todoReminders } from "../model";
+import { isDateOnly, priorityOf, tagsOf, todoReminders } from "../model";
 import type { TodoMutations } from "../queries";
 import type { TodoEntry } from "../types";
 import { GroupDot, PRIORITY_TONE, PriorityIcon } from "./TodoBits";
@@ -116,6 +117,7 @@ export function DetailFields({
   const group = groups.find(g => g.id === entry.groupId);
   const isChild = entry.parentId != null;
   const currentTags = tagsOf(entry);
+  const dueAllDay = entry.dueAt != null && isDateOnly(entry.dueAt);
 
   return (
     <div className="flex flex-col gap-0.5">
@@ -224,9 +226,14 @@ export function DetailFields({
             value={toPicker(entry.dueAt)}
             onValueChange={v => {
               const dueAt = fromPicker(v);
+              const modeChanged =
+                entry.dueAt != null &&
+                dueAt != null &&
+                isDateOnly(entry.dueAt) !== isDateOnly(dueAt);
               void mutations.updateItem(entry, {
                 dueAt,
                 type: dueAt != null ? "deadline" : "normal",
+                ...(dueAt == null || modeChanged ? { remindBefore: null } : {}),
               });
             }}
             className="w-[176px]"
@@ -296,11 +303,12 @@ export function DetailFields({
       {entry.type === "deadline" && (
         <Field icon={Bell} label={t("field.reminder")}>
           <ReminderMenu
+            allDay={dueAllDay}
             value={todoReminders(entry)}
             onChange={offsets => void mutations.setReminders(entry, offsets, todoReminders(entry))}
             trigger={
               <FieldButton muted={entry.remindBefore == null}>
-                {summarizeReminders(todoReminders(entry), false, { locale })}
+                {summarizeReminders(todoReminders(entry), dueAllDay, { locale })}
                 <ChevronDown className="text-ink-3 size-[13px]" strokeWidth={1.75} />
               </FieldButton>
             }
@@ -426,12 +434,19 @@ function RecurrenceEditor({
     void mutations.updateRecurrence(recurrence, patch);
   const start = new Date(recurrence.startDate);
   const weekdays = recurrence.weekdays?.length ? recurrence.weekdays : [start.getDay()];
+  const endMode: "never" | "date" | "count" =
+    recurrence.endDate != null ? "date" : recurrence.maxOccurrences != null ? "count" : "never";
+  const endOptions = [
+    { value: "never", label: t("repeat.endNever") },
+    { value: "date", label: t("repeat.endDate") },
+    { value: "count", label: t("repeat.endCount") },
+  ];
 
   return (
     <Popover
       placement="bottom-start"
       arrow={false}
-      className="w-[300px]"
+      className="w-[320px]"
       trigger={
         <FieldButton>
           {recurrenceText(recurrence, locale)}
@@ -529,6 +544,93 @@ function RecurrenceEditor({
               </span>
             </div>
           )}
+
+          <div className="border-line-2 flex flex-col gap-2.5 border-t pt-2.5">
+            <div className="flex items-center gap-2">
+              <span className="text-ink-2 w-9 shrink-0">{t("repeat.startDate")}</span>
+              <DatePicker
+                size="sm"
+                precision="day"
+                clearable={false}
+                value={dayjs(recurrence.startDate).format("YYYY-MM-DD")}
+                onValueChange={value => {
+                  if (!value) return;
+                  const nextStart = dayjs(value).startOf("day").valueOf();
+                  if (!Number.isFinite(nextStart)) return;
+                  save({
+                    startDate: nextStart,
+                    ...(recurrence.endDate != null && recurrence.endDate < nextStart
+                      ? { endDate: nextStart }
+                      : {}),
+                  });
+                }}
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-ink-2 w-9 shrink-0">{t("repeat.endLabel")}</span>
+              <Select
+                size="sm"
+                className="flex-1"
+                options={endOptions}
+                value={endMode}
+                onValueChange={next => {
+                  if (next === "never") {
+                    save({ endDate: null, maxOccurrences: null });
+                  } else if (next === "date") {
+                    const fallback = dayjs(recurrence.startDate)
+                      .add(1, "month")
+                      .startOf("day")
+                      .valueOf();
+                    save({ endDate: recurrence.endDate ?? fallback, maxOccurrences: null });
+                  } else {
+                    save({ endDate: null, maxOccurrences: recurrence.maxOccurrences ?? 10 });
+                  }
+                }}
+              />
+            </div>
+
+            {endMode === "date" && (
+              <div className="flex items-center gap-2 pl-11">
+                <DatePicker
+                  size="sm"
+                  precision="day"
+                  clearable={false}
+                  value={
+                    recurrence.endDate != null
+                      ? dayjs(recurrence.endDate).format("YYYY-MM-DD")
+                      : null
+                  }
+                  isDateDisabled={day => dayjs(day).startOf("day").valueOf() < recurrence.startDate}
+                  onValueChange={value => {
+                    if (!value) return;
+                    const nextEnd = dayjs(value).startOf("day").valueOf();
+                    if (!Number.isFinite(nextEnd)) return;
+                    save({
+                      endDate: Math.max(nextEnd, recurrence.startDate),
+                      maxOccurrences: null,
+                    });
+                  }}
+                />
+              </div>
+            )}
+
+            {endMode === "count" && (
+              <div className="flex items-center gap-2 pl-11">
+                <NumberInput
+                  size="sm"
+                  min={1}
+                  max={999}
+                  value={recurrence.maxOccurrences ?? 10}
+                  onValueChange={v =>
+                    v != null && v >= 1 && save({ endDate: null, maxOccurrences: Math.floor(v) })
+                  }
+                  wrapperClassName="w-[84px] flex-none"
+                />
+                <span className="text-ink-3">{t("repeat.timesUnit")}</span>
+              </div>
+            )}
+          </div>
 
           <Switch
             size="sm"

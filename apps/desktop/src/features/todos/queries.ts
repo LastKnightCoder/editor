@@ -17,6 +17,7 @@ import {
   archiveTodoGroup,
   attachExistingNote,
   batchUpdateTodoItems,
+  prepareTodoCompletion,
   changeTodoItemType,
   completeRecurrence,
   createAndAttachNote,
@@ -63,8 +64,9 @@ import type {
   UpdateTodoRecurrence,
 } from "@/types";
 import type { QuickAddResult } from "./quickAdd";
-import { DAY_MS, startOfDay } from "./model";
+import { DAY_MS, startOfDay, doneToday } from "./model";
 import type { OccurrenceMark, TodoEntry, TodoSnapshot } from "./types";
+import { todosMessages } from "./i18n";
 
 const SNAPSHOT_KEY = ["todos", "snapshot"] as const;
 const SOURCE = "todos-page";
@@ -212,6 +214,88 @@ function patchEntry(queryClient: QueryClient, id: number, patch: (entry: TodoEnt
   });
 }
 
+type TodoWriteKey = number | "all";
+const todoWriteQueues = new WeakMap<
+  QueryClient,
+  Map<string, Map<TodoWriteKey, Promise<unknown>>>
+>();
+
+/** 相交条目按提交顺序应用补丁；全库动作等待已有写入，无关条目可并行。 */
+function enqueueTodoWrite<T>(
+  client: QueryClient,
+  scope: string,
+  ids: number[] | null,
+  write: () => Promise<T>
+): Promise<T> {
+  const scopes =
+    todoWriteQueues.get(client) ?? new Map<string, Map<TodoWriteKey, Promise<unknown>>>();
+  todoWriteQueues.set(client, scopes);
+  const queue = scopes.get(scope) ?? new Map<TodoWriteKey, Promise<unknown>>();
+  scopes.set(scope, queue);
+  const keys: TodoWriteKey[] = ids == null ? ["all"] : [...new Set(ids)];
+  const previous =
+    ids == null ? [...queue.values()] : [queue.get("all"), ...keys.map(key => queue.get(key))];
+  const pending = Promise.allSettled(previous).then(write);
+  for (const key of keys) queue.set(key, pending);
+  void pending
+    .finally(() => {
+      for (const key of keys) if (queue.get(key) === pending) queue.delete(key);
+      if (!queue.size && scopes.get(scope) === queue) scopes.delete(scope);
+    })
+    .catch(() => undefined);
+  return pending;
+}
+
+async function optimisticTodoWrite<T>(
+  client: QueryClient,
+  ids: number[],
+  patch: (entry: TodoEntry) => TodoEntry,
+  write: () => Promise<T>,
+  didWrite: (result: T) => boolean = () => true
+): Promise<T> {
+  await client.cancelQueries({ queryKey: ["todos"] });
+  const before = client.getQueryData<TodoSnapshot>(SNAPSHOT_KEY);
+  for (const id of ids) patchEntry(client, id, patch);
+  const applied = new Map(
+    client
+      .getQueryData<TodoSnapshot>(SNAPSHOT_KEY)
+      ?.entries.filter(entry => ids.includes(entry.id))
+      .map(entry => [entry.id, entry])
+  );
+  const restore = () => {
+    client.setQueryData<TodoSnapshot>(SNAPSHOT_KEY, current => {
+      if (!current || !before) return current;
+      const entries = current.entries.map(entry =>
+        entry === applied.get(entry.id) ? (before.byId.get(entry.id) ?? entry) : entry
+      );
+      return { ...current, entries, byId: new Map(entries.map(entry => [entry.id, entry])) };
+    });
+    void client.invalidateQueries({ queryKey: ["todos"] });
+    void client.invalidateQueries({ queryKey: ["home"] });
+  };
+  try {
+    const result = await write();
+    if (!didWrite(result)) restore();
+    return result;
+  } catch (error) {
+    restore();
+    throw error;
+  }
+}
+
+export function showTodoMutationError(error: unknown, undo = false) {
+  console.error("Todo mutation failed:", error);
+  const message = error instanceof Error ? error.message : "";
+  const key = message.includes("TODO_UNDO_CONFLICT")
+    ? "toast.undoConflict"
+    : message.includes("HOLIDAY_DATA_UNAVAILABLE")
+      ? "toast.holidayUnavailable"
+      : undo
+        ? "toast.undoFailed"
+        : "toast.updateFailed";
+  toast.error(desktopI18n.get(todosMessages).t(key));
+}
+
 function descendantsOf(snapshot: TodoSnapshot | undefined, id: number): number[] {
   if (!snapshot) return [];
   const out: number[] = [];
@@ -269,12 +353,74 @@ export async function createTodoFromQuickAdd(parsed: QuickAddResult, groupId: nu
 export function useTodoMutations() {
   const queryClient = useQueryClient();
   const snapshot = () => queryClient.getQueryData<TodoSnapshot>(SNAPSHOT_KEY);
+  const scope = currentCommandScope();
+  const commands = bindDatabaseCommands(
+    {
+      createTodoItem,
+      changeTodoItemType,
+      updateRecurrence,
+      createContent,
+      moveAndReorderTodoItem,
+      deleteTodoItemCascade,
+      renameTodoTag,
+      removeTodoTag,
+      createTodoGroup,
+      updateTodoGroup,
+      archiveTodoGroup,
+      deleteTodoGroup,
+      attachExistingNote,
+      createAndAttachNote,
+      detachNote,
+      updateNoteTitleSnapshot,
+      createTodoFromQuickAdd,
+      prepareTodoCompletion,
+      batchUpdateTodoItems,
+      toggleCompleteCascade,
+      completeRecurrence,
+      skipRecurrence,
+      uncompleteRecurrence,
+      updateTodoItem,
+      updateTodoReminders,
+    },
+    scope
+  );
 
-  return {
-    createFromQuickAdd: createTodoFromQuickAdd,
+  const completeWithUndo = async (entry: TodoEntry) => {
+    const now = Date.now();
+    const ids =
+      entry.type === "recurring" ? [entry.id] : [entry.id, ...descendantsOf(snapshot(), entry.id)];
+    return optimisticTodoWrite(
+      queryClient,
+      ids,
+      e => {
+        if (entry.type !== "recurring") return { ...e, isCompleted: true, completedAt: now };
+        return { ...e, occurrences: new Map(e.occurrences).set(startOfDay(now), "done") };
+      },
+      async () => {
+        await commands.prepareTodoCompletion([entry.id]);
+        const result = await commands.batchUpdateTodoItems({
+          action: "complete",
+          ids: [entry.id],
+        });
+        emit("item", TODO_MUTATION_ACTIONS.UPDATE_ITEM, {
+          entityId: entry.id,
+          groupId: entry.groupId,
+        });
+        return result;
+      },
+      result => result.updatedIds.length > 0
+    );
+  };
+
+  const mutations = {
+    createFromQuickAdd: commands.createTodoFromQuickAdd,
 
     async addSubtask(parent: TodoEntry, title: string) {
-      const item = await createTodoItem({ groupId: parent.groupId, parentId: parent.id, title });
+      const item = await commands.createTodoItem({
+        groupId: parent.groupId,
+        parentId: parent.id,
+        title,
+      });
       emit("item", TODO_MUTATION_ACTIONS.CREATE_ITEM_CHILD, {
         entityId: item.id,
         groupId: parent.groupId,
@@ -282,20 +428,28 @@ export function useTodoMutations() {
       return item;
     },
 
+    completeWithUndo,
+
     /** 一次性任务完成切换（连带全部子孙，主进程级联） */
     async setCompleted(entry: TodoEntry, completed: boolean) {
+      if (completed) return completeWithUndo(entry);
       const now = Date.now();
-      for (const id of [entry.id, ...descendantsOf(snapshot(), entry.id)])
-        patchEntry(queryClient, id, e => ({
+      return optimisticTodoWrite(
+        queryClient,
+        [entry.id, ...descendantsOf(snapshot(), entry.id)],
+        e => ({
           ...e,
           isCompleted: completed,
           completedAt: completed ? now : null,
-        }));
-      await toggleCompleteCascade(entry.id, completed);
-      emit(
-        "item",
-        completed ? TODO_MUTATION_ACTIONS.COMPLETE_ITEM : TODO_MUTATION_ACTIONS.UNCOMPLETE_ITEM,
-        { entityId: entry.id, groupId: entry.groupId }
+        }),
+        async () => {
+          await commands.toggleCompleteCascade(entry.id, completed);
+          emit(
+            "item",
+            completed ? TODO_MUTATION_ACTIONS.COMPLETE_ITEM : TODO_MUTATION_ACTIONS.UNCOMPLETE_ITEM,
+            { entityId: entry.id, groupId: entry.groupId }
+          );
+        }
       );
     },
 
@@ -304,48 +458,68 @@ export function useTodoMutations() {
       const recurrence = entry.recurrence;
       if (!recurrence) return;
       const key = startOfDay(day);
-      patchEntry(queryClient, entry.id, e => {
-        const occurrences = new Map(e.occurrences);
-        if (mark) occurrences.set(key, mark);
-        else occurrences.delete(key);
-        return { ...e, occurrences };
-      });
-      if (mark === "done") await completeRecurrence(recurrence.id, key);
-      else if (mark === "skip") await skipRecurrence(recurrence.id, key);
-      else await uncompleteRecurrence(recurrence.id, key);
-      emit(
-        "recurrence",
-        mark === "done"
-          ? TODO_MUTATION_ACTIONS.COMPLETE_OCCURRENCE
-          : mark === "skip"
-            ? TODO_MUTATION_ACTIONS.SKIP_OCCURRENCE
-            : TODO_MUTATION_ACTIONS.UNCOMPLETE_OCCURRENCE,
-        { entityId: recurrence.id, relatedItemId: entry.id, groupId: entry.groupId }
+      return optimisticTodoWrite(
+        queryClient,
+        [entry.id],
+        e => {
+          const occurrences = new Map(e.occurrences);
+          if (mark) occurrences.set(key, mark);
+          else occurrences.delete(key);
+          return { ...e, occurrences };
+        },
+        async () => {
+          if (mark === "done") await commands.completeRecurrence(recurrence.id, key);
+          else if (mark === "skip") await commands.skipRecurrence(recurrence.id, key);
+          else await commands.uncompleteRecurrence(recurrence.id, key);
+          emit(
+            "recurrence",
+            mark === "done"
+              ? TODO_MUTATION_ACTIONS.COMPLETE_OCCURRENCE
+              : mark === "skip"
+                ? TODO_MUTATION_ACTIONS.SKIP_OCCURRENCE
+                : TODO_MUTATION_ACTIONS.UNCOMPLETE_OCCURRENCE,
+            { entityId: recurrence.id, relatedItemId: entry.id, groupId: entry.groupId }
+          );
+        }
       );
     },
 
     /** 字段更新（标题 / 时间 / 提醒）；日历同步由主进程 updateItem 内部完成 */
     async updateItem(entry: TodoEntry, patch: Omit<UpdateTodoItem, "id">) {
-      patchEntry(queryClient, entry.id, e => ({ ...e, ...patch }));
-      await updateTodoItem({ id: entry.id, ...patch });
-      emit("item", TODO_MUTATION_ACTIONS.UPDATE_ITEM, {
-        entityId: entry.id,
-        groupId: entry.groupId,
-      });
+      return optimisticTodoWrite(
+        queryClient,
+        [entry.id],
+        e => ({ ...e, ...patch, ...(patch.remindBefore === null ? { extraReminders: [] } : {}) }),
+        async () => {
+          await commands.updateTodoItem({ id: entry.id, ...patch });
+          emit("item", TODO_MUTATION_ACTIONS.UPDATE_ITEM, {
+            entityId: entry.id,
+            groupId: entry.groupId,
+          });
+        }
+      );
     },
 
     /** 截止任务（提前毫秒）或重复待办（当天负数钟点）的多条提醒；传入 expectedOffsets 防并发覆盖 */
     async setReminders(entry: TodoEntry, offsets: number[], expectedOffsets?: number[]) {
       const { first, extras } = splitTodoReminders(offsets);
-      patchEntry(queryClient, entry.id, e => ({
-        ...e,
-        remindBefore: first,
-        extraReminders: extras,
-      }));
       try {
-        await updateTodoReminders(entry.id, offsets, expectedOffsets);
+        await optimisticTodoWrite(
+          queryClient,
+          [entry.id],
+          e => ({
+            ...e,
+            remindBefore: first,
+            extraReminders: extras,
+          }),
+          () =>
+            commands.updateTodoReminders(entry.id, offsets, expectedOffsets, {
+              type: entry.type,
+              dueAt: entry.dueAt ?? null,
+              createTime: entry.createTime,
+            })
+        );
       } catch (error) {
-        void queryClient.invalidateQueries({ queryKey: ["todos"] });
         if (error instanceof Error && error.message.includes("REMINDER_CONFLICT")) {
           toast.info(getReminderTranslator(desktopI18n.getSnapshot()).t("ui.conflict"));
           return;
@@ -361,7 +535,7 @@ export function useTodoMutations() {
     /** 类型切换：补齐目标类型的必要字段；切到周期且无规则时建默认规则（每天，自今天起） */
     async changeType(entry: TodoEntry, type: TodoItemType) {
       if (type === entry.type) return;
-      await changeTodoItemType(entry.id, type);
+      await commands.changeTodoItemType(entry.id, type);
       emit("item", TODO_MUTATION_ACTIONS.UPDATE_ITEM, {
         entityId: entry.id,
         groupId: entry.groupId,
@@ -369,7 +543,7 @@ export function useTodoMutations() {
     },
 
     async updateRecurrence(recurrence: TodoRecurrence, patch: Omit<UpdateTodoRecurrence, "id">) {
-      await updateRecurrence({ id: recurrence.id, ...patch });
+      await commands.updateRecurrence({ id: recurrence.id, ...patch });
       emit("recurrence", TODO_MUTATION_ACTIONS.UPDATE_RECURRENCE, {
         entityId: recurrence.id,
         relatedItemId: recurrence.todoItemId,
@@ -378,9 +552,9 @@ export function useTodoMutations() {
 
     /** 描述首次写入时创建正文并挂到任务上，后续编辑由文档会话持久化。 */
     async attachDescription(entry: TodoEntry, content: Descendant[]) {
-      const contentId = await createContent(content, getContentLength(content));
+      const contentId = await commands.createContent(content, getContentLength(content));
       if (!contentId) return;
-      await updateTodoItem({ id: entry.id, descriptionContentId: contentId });
+      await commands.updateTodoItem({ id: entry.id, descriptionContentId: contentId });
       emit("item", TODO_MUTATION_ACTIONS.UPDATE_ITEM, {
         entityId: entry.id,
         groupId: entry.groupId,
@@ -389,13 +563,13 @@ export function useTodoMutations() {
 
     /** 移动到其他项目（子树随父迁移，主进程级联 group_id；追加到目标项目末尾） */
     async moveToGroup(entry: TodoEntry, groupId: number) {
-      await moveAndReorderTodoItem({ id: entry.id, toGroupId: groupId, toParentId: null });
+      await commands.moveAndReorderTodoItem({ id: entry.id, toGroupId: groupId, toParentId: null });
       emit("item", TODO_MUTATION_ACTIONS.MOVE_ITEM, { entityId: entry.id, groupId });
     },
 
     /** 拖拽重排 / 跨项目落位（支持精确 beforeId / afterId） */
     async moveAndReorder(payload: MoveAndReorderPayload) {
-      await moveAndReorderTodoItem(payload);
+      await commands.moveAndReorderTodoItem(payload);
       emit("item", TODO_MUTATION_ACTIONS.MOVE_ITEM, {
         entityId: payload.id,
         groupId: payload.toGroupId,
@@ -404,41 +578,42 @@ export function useTodoMutations() {
 
     /** 批量更新（逾期顺延 / 改优先级 / 追加标签 / 移动项目 / 删除 / 快照撤销） */
     async batchUpdate(payload: TodoBatchUpdatePayload) {
-      const result = await batchUpdateTodoItems(payload);
+      if (payload.action === "complete") await commands.prepareTodoCompletion(payload.ids);
+      const result = await commands.batchUpdateTodoItems(payload);
       emit("item", TODO_MUTATION_ACTIONS.UPDATE_ITEM);
       return result;
     },
 
     async remove(id: number) {
-      await deleteTodoItemCascade(id);
+      await commands.deleteTodoItemCascade(id);
       emit("item", TODO_MUTATION_ACTIONS.DELETE_ITEM_CASCADE, { entityId: id });
     },
 
     async renameTag(from: string, to: string) {
-      await renameTodoTag(from, to);
+      await commands.renameTodoTag(from, to);
       emit("item", TODO_MUTATION_ACTIONS.UPDATE_ITEM);
     },
 
     async removeTag(tag: string) {
-      await removeTodoTag(tag);
+      await commands.removeTodoTag(tag);
       emit("item", TODO_MUTATION_ACTIONS.UPDATE_ITEM);
     },
 
     /* ----- 项目 ----- */
 
     async createGroup(title: string, color: string) {
-      const group = await createTodoGroup({ title, color });
+      const group = await commands.createTodoGroup({ title, color });
       emit("group", TODO_MUTATION_ACTIONS.CREATE_GROUP, { groupId: group.id });
       return group;
     },
 
     async updateGroup(id: number, title: string, color: string) {
-      await updateTodoGroup({ id, title, color });
+      await commands.updateTodoGroup({ id, title, color });
       emit("group", TODO_MUTATION_ACTIONS.UPDATE_GROUP, { groupId: id });
     },
 
     async setGroupArchived(id: number, archived: boolean) {
-      await archiveTodoGroup(id, archived);
+      await commands.archiveTodoGroup(id, archived);
       emit(
         "group",
         archived ? TODO_MUTATION_ACTIONS.ARCHIVE_GROUP : TODO_MUTATION_ACTIONS.UNARCHIVE_GROUP,
@@ -447,7 +622,7 @@ export function useTodoMutations() {
     },
 
     async deleteGroup(id: number) {
-      const removed = await deleteTodoGroup(id);
+      const removed = await commands.deleteTodoGroup(id);
       emit("group", TODO_MUTATION_ACTIONS.DELETE_GROUP, { groupId: id });
       return removed;
     },
@@ -455,18 +630,18 @@ export function useTodoMutations() {
     /* ----- 关联笔记 ----- */
 
     async attachNote(todoId: number, contentId: number, title: string, type: string) {
-      await attachExistingNote({ todoId, contentId, title, type });
+      await commands.attachExistingNote({ todoId, contentId, title, type });
       emit("note-link", TODO_MUTATION_ACTIONS.ATTACH_NOTE, { relatedItemId: todoId });
     },
 
     async createNote(todoId: number) {
-      const result = await createAndAttachNote(todoId, "未命名文档");
+      const result = await commands.createAndAttachNote(todoId, "未命名文档");
       emit("note-link", TODO_MUTATION_ACTIONS.CREATE_AND_ATTACH_NOTE, { relatedItemId: todoId });
       return result;
     },
 
     async detachNote(todoId: number, linkId: number) {
-      await detachNote(linkId);
+      await commands.detachNote(linkId);
       emit("note-link", TODO_MUTATION_ACTIONS.DETACH_NOTE, {
         entityId: linkId,
         relatedItemId: todoId,
@@ -474,13 +649,83 @@ export function useTodoMutations() {
     },
 
     async renameNote(todoId: number, linkId: number, title: string) {
-      await updateNoteTitleSnapshot(linkId, title);
+      await commands.updateNoteTitleSnapshot(linkId, title);
       emit("note-link", TODO_MUTATION_ACTIONS.UPDATE_NOTE_TITLE_SNAPSHOT, {
         entityId: linkId,
         relatedItemId: todoId,
       });
     },
   };
+  const writeIds = (name: string, args: unknown[]): number[] | null => {
+    if (["updateGroup", "setGroupArchived", "deleteGroup", "renameTag", "removeTag"].includes(name))
+      return null;
+    let ids: number[];
+    if (name === "batchUpdate") {
+      const payload = args[0] as TodoBatchUpdatePayload;
+      ids =
+        payload.action === "restoreSnapshot" ? payload.snapshot.map(item => item.id) : payload.ids;
+    } else if (typeof args[0] === "number") {
+      ids = [args[0]];
+    } else if (args[0] && typeof args[0] === "object" && "id" in args[0]) {
+      const item = args[0] as { id: number; todoItemId?: number };
+      ids = [item.todoItemId ?? item.id];
+    } else return null;
+    return [...new Set(ids.flatMap(id => [id, ...descendantsOf(snapshot(), id)]))];
+  };
+  return Object.fromEntries(
+    Object.entries(mutations).map(([name, write]) => [
+      name,
+      (...args: unknown[]) =>
+        enqueueTodoWrite(
+          queryClient,
+          scope?.connectionId ?? scope?.databaseName ?? "",
+          writeIds(name, args),
+          () => {
+            const active = currentCommandScope();
+            if (
+              active?.databaseName !== scope?.databaseName ||
+              active?.connectionId !== scope?.connectionId
+            )
+              throw new Error("DATABASE_REPLACED: 待办操作上下文已失效");
+            return Reflect.apply(write, undefined, args);
+          }
+        ),
+    ])
+  ) as typeof mutations;
 }
 
 export type TodoMutations = ReturnType<typeof useTodoMutations>;
+
+/** 首页、列表和详情的完成动作共享提交后的快照撤销。 */
+export async function toggleTodoWithUndo(entry: TodoEntry, mutations: TodoMutations, now: number) {
+  const { t } = desktopI18n.get(todosMessages);
+  try {
+    if (entry.type === "recurring" && doneToday(entry, now)) {
+      await mutations.setOccurrence(entry, now, null);
+    } else if (entry.type !== "recurring" && entry.isCompleted) {
+      await mutations.setCompleted(entry, false);
+    } else {
+      const result = await mutations.completeWithUndo(entry);
+      if (!result.updatedIds.length) {
+        if (entry.type === "recurring") toast.info(t("habit.notScheduled"));
+        return;
+      }
+      toast.success(
+        t(entry.type === "recurring" ? "toast.checked" : "toast.completed", { title: entry.title }),
+        {
+          action: {
+            get label() {
+              return desktopI18n.get(todosMessages).t("common.undo");
+            },
+            onClick: () =>
+              void mutations
+                .batchUpdate({ action: "restoreSnapshot", snapshot: result.undoSnapshot })
+                .catch(error => showTodoMutationError(error, true)),
+          },
+        }
+      );
+    }
+  } catch (error) {
+    showTodoMutationError(error);
+  }
+}

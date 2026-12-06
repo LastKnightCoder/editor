@@ -671,10 +671,25 @@ pub(crate) fn update_item_in_tx(
     };
     let type_changed = next_type != current.r#type;
     // 切换待办类型时（deadline ↔ recurring ↔ normal），提醒口径不再兼容，一并清空
-    let next_remind_before = if type_changed {
+    let anchor_changed = payload.due_at.is_some()
+        && (next_due_at.is_none()
+            || current
+                .due_at
+                .zip(next_due_at)
+                .is_some_and(|(before, after)| {
+                    (time_zone.start_of_day(before) == before)
+                        != (time_zone.start_of_day(after) == after)
+                }));
+    let clear_reminders = type_changed || anchor_changed || payload.remind_before == Some(None);
+    let can_remind = next_type == "recurring" || (next_type == "deadline" && next_due_at.is_some());
+    let next_remind_before = if !can_remind {
+        None
+    } else if let Some(explicit) = payload.remind_before {
+        explicit
+    } else if type_changed || anchor_changed {
         None
     } else {
-        payload.remind_before.unwrap_or(current.remind_before)
+        current.remind_before
     };
     let next_description_content_id = payload
         .description_content_id
@@ -702,7 +717,7 @@ pub(crate) fn update_item_in_tx(
     )
     .map_err(|e| format_db_error("TODO_UPDATE_FAILED", "update todo item", e))?;
 
-    if type_changed {
+    if clear_reminders {
         super::super::reminders::replace_owner(tx, "todo", payload.id, &[])?;
     }
 
@@ -943,6 +958,64 @@ pub fn todo_batch_update_items(
     Ok(result)
 }
 
+fn batch_undo_fingerprint(
+    tx: &Transaction<'_>,
+    snap: &TodoBatchUndoSnapshotItem,
+) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let subtree = if snap.action == "moveGroup" {
+        let mut stmt = tx.prepare("WITH RECURSIVE descendants(id) AS (
+          SELECT id FROM todo_item WHERE parent_id=?1 UNION SELECT t.id FROM todo_item t JOIN descendants d ON t.parent_id=d.id
+        ) SELECT id,group_id,parent_id,sort_index FROM todo_item WHERE id IN (SELECT id FROM descendants) ORDER BY id").map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([snap.id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    } else {
+        vec![]
+    };
+    let origin = if snap.action == "moveGroup" {
+        let group: Option<(i64, i64)> = tx
+            .query_row(
+                "SELECT id,create_time FROM todo_group WHERE id=?1",
+                [snap.group_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let parent: Option<(i64, i64, i64)> = if let Some(id) = snap.parent_id {
+            tx.query_row(
+                "SELECT id,create_time,group_id FROM todo_item WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+        } else {
+            None
+        };
+        serde_json::json!([group, parent])
+    } else {
+        serde_json::Value::Null
+    };
+    let state = serde_json::to_vec(&(
+        origin,
+        get_item_by_id(tx, snap.id)?,
+        super::super::reminders::stored_todo_reminders(tx, snap.id)?,
+        subtree,
+    ))
+    .map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", Sha256::digest(state)))
+}
+
 pub(crate) fn batch_update_items_in_tx(
     tx: &Transaction<'_>,
     payload: &TodoBatchUpdatePayload,
@@ -954,10 +1027,32 @@ pub(crate) fn batch_update_items_in_tx(
 
     if payload.action == "restoreSnapshot" {
         for snap in &payload.snapshot {
-            let Some(current) = get_item_by_id(tx, snap.id)? else {
+            if get_item_by_id(tx, snap.id)?.is_some()
+                && batch_undo_fingerprint(tx, snap)? != snap.expected_fingerprint
+            {
+                return Err("TODO_UNDO_CONFLICT: 待办已变化，无法撤销".into());
+            }
+        }
+        for snap in &payload.snapshot {
+            if get_item_by_id(tx, snap.id)?.is_none() {
                 continue;
-            };
-            if current.group_id != snap.group_id {
+            }
+            if snap.action == "moveGroup" {
+                if !is_writable_group(tx, snap.group_id)? {
+                    return Err("TODO_GROUP_NOT_WRITABLE: 原项目不可写".into());
+                }
+                if let Some(parent) = snap.parent_id {
+                    let valid: bool = tx
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM todo_item WHERE id=?1 AND group_id=?2)",
+                            params![parent, snap.group_id],
+                            |row| row.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    if !valid {
+                        return Err("TODO_PARENT_CHANGED: 原父任务已变化，无法撤销移动".into());
+                    }
+                }
                 move_and_reorder_in_tx(
                     tx,
                     &MoveAndReorderPayload {
@@ -968,41 +1063,33 @@ pub(crate) fn batch_update_items_in_tx(
                         after_id: None,
                     },
                 )?;
-            }
-            if let Some(parent) = snap.parent_id {
-                let valid: bool = tx
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM todo_item WHERE id=?1 AND group_id=?2)",
-                        params![parent, snap.group_id],
-                        |row| row.get(0),
-                    )
-                    .map_err(|e| e.to_string())?;
-                if !valid {
-                    return Err("TODO_PARENT_CHANGED: 原父任务已变化，无法撤销移动".into());
+                tx.execute(
+                    "UPDATE todo_item SET sort_index=?1 WHERE id=?2",
+                    params![snap.sort_index, snap.id],
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                let patch = match snap.action.as_str() {
+                    "reschedule" => {
+                        serde_json::json!({"id":snap.id,"type":snap.r#type,"dueAt":snap.due_at})
+                    }
+                    "setPriority" => serde_json::json!({"id":snap.id,"priority":snap.priority}),
+                    "addTags" => serde_json::json!({"id":snap.id,"tags":snap.tags}),
+                    _ => return Err("TODO_BATCH_ACTION_INVALID: 无效撤销动作".into()),
+                };
+                update_item_in_tx(
+                    tx,
+                    &serde_json::from_value(patch).map_err(|e| e.to_string())?,
+                    time_zone,
+                )?;
+                if snap.action == "reschedule" {
+                    super::super::reminders::set_todo_reminders(tx, snap.id, &snap.reminders)?;
                 }
             }
-            tx.execute(
-                "UPDATE todo_item SET parent_id=?1,sort_index=?2 WHERE id=?3",
-                params![snap.parent_id, snap.sort_index, snap.id],
-            )
-            .map_err(|e| e.to_string())?;
-            update_item_in_tx(
-                tx,
-                &UpdateTodoItemPayload {
-                    id: snap.id,
-                    title: None,
-                    item_type: Some(snap.r#type.clone()),
-                    description_content_id: None,
-                    start_at: None,
-                    due_at: Some(snap.due_at),
-                    remind_before: None,
-                    priority: Some(snap.priority.clone()),
-                    tags: Some(snap.tags.clone()),
-                },
-                time_zone,
-            )?;
-            super::super::reminders::set_todo_reminders(tx, snap.id, &snap.reminders)?;
             updated_ids.push(snap.id);
+        }
+        if !updated_ids.is_empty() {
+            super::super::common::write_operation(tx, "todo", "update", 0, now_millis())?;
         }
         return Ok(TodoBatchUpdateResult {
             updated_ids,
@@ -1101,6 +1188,8 @@ pub(crate) fn batch_update_items_in_tx(
         }
         undo_snapshot.push(TodoBatchUndoSnapshotItem {
             id: current.id,
+            action: payload.action.clone(),
+            expected_fingerprint: String::new(),
             due_at: current.due_at,
             r#type: current.r#type.clone(),
             priority: current.priority.clone(),
@@ -1123,7 +1212,7 @@ pub(crate) fn batch_update_items_in_tx(
                         chrono::DateTime::from_timestamp_millis(target)
                             .map(|dt| dt.with_timezone(&time_zone.0)),
                     ) {
-                        if orig_dt.hour() != 0 || orig_dt.minute() != 0 {
+                        if time_zone.start_of_day(orig_ms) != orig_ms {
                             if let Some(shifted) = target_dt
                                 .with_hour(orig_dt.hour())
                                 .and_then(|d| d.with_minute(orig_dt.minute()))
@@ -1225,6 +1314,9 @@ pub(crate) fn batch_update_items_in_tx(
         }
     }
 
+    for snap in &mut undo_snapshot {
+        snap.expected_fingerprint = batch_undo_fingerprint(tx, snap)?;
+    }
     super::super::common::write_operation(tx, "todo", "update", 0, now_millis())?;
     Ok(TodoBatchUpdateResult {
         updated_ids,
@@ -1278,5 +1370,46 @@ mod batch_tests {
             vec![0, 60_000]
         );
         tx.commit().unwrap();
+    }
+    #[test]
+    fn stale_batch_undo_rejects_all_actions_without_partial_restore() {
+        for action in ["reschedule", "setPriority", "addTags", "moveGroup"] {
+            let mut db = rusqlite::Connection::open_in_memory().unwrap();
+            crate::database::migrator::ensure_main_schema(&db).unwrap();
+            db.execute_batch("INSERT INTO todo_group(id,title,create_time,update_time) VALUES(1,'原',1,1),(2,'目标',1,1); INSERT INTO todo_item(id,group_id,title,type,due_at,create_time,update_time) VALUES(1,1,'甲','deadline',100000000,1,1),(2,1,'乙','deadline',100000000,1,1);").unwrap();
+            let tx = db.transaction().unwrap();
+            let zone = crate::database::calendar_time::CalendarTimeZone(chrono_tz::UTC);
+            let payload = serde_json::from_value(serde_json::json!({"action":action,"ids":[1,2],"dueAt":200000000,"priority":"high","tags":["新"],"groupId":2})).unwrap();
+            let result = batch_update_items_in_tx(&tx, &payload, zone).unwrap();
+            super::super::super::reminders::set_todo_reminders(&tx, 2, &[0, 900000]).unwrap();
+            let before = serde_json::to_value(get_item_by_id(&tx, 1).unwrap()).unwrap();
+            let undo = serde_json::from_value(
+                serde_json::json!({"action":"restoreSnapshot","snapshot":result.undo_snapshot}),
+            )
+            .unwrap();
+            assert!(batch_update_items_in_tx(&tx, &undo, zone)
+                .unwrap_err()
+                .starts_with("TODO_UNDO_CONFLICT:"));
+            assert_eq!(
+                serde_json::to_value(get_item_by_id(&tx, 1).unwrap()).unwrap(),
+                before
+            );
+            assert_eq!(
+                super::super::super::reminders::stored_todo_reminders(&tx, 2).unwrap(),
+                vec![0, 900000]
+            );
+            if action == "moveGroup" {
+                let current = batch_update_items_in_tx(&tx, &payload, zone).unwrap();
+                tx.execute(
+                    "UPDATE todo_group SET create_time=create_time+1 WHERE id=2",
+                    [],
+                )
+                .unwrap();
+                let undo = serde_json::from_value(serde_json::json!({"action":"restoreSnapshot","snapshot":current.undo_snapshot})).unwrap();
+                assert!(batch_update_items_in_tx(&tx, &undo, zone)
+                    .unwrap_err()
+                    .starts_with("TODO_UNDO_CONFLICT:"));
+            }
+        }
     }
 }

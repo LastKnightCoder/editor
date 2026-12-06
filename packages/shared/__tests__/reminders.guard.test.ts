@@ -148,4 +148,69 @@ describe("提醒的格式与存储边界", () => {
       expect(summarizeDocumentReminders(abs, false, now, { locale }).length).toBeGreaterThan(0);
     }
   });
+  it("全天提醒在夏令时切换和零点跳时当天仍按当地钟点投递", () => {
+    const run = (zone: string, date: string) =>
+      JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            "--experimental-strip-types",
+            "--no-warnings",
+            "--input-type=module",
+            "-e",
+            `
+        const { reminderInstant, isDateOnlyTimestamp } = await import('./reminders.ts');
+        const due = new Date('${date}T00:00:00').getTime();
+        console.log(JSON.stringify({ allDay: isDateOnlyTimestamp(due),
+          morning: new Date(reminderInstant(due, -32400000, true)).toISOString(),
+          evening: new Date(reminderInstant(due, 14400000, true)).toISOString(),
+          timed: reminderInstant(due, 900000, false) - due }));`,
+          ],
+          {
+            cwd: resolve(import.meta.dirname, ".."),
+            env: { ...process.env, TZ: zone },
+            encoding: "utf8",
+          }
+        )
+      );
+    expect(run("America/New_York", "2026-03-08")).toEqual({
+      allDay: true,
+      morning: "2026-03-08T13:00:00.000Z",
+      evening: "2026-03-08T01:00:00.000Z",
+      timed: -900000,
+    });
+    expect(run("America/New_York", "2026-11-01").morning).toBe("2026-11-01T14:00:00.000Z");
+    expect(run("America/Santiago", "2026-09-06")).toMatchObject({
+      allDay: true,
+      morning: "2026-09-06T12:00:00.000Z",
+    });
+  });
+  it("当地缺失钟点不顺延误发，重叠钟点只取较早一次，午夜跳时仍可取日界", () => {
+    const run = (zone: string, date: string, offset: number) =>
+      JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            "--experimental-strip-types",
+            "--no-warnings",
+            "--input-type=module",
+            "-e",
+            `
+        const {reminderInstant}=await import('./reminders.ts');
+        console.log(JSON.stringify(reminderInstant(new Date('${date}T00:00:00').getTime(),${offset},true)));`,
+          ],
+          {
+            cwd: resolve(import.meta.dirname, ".."),
+            env: { ...process.env, TZ: zone },
+            encoding: "utf8",
+          }
+        )
+      );
+    expect(run("America/New_York", "2026-03-08", -150 * minute)).toBeNull();
+    expect(run("America/New_York", "2026-11-01", -90 * minute)).toBe(
+      Date.parse("2026-11-01T05:30:00Z")
+    );
+    expect(run("America/Santiago", "2026-09-06", 0)).toBe(Date.parse("2026-09-06T04:00:00Z"));
+    expect(run("America/Santiago", "2026-09-06", -30 * minute)).toBeNull();
+  });
 });

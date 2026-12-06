@@ -5,8 +5,10 @@ import { BellOff, BellRing, Check } from "lucide-react";
 import {
   normalizeReminders,
   reminderLabel,
+  reminderInstant,
   reminderPresets,
   summarizeReminders,
+  getReminderTranslator,
 } from "@tau/shared/reminders";
 import { BottomSheet } from "../../components/BottomSheet";
 import { useNotifyPermission } from "./useNotifyPermission";
@@ -135,6 +137,7 @@ export function ReminderSheet({
         <div className="bg-page overflow-hidden rounded-[16px]">
           {options.map((option, index) => {
             const checked = draft.includes(option.offset);
+            const remindAt = anchor == null ? null : reminderInstant(anchor, option.offset, allDay);
             return (
               <button
                 key={option.offset}
@@ -148,7 +151,9 @@ export function ReminderSheet({
                 <span className="flex-1">{reminderLabel(option.offset, allDay, { locale })}</span>
                 {checked && anchor != null && (
                   <span className="text-ink-3 text-[12px] tabular-nums">
-                    {clockOf(anchor - option.offset, locale)}
+                    {remindAt == null
+                      ? getReminderTranslator(locale).t("ui.nonexistentTime")
+                      : clockOf(remindAt, locale)}
                   </span>
                 )}
                 <span

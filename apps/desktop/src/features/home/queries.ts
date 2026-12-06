@@ -97,6 +97,7 @@ async function fetchTodos(): Promise<{ todos: TodoTodayItem[]; remaining: number
       return {
         id: t.id,
         title: shortTitle(t.title || "", 32),
+        type: t.type,
         overdue: isOverdue(t, now),
         dueAt: at ?? undefined,
         priority: priorityOf(t),

@@ -62,6 +62,8 @@
   "action.global.find": "在当前页面查找",
   "action.global.quickNote": "弹出速记卡片窗口",
   "note.global.quickNote": "系统级 · 后台可用",
+  "action.global.quickTodo": "弹出快速待办窗口",
+  "note.global.quickTodo": "系统级 · 后台可用",
   "action.global.history": "后退 / 前进",
   "hint.global.history": "也支持鼠标侧键；编辑文字时让位光标",
   "action.global.dismiss": "关闭弹窗、面板等浮层",
@@ -148,5 +150,11 @@
   "action.daily.walkHistory": "漫步：前后浏览过的内容",
   "action.daily.dbRowNav": "数据库详情：上一条 / 下一条",
   "action.daily.mdSource": "Markdown 窗口：切换源码模式",
-  "action.daily.mdSaveOpen": "Markdown 窗口：立即保存 / 打开"
+  "action.daily.mdSaveOpen": "Markdown 窗口：立即保存 / 打开",
+  "settings.quickTodoHint": "点击按键后录入新组合。如与系统或其他应用冲突，可在这里改绑。",
+  "settings.pressShortcut": "请按下新的快捷键",
+  "settings.saveShortcut": "保存快捷键",
+  "settings.resetShortcut": "恢复默认",
+  "settings.shortcutLoadFailed": "读取快捷键失败，请重新打开设置。",
+  "settings.shortcutUnavailable": "快捷键未能注册或保存，请选择其他组合后重试。"
 }

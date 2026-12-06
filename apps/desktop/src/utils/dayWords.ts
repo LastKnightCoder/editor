@@ -3,6 +3,8 @@
  * 本周 = 周一至周日。
  */
 
+import { isDateOnlyTimestamp } from "@tau/shared/reminders";
+
 export const DAY_MS = 86_400_000;
 
 export function startOfDay(ts: number): number {
@@ -13,7 +15,7 @@ export function startOfDay(ts: number): number {
 
 /** 时间部分为 0 = 只到日期（全天） */
 export function isDateOnlyTs(ts: number): boolean {
-  return ts === startOfDay(ts);
+  return isDateOnlyTimestamp(ts);
 }
 
 /** ts 所在自然日相对 now 的天数差（今天 0、明天 1、昨天 -1） */

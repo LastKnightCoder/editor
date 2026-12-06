@@ -21,6 +21,7 @@ import { motion, type Transition } from "motion/react";
 import {
   Bell,
   CalendarClock,
+  CalendarDays,
   Check,
   ChevronDown,
   CornerDownRight,
@@ -165,7 +166,9 @@ export function AgendaPanel({
   batchMode = false,
   batchSelectedIds,
   onToggleBatchSelect,
+  onVisibleIdsChange,
   onRescheduleOverdue,
+  onRescheduleOverdueCustom,
   onDragReorder,
   onDragReschedule,
   onDragMoveToGroup,
@@ -188,8 +191,10 @@ export function AgendaPanel({
   filtered?: boolean;
   batchMode?: boolean;
   batchSelectedIds?: ReadonlySet<number>;
-  onToggleBatchSelect?(id: number): void;
+  onToggleBatchSelect?(id: number, shiftKey?: boolean): void;
+  onVisibleIdsChange?(ids: number[]): void;
   onRescheduleOverdue?(ids: number[], preset: "today" | "tomorrow" | "monday"): void;
+  onRescheduleOverdueCustom?(ids: number[]): void;
   onDragReorder?(
     entry: TodoEntry,
     targetGroupId: number,
@@ -544,6 +549,28 @@ export function AgendaPanel({
       );
   }, [entries, groups, mode, now, docItems, locale, filtered, dragPreview]);
 
+  const visibleIds = useMemo(
+    () =>
+      sections.flatMap(section => [
+        ...section.open.map(entry => entry.id),
+        ...(foldOpen.has(section.key)
+          ? section.done.slice(0, doneShown[section.key] ?? DONE_PAGE).map(entry => entry.id)
+          : []),
+      ]),
+    [sections, foldOpen, doneShown]
+  );
+  const reportedIds = useRef<number[] | null>(null);
+  useEffect(() => {
+    if (
+      reportedIds.current &&
+      visibleIds.length === reportedIds.current.length &&
+      visibleIds.every((id, index) => id === reportedIds.current?.[index])
+    )
+      return;
+    reportedIds.current = visibleIds;
+    onVisibleIdsChange?.(visibleIds);
+  }, [visibleIds, onVisibleIdsChange]);
+
   const toggleFold = (key: string) =>
     setFoldOpen(prev => {
       const next = new Set(prev);
@@ -574,20 +601,20 @@ export function AgendaPanel({
         batchChecked={Boolean(batchSelectedIds?.has(entry.id))}
         dragging={dragPreview?.id === entry.id}
         onPointerDown={e => startRowDrag(e, entry)}
-        onOpen={(item, metaKey) => {
+        onOpen={(item, modifiers) => {
           if (suppressClickRef.current) {
             suppressClickRef.current = false;
             return;
           }
-          if (batchMode || metaKey) {
-            onToggleBatchSelect?.(item.id);
+          if (batchMode || modifiers?.metaKey || modifiers?.shiftKey) {
+            onToggleBatchSelect?.(item.id, Boolean(modifiers?.shiftKey));
             return;
           }
           onOpen(item);
         }}
-        onToggle={item => {
+        onToggle={(item, shiftKey) => {
           if (batchMode) {
-            onToggleBatchSelect?.(item.id);
+            onToggleBatchSelect?.(item.id, Boolean(shiftKey));
             return;
           }
           onToggle(item);
@@ -689,6 +716,21 @@ export function AgendaPanel({
                     >
                       {t("overdue.toNextMonday")}
                     </Menu.Item>
+                    {onRescheduleOverdueCustom && (
+                      <>
+                        <Menu.Separator />
+                        <Menu.Item
+                          icon={<CalendarDays className="size-[14px]" strokeWidth={1.75} />}
+                          onSelect={() =>
+                            onRescheduleOverdueCustom(
+                              section.open.filter(e => e.type !== "recurring").map(e => e.id)
+                            )
+                          }
+                        >
+                          {t("action.pickDate")}
+                        </Menu.Item>
+                      </>
+                    )}
                   </Menu>
                 )}
               <span className="text-ink-3 ml-auto text-[11.5px] tabular-nums">
@@ -864,8 +906,8 @@ function AgendaRow({
   batchChecked?: boolean;
   dragging?: boolean;
   onPointerDown?(e: ReactPointerEvent): void;
-  onOpen(entry: TodoEntry, metaKey?: boolean): void;
-  onToggle(entry: TodoEntry): void;
+  onOpen(entry: TodoEntry, modifiers?: { metaKey?: boolean; shiftKey?: boolean }): void;
+  onToggle(entry: TodoEntry, shiftKey?: boolean): void;
   menu: ReactNode;
   activeTagFilters?: ReadonlySet<string>;
   onToggleTagFilter?(tag: string): void;
@@ -892,7 +934,7 @@ function AgendaRow({
         tabIndex={0}
         aria-current={selected || undefined}
         onPointerDown={onPointerDown}
-        onClick={e => onOpen(entry, e.metaKey || e.ctrlKey)}
+        onClick={e => onOpen(entry, { metaKey: e.metaKey || e.ctrlKey, shiftKey: e.shiftKey })}
         onKeyDown={e => {
           if (e.target !== e.currentTarget) return;
           if (e.key === "Enter") {
@@ -923,7 +965,7 @@ function AgendaRow({
             aria-pressed={batchChecked}
             onClick={e => {
               e.stopPropagation();
-              onToggle(entry);
+              onToggle(entry, e.shiftKey);
             }}
             className={cn(
               "inline-flex size-[17px] items-center justify-center rounded-[5px] border transition-colors",
@@ -993,7 +1035,11 @@ function AgendaRow({
               !checked && entry.remindBefore != null && entry.type !== "normal" && !recurring && (
                 <>
                   <Bell strokeWidth={1.75} />
-                  {summarizeReminders(todoReminders(entry), false, { locale, compact: true })}
+                  {summarizeReminders(
+                    todoReminders(entry),
+                    entry.dueAt != null && isDateOnly(entry.dueAt),
+                    { locale, compact: true }
+                  )}
                 </>
               ),
               streak > 0 && (

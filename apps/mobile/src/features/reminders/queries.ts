@@ -1,3 +1,4 @@
+import type { TodoReminderAnchor } from "@tau/shared/reminders";
 import { useQuery } from "@tanstack/react-query";
 import { getQueryClient } from "../../router";
 import * as tauri from "../../services/tauri";
@@ -28,11 +29,12 @@ export async function saveReminders(
   kind: tauri.ReminderOwnerKind,
   id: number,
   offsets: number[],
-  expectedOffsets?: number[]
+  expectedOffsets?: number[],
+  expectedAnchor?: TodoReminderAnchor
 ) {
   const client = getQueryClient();
   try {
-    const saved = await tauri.reminderSet(kind, id, offsets, expectedOffsets);
+    const saved = await tauri.reminderSet(kind, id, offsets, expectedOffsets, expectedAnchor);
     void client.invalidateQueries({ queryKey: key(kind, id) });
     if (kind === "todo") void client.invalidateQueries({ queryKey: ["todo"] });
     return saved;

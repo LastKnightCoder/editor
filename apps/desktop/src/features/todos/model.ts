@@ -12,6 +12,7 @@
 import dayjs from "dayjs";
 import type { TodoItem, TodoPriority, TodoRecurrence } from "@/types";
 import { joinTodoReminders } from "@tau/shared/reminders";
+import { addCalendarDays, calendarOccurrencesInRange } from "@tau/shared/calendar-utils";
 import { isDateScheduledForRecurrence } from "@/utils/recurrence";
 import {
   DAY_MS,
@@ -50,8 +51,13 @@ export function nextOccurrence(
   fromOffset = 0
 ): number | null {
   const base = startOfDay(now);
+  if (!recurrence.segments?.length) {
+    const start = addCalendarDays(base, fromOffset);
+    const end = addCalendarDays(base, 399);
+    return calendarOccurrencesInRange(recurrence, start, end)[0] ?? null;
+  }
   for (let i = fromOffset; i < 400; i++) {
-    const day = base + i * DAY_MS;
+    const day = addCalendarDays(base, i);
     if (isScheduledOn(recurrence, day)) return day;
   }
   return null;

@@ -87,6 +87,8 @@ pub struct TodoRecurrenceCompletion {
 #[serde(rename_all = "camelCase")]
 pub struct TodoBatchUndoSnapshotItem {
     pub id: i64,
+    pub action: String,
+    pub expected_fingerprint: String,
     pub due_at: Option<i64>,
     pub r#type: String,
     pub priority: String,

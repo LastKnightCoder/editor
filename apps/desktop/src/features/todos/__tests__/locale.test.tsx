@@ -123,6 +123,7 @@ const snapshot: TodoSnapshot = {
 const mutations: TodoMutations = {
   createFromQuickAdd: vi.fn(),
   addSubtask: vi.fn(),
+  completeWithUndo: vi.fn(),
   setCompleted: vi.fn(),
   setOccurrence: vi.fn(),
   updateItem: mocks.updateItem,
@@ -394,4 +395,37 @@ it("快录等待配置和当前库连接，丢弃旧库回包并允许连接失�
     root = createRoot(host);
     useSettingStore.setState({ inited: initial.inited, setting: initial.setting });
   }
+});
+
+it("批量选择序列随已完成分区展开收起，保持真实展示顺序", async () => {
+  const done = entry(31, "完成项");
+  done.isCompleted = true;
+  done.completedAt = 1;
+  const report = vi.fn();
+  await act(async () =>
+    root.render(
+      <AgendaPanel
+        entries={[first, done, second]}
+        snapshot={snapshot}
+        groups={groups}
+        mode="group"
+        now={1}
+        showGroup={false}
+        selectedId={null}
+        onOpen={vi.fn()}
+        onToggle={vi.fn()}
+        renderMenu={() => null}
+        onVisibleIdsChange={report}
+      />
+    )
+  );
+  expect(report.mock.calls.at(-1)?.[0]).toEqual([first.id, second.id]);
+  const fold = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button =>
+    button.textContent?.includes(todosTranslator.t("count.doneLabel", { count: 1, amount: "1" }))
+  );
+  if (!fold) throw new Error("已完成分区未挂载");
+  await act(async () => fold.click());
+  expect(report.mock.calls.at(-1)?.[0]).toEqual([first.id, second.id, done.id]);
+  await act(async () => fold.click());
+  expect(report.mock.calls.at(-1)?.[0]).toEqual([first.id, second.id]);
 });

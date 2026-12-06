@@ -31,10 +31,22 @@ import {
   Sunrise,
   Sun,
   Trash2,
+  X,
 } from "lucide-react";
 import { MotionConfig } from "motion/react";
-import { Button, ConfirmDialog, Loading, Menu, Segmented, toast } from "@tau/ui";
-import { usePage, usePageParams } from "@/page/PageProvider";
+import {
+  Button,
+  ConfirmDialog,
+  DatePickerPanel,
+  Dialog,
+  Loading,
+  Menu,
+  Popover,
+  Segmented,
+  toast,
+} from "@tau/ui";
+import { useOverlayDismiss, usePage, usePageParams } from "@/page/PageProvider";
+import { TagPickerPanel } from "@/components/AddTag/TagPickerPanel";
 import type { TodoGroup, TodoPriority } from "@/types";
 import { countTags } from "@/utils/tags";
 import {
@@ -43,6 +55,7 @@ import {
   bucketOf,
   doneToday,
   isOpen,
+  isDateOnly,
   isOverdue,
   liveEntries,
   priorityOf,
@@ -50,7 +63,13 @@ import {
   startOfDay,
   tagsOf,
 } from "../model";
-import { useNow, useTodoMutations, useTodoSnapshot } from "../queries";
+import {
+  showTodoMutationError,
+  toggleTodoWithUndo,
+  useNow,
+  useTodoMutations,
+  useTodoSnapshot,
+} from "../queries";
 import type { QuickAddResult } from "../quickAdd";
 import type { BucketKey, TodoEntry } from "../types";
 import { AgendaPanel, type AgendaMode } from "../components/AgendaPanel";
@@ -79,6 +98,24 @@ const t = todosTranslator.t;
 const docTaskKey = (task: DocTaskItem) => `${task.contentId}:${task.taskId}`;
 
 const UNDO_MS = 5000;
+
+type CustomRescheduleTarget =
+  | { kind: "single"; entry: TodoEntry }
+  | { kind: "overdue"; ids: number[] }
+  | { kind: "batch"; ids: number[] };
+
+function toYmd(ts: number): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function fromYmd(ymd: string): number {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(y, m - 1, d).getTime();
+}
 
 export function TodosView() {
   const { locale } = useTodosI18n();
@@ -122,46 +159,46 @@ export function TodosView() {
   const [tagFilters, setTagFilters] = useState<Set<string>>(() => new Set());
   const [groupDialog, setGroupDialog] = useState<{ group: TodoGroup | null } | null>(null);
   const [batchMode, setBatchMode] = useState(false);
+  const [visibleIds, setVisibleIds] = useState<number[]>([]);
   const [batchSelectedIds, setBatchSelectedIds] = useState<Set<number>>(() => new Set());
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchTagOpen, setBatchTagOpen] = useState(false);
+  const [pendingBatchTags, setPendingBatchTags] = useState<string[]>([]);
+  const [customReschedule, setCustomReschedule] = useState<CustomRescheduleTarget | null>(null);
+  const lastBatchAnchorRef = useRef<number | null>(null);
   const quickAddRef = useRef<HTMLInputElement>(null);
   const agendaAnchor = useRef<HTMLDivElement>(null);
-
-  const toggleBatchSelect = (id: number) => {
-    setBatchMode(true);
-    setSelectedId(null);
-    setSelectedDocKey(null);
-    setBatchSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
 
   const exitBatchMode = () => {
     setBatchMode(false);
     setBatchSelectedIds(new Set());
+    setBatchTagOpen(false);
+    setPendingBatchTags([]);
+    lastBatchAnchorRef.current = null;
   };
+
+  useOverlayDismiss(exitBatchMode, batchMode && !batchDeleteOpen && customReschedule === null);
 
   const presetDueAt = (preset: "today" | "tomorrow" | "monday"): number => {
     const todayStart = startOfDay(now);
     if (preset === "today") return todayStart;
-    if (preset === "tomorrow") return todayStart + DAY_MS;
+    if (preset === "tomorrow") {
+      const day = new Date(todayStart);
+      day.setDate(day.getDate() + 1);
+      return day.getTime();
+    }
     const d = new Date(todayStart);
     const add = (8 - d.getDay()) % 7 || 7;
-    return todayStart + add * DAY_MS;
+    d.setDate(d.getDate() + add);
+    return d.getTime();
   };
 
-  const handleRescheduleOverdue = async (
-    ids: number[],
-    preset: "today" | "tomorrow" | "monday"
-  ) => {
+  const handleRescheduleOverdueToDate = async (ids: number[], dueAt: number) => {
     if (ids.length === 0) return;
     const result = await mutations.batchUpdate({
       action: "reschedule",
       ids,
-      dueAt: presetDueAt(preset),
+      dueAt,
       preserveTime: true,
     });
     if (result.updatedIds.length === 0) return;
@@ -173,42 +210,56 @@ export function TodosView() {
                 return t("common.undo");
               },
               onClick: () =>
-                void mutations.batchUpdate({
-                  action: "restoreSnapshot",
-                  snapshot: result.undoSnapshot,
-                }),
+                void mutations
+                  .batchUpdate({
+                    action: "restoreSnapshot",
+                    snapshot: result.undoSnapshot,
+                  })
+                  .catch(error => showTodoMutationError(error, true)),
             }
           : undefined,
     });
   };
 
+  const handleRescheduleOverdue = (ids: number[], preset: "today" | "tomorrow" | "monday") =>
+    handleRescheduleOverdueToDate(ids, presetDueAt(preset));
+
   const runBatchAction = async (
     payload: Parameters<typeof mutations.batchUpdate>[0],
-    isDelete = false
+    options?: { isDelete?: boolean; message?: (count: number) => string }
   ) => {
-    const result = await mutations.batchUpdate(payload);
-    exitBatchMode();
-    if (result.updatedIds.length === 0) return;
-    toast.success(
-      isDelete
-        ? t("batch.deleted", { count: result.updatedIds.length })
-        : t("batch.updated", { count: result.updatedIds.length }),
-      {
-        action:
-          !isDelete && result.undoSnapshot.length > 0
-            ? {
-                get label() {
-                  return t("common.undo");
-                },
-                onClick: () =>
-                  void mutations.batchUpdate({
-                    action: "restoreSnapshot",
-                    snapshot: result.undoSnapshot,
-                  }),
-              }
-            : undefined,
-      }
-    );
+    try {
+      const result = await mutations.batchUpdate(payload);
+      exitBatchMode();
+      if (result.updatedIds.length === 0) return;
+      const isDelete = Boolean(options?.isDelete);
+      toast.success(
+        options?.message
+          ? options.message(result.updatedIds.length)
+          : isDelete
+            ? t("batch.deleted", { count: result.updatedIds.length })
+            : t("batch.updated", { count: result.updatedIds.length }),
+        {
+          action:
+            !isDelete && result.undoSnapshot.length > 0
+              ? {
+                  get label() {
+                    return t("common.undo");
+                  },
+                  onClick: () =>
+                    void mutations
+                      .batchUpdate({
+                        action: "restoreSnapshot",
+                        snapshot: result.undoSnapshot,
+                      })
+                      .catch(error => showTodoMutationError(error, true)),
+                }
+              : undefined,
+        }
+      );
+    } catch (error) {
+      showTodoMutationError(error);
+    }
   };
 
   const handleDragReschedule = (entry: TodoEntry, targetBucket: Exclude<BucketKey, "overdue">) => {
@@ -222,7 +273,7 @@ export function TodosView() {
 
     if (targetDueAt != null && entry.dueAt != null) {
       const orig = new Date(entry.dueAt);
-      if (orig.getHours() !== 0 || orig.getMinutes() !== 0) {
+      if (!isDateOnly(entry.dueAt)) {
         const shifted = new Date(targetDueAt);
         shifted.setHours(orig.getHours(), orig.getMinutes(), 0, 0);
         targetDueAt = shifted.getTime();
@@ -257,6 +308,7 @@ export function TodosView() {
      落库挂在 toast 的 onClose 上：悬停冻结自动关闭会连带延长撤销窗口，不会有死按钮。
      落库成功后不清暂存——条目由失效重拉从快照中消失，提前清除会在重拉完成前闪现（列表抖动） */
   const [pendingDelete, setPendingDelete] = useState<ReadonlySet<number>>(() => new Set());
+  const pendingToggles = useRef(new Set<number>());
   const pendingCommits = useRef(new Set<number>());
   const commitDelete = (id: number) => {
     if (!pendingCommits.current.has(id)) return;
@@ -396,6 +448,35 @@ export function TodosView() {
     };
   }, [snapshot, pendingDelete, groupFilter, now, priorityFilters, tagFilters]);
 
+  const toggleBatchSelect = (id: number, shiftKey = false) => {
+    setBatchMode(true);
+    setSelectedId(null);
+    setSelectedDocKey(null);
+    const anchor = lastBatchAnchorRef.current;
+    if (shiftKey && anchor != null) {
+      const startIdx = visibleIds.indexOf(anchor);
+      const endIdx = visibleIds.indexOf(id);
+      if (startIdx !== -1 && endIdx !== -1) {
+        const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        const range = visibleIds.slice(lo, hi + 1);
+        setBatchSelectedIds(prev => {
+          const next = new Set(prev);
+          for (const itemId of range) next.add(itemId);
+          return next;
+        });
+        lastBatchAnchorRef.current = id;
+        return;
+      }
+    }
+    setBatchSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    lastBatchAnchorRef.current = id;
+  };
+
   // AI 上下文：当前打开的待办详情（selectedId 经 ref 保鲜，详情抽屉关闭时返回 null）
   useAppContextProvider("todo-detail", t("context.details"), () => {
     if (selectedId == null || !snapshot) return null;
@@ -454,43 +535,27 @@ export function TodosView() {
 
   /* ---------- 操作 ---------- */
 
-  const toggle = (entry: TodoEntry) => {
-    if (entry.type === "recurring") {
-      if (!scheduledToday(entry, now)) {
-        toast.info(t("habit.notScheduled"));
-        return;
-      }
-      const done = doneToday(entry, now);
-      void mutations.setOccurrence(entry, now, done ? null : "done");
-      if (!done)
-        toast.success(t("toast.checked", { title: entry.title }), {
-          action: {
-            get label() {
-              return t("common.undo");
-            },
-            onClick: () => void mutations.setOccurrence(entry, now, null),
-          },
-        });
-      return;
+  const toggle = async (entry: TodoEntry) => {
+    if (pendingToggles.current.has(entry.id)) return;
+    pendingToggles.current.add(entry.id);
+    try {
+      await toggleTodoWithUndo(entry, mutations, now);
+    } finally {
+      pendingToggles.current.delete(entry.id);
     }
-    const next = !entry.isCompleted;
-    void mutations.setCompleted(entry, next);
-    if (next)
-      toast.success(t("toast.completed", { title: entry.title }), {
-        action: {
-          get label() {
-            return t("common.undo");
-          },
-          onClick: () => void mutations.setCompleted(entry, false),
-        },
-      });
   };
 
   const reschedule = (entry: TodoEntry, day: number) => {
     const base = entry.dueAt;
-    const timeOfDay = base != null ? base - startOfDay(base) : 0;
-    if (entry.type === "deadline") {
-      void mutations.updateItem(entry, { dueAt: day + timeOfDay });
+    let nextDueAt = day;
+    if (entry.type === "deadline" && base != null) {
+      const orig = new Date(base);
+      if (!isDateOnly(base)) {
+        const shifted = new Date(day);
+        shifted.setHours(orig.getHours(), orig.getMinutes(), 0, 0);
+        nextDueAt = shifted.getTime();
+      }
+      void mutations.updateItem(entry, { dueAt: nextDueAt });
     } else {
       // 普通任务改期 = 转为截止任务（全天）
       void mutations.updateItem(entry, { type: "deadline", dueAt: day });
@@ -602,6 +667,13 @@ export function TodosView() {
               onSelect={() => reschedule(entry, nextMonday)}
             >
               {t("action.nextMonday")}
+            </Menu.Item>
+            <Menu.Separator />
+            <Menu.Item
+              icon={<CalendarDays className="size-[15px]" strokeWidth={1.75} />}
+              onSelect={() => setCustomReschedule({ kind: "single", entry })}
+            >
+              {t("action.pickDate")}
             </Menu.Item>
           </Menu.Submenu>
         )}
@@ -879,7 +951,9 @@ export function TodosView() {
                   batchMode={batchMode}
                   batchSelectedIds={batchSelectedIds}
                   onToggleBatchSelect={toggleBatchSelect}
+                  onVisibleIdsChange={setVisibleIds}
                   onRescheduleOverdue={(ids, preset) => void handleRescheduleOverdue(ids, preset)}
+                  onRescheduleOverdueCustom={ids => setCustomReschedule({ kind: "overdue", ids })}
                   onDragReorder={(entry, targetGroupId, beforeId, afterId) =>
                     void mutations.moveAndReorder({
                       id: entry.id,
@@ -927,10 +1001,38 @@ export function TodosView() {
                 onDelete={scheduleDelete}
               />
               {batchMode && (
-                <div className="bg-surface border-line-1 shadow-float absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-[14px] border px-3 py-2">
+                <div className="bg-surface border-line-1 shadow-float absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-[14px] border px-3 py-2 whitespace-nowrap">
                   <span className="text-accent-text px-1.5 text-[12.5px] font-medium tabular-nums">
                     {t("batch.selected", { count: batchSelectedIds.size })}
                   </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={visibleIds.length === 0}
+                    onClick={() => {
+                      const allSelected =
+                        visibleIds.length > 0 && visibleIds.every(id => batchSelectedIds.has(id));
+                      setBatchSelectedIds(allSelected ? new Set() : new Set(visibleIds));
+                    }}
+                  >
+                    {visibleIds.length > 0 && visibleIds.every(id => batchSelectedIds.has(id))
+                      ? t("batch.deselectAll")
+                      : t("batch.selectAll")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={Check}
+                    disabled={batchSelectedIds.size === 0}
+                    onClick={() =>
+                      void runBatchAction(
+                        { action: "complete", ids: [...batchSelectedIds] },
+                        { message: count => t("batch.completed", { count }) }
+                      )
+                    }
+                  >
+                    {t("common.complete")}
+                  </Button>
                   <Menu
                     trigger={
                       <Button size="sm" variant="ghost" disabled={batchSelectedIds.size === 0}>
@@ -977,6 +1079,14 @@ export function TodosView() {
                     >
                       {t("action.nextMonday")}
                     </Menu.Item>
+                    <Menu.Item
+                      icon={<CalendarDays className="size-[14px]" strokeWidth={1.75} />}
+                      onSelect={() =>
+                        setCustomReschedule({ kind: "batch", ids: [...batchSelectedIds] })
+                      }
+                    >
+                      {t("action.pickDate")}
+                    </Menu.Item>
                     <Menu.Separator />
                     <Menu.Item
                       onSelect={() =>
@@ -1017,6 +1127,70 @@ export function TodosView() {
                       </Menu.Item>
                     ))}
                   </Menu>
+                  <Popover
+                    open={batchTagOpen}
+                    onOpenChange={open => {
+                      setBatchTagOpen(open);
+                      if (!open) setPendingBatchTags([]);
+                    }}
+                    placement="top"
+                    className="w-[248px]"
+                    trigger={
+                      <Button size="sm" variant="ghost" disabled={batchSelectedIds.size === 0}>
+                        {t("action.tags")}
+                      </Button>
+                    }
+                  >
+                    {batchTagOpen && (
+                      <div className="flex flex-col">
+                        <TagPickerPanel
+                          selected={pendingBatchTags}
+                          suggestions={derived.tagCounts}
+                          onPick={tag =>
+                            setPendingBatchTags(prev =>
+                              prev.includes(tag) ? prev : [...prev, tag]
+                            )
+                          }
+                        />
+                        {pendingBatchTags.length > 0 && (
+                          <div className="border-line-1 flex flex-wrap items-center gap-1 border-t px-2.5 py-2">
+                            {pendingBatchTags.map(tag => (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() =>
+                                  setPendingBatchTags(prev => prev.filter(item => item !== tag))
+                                }
+                                className="border-line-1 bg-surface text-ink-2 hover:text-ink-1 inline-flex h-[20px] items-center gap-1 rounded-full border px-2 text-[11px]"
+                              >
+                                <span>#{tag}</span>
+                                <X className="size-2.5 opacity-70" strokeWidth={2} />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <div className="border-line-1 flex justify-end gap-1.5 border-t px-2.5 py-2">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={pendingBatchTags.length === 0}
+                            onClick={() => {
+                              const tags = [...pendingBatchTags];
+                              setBatchTagOpen(false);
+                              setPendingBatchTags([]);
+                              void runBatchAction({
+                                action: "addTags",
+                                ids: [...batchSelectedIds],
+                                tags,
+                              });
+                            }}
+                          >
+                            {t("batch.applyTags")}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </Popover>
                   <Menu
                     trigger={
                       <Button size="sm" variant="ghost" disabled={batchSelectedIds.size === 0}>
@@ -1088,9 +1262,63 @@ export function TodosView() {
           description={t("batch.deleteDesc")}
           confirmText={t("common.delete")}
           onConfirm={async () => {
-            await runBatchAction({ action: "delete", ids: [...batchSelectedIds] }, true);
+            await runBatchAction(
+              { action: "delete", ids: [...batchSelectedIds] },
+              { isDelete: true }
+            );
           }}
         />
+        <Dialog
+          open={customReschedule !== null}
+          onOpenChange={open => {
+            if (!open) setCustomReschedule(null);
+          }}
+          title={t("action.pickDateTitle")}
+          width={336}
+        >
+          {customReschedule && (
+            <div className="flex justify-center px-4 pb-4">
+              <DatePickerPanel
+                precision="day"
+                clearable={customReschedule.kind !== "overdue"}
+                value={
+                  customReschedule.kind === "single" && customReschedule.entry.dueAt != null
+                    ? toYmd(customReschedule.entry.dueAt)
+                    : toYmd(now)
+                }
+                onCommit={value => {
+                  const target = customReschedule;
+                  setCustomReschedule(null);
+                  if (!value) {
+                    if (target.kind === "single") {
+                      void mutations.updateItem(target.entry, { type: "normal", dueAt: null });
+                    } else if (target.kind === "batch") {
+                      void runBatchAction({
+                        action: "reschedule",
+                        ids: target.ids,
+                        dueAt: null,
+                      });
+                    }
+                    return;
+                  }
+                  const day = fromYmd(value);
+                  if (target.kind === "single") {
+                    reschedule(target.entry, day);
+                  } else if (target.kind === "overdue") {
+                    void handleRescheduleOverdueToDate(target.ids, day);
+                  } else {
+                    void runBatchAction({
+                      action: "reschedule",
+                      ids: target.ids,
+                      dueAt: day,
+                      preserveTime: true,
+                    });
+                  }
+                }}
+              />
+            </div>
+          )}
+        </Dialog>
       </div>
     </MotionConfig>
   );

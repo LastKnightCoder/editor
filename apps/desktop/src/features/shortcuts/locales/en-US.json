@@ -62,6 +62,8 @@
   "action.global.find": "Find in current page",
   "action.global.quickNote": "Open quick-note card window",
   "note.global.quickNote": "System-wide",
+  "action.global.quickTodo": "Open quick-task window",
+  "note.global.quickTodo": "System-wide",
   "action.global.history": "Back / Forward",
   "hint.global.history": "Also supports mouse side buttons; yields while editing text",
   "action.global.dismiss": "Close dialogs, panels, and overlays",
@@ -148,5 +150,11 @@
   "action.daily.walkHistory": "Walk: previous / next visited note",
   "action.daily.dbRowNav": "Database detail: previous / next row",
   "action.daily.mdSource": "Markdown window: toggle source mode",
-  "action.daily.mdSaveOpen": "Markdown window: save / open file"
+  "action.daily.mdSaveOpen": "Markdown window: save / open file",
+  "settings.quickTodoHint": "Click the keys to record a new combination. Change it here if it conflicts with the system or another app.",
+  "settings.pressShortcut": "Press a new shortcut",
+  "settings.saveShortcut": "Save shortcut",
+  "settings.resetShortcut": "Restore default",
+  "settings.shortcutLoadFailed": "Could not load the shortcut. Reopen Settings to try again.",
+  "settings.shortcutUnavailable": "Could not register or save the shortcut. Choose another combination and try again."
 }

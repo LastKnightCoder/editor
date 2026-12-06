@@ -1,9 +1,14 @@
-import { isTodoPriority, normalizeTodoTags } from "@tau/shared/task-assistant";
+import {
+  isTodoPriority,
+  normalizeTodoTags,
+  taskOccurrencesInRange,
+} from "@tau/shared/task-assistant";
 import Database from "better-sqlite3";
 import {
   TodoItem,
   TodoPriority,
   CreateTodoItem,
+  CreateScheduledTodoItem,
   CreateRecurringTodoItem,
   UpdateTodoItem,
   MoveAndReorderPayload,
@@ -12,7 +17,6 @@ import {
   TodoBatchUndoSnapshotItem,
   TodoItemType,
   CalendarEvent,
-  TodoScheduleSlot,
   TodoScheduleUndo,
   EventConversionBlockReason,
 } from "@/types";
@@ -23,6 +27,11 @@ import CalendarEventTable from "./calendar-event";
 import CalendarTable from "./calendar";
 import Operation from "./operation";
 import TodoRecurrenceTable from "./todo-recurrence";
+import TodoRecurrenceCompletionTable from "./todo-recurrence-completion";
+import { captureOccurrenceUndo, undoFingerprint, restoreOccurrenceUndo } from "./todo-batch-undo";
+import holidayService from "../holiday-service";
+import { asynchronousDatabaseCommand } from "../database-command";
+import { localDate } from "../task-assistant/common";
 import TodoNoteLinkTable from "./todo-note-link";
 import ItemReminderTable from "./item-reminder";
 import { Descendant } from "slate";
@@ -31,6 +40,7 @@ import { getNextTaskEntityId } from "./module-entity-id";
 import type { SqliteRow } from "../../types/table";
 import { todoScheduleTimeBlock } from "./calendar-event-time";
 import { readTodoScheduleUndo, rememberTodoScheduleUndo } from "./todo-schedule-undo";
+import { isDateOnlyTimestamp } from "@tau/shared/reminders";
 import { localEventInstant } from "@tau/shared/calendar-utils";
 
 export default class TodoItemTable {
@@ -52,6 +62,17 @@ export default class TodoItemTable {
       "todo:update-item": this.updateItem.bind(this),
       "todo:toggle-complete-cascade": this.toggleCompleteCascade.bind(this),
       "todo:move-and-reorder": this.moveAndReorder.bind(this),
+      "todo:prepare-completion": asynchronousDatabaseCommand(
+        async (db: Database.Database, ids: number[]) => {
+          const needsHolidays = ids.some(id =>
+            TodoRecurrenceTable.getRecurrenceByItemId(db, { todoItemId: id })?.segments?.some(
+              segment => segment.rule?.excludeHolidays
+            )
+          );
+          if (needsHolidays)
+            await holidayService.areHolidays([new Date(Date.now() - 366 * 86_400_000), new Date()]);
+        }
+      ),
       "todo:batch-update": this.batchUpdate.bind(this),
       "todo:archive-item": this.archiveItem.bind(this),
       "todo:delete-item": this.deleteItem.bind(this),
@@ -122,21 +143,24 @@ export default class TodoItemTable {
   /** 建普通待办并同时把它安排进该时段（同一事务）：快速添加写了时段、日程页新建待办 */
   static createWithSchedule(
     db: Database.Database,
-    payload: CreateTodoItem & { schedule: TodoScheduleSlot }
+    payload: CreateScheduledTodoItem
   ): { item: TodoItem; event: CalendarEvent; undo: TodoScheduleUndo } {
-    const { schedule, ...item } = payload;
-    this.assertActiveGroup(db, item.groupId);
-    const created = this.createItem(db, { ...item, type: "normal", startAt: null, dueAt: null });
-    const event = CalendarEventTable.createEventForTodo(db, {
-      ...schedule,
-      todoItemId: created.id,
-    });
-    const token = rememberTodoScheduleUndo(db, {
-      kind: "create",
-      itemId: created.id,
-      eventId: event.id,
-    });
-    return { item: created, event, undo: { token } };
+    return db.transaction(() => {
+      const { schedule, eventReminders = [], ...item } = payload;
+      this.assertActiveGroup(db, item.groupId);
+      const created = this.createItem(db, { ...item, type: "normal", startAt: null, dueAt: null });
+      const event = CalendarEventTable.createEventForTodo(db, {
+        ...schedule,
+        todoItemId: created.id,
+      });
+      ItemReminderTable.replace(db, "event", event.id, eventReminders);
+      const token = rememberTodoScheduleUndo(db, {
+        kind: "create",
+        itemId: created.id,
+        eventId: event.id,
+      });
+      return { item: created, event, undo: { token } };
+    })();
   }
 
   private static assertActiveGroup(db: Database.Database, groupId: number) {
@@ -198,7 +222,7 @@ export default class TodoItemTable {
 
   /**
    * 普通日程转为待办：新建普通待办（标题取日程、备注正文移交为待办描述），日程挂到它上面成为安排；
-   * 日程的提醒移除、时区记录清掉（安排按本机时间记录），恢复字段只留在当前主进程连接。
+   * 保留日程原有提醒、清掉时区记录（安排按本机时间记录），恢复字段只留在当前主进程连接。
    */
   static convertEventToTodo(
     db: Database.Database,
@@ -240,7 +264,6 @@ export default class TodoItemTable {
       now,
       payload.eventId
     );
-    ItemReminderTable.replace(db, "event", payload.eventId, []);
     Operation.insertOperation(db, "calendar_event", "update", payload.eventId, now);
     const token = rememberTodoScheduleUndo(db, {
       kind: "convert",
@@ -549,8 +572,19 @@ export default class TodoItemTable {
         ? cur.description_content_id
         : payload.descriptionContentId;
     const startAt = (payload.startAt === undefined ? cur.start_at : payload.startAt) ?? null;
-    const remindBefore =
-      (payload.remindBefore === undefined ? cur.remind_before : payload.remindBefore) ?? null;
+    const resetReminders =
+      type !== cur.type ||
+      (payload.dueAt !== undefined &&
+        (dueAt == null ||
+          (cur.due_at != null && isDateOnlyTimestamp(cur.due_at) !== isDateOnlyTimestamp(dueAt))));
+    const canRemind = type === "recurring" || (type === "deadline" && dueAt != null);
+    const remindBefore = !canRemind
+      ? null
+      : payload.remindBefore !== undefined
+        ? payload.remindBefore
+        : resetReminders
+          ? null
+          : cur.remind_before;
     const priority =
       payload.priority === undefined
         ? this.assertPriority(cur.priority ?? undefined)
@@ -574,6 +608,9 @@ export default class TodoItemTable {
       now,
       payload.id
     );
+    if (resetReminders || payload.remindBefore === null) {
+      ItemReminderTable.replace(db, "todo", payload.id, []);
+    }
     // 安排的标题跟随待办
     if (title !== cur.title) {
       db.prepare(`UPDATE calendar_event SET title = ?, update_time = ? WHERE todo_item_id = ?`).run(
@@ -847,7 +884,7 @@ export default class TodoItemTable {
     return changes;
   }
 
-  /** 批量更新待办（单事务：逾期顺延 / 改优先级 / 追加标签 / 移动项目 / 删除 / 快照恢复） */
+  /** 批量更新待办（单事务：完成 / 逾期顺延 / 改优先级 / 追加标签 / 移动项目 / 删除 / 快照恢复） */
   static batchUpdate(
     db: Database.Database,
     payload: TodoBatchUpdatePayload
@@ -858,33 +895,50 @@ export default class TodoItemTable {
 
       if (payload.action === "restoreSnapshot") {
         for (const snap of payload.snapshot) {
+          if (
+            db.prepare("SELECT 1 FROM todo_item WHERE id=?").get(snap.id) &&
+            snap.expectedFingerprint !== undoFingerprint(db, snap)
+          ) {
+            throw new Error("TODO_UNDO_CONFLICT: 待办或打卡记录已变化，无法撤销");
+          }
+        }
+        const now = Date.now();
+        for (const snap of payload.snapshot) {
           const cur = db.prepare(`SELECT id, group_id FROM todo_item WHERE id = ?`).get(snap.id) as
             | { id: number; group_id: number }
             | undefined;
           if (!cur) continue;
-          this.assertActiveGroup(db, snap.groupId);
-          if (
-            snap.parentId != null &&
-            !db
-              .prepare("SELECT 1 FROM todo_item WHERE id=? AND group_id=?")
-              .get(snap.parentId, snap.groupId)
-          ) {
-            throw new Error("TODO_PARENT_CHANGED: 原父任务已变化，无法撤销移动");
+          if (snap.action === "complete") {
+            if (snap.recurrenceOccurrence)
+              restoreOccurrenceUndo(db, snap.id, snap.recurrenceOccurrence);
+            if (snap.isCompleted !== undefined) {
+              db.prepare(
+                `UPDATE todo_item SET is_completed = ?, completed_at = ?, update_time = ? WHERE id = ?`
+              ).run(snap.isCompleted ? 1 : 0, snap.completedAt ?? null, now, snap.id);
+            }
+          } else if (snap.action === "moveGroup") {
+            this.assertActiveGroup(db, snap.groupId);
+            if (
+              snap.parentId != null &&
+              !db
+                .prepare("SELECT 1 FROM todo_item WHERE id=? AND group_id=?")
+                .get(snap.parentId, snap.groupId)
+            )
+              throw new Error("TODO_PARENT_CHANGED: 原父任务已变化，无法撤销移动");
+            this.moveAndReorder(db, {
+              id: snap.id,
+              toGroupId: snap.groupId,
+              toParentId: snap.parentId,
+            });
+            db.prepare("UPDATE todo_item SET sort_index=? WHERE id=?").run(snap.sortIndex, snap.id);
+          } else if (snap.action === "reschedule") {
+            this.updateItem(db, { id: snap.id, type: snap.type, dueAt: snap.dueAt });
+            ItemReminderTable.setTodoReminders(db, snap.id, snap.reminders);
+          } else if (snap.action === "setPriority") {
+            this.updateItem(db, { id: snap.id, priority: snap.priority });
+          } else if (snap.action === "addTags") {
+            this.updateItem(db, { id: snap.id, tags: snap.tags });
           }
-          this.moveAndReorder(db, {
-            id: snap.id,
-            toGroupId: snap.groupId,
-            toParentId: snap.parentId,
-          });
-          db.prepare("UPDATE todo_item SET sort_index=? WHERE id=?").run(snap.sortIndex, snap.id);
-          this.updateItem(db, {
-            id: snap.id,
-            type: snap.type,
-            dueAt: snap.dueAt,
-            priority: snap.priority,
-            tags: snap.tags,
-          });
-          ItemReminderTable.setTodoReminders(db, snap.id, snap.reminders);
           updatedIds.push(snap.id);
         }
         return { updatedIds, undoSnapshot };
@@ -912,6 +966,153 @@ export default class TodoItemTable {
         return { updatedIds: deleted > 0 ? uniqueIds : [], undoSnapshot };
       }
 
+      if (payload.action === "complete") {
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todayStart = today.getTime();
+        const snapshots = new Map<number, TodoBatchUndoSnapshotItem>();
+
+        for (const id of uniqueIds) {
+          const cur = db
+            .prepare(
+              `SELECT id, group_id, parent_id, sort_index, type, due_at, priority, tags, is_completed, completed_at
+               FROM todo_item WHERE id = ?`
+            )
+            .get(id) as
+            | {
+                id: number;
+                group_id: number;
+                parent_id: number | null;
+                sort_index: number;
+                type: TodoItemType;
+                due_at: number | null;
+                priority: string | null;
+                tags: string | null;
+                is_completed: number;
+                completed_at: number | null;
+              }
+            | undefined;
+          if (!cur) continue;
+
+          if (cur.type === "recurring") {
+            const rec = TodoRecurrenceTable.getRecurrenceByItemId(db, { todoItemId: id });
+            if (!rec) continue;
+            const day = localDate(todayStart);
+            const holidays = rec.segments?.some(segment => segment.rule?.excludeHolidays)
+              ? holidayService.cachedHolidayWindow(todayStart - 366 * 86_400_000, todayStart)
+              : undefined;
+            const occurrences = taskOccurrencesInRange(
+              rec.segments ?? [],
+              rec.occurrenceState ?? {},
+              day,
+              day,
+              holidays
+            );
+            if (occurrences.length > 1)
+              throw new Error("OCCURRENCE_AMBIGUOUS: 当天有多个实例，请指定原始实例");
+            const occurrence = occurrences[0];
+            if (!occurrence) continue;
+            const scheduledDate = new Date(
+              `${occurrence.occurrence.occurrenceDate}T00:00:00`
+            ).getTime();
+            const existing = TodoRecurrenceCompletionTable.getCompletion(db, {
+              recurrenceId: rec.id,
+              scheduledDate,
+            });
+            if (
+              occurrence.state.completedAt != null ||
+              (existing?.completedAt != null && !existing.skipped)
+            )
+              continue;
+            let snap = snapshots.get(cur.id);
+            if (!snap) {
+              snap = {
+                id: cur.id,
+                action: "complete",
+                expectedFingerprint: "",
+                dueAt: cur.due_at,
+                type: cur.type,
+                priority: this.assertPriority(cur.priority ?? undefined),
+                groupId: cur.group_id,
+                tags: this.parseTags(cur.tags),
+                parentId: cur.parent_id,
+                sortIndex: cur.sort_index,
+                reminders: ItemReminderTable.getTodoReminders(db, cur.id),
+              };
+              snapshots.set(cur.id, snap);
+              undoSnapshot.push(snap);
+            }
+            snap.recurrenceOccurrence = captureOccurrenceUndo(
+              db,
+              cur.id,
+              rec.id,
+              scheduledDate,
+              occurrence.occurrence.occurrenceDate
+            );
+            TodoRecurrenceCompletionTable.completeRecurrence(db, {
+              recurrenceId: rec.id,
+              scheduledDate,
+              originalOccurrence: true,
+            });
+            updatedIds.push(id);
+            continue;
+          }
+
+          if (cur.is_completed) continue;
+          const subtree = db
+            .prepare(
+              `WITH RECURSIVE descendants(id) AS (
+                SELECT id FROM todo_item WHERE id = ?
+                UNION
+                SELECT ti.id FROM todo_item ti JOIN descendants d ON ti.parent_id = d.id
+              )
+              SELECT id, group_id, parent_id, sort_index, type, due_at, priority, tags, is_completed, completed_at
+              FROM todo_item WHERE id IN (SELECT id FROM descendants)`
+            )
+            .all(id) as Array<{
+            id: number;
+            group_id: number;
+            parent_id: number | null;
+            sort_index: number;
+            type: TodoItemType;
+            due_at: number | null;
+            priority: string | null;
+            tags: string | null;
+            is_completed: number;
+            completed_at: number | null;
+          }>;
+          for (const node of subtree) {
+            let snap = snapshots.get(node.id);
+            if (!snap) {
+              snap = {
+                id: node.id,
+                action: "complete",
+                expectedFingerprint: "",
+                dueAt: node.due_at,
+                type: node.type,
+                priority: this.assertPriority(node.priority ?? undefined),
+                groupId: node.group_id,
+                tags: this.parseTags(node.tags),
+                parentId: node.parent_id,
+                sortIndex: node.sort_index,
+                reminders: ItemReminderTable.getTodoReminders(db, node.id),
+              };
+              snapshots.set(node.id, snap);
+              undoSnapshot.push(snap);
+            }
+            if (snap.isCompleted === undefined) {
+              snap.isCompleted = Boolean(node.is_completed);
+              snap.completedAt = node.completed_at;
+            }
+          }
+          this.toggleCompleteCascade(db, { id, isCompleted: true });
+          updatedIds.push(id);
+        }
+
+        for (const snap of undoSnapshot) snap.expectedFingerprint = undoFingerprint(db, snap);
+        return { updatedIds, undoSnapshot };
+      }
+
       for (const id of uniqueIds) {
         const cur = db
           .prepare(
@@ -935,6 +1136,8 @@ export default class TodoItemTable {
         const curPriority = this.assertPriority(cur.priority ?? undefined);
         undoSnapshot.push({
           id: cur.id,
+          action: payload.action,
+          expectedFingerprint: "",
           dueAt: cur.due_at,
           type: cur.type,
           priority: curPriority,
@@ -953,7 +1156,7 @@ export default class TodoItemTable {
           let nextDueAt = payload.dueAt;
           if (nextDueAt != null && payload.preserveTime && cur.due_at != null) {
             const orig = new Date(cur.due_at);
-            const hasClock = orig.getHours() !== 0 || orig.getMinutes() !== 0;
+            const hasClock = !isDateOnlyTimestamp(cur.due_at);
             if (hasClock) {
               const shifted = new Date(nextDueAt);
               shifted.setHours(orig.getHours(), orig.getMinutes(), 0, 0);
@@ -981,6 +1184,7 @@ export default class TodoItemTable {
         }
       }
 
+      for (const snap of undoSnapshot) snap.expectedFingerprint = undoFingerprint(db, snap);
       return { updatedIds, undoSnapshot };
     })();
   }

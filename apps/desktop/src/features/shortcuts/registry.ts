@@ -1,3 +1,4 @@
+import { DEFAULT_QUICK_TODO_SHORTCUT } from "@/commands/contracts/quick-todo-shortcut";
 /**
  * 电脑版快捷键单一注册表与纯函数匹配器。
  *
@@ -78,6 +79,13 @@ export const SHORTCUT_SCOPES: readonly ShortcutScopeDef[] = [
         actionKey: "action.global.quickNote",
         keys: "Mod+Shift+N",
         noteKey: "note.global.quickNote",
+      },
+      {
+        id: "global.quickTodo",
+        actionKey: "action.global.quickTodo",
+        keys: DEFAULT_QUICK_TODO_SHORTCUT,
+        noteKey: "note.global.quickTodo",
+        featureKey: "todos",
       },
       {
         id: "global.history",
@@ -465,7 +473,12 @@ export function scopeEntries(scope: ShortcutScopeDef): ShortcutEntry[] {
 }
 
 /** 按当前已启用功能过滤可见分组与条目 */
-export function visibleShortcutScopes(isEnabled: (key: string) => boolean): ShortcutScopeDef[] {
+export function visibleShortcutScopes(
+  isEnabled: (key: string) => boolean,
+  quickTodoCombo = DEFAULT_QUICK_TODO_SHORTCUT
+): ShortcutScopeDef[] {
+  const resolve = (entry: ShortcutEntry) =>
+    entry.id === "global.quickTodo" ? { ...entry, keys: quickTodoCombo } : entry;
   const out: ShortcutScopeDef[] = [];
   for (const scope of SHORTCUT_SCOPES) {
     if (scope.featureKeys && !scope.featureKeys.some(isEnabled)) continue;
@@ -474,12 +487,16 @@ export function visibleShortcutScopes(isEnabled: (key: string) => boolean): Shor
         .filter(sg => !sg.featureKey || isEnabled(sg.featureKey))
         .map(sg => ({
           ...sg,
-          items: sg.items.filter(item => !item.featureKey || isEnabled(item.featureKey)),
+          items: sg.items
+            .filter(item => !item.featureKey || isEnabled(item.featureKey))
+            .map(resolve),
         }))
         .filter(sg => sg.items.length > 0);
       if (subgroups.length > 0) out.push({ ...scope, subgroups });
     } else if (scope.items) {
-      const items = scope.items.filter(item => !item.featureKey || isEnabled(item.featureKey));
+      const items = scope.items
+        .filter(item => !item.featureKey || isEnabled(item.featureKey))
+        .map(resolve);
       if (items.length > 0) out.push({ ...scope, items });
     }
   }

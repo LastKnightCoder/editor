@@ -131,8 +131,7 @@ export function CalendarEventDetailPage({
     : isSystemTodoEvent
       ? translate(calendarTitle === "截止任务" ? "source.todoDeadline" : "source.todoRecurring")
       : calendarTitle;
-  const eventReminders =
-    !event.isInSystemEvent && linkedTodoId == null ? (remindersQuery.data ?? []) : [];
+  const eventReminders = !event.isInSystemEvent ? (remindersQuery.data ?? []) : [];
   const reminderSummary =
     eventReminders.length > 0 ? summarizeReminders(eventReminders, event.allDay, { locale }) : null;
   const hasDetail = !isEditorContentEmpty(event.detailContent);

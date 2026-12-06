@@ -71,6 +71,7 @@ const WeekView = () => {
   useScheduleI18n();
 
   const currentDate = useScheduleStore(s => s.currentDate);
+  const todayJumpToken = useScheduleStore(s => s.todayJumpToken);
   const { calendars } = useCalendarCatalog();
   const editingEvent = useScheduleStore(s => s.editingEvent);
   const setEditingEvent = useScheduleStore(s => s.setEditingEvent);
@@ -88,7 +89,7 @@ const WeekView = () => {
   const scheduleTodo = useScheduleTodo();
   const gridRef = useRef<HTMLDivElement>(null);
   const nowMinutes = useNowMinutes();
-  const scrollRef = useScrollToNow(currentDate);
+  const scrollRef = useScrollToNow(todayJumpToken);
   const decorOf = useEventDecor(events);
   const bindings = usePomodoroBindings(events);
   // 专注条取番茄钟日历色

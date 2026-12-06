@@ -16,13 +16,13 @@ import { useFindOwner } from "@/components/GlobalFindBar/findOwner";
 import { useShortcutsStore } from "@/app/shortcutsStore";
 import { useSettingsStore } from "@/app/settingsStore";
 import { useFeatures } from "@/app/featureQueries";
+import { useShortcutScopes } from "@/features/shortcuts/queries";
 import { useShortcutsI18n } from "./i18n";
 import {
   entryMatchesCombo,
   isShortcutsOverlayTrigger,
   scopeEntries,
   scopeForPageKey,
-  visibleShortcutScopes,
   type ShortcutScopeDef,
   type ShortcutScopeId,
 } from "./registry";
@@ -50,7 +50,7 @@ export function ShortcutsOverlay() {
   const { isEnabled } = useFeatures();
 
   const currentPageKey = pageState.back[pageState.back.length - 1]?.key;
-  const visibleScopes = useMemo(() => visibleShortcutScopes(isEnabled), [isEnabled]);
+  const visibleScopes = useShortcutScopes(isEnabled);
 
   const contextScope = useMemo(() => {
     const scopeId = scopeForPageKey(currentPageKey);

@@ -133,10 +133,12 @@ export function createIndependent(
   description?: Pick<IContent, "content" | "contracts">
 ): Extract<TaskRef, { kind: "todo" }> {
   if (input.description && !description) fail("INVALID_ARGUMENT", "待办描述尚未准备");
+  TodoGroupTable.ensureSystemGroups(db);
   const parent = input.parentRef ? todoRow(db, input.parentRef) : undefined;
   const groupId =
     input.groupId ??
     (parent ? Number(parent.group_id) : undefined) ??
+    TodoGroupTable.getInboxGroup(db)?.id ??
     (
       db
         .prepare("SELECT id FROM todo_group WHERE is_system=1 AND system_type='normal' LIMIT 1")
@@ -224,9 +226,8 @@ export function mutateIndependent(
             ),
           }
         : {}),
-      dueAt,
-      remindBefore,
-      type,
+      ...("dueAt" in patch ? { dueAt, type } : {}),
+      ...("reminderAt" in patch ? { remindBefore } : {}),
     });
     if ("reminderOffsets" in patch) {
       const offsets = patch.reminderOffsets as number[];

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   comboFromKeyboardEvent,
+  entryMatchesCombo,
   isShortcutsOverlayTrigger,
   keyPatternMatches,
   scopeEntries,
@@ -109,5 +110,17 @@ describe("visibleShortcutScopes & scopeForPageKey", () => {
     expect(scopeForPageKey("pdf-detail")).toBe("pdf");
     expect(scopeForPageKey("review")).toBe("flashcards");
     expect(scopeForPageKey("home")).toBeNull();
+  });
+  it("改绑后的组合用于实际条目和按键反查，不修改默认元数据", () => {
+    const configured = visibleShortcutScopes(() => true, "Mod+Alt+Y");
+    const item = configured.flatMap(scopeEntries).find(entry => entry.id === "global.quickTodo");
+    if (!item) throw new Error("快速待办条目缺失");
+    expect(entryMatchesCombo(item, "Mod+Alt+Y")).toBe(true);
+    const defaultItem = visibleShortcutScopes(() => true)
+      .flatMap(scopeEntries)
+      .find(entry => entry.id === item.id);
+    if (!defaultItem) throw new Error("默认条目缺失");
+    expect(item).not.toBe(defaultItem);
+    expect(defaultItem.keys).not.toBe(item.keys);
   });
 });

@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { ArrowRightLeft, BellOff, Check, Folder, Globe } from "lucide-react";
+import { ArrowRightLeft, Bell, Check, Folder, Globe } from "lucide-react";
 import { Button, Dialog, DialogBody, Select, cn, toast } from "@tau/ui";
 import type { CalendarEvent } from "@/types";
 import { formatTime } from "@/utils/calendar";
@@ -133,7 +133,7 @@ export function ConvertToTodoDialog({
             {scheduleText("convert.move")}
           </Fact>
           {reminders.length > 0 && (
-            <Fact icon={BellOff} tone="text-warn">
+            <Fact icon={Bell} tone="text-ok">
               {scheduleText("convert.reminders", { count: reminders.length })}
               <span className="text-ink-3">{scheduleText("convert.remindersWhy")}</span>
             </Fact>

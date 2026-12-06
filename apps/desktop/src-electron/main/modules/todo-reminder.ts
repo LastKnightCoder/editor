@@ -1,6 +1,12 @@
 import { ipcMain } from "electron";
 import type Database from "better-sqlite3";
-import { joinTodoReminders, reminderBody, type ReminderOpenTarget } from "@tau/shared/reminders";
+import {
+  isDateOnlyTimestamp,
+  joinTodoReminders,
+  reminderBody,
+  reminderInstant,
+  type ReminderOpenTarget,
+} from "@tau/shared/reminders";
 import { addCalendarDays, localEventInstant } from "@tau/shared/calendar-utils";
 import { getMainWindows, routeNotification, showOrCreateMainWindow } from "../windows";
 import { notificationLocale, notificationT } from "./notification-locale";
@@ -113,15 +119,32 @@ export function pruneStaleDeliveries(db: Database.Database, now = Date.now()): v
   }
 }
 
-/** 日程提醒（不含由待办安排生成的日程，它们跟随待办自身的提醒；支持原生重复日程虚拟展开与本地 DST 精确时刻） */
+/** 日程提醒（含独立日程与用户日历里的待办安排；排除系统日历及已完成/归档待办的安排） */
 export function eventReminders(db: Database.Database, from: number, to: number) {
-  const offsets = ItemReminderTable.extrasByOwner(db, "event");
+  const eligible = new Set(
+    (
+      db
+        .prepare(`WITH RECURSIVE system_groups(id) AS (
+      SELECT id FROM calendar_group WHERE is_system = 1
+      UNION SELECT g.id FROM calendar_group g JOIN system_groups s ON g.parent_group_id = s.id
+    ) SELECT e.id FROM calendar_event e JOIN calendar c ON c.id = e.calendar_id
+    WHERE c.archived = 0
+      AND (c.group_id IS NULL OR c.group_id NOT IN (SELECT id FROM system_groups))
+      AND (e.todo_item_id IS NULL OR EXISTS (
+        SELECT 1 FROM todo_item t
+        WHERE t.id = e.todo_item_id AND t.is_completed = 0 AND t.is_archived = 0
+      ))`)
+        .all() as Array<{ id: number }>
+    ).map(row => row.id)
+  );
+  const offsets = new Map(
+    [...ItemReminderTable.extrasByOwner(db, "event")].filter(([id]) => eligible.has(id))
+  );
   if (!offsets.size) return [];
   const values = [...offsets.values()].flat();
   const rows = db
     .prepare(`SELECT e.* FROM calendar_event e
-    WHERE e.todo_item_id IS NULL
-      AND EXISTS (SELECT 1 FROM item_reminder r WHERE r.owner_type='event' AND r.owner_id=e.id)
+      WHERE EXISTS (SELECT 1 FROM item_reminder r WHERE r.owner_type='event' AND r.owner_id=e.id)
       AND NOT EXISTS (SELECT 1 FROM calendar_event_recurrence r WHERE r.event_id=e.id)`)
     .all() as SqliteRow[];
   const events = [
@@ -136,14 +159,14 @@ export function eventReminders(db: Database.Database, from: number, to: number) 
   ];
   const result: Array<Omit<InternalReminder, "type">> = [];
   for (const event of events) {
-    if (event.todoItemId != null) continue;
+    if (event.recurrence && event.todoItemId != null) continue;
     const eventId = event.recurringMasterId ?? event.id;
     const allDay = event.allDay || event.startTime == null;
     const dueAt =
       event.startInstant ?? localEventInstant(event.startDate, allDay ? 0 : (event.startTime ?? 0));
     for (const offset of offsets.get(eventId) ?? []) {
-      const remindAt = dueAt - offset;
-      if (remindAt <= from || remindAt > to) continue;
+      const remindAt = reminderInstant(dueAt, offset, allDay);
+      if (remindAt == null || remindAt <= from || remindAt > to) continue;
       result.push({
         eventId,
         title: event.title,
@@ -394,15 +417,17 @@ class TodoReminderModule implements Module {
         remindAt > now - 24 * 60 * 60 * 1000 && remindAt <= now + 24 * 60 * 60 * 1000;
 
       for (const row of rows) {
+        const allDay = isDateOnlyTimestamp(row.due_at);
         for (const offset of joinTodoReminders(row.remind_before, extras.get(row.id) ?? [])) {
-          const remindAt = row.due_at - offset;
-          if (inWindow(remindAt))
+          const remindAt = reminderInstant(row.due_at, offset, allDay);
+          if (remindAt != null && inWindow(remindAt))
             reminders.push({
               todoId: row.id,
               title: row.title,
               dueAt: row.due_at,
               remindAt,
               type: "deadline",
+              allDay,
             });
         }
       }

@@ -66,19 +66,20 @@ Notebook 对话通过助手动作扩展位保存回答，只提取正文块并�
 ### 待办安排与日程编辑
 
 - 任务型日程 = 用户日历里 `calendar_event.todo_item_id` 非空的事件，只经 `calendar-event:create-for-todo`（拖入）、`todo:create-with-schedule`（快速添加写了时段、日程新建弹窗选「待办」）或 `todo:convert-event`（普通日程转为待办）产生；`todo:unlink-schedule` 清空该列变回普通日程；`calendar-event:update` 整行更新**不改**该列。识别一律看 `todoItemId`，不按日历名；系统待办日历只剩截止 / 周期（标记）。
-- 日程转为待办在主进程一个事务内完成：备注正文改挂到新待办描述（只换归属，不增减引用）、提醒清空、时区列清空并按本机墙上时间落回。转换与新建安排返回原连接内的短期撤销凭据，恢复字段只留在主进程；撤销校验待办、正文及关联状态未变化，新建撤销明确删除本次安排，不套用普通删除的历史保留策略。系统 / 归档日历、已关联独立或文档待办、跨天或无法按本机墙上时间表达的日程不可转换，可转换原因由主进程统一查询。
+- 日程转为待办在主进程一个事务内完成：备注正文改挂到新待办描述（只换归属，不增减引用）、保留原有提醒、时区列清空并按本机墙上时间落回。新建待办安排与初始日程提醒在同一事务提交。转换与新建安排返回原连接内的短期撤销凭据，恢复字段只留在主进程；撤销校验待办、正文及关联状态未变化，新建撤销明确删除本次安排，不套用普通删除的历史保留策略。系统 / 归档日历、已关联独立或文档待办、跨天或无法按本机墙上时间表达的日程不可转换，可转换原因由主进程统一查询。
 - 待办安排只接受单日时段，表单不得静默截断结束日期。转换、撤销和解除关联的回包核对原库连接，只更新仍对应的抽屉请求，并经过未保存守卫；旧表单携带的待办关联身份与当前记录不符时拒绝整行更新。
 - 安排概况用 `useTodoSchedules(ids)`（schedule 域查询，随 `schedule:changed` 失效；待安排面板与待办详情共用），不要为此全量拉事件。
 - 可编辑判定统一 `eventTone.ts` 的 `isEditableEvent`（非系统分组日历），表单与周视图拖动共用。拖动手势 `hooks/useEventDrag`：pointer + 指针捕获，阈值内仍是点击（`consumeClick` 判别）；进行中按 Esc 在 capture 阶段取消并消费，属于手势局部消费，不进 `useOverlayDismiss`。
 - 删除日程走 `pendingDeleteStore`：隐藏 + Toast 撤销，到时或 ScheduleView 卸载才落库；过滤在 `useCalendarEvents` 里统一做。不得改回「先删再重建」（删除会连带备注 content）。
 - 待办详情通过 `todo:update-item-type` 在一次数据库命令事务中切换类型并同步日历。切入周期时按任务 ID 复用已有规则，缺失时创建每日规则；切出周期时保留规则和打卡。
 - 日程侧勾选完成待办后必须 `emitTodoMutation`，否则待办快照（待办页、待安排面板）不刷新。
+- 待办完成与批量整理返回按动作区分的撤销快照；条目完成状态和周期实例状态可同时保存。恢复时先在同一事务校验整批写后指纹，再仅恢复本动作修改的字段；跨项目移动还校验子树位置及原项目、父项身份，已删除条目不复活。前端相交条目的写入串行提交，无关条目可并行，乐观回滚以此前已提交状态为基线，等待期间切库的旧操作失效。
 
 ### 提醒
 
-- 截止任务与独立日程按去重后的偏移量列表保存提醒，预设、文案与拆合口径在 `@tau/shared/reminders`（移动端共用）。存储：待办首个提醒仍在 `todo_item.remind_before`（AI 工具、插件等只认单值的写入方照旧读写），其余在 `item_reminder`；日程全部在 `item_reminder`，全天日程以当天零点为基准（「当天 9:00」是负 offset）。改首个提醒的单值写入会经触发器清掉追加提醒，删待办 / 日程同样清理。
-- 写提醒只走 `todo:update-reminders` / `calendar-event:update-reminders`（`tables/item-reminder.ts`），先写 `remind_before` 再写追加提醒；界面统一用 `components/ReminderMenu`（勾选不关菜单）。待办列表快照经 `extraReminders` 带出追加提醒，展示用 `todoReminders(entry)` 合并。
-- 主进程 `todo-reminder` 每分钟扫描截止任务（含追加提醒）、周期与文档待办、独立日程（`todo_item_id` 为空，待办安排出的日程跟随待办）；通知正文由 `reminderBody` 生成，周期实例与只写了日期的文档待办按全天（「今天到期」），没有截止时间的写「待办提醒」。通知「查看」带 `reveal`，并向主窗口发 `reminder:open`，由壳层 `useReminderOpen` 打开待办页（`selectedId`）或日程页（`eventId`）。
+- 截止任务与独立日程按去重后的偏移量列表保存提醒，预设、文案与拆合口径在 `@tau/shared/reminders`（移动端共用）。存储：待办首个提醒仍在 `todo_item.remind_before`（AI 工具、插件等只认单值的写入方照旧读写），其余在 `item_reminder`；日程全部在 `item_reminder`，全天日程以当地自然日为基准（「当天 9:00」是负 offset），偏移按自然日与墙上钟点解释，跨 DST 保持当地时刻；跳时中不存在的钟点跳过，重复钟点取较早一次，全天零点偏移取当天首个有效时刻。改首个提醒的单值写入会经触发器清掉追加提醒，删待办 / 日程同样清理。
+- 提醒列表由 `tables/item-reminder.ts` 统一写入，先写 `remind_before` 再写追加提醒；待办交互编辑同时校验原提醒列表、条目身份、类型与截止基准。切换类型、清空日期或改变日期与定时口径时清理继承的提醒，同次明确提供且适用于新基准的提醒保留。截止提醒使用 `components/ReminderMenu`，周期钟点使用 `components/TaskRemindersPopover`；待办列表快照经 `extraReminders` 带出追加提醒，展示用 `todoReminders(entry)` 合并。
+- 主进程 `todo-reminder` 每分钟扫描截止任务（含追加提醒）、周期与文档待办、用户日历日程（含未完成待办的时间块安排，排除系统日历；关联待办完成或归档后自动停响）；通知正文由 `reminderBody` 生成，只写了日期（00:00）的截止任务、周期实例与只写了日期的文档待办按全天（「今天到期」），没有截止时间的写「待办提醒」。通知「查看」带 `reveal`，并向主窗口发 `reminder:open`，由壳层 `useReminderOpen` 打开待办页（`selectedId`）或日程页（`eventId`）。
 
 ### 文档待办
 

@@ -1,5 +1,5 @@
 import { Descendant } from "slate";
-import type { CalendarEvent } from "./calendar";
+import type { CalendarEvent, TodoScheduleSlot } from "./calendar";
 import type {
   TaskRecurrenceSegment,
   TaskOccurrenceState,
@@ -47,6 +47,7 @@ export type TodoGroupDirectory = Pick<
 > & {
   editable: boolean;
   writable: boolean;
+  kind: "inbox" | "user" | "system";
 };
 
 export interface TodoItem {
@@ -172,6 +173,11 @@ export interface CreateTodoItem {
   tags?: string[];
 }
 
+export interface CreateScheduledTodoItem extends CreateTodoItem {
+  schedule: TodoScheduleSlot;
+  eventReminders?: number[];
+}
+
 export interface UpdateTodoItem {
   id: number;
   title?: string;
@@ -222,6 +228,20 @@ export interface TodoBatchUndoSnapshotItem {
   parentId: number | null;
   sortIndex: number;
   reminders: number[];
+  isCompleted?: boolean;
+  completedAt?: number | null;
+  action: "complete" | "reschedule" | "setPriority" | "addTags" | "moveGroup";
+  expectedFingerprint: string;
+  recurrenceOccurrence?: {
+    recurrenceId: number;
+    scheduledDate: number;
+    completion: TodoRecurrenceCompletion | null;
+    overrides: Array<{
+      seriesId: string;
+      createdAt: number;
+      stateJson: string;
+    }>;
+  } | null;
 }
 
 export type TodoBatchUpdatePayload =
@@ -233,6 +253,7 @@ export type TodoBatchUpdatePayload =
       /** true 时若原截止时间含具体时刻（非 00:00），保留原时分并移至目标日 */
       preserveTime?: boolean;
     }
+  | { action: "complete"; ids: number[] }
   | { action: "setPriority"; ids: number[]; priority: TodoPriority }
   | { action: "addTags"; ids: number[]; tags: string[] }
   | { action: "moveGroup"; ids: number[]; groupId: number }

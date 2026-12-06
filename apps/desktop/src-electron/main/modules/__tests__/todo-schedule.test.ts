@@ -261,7 +261,7 @@ describe("安排（calendar_event.todo_item_id）", () => {
   const rawEvent = (id: number) =>
     db.prepare("SELECT * FROM calendar_event WHERE id = ?").get(id) as Record<string, unknown>;
 
-  it("日程转为待办：备注移交给待办、提醒与时区记录清掉，墙上时间不变", () => {
+  it("日程转为待办：备注移交给待办、保留原有提醒、时区记录清掉，墙上时间不变", () => {
     const { event, contentId } = plainEvent();
     const { item, event: converted } = TodoItemTable.convertEventToTodo(db, {
       eventId: event.id,
@@ -276,7 +276,7 @@ describe("安排（calendar_event.todo_item_id）", () => {
       endTime: event.endTime,
     });
     expect(rawEvent(event.id).start_time_zone).toBeNull();
-    expect(ItemReminderTable.list(db, "event", event.id)).toEqual([]);
+    expect(ItemReminderTable.list(db, "event", event.id)).toEqual([600_000, 3_600_000]);
     // 正文只换了归属，引用计数不变
     expect(ContentTable.getContentById(db, contentId)?.refCount).toBe(1);
   });
@@ -580,5 +580,26 @@ describe("安排（calendar_event.todo_item_id）", () => {
       })
     ).toThrow(/EVENT_CHANGED/);
     expect(CalendarEventTable.getEventById(db, event.id).detailContentId).toBe(contentId);
+  });
+  it("新建待办安排与初始提醒原子提交，保存成功后可立即撤销", () => {
+    const input = {
+      groupId,
+      title: "带提醒的安排",
+      schedule: { calendarId, startDate: DAY, allDay: true as const },
+      eventReminders: [-32_400_000, 900_000],
+    };
+    const created = TodoItemTable.createWithSchedule(db, input);
+    expect(ItemReminderTable.list(db, "event", created.event.id)).toEqual(input.eventReminders);
+    TodoItemTable.undoCreateWithSchedule(db, created.undo);
+    expect(db.prepare("SELECT id FROM todo_item WHERE id=?").get(created.item.id)).toBeUndefined();
+    expect(ItemReminderTable.list(db, "event", created.event.id)).toEqual([]);
+    db.exec(
+      "CREATE TEMP TRIGGER reject_initial_reminder BEFORE INSERT ON item_reminder BEGIN SELECT RAISE(ABORT,'提醒写入失败'); END"
+    );
+    expect(() => TodoItemTable.createWithSchedule(db, input)).toThrow("提醒写入失败");
+    expect(TodoItemTable.listItems(db, { groupId })).toEqual([]);
+    expect(db.prepare("SELECT id FROM calendar_event WHERE calendar_id=?").all(calendarId)).toEqual(
+      []
+    );
   });
 });
