@@ -214,12 +214,14 @@ export const useShellStore = create<ShellState>()(
             return top && (view === undefined || top.view === view) ? stack.slice(0, -1) : stack;
           }),
         removeAssist: match => fromUi(stack => stack.filter(entry => !match(entry))),
-        updateAssistEntry: (key, patch) =>
-          set(state =>
-            derive(
-              state.assistStack.map(entry => (entry.key === key ? { ...entry, ...patch } : entry))
-            )
-          ),
+        updateAssistEntry: (key, patch) => {
+          const { assistStack } = get();
+          const entry = assistStack.find(entry => entry.key === key);
+          if (!entry) return;
+          const updated = { ...entry, ...patch };
+          if (updated.label === entry.label && Object.is(updated.params, entry.params)) return;
+          set(derive(assistStack.map(item => (item.key === key ? updated : item))));
+        },
         hideAssist: () => fromUi(() => []),
         setAssistExpanded: expanded => set({ assistExpanded: expanded }),
         setAssistWidth: w =>

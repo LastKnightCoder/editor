@@ -73,9 +73,11 @@ export function ContentDock({ open, onClose, back, entry, update }: AssistViewPr
   // 标题回写栈项：被盖住后，上层视图的返回按钮显示它
   const updateEntry = useRef(update);
   updateEntry.current = update;
+  const documentId = document?.id;
   useEffect(() => {
-    if (document) updateEntry.current({ label: shownTitle });
-  }, [document, shownTitle]);
+    if (documentId !== undefined && entry.label !== shownTitle)
+      updateEntry.current({ label: shownTitle });
+  }, [documentId, entry.key, entry.label, shownTitle]);
 
   const openAsPage = () => {
     const at = parseEntityLocation(params.at);
