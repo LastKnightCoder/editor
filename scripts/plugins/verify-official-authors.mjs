@@ -16,7 +16,9 @@ const ui = published ? undefined : path.resolve(process.argv[3]);
 const writeCandidateLocks = process.env.TAU_AUTHOR_WRITE_LOCKFILES === "1";
 if (published && writeCandidateLocks) throw new Error("候选锁文件只能由本地 tarball 验证生成");
 const uiVersion = JSON.parse(
-  await readFile(path.join(root, "packages/ui/package.json"), "utf8")
+  published
+    ? await readFile(path.join(root, "packages/ui/package.json"), "utf8")
+    : execFileSync("tar", ["-xOf", ui, "package/package.json"], { encoding: "utf8" })
 ).version;
 const sdkVersion = JSON.parse(
   await readFile(path.join(root, "packages/plugins/package.json"), "utf8")

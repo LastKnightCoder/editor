@@ -130,14 +130,88 @@ export interface AssistantTask {
   readonlyReason?: string;
 }
 
+export const CALENDAR_EVENT_RECURRENCE_TYPES = [
+  "daily",
+  "weekdays",
+  "weekly",
+  "monthly",
+  "yearly",
+] as const;
+export type CalendarEventRecurrenceType = (typeof CALENDAR_EVENT_RECURRENCE_TYPES)[number];
+
+export const CALENDAR_EVENT_RECURRENCE_SCOPES = ["this", "following", "all"] as const;
+export type CalendarEventRecurrenceScope = (typeof CALENDAR_EVENT_RECURRENCE_SCOPES)[number];
+
+export interface CalendarEventRecurrenceRule {
+  type: CalendarEventRecurrenceType;
+  interval: number;
+  weekdays?: number[];
+  monthDay?: number;
+  monthNth?: 1 | 2 | 3 | 4 | -1;
+  monthWeekday?: number;
+  yearMonth?: number;
+  yearDay?: number;
+  endDate?: string | null;
+  maxOccurrences?: number | null;
+}
+
+export type CalendarEventException =
+  | { originalDate: string; status: "deleted" }
+  | { originalDate: string; status: "override"; eventId: string };
+
 export interface CalendarEventSeriesRef {
   masterId: string;
   originalDate: string;
   detached: boolean;
 }
 
+export function normalizeCalendarEventRecurrenceRule(
+  rule: CalendarEventRecurrenceRule
+): CalendarEventRecurrenceRule {
+  const result: CalendarEventRecurrenceRule = {
+    type: rule.type,
+    interval: rule.interval,
+  };
+  if (Array.isArray(rule.weekdays) && rule.weekdays.length) {
+    result.weekdays = [...new Set(rule.weekdays)].sort((a, b) => a - b);
+  }
+  if (rule.monthDay != null) result.monthDay = rule.monthDay;
+  if (rule.monthNth != null) result.monthNth = rule.monthNth;
+  if (rule.monthWeekday != null) result.monthWeekday = rule.monthWeekday;
+  if (rule.yearMonth != null) result.yearMonth = rule.yearMonth;
+  if (rule.yearDay != null) result.yearDay = rule.yearDay;
+  if (rule.endDate != null) result.endDate = rule.endDate;
+  if (rule.maxOccurrences != null) result.maxOccurrences = rule.maxOccurrences;
+  return result;
+}
+
+export function parseCalendarEventKey(
+  value: string
+): { eventId: number; createdAt: number; occurrenceDate?: string } | null {
+  const suffix = /@(\d{4}-\d{2}-\d{2})$/.exec(value);
+  const key = suffix ? value.slice(0, -suffix[0].length) : value;
+  const match = /^(\d+):(\d+)$/.exec(key);
+  if (!match) return null;
+  const eventId = Number(match[1]);
+  const createdAt = Number(match[2]);
+  if (
+    !Number.isSafeInteger(eventId) ||
+    eventId <= 0 ||
+    !Number.isSafeInteger(createdAt) ||
+    createdAt < 0
+  )
+    return null;
+  if (suffix) {
+    const day = suffix[1];
+    const parsed = Date.parse(`${day}T00:00:00Z`);
+    if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== day)
+      return null;
+    return { eventId, createdAt, occurrenceDate: day };
+  }
+  return { eventId, createdAt };
+}
+
 export interface AssistantCalendarEvent {
-  series?: CalendarEventSeriesRef;
   eventId: number;
   createdAt: number;
   revision: string;
@@ -154,6 +228,9 @@ export interface AssistantCalendarEvent {
   allDay: boolean;
   taskRef?: TaskRef;
   occurrence?: TaskOccurrenceRef;
+  recurrence?: CalendarEventRecurrenceRule | null;
+  recurrenceExceptions?: CalendarEventException[];
+  series?: CalendarEventSeriesRef;
   writable: boolean;
 }
 

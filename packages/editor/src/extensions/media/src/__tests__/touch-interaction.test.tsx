@@ -9,7 +9,7 @@ import { IEditorInteraction } from "@tau/editor/api";
 import { IFileService, IResourceService } from "@tau/shared/host-services";
 import webviewExtension from "../../../webview/src";
 import { audio, image, inlineImage, mediaUiExtension, video } from "../index";
-import { IEditorSlots } from "../../services";
+import { IEditorSlots, IVideoContentProviders } from "../../services";
 import { createDefaultEditorSlots } from "../../slots";
 import { useImageLightboxStore } from "../stores";
 
@@ -24,7 +24,10 @@ afterEach(async () => {
   useImageLightboxStore.getState().close();
 });
 
-async function mount(value: Descendant[], options: { touch: boolean; readonly?: boolean }) {
+async function mount(
+  value: Descendant[],
+  options: { touch: boolean; readonly?: boolean; services?: ServiceRegistration[] }
+) {
   const kit = createEditorKit({
     extensions: [image, inlineImage, video, audio, webviewExtension, mediaUiExtension],
     services: [
@@ -37,6 +40,7 @@ async function mount(value: Descendant[], options: { touch: boolean; readonly?: 
           getBaseName: path => path,
           getHomeDir: async () => "",
         }),
+      ...(options.services ?? []),
       ...(options.touch
         ? [(register => register(IEditorInteraction, { touch: true })) as ServiceRegistration]
         : []),
@@ -218,4 +222,53 @@ describe("触屏灯箱手势", () => {
     await tap();
     expect(scaleOf()).toContain("scale(1)");
   });
+});
+
+it("无原页面地址的媒体仍由宿主按私有元数据渲染", async () => {
+  const received = new Map<string, unknown>();
+  await mount(
+    [
+      {
+        type: "video",
+        uuid: "video-a",
+        src: "",
+        metaInfo: { type: "cloud", id: "video-a" },
+        children: [{ type: "formatted", text: "" }],
+      },
+      {
+        type: "audio",
+        uuid: "audio-a",
+        src: "",
+        metaInfo: { type: "cloud", id: "audio-a" },
+        children: [{ type: "formatted", text: "" }],
+      },
+      paragraph(),
+    ],
+    {
+      touch: false,
+      services: [
+        register => {
+          register(IVideoContentProviders, [
+            {
+              id: "cloud",
+              match: element => element.metaInfo?.type === "cloud",
+              Content: ({ element }) => {
+                received.set("video", element.metaInfo?.id);
+                return null;
+              },
+            },
+          ]);
+          register(IEditorSlots, {
+            ...createDefaultEditorSlots(),
+            Audio: props => {
+              received.set("audio", props.metaInfo?.id);
+              return null;
+            },
+          });
+        },
+      ],
+    }
+  );
+  expect(received.get("video")).toBe("video-a");
+  expect(received.get("audio")).toBe("audio-a");
 });

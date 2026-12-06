@@ -108,10 +108,15 @@ const AudioElementComponent = memo((props: AudioElementProps) => {
   const metaKey = metaInfo ? JSON.stringify(metaInfo) : "";
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    let release: (() => void) | undefined;
     setPlaybackUrl(undefined);
     const value = metaKey
-      ? (resolveOnlineAudio?.(JSON.parse(metaKey)) ??
-        Promise.reject(new Error("宿主不支持插件音频")))
+      ? (resolveOnlineAudio?.(JSON.parse(metaKey), controller.signal).then(opened => {
+          if (active) release = opened.release;
+          else opened.release();
+          return opened.url;
+        }) ?? Promise.reject(new Error("宿主不支持插件音频")))
       : src.startsWith("tau-collab-")
         ? (resolveUrl?.(src) ?? Promise.reject(new Error("资源未在本机提供")))
         : Promise.resolve(src);
@@ -119,9 +124,13 @@ const AudioElementComponent = memo((props: AudioElementProps) => {
       .then(url => {
         if (active) setPlaybackUrl(url);
       })
-      .catch(() => undefined);
+      .catch(error => {
+        if (active && !controller.signal.aborted) console.warn("音频播放源读取失败", error);
+      });
     return () => {
       active = false;
+      controller.abort();
+      release?.();
     };
   }, [src, metaKey, resolveUrl, resolveOnlineAudio]);
   const { isSelected } = useSelectState(id);

@@ -47,7 +47,8 @@ export interface MediaInsertSource {
  * 如每个启用的视频插件各一个入口）。
  */
 export type MediaInsertSourceList =
-  readonly MediaInsertSource[] | (() => readonly MediaInsertSource[]);
+  | readonly MediaInsertSource[]
+  | (() => readonly MediaInsertSource[]);
 
 /**
  * 内容渲染 Provider：已有媒体元素需要平台解析后才能播放时（如视频站链接），
@@ -73,7 +74,7 @@ export interface VideoContentProvider {
   Content: ComponentType<{
     element: VideoElement;
     readOnly: boolean;
-    renderPlayback: (url: string, useLocalVideo?: boolean) => ReactNode;
+    renderPlayback: (url: string, useLocalVideo?: boolean, persistKey?: string) => ReactNode;
   }>;
 }
 

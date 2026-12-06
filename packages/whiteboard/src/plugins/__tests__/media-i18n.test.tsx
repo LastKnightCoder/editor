@@ -11,6 +11,7 @@ import { useBoard } from "../../hooks/useBoard";
 import { BOARD_TO_CONTAINER } from "../../constants/map";
 import {
   createImageExtension,
+  createAudioExtension,
   createImagePreviewExtension,
   createInteractionExtension,
 } from "../../extensions/builtins";
@@ -258,4 +259,75 @@ it("空图片描述占位换语只改显示，不写描述或重新读取图片�
     expect(board.children[0].description).toBe("");
   }
   expect(hint.textContent).not.toBe(original);
+});
+
+it.each([false, true])("音频元素卸载会取消取源并释放播放句柄（取源已完成：%s）", async returned => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+  );
+  const source = createLocaleStore("zh-CN");
+  const runtime = createI18nRuntime({ localeSource: source });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let finish!: (value: { url: string; release(): void }) => void;
+  let signal!: AbortSignal;
+  const release = vi.fn();
+  const resolver = vi.fn((_meta, scoped: AbortSignal) => {
+    signal = scoped;
+    return new Promise<{ url: string; release(): void }>(resolve => {
+      finish = resolve;
+    });
+  });
+  const element = {
+    id: "audio",
+    type: "audio",
+    src: "",
+    title: "Audio",
+    x: 10,
+    y: 10,
+    width: 300,
+    height: 100,
+    metaInfo: { type: "cloud", id: "a" },
+  };
+  const extensions = [
+    createInteractionExtension(),
+    createAudioExtension({ resolveOnlineAudio: resolver }),
+  ];
+  try {
+    await act(async () =>
+      root.render(
+        <I18nRuntimeProvider runtime={runtime}>
+          <Whiteboard
+            initData={[element]}
+            initViewPort={viewport}
+            extensions={extensions}
+            showToolbar={false}
+            showAttributeSetter={false}
+            showStatusBar={false}
+          />
+        </I18nRuntimeProvider>
+      )
+    );
+    expect(signal.aborted).toBe(false);
+    if (returned)
+      await act(async () => {
+        finish({ url: "https://example.com/a", release });
+      });
+    await act(async () => root.unmount());
+    expect(signal.aborted).toBe(true);
+    if (!returned)
+      await act(async () => {
+        finish({ url: "https://example.com/a", release });
+      });
+    expect(release).toHaveBeenCalledOnce();
+  } finally {
+    host.remove();
+    runtime.dispose();
+  }
 });

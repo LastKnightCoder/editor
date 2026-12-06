@@ -31,6 +31,10 @@ export interface PluginSettingsProps {
     readonly value: JsonValue;
     save(value: JsonValue): Promise<void>;
   };
+  readonly audioConfig?: {
+    readonly value: JsonValue;
+    save(value: JsonValue): Promise<void>;
+  };
 }
 
 interface PluginSettingsBase {
@@ -50,14 +54,14 @@ export interface PluginSettingsModel {
 
 /** 提供方的连接配置：只声明字段，由宿主在插件设置页按平台渲染与保存。 */
 export interface PluginProviderSettingsDefinition extends PluginSettingsBase {
-  target: "sync" | "upload" | "tts" | "asr" | "images" | "embeddings" | "video" | "publish";
+  target: "sync" | "upload" | "tts" | "asr" | "images" | "embeddings" | "video" | "audio" | "publish";
   form: ProviderForm;
   component?: never;
 }
 
 export interface PluginComponentSettingsDefinition extends PluginSettingsBase {
   /** 特殊交互在插件页承载；普通插件设置省略。 */
-  target?: "tts" | "asr" | "images" | "video" | "publish";
+  target?: "tts" | "asr" | "images" | "video" | "audio" | "publish";
   component: ComponentType<PluginSettingsProps>;
   form?: never;
 }
