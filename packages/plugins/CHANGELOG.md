@@ -1,8 +1,18 @@
 # 更新记录
 
+## 0.76.0
+
+- 音频播放源支持可选 `kind: "extract"`、`audioFormat` 与 `proxy`，由宿主下载并缓存纯音频；原有直链与流式音频接口保持兼容。提取能力需要 Tau 桌面端 0.75.0 或更新版本。
+- `AudioInstance` 新增可选 `getCaptions(ref, signal)`，复用视频字幕结构，供音频笔记自动导入平台字幕；双媒体提供方可在未配置独立音频参数时复用视频配置。
+
 ## 0.75.0
 
 - 视频与音频提供方通过 `picker` 自绘选择界面，交回可持久化的已选条目；播放实例仅保留核心播放方法，链接匹配与 `resolveUrl` 为可选能力。音频配置与视频对等，并支持带请求头及过期时间的播放源。
+
+## 0.74.0
+
+- 独立日程开放原生重复能力：`PluginCalendarEvent` 新增可选 `recurrence`、`recurrenceExceptions` 与 `series`，`calendar.create` / `calendar.update` 支持读写结构化重复规则（含按月第 N 个星期几 `monthNth` / `monthWeekday`），`calendar.update` / `calendar.delete` 新增可选 `options.scope`（`"this" | "following" | "all"`）。对重复日程（主日程或展开实例）执行修改与删除时须显式指定 `scope`，避免误改或误删整组序列；`calendar.ensureNotes` 仅作用于主日程或已拆出的独立例外日程。使用前检查 `context.data.calendar.supportsRecurrence === true`，用法见随包的 `docs/task-data.md`。
+- `PluginTodoList` 新增语义字段 `kind?: "inbox" | "user" | "system"`，便于可靠识别收件箱；独立待办 `todos.create` 省略 `listId`（且未指定 `parentId`）时默认落入收件箱，与主应用一致。
 
 ## 0.73.0
 

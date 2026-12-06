@@ -15,6 +15,11 @@ import type {
   TaskRecurrenceRule,
   TaskRecurrenceSegment,
   TaskOccurrenceState,
+  CalendarEventRecurrenceType,
+  CalendarEventRecurrenceRule,
+  CalendarEventRecurrenceScope,
+  CalendarEventException,
+  CalendarEventSeriesRef,
 } from "@tau/shared/task-assistant";
 import type { Descendant } from "slate";
 import type { PluginContentInput } from "./content-input";
@@ -291,7 +296,9 @@ import type {
   CalendarDirectoryPatch,
 } from "@tau/shared/task-assistant";
 
-export interface PluginTodoList {
+export type PluginTodoListKind = "inbox" | "user" | "system";
+
+interface PluginDirectoryBase {
   /** 旧宿主不提供时表示尚不能判断目录编辑资格。 */
   editable?: boolean;
   editReadonlyReason?: string;
@@ -304,7 +311,12 @@ export interface PluginTodoList {
   readonlyReason?: string;
 }
 
-export interface PluginCalendar extends PluginTodoList {
+export interface PluginTodoList extends PluginDirectoryBase {
+  /** 目录角色：inbox 为系统收件箱，user 为用户项目，system 为其他系统筛选目录；旧宿主可能省略。 */
+  kind?: PluginTodoListKind;
+}
+
+export interface PluginCalendar extends PluginDirectoryBase {
   color: string;
   visible: boolean;
 }
@@ -410,6 +422,19 @@ export interface PluginCalendarQuery {
   cursor?: string;
 }
 
+export type {
+  CalendarEventRecurrenceType as PluginCalendarRecurrenceType,
+  CalendarEventRecurrenceRule as PluginCalendarRecurrenceRule,
+  CalendarEventRecurrenceScope as PluginCalendarRecurrenceScope,
+  CalendarEventException as PluginCalendarEventException,
+  CalendarEventSeriesRef as PluginCalendarEventSeriesRef,
+};
+
+export interface PluginCalendarWriteOptions extends PluginWriteOptions {
+  /** 修改或删除重复日程时须指定：this 仅此日程、following 此日程及之后、all 所有重复日程。 */
+  scope?: CalendarEventRecurrenceScope;
+}
+
 export interface PluginCalendarEvent {
   reminders: PluginReminder[];
   notesRef: PluginContentRef | null;
@@ -429,6 +454,12 @@ export interface PluginCalendarEvent {
   calendarId: string;
   /** 由待办安排出的日程 */
   todoId?: string;
+  /** 独立日程的原生重复规则；非重复或已偏离的例外实例省略。 */
+  recurrence?: CalendarEventRecurrenceRule | null;
+  /** 重复主日程记录的单次删除或偏离例外列表，按原定日期升序；非重复或展开实例省略。 */
+  recurrenceExceptions?: CalendarEventException[];
+  /** 重复展开实例（detached=false）或「仅此日程」拆出的独立例外日程（detached=true）的系列归属。 */
+  series?: CalendarEventSeriesRef;
 }
 
 export interface PluginTodoInput {
@@ -459,6 +490,8 @@ export interface PluginTodoPatch {
 export interface PluginCalendarInput {
   /** 地点或会议链接，最多 500 个 Unicode 字符；更新时省略保留，null 或空串清除。 */
   location?: string | null;
+  /** 原生重复规则；省略或 null 表示单次日程。写入前检查 context.data.calendar.supportsRecurrence。 */
+  recurrence?: CalendarEventRecurrenceRule | null;
   notes?: PluginContentInput;
   reminders?: PluginReminder[];
   title: string;
@@ -575,6 +608,8 @@ export interface PluginData {
     readonly supportsLocations?: boolean;
     /** 独立定时日程可往返保存起止 IANA 时区；旧宿主没有此标志。 */
     readonly supportsTimeZones?: boolean;
+    /** 支持独立日程的原生重复规则、展开实例与三作用域修改/删除；旧宿主没有此标志。 */
+    readonly supportsRecurrence?: boolean;
     /** 为尚无备注的日程建立空正文；已有备注保持原样。 */
     ensureNotes(id: string, options: PluginWriteOptions): Promise<PluginCalendarEvent>;
     get(id: string): Promise<PluginCalendarEvent | null>;
@@ -583,9 +618,9 @@ export interface PluginData {
     update(
       id: string,
       patch: PluginCalendarPatch,
-      options: PluginWriteOptions
+      options: PluginCalendarWriteOptions
     ): Promise<PluginCalendarEvent>;
-    delete(id: string, options: PluginWriteOptions): Promise<void>;
+    delete(id: string, options: PluginCalendarWriteOptions): Promise<void>;
   };
 }
 

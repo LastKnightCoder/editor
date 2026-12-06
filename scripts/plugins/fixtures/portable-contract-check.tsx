@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- 此文件验证作者声明，不作为热更新组件入口。 */
-import { usePluginEnvironment, type PluginContext, type PluginPageProps } from "@tau/plugins";
+import { usePluginEnvironment, type AudioInstance, type AudioPlayback, type PluginContext, type PluginPageProps } from "@tau/plugins";
 import { AnchoredPanel, Button, ConfirmDialog, Popover, SettingRow, TimeField } from "@tau/ui";
 import { Sparkline } from "@tau/ui/charts";
 import type { PublishSettings } from "@tau/plugins/publish-data";
@@ -129,4 +129,25 @@ export function objectEventContract(context: import("@tau/plugins").PluginContex
   // @ts-expect-error 对象级通知不保留旧集合事件。
   const retired: import("@tau/plugins").PluginEventType = "todos.changed";
   return { handle, retired };
+}
+
+interface AuthorAudioPlayback extends AudioPlayback {}
+
+export function audioPlaybackContract(legacy: AuthorAudioPlayback) {
+  const legacyInstance: AudioInstance = { getPlayback: async () => legacy };
+  const extractInstance: AudioInstance = {
+    getPlayback: async () => ({
+      kind: "extract",
+      url: "https://www.youtube.com/watch?v=example",
+      audioFormat: "140",
+      proxy: "socks5h://127.0.0.1:1080",
+    }),
+    getCaptions: async () => ({
+      language: "en",
+      segments: [{ start: 0, end: 1, text: "Caption" }],
+    }),
+  };
+  const headers: Record<string, string> | undefined = legacy.headers;
+  const mimeType: string | undefined = legacy.mimeType;
+  return { legacyInstance, extractInstance, headers, mimeType };
 }
