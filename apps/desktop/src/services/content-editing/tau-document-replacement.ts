@@ -28,7 +28,9 @@ export async function prepareTauDocumentReplacement(originalSource: string, sour
       ([id, contract]) => Object.hasOwn(previous, id) && !tauMarkdownEquals(contract, previous[id])
     )
   )
-    throw new EditEngineError("IMMUTABLE_METADATA", "已有契约和文档元信息不能修改");
+    throw new EditEngineError("IMMUTABLE_METADATA", "已有契约和文档元信息不能修改", {
+      reason: "contract_or_metadata_modified",
+    });
   let contracts: ContentContractDictionary;
   try {
     contracts = await validateContentContracts({

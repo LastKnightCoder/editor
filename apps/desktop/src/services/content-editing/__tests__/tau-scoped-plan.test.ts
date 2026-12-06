@@ -14,7 +14,7 @@ import { validateContentContracts } from "@tau/db-schema/content-contracts";
 import { applyEditOperations } from "../edit-engine";
 import { createContentSnapshot, offsetToMarkdownPoint } from "../snapshot";
 import { compileTauScopedPlan } from "../tau-scoped-plan";
-import type { ContentSnapshot, InsertOperation } from "../types";
+import type { ContentSnapshot, EditOperation, InsertOperation } from "../types";
 
 const paragraph = (collabId: string, text: string): ContentNode => ({
   type: "paragraph",
@@ -44,7 +44,11 @@ async function openDocument(content: ContentNode[]) {
   }
 }
 
-async function applyInsert(document: Y.Doc, snapshot: ContentSnapshot, operation: InsertOperation) {
+async function applyOperation(
+  document: Y.Doc,
+  snapshot: ContentSnapshot,
+  operation: EditOperation
+) {
   const operations = [operation];
   const { patches } = applyEditOperations({ snapshot, operations, selection: null });
   const { plan } = await compileTauScopedPlan(snapshot, patches, operations);
@@ -53,6 +57,9 @@ async function applyInsert(document: Y.Doc, snapshot: ContentSnapshot, operation
   await validateNodeDocument(document);
   return inverse;
 }
+
+const applyInsert = (document: Y.Doc, snapshot: ContentSnapshot, operation: InsertOperation) =>
+  applyOperation(document, snapshot, operation);
 
 const positions: { position: InsertOperation["position"]; headerIndex: number }[] = [
   { position: "start", headerIndex: 0 },
@@ -158,7 +165,88 @@ it("在文档契约元信息内插入仍被拒绝且正文保持完整", async (
         locator: { kind: "markdown-range", start: point, end: point },
         text: "修改",
       })
-    ).rejects.toMatchObject({ code: "IMMUTABLE_METADATA" });
+    ).rejects.toMatchObject({
+      code: "IMMUTABLE_METADATA",
+      details: { reason: "metadata_region" },
+    });
+    expect(Y.encodeStateAsUpdate(document)).toEqual(before);
+  } finally {
+    document.destroy();
+  }
+});
+
+// 块间空白、块尾换行、空范围与空正文曾一律落入 IMMUTABLE_METADATA，掩盖真实定位错误。
+it("块尾换行、块间空白与空范围返回 UNSUPPORTED_RANGE 而非 IMMUTABLE_METADATA", async () => {
+  const { document, snapshot } = await openDocument([
+    paragraph("first", "第一段"),
+    paragraph("second", "第二段"),
+  ]);
+  try {
+    const before = Y.encodeStateAsUpdate(document);
+    const point = (offset: number) => offsetToMarkdownPoint(offset, snapshot.lineOffsets);
+    const firstBlock = snapshot.blockRanges[0];
+    const gapOffset = firstBlock.end + 1;
+
+    await expect(
+      applyOperation(document, snapshot, {
+        op: "delete",
+        locator: {
+          kind: "markdown-range",
+          start: point(firstBlock.start),
+          end: point(firstBlock.end + 1),
+        },
+      })
+    ).rejects.toMatchObject({
+      code: "UNSUPPORTED_RANGE",
+      details: { reason: "outside_block_bounds" },
+    });
+
+    await expect(
+      applyInsert(document, snapshot, {
+        op: "insert",
+        locator: { kind: "markdown-range", start: point(gapOffset), end: point(gapOffset) },
+        text: "新段落",
+      })
+    ).rejects.toMatchObject({
+      code: "UNSUPPORTED_RANGE",
+      details: { reason: "outside_block_bounds" },
+    });
+
+    await expect(
+      applyOperation(document, snapshot, {
+        op: "delete",
+        locator: {
+          kind: "markdown-range",
+          start: point(firstBlock.start),
+          end: point(firstBlock.start),
+        },
+      })
+    ).rejects.toMatchObject({
+      code: "UNSUPPORTED_RANGE",
+      details: { reason: "empty_range" },
+    });
+
+    expect(Y.encodeStateAsUpdate(document)).toEqual(before);
+  } finally {
+    document.destroy();
+  }
+});
+
+it("空正文上的非 full-document 块外落点返回 UNSUPPORTED_RANGE", async () => {
+  const { document, snapshot } = await openDocument([]);
+  try {
+    const before = Y.encodeStateAsUpdate(document);
+    const endPoint = offsetToMarkdownPoint(snapshot.markdown.length, snapshot.lineOffsets);
+    await expect(
+      applyInsert(document, snapshot, {
+        op: "insert",
+        locator: { kind: "markdown-range", start: endPoint, end: endPoint },
+        text: "新段落",
+      })
+    ).rejects.toMatchObject({
+      code: "UNSUPPORTED_RANGE",
+      details: { reason: "empty_document" },
+    });
     expect(Y.encodeStateAsUpdate(document)).toEqual(before);
   } finally {
     document.destroy();

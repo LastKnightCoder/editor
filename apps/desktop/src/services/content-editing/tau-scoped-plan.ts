@@ -28,6 +28,45 @@ export function decodeTauEditSource(source: string, fragment: boolean) {
   }
 }
 
+function rangeError(
+  operation: EditOperation,
+  patch: AppliedPatch,
+  bounds: readonly { start: number; end: number }[],
+  headerEnd: number
+) {
+  const details = {
+    operationId: patch.operationId,
+    op: operation.op,
+    locatorKind: operation.locator.kind,
+  };
+  if (operation.op !== "insert" && patch.start === patch.end)
+    return new EditEngineError(
+      "UNSUPPORTED_RANGE",
+      "删除或替换范围为空，请指定有效的目标正文块或文本范围",
+      { ...details, reason: "empty_range" }
+    );
+  if (
+    headerEnd > 0 &&
+    (patch.start < headerEnd || (operation.op === "insert" && patch.start <= headerEnd))
+  )
+    return new EditEngineError(
+      "IMMUTABLE_METADATA",
+      "目标范围落在协议头或 tau-meta 契约元信息内，不能直接编辑；请改用 block-id 或 match-id 定位正文块，或使用 full-document 进行全文替换",
+      { ...details, reason: "metadata_region" }
+    );
+  if (bounds.length === 0)
+    return new EditEngineError(
+      "UNSUPPORTED_RANGE",
+      '当前正文为空，没有可定位的正文块；请使用 locator:{kind:"full-document"} 插入或写入内容',
+      { ...details, reason: "empty_document" }
+    );
+  return new EditEngineError(
+    "UNSUPPORTED_RANGE",
+    "目标范围落在块间空白或包含块尾换行，未对齐正文块边界；请改用 block-id 定位完整块，或用 match-id 定位块内原文",
+    { ...details, reason: "outside_block_bounds" }
+  );
+}
+
 interface Group {
   first: number;
   last: number;
@@ -52,6 +91,9 @@ export async function compileTauScopedPlan(
     );
     const groups: Group[] = [];
     const bounds = snapshot.blockRanges;
+    const headerEnd = snapshot.markdown
+      .slice(0, bounds[0]?.start ?? snapshot.markdown.length)
+      .trimEnd().length;
     for (const patch of patches) {
       const operation = operationById.get(patch.operationId);
       if (!operation) throw new EditEngineError("INVALID_OPERATION", "编辑操作身份丢失");
@@ -78,11 +120,7 @@ export async function compileTauScopedPlan(
         bound => bound.start <= patch.start && patch.start < bound.end
       );
       const last = bounds.findIndex(bound => patch.end > bound.start && patch.end <= bound.end);
-      if (first < 0 || last < first)
-        throw new EditEngineError(
-          "IMMUTABLE_METADATA",
-          "不能修改协议版本或文档契约，请重读目标正文块"
-        );
+      if (first < 0 || last < first) throw rangeError(operation, patch, bounds, headerEnd);
       groups.push({ first, last: last + 1, patches: [patch], insertion: false });
     }
     groups.sort((a, b) => a.first - b.first || a.last - b.last);
@@ -118,7 +156,14 @@ export async function compileTauScopedPlan(
         Object.keys(decoded.metadata).length &&
         !tauMarkdownEquals(decoded.metadata, { contracts: dictionary })
       )
-        throw new EditEngineError("IMMUTABLE_METADATA", "文档契约元信息不能由文本编辑改写");
+        throw new EditEngineError(
+          "IMMUTABLE_METADATA",
+          "局部编辑不能携带或修改 tau-meta 契约元信息，请只提交正文块内容；如需新增契约请使用 full-document",
+          {
+            operationId: firstPatch.operationId,
+            reason: "inline_metadata_mutation",
+          }
+        );
       if (!group.insertion && group.patches.length === 1 && decoded) {
         const a = resolveTextPoint(snapshot, firstPatch.start);
         const b = resolveTextPoint(snapshot, firstPatch.end);
