@@ -1,5 +1,5 @@
 /**
- * 音视频笔记 · 笔记栏：一条音视频可有多篇笔记，栏头胶囊切换 / 新建，正文为协同编辑器。
+ * 音视频笔记 · 笔记栏：一条音视频可有多篇笔记，栏头胶囊切换 / 新建，正文默认使用协同编辑器。
  * 时间点相关的扩展与工具按钮由宿主给出；对外暴露 insertQuotes（转录摘录插到光标处），
  * 并汇报全部笔记里的时间点（播放器刻度）。
  */
@@ -71,7 +71,9 @@ interface MediaNotesStageProps<Item extends MediaNoteItem> {
   /** 时间戳等编辑器扩展（快捷键） */
   extensions: ComponentProps<typeof Editor>["extensions"];
   /** 栏头工具按钮 */
-  tools: (insertAtCursor: InsertAtCursor) => ReactNode;
+  tools: (insertAtCursor: InsertAtCursor, context: MediaNoteToolContext<Item>) => ReactNode;
+  /** 用外部编辑器替换当前笔记正文；未提供时始终使用原生编辑器 */
+  renderBody?: (context: MediaNoteBodyRenderContext<Item>) => MediaNoteBodyRenderResult;
   /** 新插入的时间点带上的来源 */
   stamp?: () => VideoRefStamp;
   /** 媒体名：未命名笔记添加为文章时预填标题 */
@@ -85,6 +87,24 @@ export interface MediaNotesStageHandle {
   selectNote: (id: number) => void;
   /** 转录摘录插到当前笔记光标处；还没有笔记时新建一篇 */
   insertQuotes: (quotes: Array<{ text: string; timeSec: number }>) => void;
+}
+
+export type MediaNoteBodyMode = "native" | "external";
+
+export interface MediaNoteBodyRenderContext<Item extends MediaNoteItem> {
+  active: Item;
+  nativeBody: ReactNode;
+}
+
+export interface MediaNoteBodyRenderResult {
+  content: ReactNode;
+  mode: MediaNoteBodyMode;
+  focus?: () => void;
+}
+
+export interface MediaNoteToolContext<Item extends MediaNoteItem> {
+  active: Item;
+  mode: MediaNoteBodyMode;
 }
 
 const quoteContent = (
@@ -103,6 +123,7 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
     storageKey,
     extensions,
     tools,
+    renderBody,
     stamp = noStamp,
     mediaTitle = "",
     noteItemId,
@@ -124,6 +145,36 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
 
   const activeIndex = items.findIndex(item => item.id === activeId);
   const active = activeIndex >= 0 ? items[activeIndex] : null;
+  const nativeBody = active ? (
+    initValue ? (
+      <>
+        <Editor
+          key={`media-note-item-${active.id}`}
+          contentId={active.contentId}
+          ref={editorRef}
+          initValue={initValue}
+          extensions={extensions}
+          readonly={false}
+          editingContext={{ entityType: "project-item", entityId: ownerId }}
+          onChange={value => {
+            contentsRef.current.set(active.id, value);
+            reportMarkersSoon();
+          }}
+          placeHolder={t(`note.placeholder.${media}`)}
+        />
+        <EditorBottomSpace editorRef={editorRef} grow />
+      </>
+    ) : (
+      <Loading minHeight={120} />
+    )
+  ) : null;
+  const body =
+    active && renderBody
+      ? renderBody({ active, nativeBody })
+      : { content: nativeBody, mode: "native" as const };
+  const bodyRef = useRef({ itemId: active?.id, mode: body.mode });
+  bodyRef.current = { itemId: active?.id, mode: body.mode };
+  const externalBody = body.mode === "external";
   api.useUpdates(ownerId, updated =>
     setItems(items => items.map(item => (item.id === updated.id ? updated : item)))
   );
@@ -184,17 +235,22 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
   const reportMarkers = useMemoizedFn(() => {
     onMarkersChange?.(
       items
-        .flatMap((item, index) =>
-          extractNoteMarkers(contentsRef.current.get(item.id), {
+        .flatMap((item, index) => {
+          if (bodyRef.current.itemId === item.id && bodyRef.current.mode === "external") return [];
+          return extractNoteMarkers(contentsRef.current.get(item.id), {
             id: item.id,
             title: item.title,
             index,
-          })
-        )
+          });
+        })
         .sort((a, b) => a.time - b.time)
     );
   });
   const { run: reportMarkersSoon } = useThrottleFn(reportMarkers, { wait: 500 });
+
+  useEffect(() => {
+    reportMarkers();
+  }, [active?.id, body.mode, reportMarkers]);
 
   useEffect(() => {
     let cancelled = false;
@@ -231,6 +287,10 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
     selectNote: setActiveId,
     insertQuotes: quotes => {
       if (!quotes.length) return;
+      if (bodyRef.current.mode === "external") {
+        toast.info(mediaNoteT("error.externalNoteUnsupported"));
+        return;
+      }
       const editor = active && initValue ? editorRef.current?.getEditor() : null;
       if (editor) {
         try {
@@ -279,6 +339,10 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
   });
 
   const insertAtCursor = useMemoizedFn<InsertAtCursor>(insert => {
+    if (bodyRef.current.mode === "external") {
+      toast.info(mediaNoteT("error.externalNoteUnsupported"));
+      return;
+    }
     const editor = editorRef.current?.getEditor();
     if (!editor) {
       toast.info(mediaNoteT("error.noteLoading"));
@@ -349,7 +413,7 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
             </IconButton>
           </Tooltip>
         </div>
-        {tools(insertAtCursor)}
+        {tools(insertAtCursor, { active, mode: body.mode })}
         <Menu
           align="end"
           trigger={
@@ -377,43 +441,36 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
         {share.dialogs}
       </div>
 
-      <div className="@container min-h-0 flex-1 overflow-auto">
-        <div className="flex min-h-full w-full flex-col pt-2" style={PAGE_MARGIN_INLINE_STYLE}>
-          <input
-            type="text"
-            value={titleDraft}
-            onChange={e => setTitleDraft(e.target.value)}
-            onBlur={() => void saveTitle().catch(() => undefined)}
-            onKeyDown={e => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                editorRef.current?.focus();
-              }
-            }}
-            placeholder={t("note.untitled")}
-            className="text-tau-title-lg text-ink-1 placeholder:text-ink-3 mb-3 w-full border-none bg-transparent p-0 font-semibold outline-none"
-          />
-          {initValue ? (
-            <>
-              <Editor
-                key={`media-note-item-${active.id}`}
-                contentId={active.contentId}
-                ref={editorRef}
-                initValue={initValue}
-                extensions={extensions}
-                readonly={false}
-                editingContext={{ entityType: "project-item", entityId: ownerId }}
-                onChange={value => {
-                  contentsRef.current.set(active.id, value);
-                  reportMarkersSoon();
-                }}
-                placeHolder={t(`note.placeholder.${media}`)}
-              />
-              <EditorBottomSpace editorRef={editorRef} grow />
-            </>
-          ) : (
-            <Loading minHeight={120} />
+      <div
+        className={cn(
+          "@container min-h-0 flex-1",
+          externalBody ? "flex flex-col overflow-hidden" : "overflow-auto"
+        )}
+      >
+        <div
+          className={cn(
+            "flex w-full flex-col pt-2",
+            externalBody ? "min-h-0 flex-1" : "min-h-full"
           )}
+          style={externalBody ? undefined : PAGE_MARGIN_INLINE_STYLE}
+        >
+          {!externalBody && (
+            <input
+              type="text"
+              value={titleDraft}
+              onChange={e => setTitleDraft(e.target.value)}
+              onBlur={() => void saveTitle().catch(() => undefined)}
+              onKeyDown={e => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  editorRef.current?.focus();
+                }
+              }}
+              placeholder={t("note.untitled")}
+              className="text-tau-title-lg text-ink-1 placeholder:text-ink-3 mb-3 w-full border-none bg-transparent p-0 font-semibold outline-none"
+            />
+          )}
+          {body.content}
         </div>
       </div>
 

@@ -31,5 +31,22 @@
   "note.timestamp": "Insert timestamp",
   "note.screenshotShortcut": "Capture current frame (⌘⇧S)",
   "note.screenshot": "Capture current frame",
-  "menu.transcribe": "Start transcription"
+  "menu.transcribe": "Start transcription",
+  "shimo.native": "Local note",
+  "shimo.external": "Shimo doc",
+  "shimo.bind": "Bind Shimo document",
+  "shimo.change": "Change Shimo document",
+  "shimo.bindTitle": "Bind Shimo document",
+  "shimo.changeTitle": "Change Shimo document",
+  "shimo.description": "Switch the video-note pane to the Shimo web editor. Your native Tau note is preserved.",
+  "shimo.urlLabel": "Shimo document URL",
+  "shimo.invalidUrl": "Enter a valid HTTP(S) Shimo document URL",
+  "shimo.saveFailed": "Could not save the Shimo document binding",
+  "shimo.unbind": "Unbind",
+  "shimo.cancel": "Cancel",
+  "shimo.save": "Save",
+  "shimo.limitations": "The binding is stored on this device only. Tau timestamps, frame captures, and transcript quotes are unavailable in Shimo mode.",
+  "shimo.loadFailed": "Could not load the Shimo document",
+  "shimo.retry": "Retry",
+  "shimo.backToNative": "Return to native note"
 }

@@ -33,6 +33,7 @@
   "error.noteLoading": "笔记还在加载，稍后再试",
   "error.titleSave": "保存标题失败",
   "error.noteDelete": "删除失败",
+  "error.externalNoteUnsupported": "当前笔记使用外部编辑器，请先切回 Tau 本地笔记再插入时间戳、截帧或转录摘录",
   "transcript.pendingHint.video": "可以先开始记笔记，时间戳和截帧不依赖转录",
   "transcript.emptyAi.video": "也能让 AI 基于视频内容回答",
   "note.emptyHint.video": "边看边记，时间戳和截帧都能一键插入",

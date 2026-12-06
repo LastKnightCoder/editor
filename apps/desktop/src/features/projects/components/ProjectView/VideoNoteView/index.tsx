@@ -565,6 +565,7 @@ const VideoNoteView = ({
           <NotesStage
             ref={notesRef}
             videoNoteId={videoNoteId}
+            databaseName={mainDbName}
             videoController={videoController}
             stamp={stamp}
             videoTitle={displayTitle}
