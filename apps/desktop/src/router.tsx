@@ -26,7 +26,7 @@ const routes = [
     element: <QuickCardWindow />,
   },
   {
-    // 全局快录待办辅助窗（Cmd/Ctrl+Shift+T）
+    // 全局快录待办辅助窗（Cmd/Ctrl+Alt+T）
     path: "/quick-todo",
     element: <QuickTodoWindow />,
   },
