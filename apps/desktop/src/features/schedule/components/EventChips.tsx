@@ -8,7 +8,7 @@
  * 位置由调用方（布局算法）通过 style 给出，这里只管皮。
  */
 
-import type { CSSProperties, MouseEvent, PointerEvent } from "react";
+import type { CSSProperties, DragEvent, MouseEvent, PointerEvent } from "react";
 import { cn } from "@tau/ui";
 import { formatTime } from "@/utils/calendar";
 import type { Calendar, CalendarEvent } from "@/types";
@@ -25,6 +25,9 @@ interface ChipProps {
   onClick: (anchor: HTMLElement) => void;
   style?: CSSProperties;
   className?: string;
+  draggable?: boolean;
+  onDragStart?: (e: DragEvent<HTMLDivElement>) => void;
+  onDragEnd?: (e: DragEvent<HTMLDivElement>) => void;
 }
 
 const stop = (e: MouseEvent) => e.stopPropagation();
@@ -38,6 +41,9 @@ export function AllDayBar({
   onClick,
   style,
   className,
+  draggable,
+  onDragStart,
+  onDragEnd,
   continuesLeft,
   continuesRight,
 }: ChipProps & { continuesLeft?: boolean; continuesRight?: boolean }) {
@@ -45,6 +51,9 @@ export function AllDayBar({
   return (
     <div
       title={event.title}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onClick={e => {
         e.stopPropagation();
         onClick(e.currentTarget);
@@ -73,10 +82,23 @@ export function AllDayBar({
   );
 }
 
-export function TimedChip({ event, calendars, decor, onClick, style, className }: ChipProps) {
+export function TimedChip({
+  event,
+  calendars,
+  decor,
+  onClick,
+  style,
+  className,
+  draggable,
+  onDragStart,
+  onDragEnd,
+}: ChipProps) {
   return (
     <div
       title={event.title}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onClick={e => {
         e.stopPropagation();
         onClick(e.currentTarget);
@@ -119,9 +141,10 @@ export function TimedBlock({
   focus?: FocusSpan[];
   /** 专注条色（番茄钟日历） */
   focusTone?: CSSProperties;
-  /** 可拖动（用户日历日程）：块体平移、下边缘改时长；dragging = 正在被拖 */
+  /** 可拖动（用户日历日程）：块体平移、上/下边缘改起止时间；dragging = 正在被拖 */
   drag?: {
     onMove(e: PointerEvent): void;
+    onResizeStart?(e: PointerEvent): void;
     onResize(e: PointerEvent): void;
     dragging: boolean;
   };
@@ -177,9 +200,21 @@ export function TimedBlock({
           )}
         </>
       )}
+      {drag?.onResizeStart && (
+        <div
+          aria-hidden
+          data-resize-edge="start"
+          onPointerDown={e => {
+            e.stopPropagation();
+            drag.onResizeStart?.(e);
+          }}
+          className="absolute inset-x-0 top-0 h-1.5 cursor-ns-resize"
+        />
+      )}
       {drag && (
         <div
           aria-hidden
+          data-resize-edge="end"
           onPointerDown={e => {
             e.stopPropagation();
             drag.onResize(e);

@@ -48,7 +48,8 @@ Notebook 对话通过助手动作扩展位保存回答，只提取正文块并�
 - `features/schedule/queries.ts` 承载日历/分组目录、日期窗口事件、单条定位、备注和待办来源状态；查询键包含数据库名，事件键另含完整月网格/周/日范围及排序后的可见日历 ID。全部隐藏时不发送空筛选查询。SearchPalette 复用目录及创建 mutation，不依赖日程 store。
 - 命令通过 `bindDatabaseCommands` 绑定原库；切库后的旧闭包拒绝新写入，在途响应只回写和失效原库。日历显隐只有数据库 visible 字段一个事实源；写入失败不更新缓存、不关闭表单。备注加载失败禁止保存并允许重试，迟到备注不覆盖已输入的标题。
 - 数据库 IPC 事务提交后以 `schedule:changed` 携带库名通知全部窗口，覆盖日历直接写入、待办同步及番茄历史修改；番茄结束直接写表时补同一通知。只失效对应库的目录、事件与来源查询，编辑中的备注快照不随通知重载；聚焦和 Activity 恢复仍刷新查询。合并数量通过主进程 COUNT 聚合，不拉取全部日程。
-- `uiStore.ts` 只管理日期、视图、分区展开、当日面板、草稿和合并会话。偏好存入 tau-schedule-preferences，旧 calendar-store 的合法偏好先迁移再删除；不迁移数据库 ID 或记录。切库清除草稿、速览和合并选择，保活切页保留会话。useCalendarStore 与旧 useCalendarEvents 包装已删除；历史表升级和当前日历命令保留。
+- `uiStore.ts` 只管理日期、视图、分区展开、当日面板、节假日角标偏好（`showHolidayBadges: boolean | null`，`null` 按语言默认中文开、英文关）、草稿和合并会话。偏好存入 tau-schedule-preferences，旧 calendar-store 的合法偏好先迁移再删除；不迁移数据库 ID 或记录。切库清除草稿、速览和合并选择，保活切页保留会话。useCalendarStore 与旧 useCalendarEvents 包装已删除；历史表升级和当前日历命令保留。
+- 法定节假日角标与重复跳过：桌面主进程 `holiday-service` 与移动端 `calendar_holidays.rs` 复用 30 天本地缓存，分别通过 `calendar:get-holidays-by-year` / `calendar_get_holidays_by_year` 提供 `YYYY-MM-DD → "off" | "work"`（断网降级为空表）。重复日程 `calendar_event_recurrence.exclude_holidays` 在共享 `calendarOccurrencesInRange`（`holidayBehavior: "skip"`）与移动端 `calendar_recurrence.rs` 中遵循**跳过**语义（不顺延堆积，且 `weekdays` 规则将调休补班日纳入工作日），与周期待办的顺延语义解耦。
 - 域外取日程：`useCalendarEvents` 依赖日程页 uiStore，域外不得使用；取某天日程用 `useEventsOfDay(day)`，日历角色用 `useCalendarRoles`（都不碰 uiStore，随 `schedule:changed` 失效）。
 
 ### 番茄循环、提示音与跨域启动
@@ -69,7 +70,9 @@ Notebook 对话通过助手动作扩展位保存回答，只提取正文块并�
 - 日程转为待办在主进程一个事务内完成：备注正文改挂到新待办描述（只换归属，不增减引用）、保留原有提醒、时区列清空并按本机墙上时间落回。新建待办安排与初始日程提醒在同一事务提交。转换与新建安排返回原连接内的短期撤销凭据，恢复字段只留在主进程；撤销校验待办、正文及关联状态未变化，新建撤销明确删除本次安排，不套用普通删除的历史保留策略。系统 / 归档日历、已关联独立或文档待办、跨天或无法按本机墙上时间表达的日程不可转换，可转换原因由主进程统一查询。
 - 待办安排只接受单日时段，表单不得静默截断结束日期。转换、撤销和解除关联的回包核对原库连接，只更新仍对应的抽屉请求，并经过未保存守卫；旧表单携带的待办关联身份与当前记录不符时拒绝整行更新。
 - 安排概况用 `useTodoSchedules(ids)`（schedule 域查询，随 `schedule:changed` 失效；待安排面板与待办详情共用），不要为此全量拉事件。
-- 可编辑判定统一 `eventTone.ts` 的 `isEditableEvent`（非系统分组日历），表单与周视图拖动共用。拖动手势 `hooks/useEventDrag`：pointer + 指针捕获，阈值内仍是点击（`consumeClick` 判别）；进行中按 Esc 在 capture 阶段取消并消费，属于手势局部消费，不进 `useOverlayDismiss`。
+- 可编辑判定统一 `eventTone.ts` 的 `isEditableEvent`（非系统分组日历），表单、右键菜单（`EventContextMenu`，惰性挂载业务 hooks）、月视图日程条拖拽改期（自定义 MIME `application/x-tau-calendar-event`，与待办拖入互斥共存）及周视图双端拖拽（`hooks/useEventDrag` 支持 `"move" | "resize-start" | "resize-end"`）共用。周视图拖动手势走 pointer + 指针捕获，阈值内仍是点击（`consumeClick` 判别）；进行中按 Esc 在 capture 阶段取消并消费，属于手势局部消费，不进 `useOverlayDismiss`。
+- `EventDrawer` 对单次可编辑日程启用 `useEventForm({ autoSave: true })` 串行静默自动保存（离散属性即时、文本 600ms 防抖或失焦落库，关闭/切换时刷盘，仅失败或校验非法时拦截）；重复日程保持显式保存与三作用域确认（`RecurrenceScopeDialog`）。
+- 桌面待办页与日程页的单键快捷键统一经 `features/shortcuts/usePageShortcuts.ts`（守卫栈顶页面、输入态与模态/菜单浮层）接入并在 `shortcuts/registry.ts` 登记；全局快录窗 `QuickTodoWindow` 支持连续录入与 `Shift+Enter` 临时保活，并通过 `quick-todo:resize` 随联想/点选浮层动态调整窗口高度。
 - 删除日程走 `pendingDeleteStore`：隐藏 + Toast 撤销，到时或 ScheduleView 卸载才落库；过滤在 `useCalendarEvents` 里统一做。不得改回「先删再重建」（删除会连带备注 content）。
 - 待办详情通过 `todo:update-item-type` 在一次数据库命令事务中切换类型并同步日历。切入周期时按任务 ID 复用已有规则，缺失时创建每日规则；切出周期时保留规则和打卡。
 - 日程侧勾选完成待办后必须 `emitTodoMutation`，否则待办快照（待办页、待安排面板）不刷新。

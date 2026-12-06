@@ -9,6 +9,7 @@ import { useCalendarCatalog, useCalendarEvents } from "../../queries";
 import type { CalendarEvent } from "@/types";
 import { usePeekStore } from "../../peekStore";
 import { AgendaRow } from "../AgendaRow";
+import { EventContextMenu } from "../EventContextMenu";
 import { useEventDecor } from "../EventTitle";
 
 /** 当月按天分组：全天与跨天日程在其覆盖的每一天出现（legacy 只列单日定时日程） */
@@ -90,13 +91,19 @@ const AgendaView = () => {
             </div>
             <div className="flex flex-col gap-0.5">
               {dayEvents.map(event => (
-                <AgendaRow
+                <EventContextMenu
                   key={event.id}
                   event={event}
                   calendars={calendars}
                   decor={decorOf(event)}
-                  onClick={() => peek(event)}
-                />
+                >
+                  <AgendaRow
+                    event={event}
+                    calendars={calendars}
+                    decor={decorOf(event)}
+                    onClick={() => peek(event)}
+                  />
+                </EventContextMenu>
               ))}
             </div>
           </div>

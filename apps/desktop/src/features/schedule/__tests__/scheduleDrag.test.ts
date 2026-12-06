@@ -44,6 +44,24 @@ describe("dragTarget：拖动日程块的吸附换算", () => {
     expect(dragTarget({ ...origin, mode: "resize" }, -CELL * 20, 2, CELL).end).toBe(555);
     expect(dragTarget({ ...origin, mode: "resize" }, CELL * 400, 2, CELL).end).toBe(1439);
   });
+
+  it("顶部缩放：只动开始、不动结束与列，不早于 00:00 且保留最短 15 分钟", () => {
+    expect(dragTarget({ ...origin, mode: "resize-start" }, -CELL * 2, 5, CELL)).toEqual({
+      dayIndex: 2,
+      start: 510,
+      end: 600,
+    });
+    expect(dragTarget({ ...origin, mode: "resize-start" }, CELL * 20, 2, CELL)).toEqual({
+      dayIndex: 2,
+      start: 585,
+      end: 600,
+    });
+    expect(dragTarget({ ...origin, mode: "resize-start" }, -CELL * 200, 2, CELL)).toEqual({
+      dayIndex: 2,
+      start: 0,
+      end: 600,
+    });
+  });
 });
 
 it("dropMinutes：落点吸附到 15 分钟，不越界", () => {

@@ -1,7 +1,7 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import type { Calendar, CalendarEvent } from "../types";
 import { CalendarHomePage } from "../CalendarHomePage";
 import { calendarTranslator } from "../i18n";
@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   event: null as CalendarEvent | null,
   failed: false,
   refetch: vi.fn(),
+  holidays: vi.fn(),
 }));
 const calendar = {
   id: 1,
@@ -31,6 +32,7 @@ vi.mock("../../reminders/queries", () => ({
 }));
 vi.mock("../../../services/tauri", () => ({
   calendarEventGetById: () => Promise.resolve(state.event),
+  calendarGetHolidaysByYear: (year: number) => state.holidays(year),
   reminderList: () => Promise.resolve([]),
 }));
 vi.mock("../../../router", () => ({ useBackHandler: () => () => {} }));
@@ -123,6 +125,7 @@ beforeEach(() => {
   localStorage.clear();
   state.failed = false;
   state.refetch.mockClear();
+  state.holidays.mockReset().mockResolvedValue({});
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   host = document.createElement("div");
   document.body.append(host);
@@ -498,4 +501,30 @@ it("重复日程详情删除必须先选择作用域", () => {
     scope: "this",
     expectedUpdateTime: 8,
   });
+});
+
+it("空节假日结果在恢复连接后更新查询状态", async () => {
+  await act(async () =>
+    render(
+      <CalendarHomePage
+        onBack={() => undefined}
+        onCreateEvent={() => undefined}
+        onOpenEvent={() => undefined}
+        onOpenManage={() => undefined}
+      />
+    )
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(client.getQueryData(["calendar-holidays", 2026])).toEqual({});
+  await act(async () => onlineManager.setOnline(false));
+  state.holidays.mockImplementation(async (year: number) =>
+    year === 2026 ? { "2026-01-01": "off" } : {}
+  );
+  await act(async () => {
+    onlineManager.setOnline(true);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(client.getQueryData(["calendar-holidays", 2026])).toEqual({ "2026-01-01": "off" });
 });

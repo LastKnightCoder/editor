@@ -1632,6 +1632,10 @@ export function calendarEventDelete(id: number, expectedUpdateTime?: number) {
   return trackedInvoke<number>("calendar_event_delete", { payload: { id, expectedUpdateTime } });
 }
 
+export function calendarGetHolidaysByYear(year: number) {
+  return trackedInvoke<Record<string, "off" | "work">>("calendar_get_holidays_by_year", { year });
+}
+
 export async function calendarUpdateRecurringEvent(payload: {
   masterId: number;
   occurrenceDate: number;

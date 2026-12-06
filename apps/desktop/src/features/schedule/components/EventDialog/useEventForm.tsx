@@ -54,7 +54,6 @@ import type {
 } from "@/types";
 import { EventRecurrenceField, RecurrenceScopeDialog } from "./EventRecurrenceField";
 import { EventNoteLinksSection } from "./EventNoteLinksSection";
-import { richTextPlainText } from "@tau/shared/rich-text-text";
 import { summarizeReminders } from "@tau/shared/reminders";
 import { ReminderMenu } from "@/components/ReminderMenu";
 import { TONE, toneStyle } from "../../eventTone";
@@ -107,7 +106,7 @@ function formSnapshot(value: FormValues) {
     value.recurrence,
     value.location.trim(),
     value.color,
-    richTextPlainText(value.description),
+    value.description,
     value.reminders,
     value.kind,
     value.groupId,
@@ -132,11 +131,15 @@ const toMinutes = (hhmm: string) => {
 /**
  * editingEvent：id 为 0 即新建；onDone：保存成功后调用（关闭容器）。
  * autoFocusTitle：标题输入框挂 data-autofocus（模态弹窗落初始焦点用）。
+ * autoSave：仅单次可编辑日程启用静默自动保存（离散字段即时、文本 600ms 防抖或失焦落库），重复日程保持显式保存与作用域确认。
  */
 export function useEventForm(
   editingEvent: CalendarEvent | null,
   onDone: () => void,
-  { autoFocusTitle = false }: { autoFocusTitle?: boolean } = {}
+  {
+    autoFocusTitle = false,
+    autoSave = false,
+  }: { autoFocusTitle?: boolean; autoSave?: boolean } = {}
 ) {
   const { locale } = useScheduleI18n();
 
@@ -171,6 +174,9 @@ export function useEventForm(
   const [description, setDescription] = useState<Descendant[]>(DEFAULT_CONTENT);
   const [reminders, setReminders] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<"idle" | "saving" | "saved" | "error">(
+    "idle"
+  );
   const isNew = !editingEvent || editingEvent.id === 0;
   const [kind, setKind] = useState<NewEntryKind>("event");
   const asTodo = isNew && kind === "todo";
@@ -183,7 +189,6 @@ export function useEventForm(
       ? groupId
       : (todoGroups.find(g => g.id === lastGroupId)?.id ?? todoGroups[0]?.id ?? null);
   // 未保存修改：载入完成后记下基线快照，当前值与之不同即 dirty。
-  // 备注按纯文本比较——编辑器载入时的规范化会改动 JSON，按 JSON 比会误报
   const snapshot = formSnapshot({
     title,
     calendarId,
@@ -202,6 +207,11 @@ export function useEventForm(
     priority,
   });
   const [baseline, setBaseline] = useState<string | null>(null);
+  const baselineRef = useRef<string | null>(null);
+  const saveBaseline = useCallback((value: string) => {
+    baselineRef.current = value;
+    setBaseline(value);
+  }, []);
   const [baselineToken, setBaselineToken] = useState(0);
   const initialForm = useRef<{
     event: CalendarEvent;
@@ -210,15 +220,22 @@ export function useEventForm(
     remindersReady: boolean;
   } | null>(null);
   const captureBaseline = useCallback(() => {
-    if (initialForm.current) setBaseline(formSnapshot(initialForm.current.values));
-  }, []);
+    if (initialForm.current) saveBaseline(formSnapshot(initialForm.current.values));
+  }, [saveBaseline]);
   /** 放弃修改：同一条日程重新载入（表单值与基线一起回到原样） */
   const [reloadToken, setReloadToken] = useState(0);
   const dirty = baseline !== null && snapshot !== baseline;
   const editorRef = useRef<EditorRef>(null);
   const descriptionEdited = useRef(false);
+  const descriptionInitialized = useRef(false);
   const remindersEdited = useRef(false);
   const draftZone = useRef(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const latestSavedRef = useRef<CalendarEvent | null>(null);
+  const [savedEvent, setSavedEvent] = useState<CalendarEvent | null>(null);
+  const activeEventIdRef = useRef<number | null>(null);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSaveInFlightRef = useRef<Promise<boolean> | null>(null);
+  const prevDiscreteRef = useRef<string | null>(null);
 
   const loadedForm = useRef<{ id: number; reload: number } | null>(null);
   const keepDraft =
@@ -249,8 +266,17 @@ export function useEventForm(
   useEffect(() => {
     if (!editingEvent || keepDraft) return;
     loadedForm.current = { id: editingEvent.id, reload: reloadToken };
+    latestSavedRef.current = editingEvent;
+    setSavedEvent(editingEvent);
+    activeEventIdRef.current = editingEvent.id;
+    if (autoSaveTimerRef.current !== null) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    setAutoSaveStatus("idle");
     draftZone.current = Intl.DateTimeFormat().resolvedOptions().timeZone;
     descriptionEdited.current = false;
+    descriptionInitialized.current = false;
     remindersEdited.current = false;
     const values: FormValues = {
       title: editingEvent.title,
@@ -275,7 +301,7 @@ export function useEventForm(
       contentReady: false,
       remindersReady: false,
     };
-    setBaseline(formSnapshot(values));
+    saveBaseline(formSnapshot(values));
     setTitle(values.title);
     setCalendarId(values.calendarId);
     setStartDate(values.startDate);
@@ -304,6 +330,7 @@ export function useEventForm(
       initial.contentReady = true;
       captureBaseline();
       if (descriptionEdited.current) return;
+      descriptionInitialized.current = false;
       setDescription(content);
       setBaselineToken(t => t + 1);
     };
@@ -362,12 +389,32 @@ export function useEventForm(
     [calendars, calendarId]
   );
 
+  const currentEvent = savedEvent?.id === editingEvent?.id ? savedEvent : editingEvent;
   const isExistingRecurringSeries = Boolean(
+    currentEvent &&
+    currentEvent.id !== 0 &&
+    !currentEvent.isRecurringOverride &&
+    (currentEvent.recurrence != null || currentEvent.recurringMasterId != null)
+  );
+  const autoSaveEnabled = Boolean(
+    autoSave &&
+    !isNew &&
     editingEvent &&
     editingEvent.id !== 0 &&
-    !editingEvent.isRecurringOverride &&
-    (editingEvent.recurrence != null || editingEvent.recurringMasterId != null)
+    !isSystemCalendarEvent &&
+    !isExistingRecurringSeries
   );
+  const discreteSnapshot = JSON.stringify([
+    calendarId,
+    startDate,
+    endDate,
+    allDay ? "" : startTime,
+    allDay ? "" : endTime,
+    allDay,
+    recurrence,
+    color,
+    reminders,
+  ]);
 
   const performSave = async (scope?: CalendarRecurrenceScope) => {
     if (!canSave || !startDate) return;
@@ -407,7 +454,7 @@ export function useEventForm(
     try {
       assertCurrentDatabase();
       const hasContent = JSON.stringify(description) !== JSON.stringify(DEFAULT_CONTENT);
-      let detailContentId = editingEvent?.detailContentId || 0;
+      let detailContentId = currentEvent?.detailContentId || 0;
       if (hasContent && isNew) {
         if (detailContentId) {
           await commands.updateContent(detailContentId, description);
@@ -433,10 +480,10 @@ export function useEventForm(
       };
       if (isExistingRecurringSeries && editingEvent && scope) {
         await updateRecurringEvent({
-          masterId: editingEvent.recurringMasterId ?? editingEvent.id,
-          occurrenceDate: editingEvent.occurrenceDate ?? editingEvent.startDate,
+          masterId: currentEvent?.recurringMasterId ?? editingEvent.id,
+          occurrenceDate: currentEvent?.occurrenceDate ?? editingEvent.startDate,
           scope,
-          expectedUpdateTime: editingEvent.updateTime,
+          expectedUpdateTime: currentEvent?.updateTime ?? editingEvent.updateTime,
           event: {
             ...fields,
             ...(descriptionEdited.current ? { detailContent: description } : {}),
@@ -448,14 +495,14 @@ export function useEventForm(
         const saved =
           editingEvent && editingEvent.id !== 0
             ? await updateEvent({
-                ...editingEvent,
+                ...(currentEvent ?? editingEvent),
                 ...fields,
                 ...(descriptionEdited.current ? { detailContentPatch: description } : {}),
               } satisfies UpdateCalendarEvent)
             : await createEvent(fields satisfies CreateCalendarEvent);
         if (remindable && saved) await setEventReminders(saved.id, reminders);
       }
-      setBaseline(snapshot);
+      saveBaseline(snapshot);
       onDone();
     } catch (error) {
       console.error("Failed to save event:", error);
@@ -495,6 +542,241 @@ export function useEventForm(
 
   const singleDay = !endDate || dayjs(endDate).isSame(dayjs(startDate), "day");
 
+  const canSave =
+    !!title.trim() &&
+    !!calendarId &&
+    initialForm.current?.event === editingEvent &&
+    (!singleDayOnly || singleDay) &&
+    (!remindable ||
+      isNew ||
+      (remindersQuery.data !== undefined &&
+        !remindersQuery.isFetching &&
+        !remindersQuery.isError)) &&
+    (asTodo ? effectiveGroupId != null : !needsContent || contentQuery.isSuccess);
+
+  const isTimeRangeValidFor = useCallback(
+    (s: {
+      startDate: string;
+      endDate: string;
+      startTime: string;
+      endTime: string;
+      allDay: boolean;
+      singleDayOnly: boolean;
+      editingEvent: CalendarEvent | null;
+    }) => {
+      if (!s.startDate) return false;
+      const startDateTs = dayjs(s.startDate).startOf("day").valueOf();
+      const endDateTs = s.endDate ? dayjs(s.endDate).startOf("day").valueOf() : null;
+      const startTimeMinutes = s.allDay ? null : toMinutes(s.startTime);
+      const endTimeMinutes = s.allDay ? null : toMinutes(s.endTime);
+      const endKey = (endDateTs ?? startDateTs) + (endTimeMinutes ?? 0) * 60000;
+      const startKey = startDateTs + (startTimeMinutes ?? 0) * 60000;
+      if (!s.allDay && draftZone.current !== Intl.DateTimeFormat().resolvedOptions().timeZone) {
+        return false;
+      }
+      const base = latestSavedRef.current ?? s.editingEvent;
+      const originalTimes =
+        base &&
+        base.startDate === startDateTs &&
+        base.startTime === startTimeMinutes &&
+        base.endDate === endDateTs &&
+        base.endTime === endTimeMinutes;
+      if (
+        (endKey < startKey || (s.singleDayOnly && !s.allDay && endKey === startKey)) &&
+        !originalTimes
+      ) {
+        return false;
+      }
+      return true;
+    },
+    []
+  );
+
+  const latestStateRef = useRef({
+    editingEvent,
+    title,
+    calendarId,
+    startDate,
+    endDate,
+    startTime,
+    endTime,
+    allDay,
+    recurrence,
+    location,
+    color,
+    description,
+    reminders,
+    snapshot,
+    canSave,
+    remindable,
+    singleDayOnly,
+    autoSaveEnabled,
+    dirty,
+  });
+  latestStateRef.current = {
+    editingEvent,
+    title,
+    calendarId,
+    startDate,
+    endDate,
+    startTime,
+    endTime,
+    allDay,
+    recurrence,
+    location,
+    color,
+    description,
+    reminders,
+    snapshot,
+    canSave,
+    remindable,
+    singleDayOnly,
+    autoSaveEnabled,
+    dirty,
+  };
+
+  const executeAutoSave = useCallback(async (): Promise<boolean> => {
+    const s = latestStateRef.current;
+    if (!s.editingEvent) return true;
+    const targetId = s.editingEvent.id;
+    const inFlight = autoSaveInFlightRef.current;
+    if (inFlight) {
+      const success = await inFlight;
+      if (!success || activeEventIdRef.current !== targetId) return false;
+      return executeAutoSave();
+    }
+    if (s.snapshot === baselineRef.current) return true;
+    if (!s.autoSaveEnabled || !s.canSave || !isTimeRangeValidFor(s)) return false;
+    const baseEvent =
+      latestSavedRef.current?.id === targetId ? latestSavedRef.current : s.editingEvent;
+    // 初次保存重复规则后，尚未提交的后续编辑必须走作用域确认。
+    if (baseEvent.recurrence && !baseEvent.isRecurringOverride) return false;
+    const savingSnapshot = s.snapshot;
+    const shouldSaveDescription = descriptionEdited.current;
+    const shouldSaveReminders = s.remindable && remindersEdited.current;
+    setAutoSaveStatus("saving");
+    const operation = (async () => {
+      try {
+        assertCurrentDatabase();
+        const saved = await updateEvent({
+          ...baseEvent,
+          title: s.title.trim(),
+          calendarId: s.calendarId,
+          detailContentId: baseEvent.detailContentId || 0,
+          startDate: dayjs(s.startDate).startOf("day").valueOf(),
+          endDate: s.endDate ? dayjs(s.endDate).startOf("day").valueOf() : null,
+          startTime: s.allDay ? null : toMinutes(s.startTime),
+          endTime: s.allDay ? null : toMinutes(s.endTime),
+          allDay: s.allDay,
+          color: s.color,
+          location: s.location.trim() || null,
+          recurrence: s.recurrence,
+          ...(shouldSaveDescription ? { detailContentPatch: s.description } : {}),
+        } satisfies UpdateCalendarEvent);
+        if (!saved) throw new Error("日程保存未返回结果");
+        if (activeEventIdRef.current === targetId) {
+          latestSavedRef.current = saved;
+          setSavedEvent(saved);
+        }
+        if (shouldSaveReminders) {
+          await setEventReminders(saved.id, s.reminders);
+          if (
+            activeEventIdRef.current === targetId &&
+            JSON.stringify(latestStateRef.current.reminders) === JSON.stringify(s.reminders)
+          )
+            remindersEdited.current = false;
+        }
+        if (activeEventIdRef.current === targetId) {
+          if (
+            JSON.stringify(latestStateRef.current.description) === JSON.stringify(s.description)
+          ) {
+            descriptionEdited.current = false;
+          }
+          saveBaseline(savingSnapshot);
+          setAutoSaveStatus("saved");
+        }
+        return true;
+      } catch (error) {
+        console.error("Failed to auto-save event:", error);
+        if (activeEventIdRef.current === targetId) setAutoSaveStatus("error");
+        promptAppUpgradeFromError(error, {
+          reason: "calendar-timezone-write",
+          context: s.title.trim() || baseEvent.title,
+        });
+        return false;
+      }
+    })();
+    autoSaveInFlightRef.current = operation;
+    const success = await operation;
+    if (autoSaveInFlightRef.current === operation) autoSaveInFlightRef.current = null;
+    return success;
+  }, [assertCurrentDatabase, isTimeRangeValidFor, saveBaseline, setEventReminders, updateEvent]);
+
+  const flushAutoSave = useCallback(async (): Promise<boolean> => {
+    if (autoSaveTimerRef.current !== null) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const targetId = latestStateRef.current.editingEvent?.id;
+    while (latestStateRef.current.editingEvent?.id === targetId) {
+      const s = latestStateRef.current;
+      if (!autoSaveInFlightRef.current && s.snapshot === baselineRef.current) return true;
+      if (!s.canSave || !isTimeRangeValidFor(s)) return false;
+      if (!(await executeAutoSave())) return false;
+    }
+    return false;
+  }, [executeAutoSave, isTimeRangeValidFor]);
+
+  useEffect(() => {
+    if (!autoSaveEnabled) return;
+    if (!dirty) {
+      prevDiscreteRef.current = discreteSnapshot;
+      return;
+    }
+    if (!canSave || !isTimeRangeValidFor(latestStateRef.current)) return;
+    const discreteChanged = prevDiscreteRef.current !== discreteSnapshot;
+    prevDiscreteRef.current = discreteSnapshot;
+    if (autoSaveTimerRef.current !== null) clearTimeout(autoSaveTimerRef.current);
+    const delay = discreteChanged ? 0 : 600;
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void executeAutoSave();
+    }, delay);
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [
+    autoSaveEnabled,
+    dirty,
+    canSave,
+    snapshot,
+    discreteSnapshot,
+    executeAutoSave,
+    isTimeRangeValidFor,
+  ]);
+
+  const canFlushAutoSave =
+    autoSaveEnabled && canSave && isTimeRangeValidFor(latestStateRef.current);
+  const validationError =
+    autoSaveEnabled && dirty
+      ? !title.trim()
+        ? scheduleText("validation.titleRequired")
+        : !startDate
+          ? scheduleText("validation.startRequired")
+          : singleDayOnly && !singleDay
+            ? scheduleText("validation.todoSingleDay")
+            : !isTimeRangeValidFor(latestStateRef.current)
+              ? scheduleText(
+                  draftZone.current !== Intl.DateTimeFormat().resolvedOptions().timeZone
+                    ? "validation.zoneChanged"
+                    : "validation.endBeforeStart"
+                )
+              : null
+      : null;
+
   /** 待办安排只接受单日时段，不能静默丢弃用户选择的结束日期。 */
   const saveTodo = async () => {
     if (effectiveGroupId == null) return;
@@ -529,7 +811,7 @@ export function useEventForm(
       assertCurrentDatabase();
       useScheduleStore.getState().setLastTodoGroupId(effectiveGroupId);
       scheduleCreatedTodoToast(mutations, item, event, undo);
-      setBaseline(snapshot);
+      saveBaseline(snapshot);
       onDone();
     } catch (error) {
       console.error("Failed to create todo:", error);
@@ -588,7 +870,7 @@ export function useEventForm(
     }
     const target = editingEvent;
     scheduleEventDelete(target, () => deleteEvent(target.id));
-    setBaseline(snapshot);
+    saveBaseline(snapshot);
     onDone();
   };
 
@@ -602,12 +884,12 @@ export function useEventForm(
       setSaving(true);
       try {
         await deleteRecurringEvent({
-          masterId: editingEvent.recurringMasterId ?? editingEvent.id,
-          occurrenceDate: editingEvent.occurrenceDate ?? editingEvent.startDate,
-          expectedUpdateTime: editingEvent.updateTime,
+          masterId: currentEvent?.recurringMasterId ?? editingEvent.id,
+          occurrenceDate: currentEvent?.occurrenceDate ?? editingEvent.startDate,
+          expectedUpdateTime: currentEvent?.updateTime ?? editingEvent.updateTime,
           scope,
         });
-        setBaseline(snapshot);
+        saveBaseline(snapshot);
         onDone();
       } catch (error) {
         console.error("Failed to delete recurring event:", error);
@@ -620,6 +902,11 @@ export function useEventForm(
 
   const fields = (
     <div className="flex flex-col gap-1">
+      {validationError && (
+        <p role="alert" className="text-danger text-tau-sm">
+          {validationError}
+        </p>
+      )}
       {needsContent && contentQuery.isError && (
         <div role="alert" className="text-danger flex items-center gap-2">
           {scheduleText("error.notesLoad")}
@@ -655,7 +942,11 @@ export function useEventForm(
         <Input
           data-autofocus={autoFocusTitle || undefined}
           value={title}
+          aria-invalid={(autoSaveEnabled && dirty && !title.trim()) || undefined}
           onChange={e => setTitle(e.target.value)}
+          onBlur={() => {
+            if (autoSaveEnabled && dirty) void flushAutoSave();
+          }}
           placeholder={
             asTodo ? scheduleText("entry.todoPlaceholder") : scheduleText("event.titlePlaceholder")
           }
@@ -734,7 +1025,14 @@ export function useEventForm(
 
       {!asTodo && !isSystemCalendarEvent && (
         <FieldRow icon={MapPin} label={scheduleText("field.location")}>
-          <div className="flex items-center gap-1">
+          <div
+            className="flex items-center gap-1"
+            onBlur={e => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                if (autoSaveEnabled && dirty) void flushAutoSave();
+              }
+            }}
+          >
             <div className="min-w-0 flex-1">
               <LocationInput value={location} onChange={setLocation} />
             </div>
@@ -883,6 +1181,15 @@ export function useEventForm(
       {!asTodo && (
         <FieldRow icon={NotebookText} label={scheduleText("field.notes")} alignTop>
           <div
+            onBlur={event => {
+              if (
+                !event.currentTarget.contains(event.relatedTarget as Node | null) &&
+                autoSaveEnabled &&
+                dirty
+              ) {
+                void flushAutoSave();
+              }
+            }}
             className={cn(
               "border-line-1 bg-surface rounded-tau-md min-h-[140px] border px-3 py-2",
               "focus-within:border-accent transition-shadow focus-within:shadow-[var(--tau-focus-ring)]"
@@ -893,9 +1200,26 @@ export function useEventForm(
               kit={getContentKit()}
               ref={editorRef}
               initValue={description}
+              onInit={editor => {
+                const initial = initialForm.current;
+                if (!initial?.contentReady) return;
+                descriptionInitialized.current = true;
+                if (!descriptionEdited.current) {
+                  const content = structuredClone(editor.children);
+                  initial.values.description = content;
+                  setDescription(content);
+                  captureBaseline();
+                }
+              }}
               onChange={content => {
-                if (!initialForm.current?.contentReady) return;
-                descriptionEdited.current = true;
+                const initial = initialForm.current;
+                if (!initial?.contentReady) return;
+                if (!descriptionInitialized.current) {
+                  initial.values.description = content;
+                  captureBaseline();
+                } else {
+                  descriptionEdited.current = true;
+                }
                 setDescription(content);
               }}
               readonly={Boolean(
@@ -918,17 +1242,19 @@ export function useEventForm(
     </div>
   );
 
-  const canSave =
-    !!title.trim() &&
-    !!calendarId &&
-    initialForm.current?.event === editingEvent &&
-    (!singleDayOnly || singleDay) &&
-    (!remindable ||
-      isNew ||
-      (remindersQuery.data !== undefined &&
-        !remindersQuery.isFetching &&
-        !remindersQuery.isError)) &&
-    (asTodo ? effectiveGroupId != null : !needsContent || contentQuery.isSuccess);
+  const liveEvent: CalendarEvent | null = editingEvent
+    ? {
+        ...editingEvent,
+        title: title.trim() || editingEvent.title,
+        calendarId: calendarId || editingEvent.calendarId,
+        startDate: startDate ? dayjs(startDate).startOf("day").valueOf() : editingEvent.startDate,
+        endDate: endDate ? dayjs(endDate).startOf("day").valueOf() : null,
+        startTime: allDay ? null : toMinutes(startTime),
+        endTime: allDay ? null : toMinutes(endTime),
+        allDay,
+        color,
+      }
+    : null;
 
   return {
     fields,
@@ -944,6 +1270,13 @@ export function useEventForm(
     reset: () => setReloadToken(t => t + 1),
     isNew,
     isSystemCalendarEvent,
+    isExistingRecurringSeries,
+    autoSaveEnabled,
+    autoSaveStatus,
+    canFlushAutoSave,
+    flushAutoSave,
+    retryAutoSave: executeAutoSave,
+    liveEvent,
     calendarTitle: calendars.find(c => c.id === calendarId)?.title,
   };
 }

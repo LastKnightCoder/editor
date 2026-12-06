@@ -30,7 +30,7 @@ import {
   showPomodoroImmersiveWindow,
   showPomodoroMiniWindow,
 } from "./pomodoro-windows";
-import { hideQuickTodoWindow, showQuickTodoWindow } from "./utility-windows";
+import { hideQuickTodoWindow, resizeQuickTodoWindow, showQuickTodoWindow } from "./utility-windows";
 
 /** 窗口相关 IPC 的唯一注册处；通道名与 @tau/platform 的 Electron 实现一一对应 */
 
@@ -63,6 +63,9 @@ export function registerWindowIpc() {
   });
   ipcMain.handle("quick-todo:hide", () => {
     hideQuickTodoWindow();
+  });
+  ipcMain.handle("quick-todo:resize", (_event, height: number) => {
+    if (typeof height === "number" && Number.isFinite(height)) resizeQuickTodoWindow(height);
   });
   ipcMain.handle("get-full-screen-status", event => senderWindow(event)?.fullScreen ?? false);
   ipcMain.handle("refresh-window-min-size", event => {

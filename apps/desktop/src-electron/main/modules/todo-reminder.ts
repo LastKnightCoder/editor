@@ -15,7 +15,10 @@ import databaseModule from "./database";
 import ItemReminderTable from "./tables/item-reminder";
 import TodoItemTable from "./tables/todo-item";
 import CalendarEventTable from "./tables/calendar-event";
-import { expandRecurringCalendarEvents } from "./tables/calendar-event-recurrence";
+import {
+  expandRecurringCalendarEvents,
+  prepareRecurringEventHolidays,
+} from "./tables/calendar-event-recurrence";
 import type { SqliteRow } from "../types/table";
 import log from "electron-log";
 import { assistantReminders, assistantReminderKey } from "./task-assistant/reminders";
@@ -188,6 +191,8 @@ export function eventReminders(db: Database.Database, from: number, to: number) 
 class TodoReminderModule implements Module {
   name: string;
   private checkInterval: NodeJS.Timeout | null = null;
+  private checking = false;
+  private generation = 0;
   private remindedItems: Set<string> = new Set(); // 已提醒的任务（避免重复提醒）
   private readonly CHECK_INTERVAL = 60 * 1000; // 每分钟检查一次
 
@@ -226,22 +231,22 @@ class TodoReminderModule implements Module {
     });
 
     // 启动定时检查
-    this.startChecking();
+    await this.startChecking();
 
     log.info("TodoReminderModule initialized");
   }
 
-  private startChecking(): void {
+  private async startChecking(): Promise<void> {
     if (this.checkInterval) {
       clearInterval(this.checkInterval);
     }
 
     // 立即执行一次检查
-    this.checkReminders();
+    await this.checkReminders();
 
     // 设置定时检查
     this.checkInterval = setInterval(() => {
-      this.checkReminders();
+      void this.checkReminders();
     }, this.CHECK_INTERVAL);
   }
 
@@ -252,110 +257,130 @@ class TodoReminderModule implements Module {
     }
   }
 
-  private checkReminders(): void {
-    const db = databaseModule.getCurrentDatabase();
-    if (!db) return;
-
-    const now = Date.now();
+  private async checkReminders(): Promise<void> {
+    if (this.checking) return;
+    this.checking = true;
+    const generation = this.generation;
     try {
-      pruneStaleDeliveries(db, now);
-    } catch {
-      // ignore pruning error on transient db state
-    }
+      const db = databaseModule.getCurrentDatabase();
+      if (!db) return;
 
-    const pendingReminders = this.getInternalRemindersFromDb(db, now);
-    const matchedKeys = new Set<string>();
-
-    for (const reminder of pendingReminders) {
-      const reminderId = this.reminderKey(reminder);
-      matchedKeys.add(reminderId);
-
-      // 检查是否到了提醒时间
-      if (reminder.remindAt > now || this.remindedItems.has(reminderId)) continue;
-
-      // 优先以持久化 reminder_delivery 去重（支持重启不重发与 Snooze 到点唤醒）
-      const deliverable = (() => {
-        try {
-          return shouldDeliverReminder(db, reminderId, now);
-        } catch {
-          return !this.remindedItems.has(reminderId);
-        }
-      })();
-      if (!deliverable) continue;
-
-      this.sendReminder(reminder, reminderId);
-      this.remindedItems.add(reminderId);
+      const now = Date.now();
+      await this.prepareEventHolidays(db, now);
+      if (generation !== this.generation || db !== databaseModule.getCurrentDatabase()) return;
       try {
-        const ownerType =
-          reminder.taskRef?.kind === "document"
-            ? "document"
-            : reminder.eventId != null
-              ? "event"
-              : "todo";
-        const ownerId =
-          reminder.taskRef?.kind === "document"
-            ? reminder.taskRef.contentId
-            : (reminder.eventId ?? reminder.todoId ?? 0);
-        if (ownerId > 0) {
+        pruneStaleDeliveries(db, now);
+      } catch {
+        // ignore pruning error on transient db state
+      }
+
+      const pendingReminders = this.getInternalRemindersFromDb(db, now);
+      const matchedKeys = new Set<string>();
+
+      for (const reminder of pendingReminders) {
+        const reminderId = this.reminderKey(reminder);
+        matchedKeys.add(reminderId);
+
+        // 检查是否到了提醒时间
+        if (reminder.remindAt > now || this.remindedItems.has(reminderId)) continue;
+
+        // 优先以持久化 reminder_delivery 去重（支持重启不重发与 Snooze 到点唤醒）
+        const deliverable = (() => {
+          try {
+            return shouldDeliverReminder(db, reminderId, now);
+          } catch {
+            return !this.remindedItems.has(reminderId);
+          }
+        })();
+        if (!deliverable) continue;
+
+        this.sendReminder(reminder, reminderId);
+        this.remindedItems.add(reminderId);
+        try {
+          const ownerType =
+            reminder.taskRef?.kind === "document"
+              ? "document"
+              : reminder.eventId != null
+                ? "event"
+                : "todo";
+          const ownerId =
+            reminder.taskRef?.kind === "document"
+              ? reminder.taskRef.contentId
+              : (reminder.eventId ?? reminder.todoId ?? 0);
+          if (ownerId > 0) {
+            upsertReminderDelivery(db, {
+              reminderKey: reminderId,
+              ownerType,
+              ownerId,
+              occurrenceDate: reminder.recurrenceDate ?? null,
+              status: "delivered",
+              snoozeUntil: null,
+              now,
+            });
+          }
+        } catch (error) {
+          log.warn("Failed to record reminder_delivery:", error);
+        }
+      }
+
+      // 处理已过期到点的 snoozed 记录（即使原提醒已超出 24h 扫描窗口，如「明早 9:00」）
+      try {
+        const dueSnoozed = db
+          .prepare(
+            `SELECT reminder_key, owner_type, owner_id, occurrence_date
+           FROM (
+             SELECT * FROM reminder_delivery
+             UNION ALL SELECT * FROM document_reminder_delivery
+           ) WHERE status = 'snoozed' AND snooze_until IS NOT NULL AND snooze_until <= ?`
+          )
+          .all(now) as Array<{
+          reminder_key: string;
+          owner_type: "todo" | "event" | "document";
+          owner_id: number;
+          occurrence_date: number | null;
+        }>;
+        for (const row of dueSnoozed) {
+          if (matchedKeys.has(row.reminder_key)) continue;
+          const rebuilt = this.rebuildSnoozedReminder(db, row);
+          if (!rebuilt) {
+            upsertReminderDelivery(db, {
+              reminderKey: row.reminder_key,
+              ownerType: row.owner_type,
+              ownerId: row.owner_id,
+              occurrenceDate: row.occurrence_date,
+              status: "dismissed",
+              now,
+            });
+            continue;
+          }
+          this.sendReminder(rebuilt, row.reminder_key);
           upsertReminderDelivery(db, {
-            reminderKey: reminderId,
-            ownerType,
-            ownerId,
-            occurrenceDate: reminder.recurrenceDate ?? null,
+            reminderKey: row.reminder_key,
+            ownerType: row.owner_type,
+            ownerId: row.owner_id,
+            occurrenceDate: row.occurrence_date,
             status: "delivered",
             snoozeUntil: null,
             now,
           });
         }
       } catch (error) {
-        log.warn("Failed to record reminder_delivery:", error);
-      }
-    }
-
-    // 处理已过期到点的 snoozed 记录（即使原提醒已超出 24h 扫描窗口，如「明早 9:00」）
-    try {
-      const dueSnoozed = db
-        .prepare(
-          `SELECT reminder_key, owner_type, owner_id, occurrence_date
-           FROM (
-             SELECT * FROM reminder_delivery
-             UNION ALL SELECT * FROM document_reminder_delivery
-           ) WHERE status = 'snoozed' AND snooze_until IS NOT NULL AND snooze_until <= ?`
-        )
-        .all(now) as Array<{
-        reminder_key: string;
-        owner_type: "todo" | "event" | "document";
-        owner_id: number;
-        occurrence_date: number | null;
-      }>;
-      for (const row of dueSnoozed) {
-        if (matchedKeys.has(row.reminder_key)) continue;
-        const rebuilt = this.rebuildSnoozedReminder(db, row);
-        if (!rebuilt) {
-          upsertReminderDelivery(db, {
-            reminderKey: row.reminder_key,
-            ownerType: row.owner_type,
-            ownerId: row.owner_id,
-            occurrenceDate: row.occurrence_date,
-            status: "dismissed",
-            now,
-          });
-          continue;
-        }
-        this.sendReminder(rebuilt, row.reminder_key);
-        upsertReminderDelivery(db, {
-          reminderKey: row.reminder_key,
-          ownerType: row.owner_type,
-          ownerId: row.owner_id,
-          occurrenceDate: row.occurrence_date,
-          status: "delivered",
-          snoozeUntil: null,
-          now,
-        });
+        log.warn("Failed to check snoozed reminders:", error);
       }
     } catch (error) {
-      log.warn("Failed to check snoozed reminders:", error);
+      log.error("Failed to prepare event reminders:", error);
+    } finally {
+      this.checking = false;
     }
+  }
+
+  private prepareEventHolidays(db: Database.Database, now: number): Promise<void> {
+    const offsets = [...ItemReminderTable.extrasByOwner(db, "event").values()].flat();
+    return prepareRecurringEventHolidays(
+      db,
+      addCalendarDays(now - DAY_MS + Math.min(0, ...offsets), -1),
+      addCalendarDays(now + Math.max(7 * DAY_MS, ...offsets), 1)
+    );
   }
 
   private rebuildSnoozedReminder(
@@ -614,11 +639,14 @@ class TodoReminderModule implements Module {
     win.webContents.send("reminder:open", target);
   }
 
-  private getPendingReminders(): PendingReminder[] {
+  private async getPendingReminders(): Promise<PendingReminder[]> {
     const db = databaseModule.getCurrentDatabase();
     if (!db) return [];
 
-    const internalReminders = this.getInternalRemindersFromDb(db, Date.now());
+    const now = Date.now();
+    await this.prepareEventHolidays(db, now);
+    if (db !== databaseModule.getCurrentDatabase()) return [];
+    const internalReminders = this.getInternalRemindersFromDb(db, now);
     const pendingReminders: PendingReminder[] = [];
 
     for (const reminder of internalReminders) {
@@ -681,6 +709,7 @@ class TodoReminderModule implements Module {
   }
 
   destroy(): void {
+    this.generation += 1;
     this.stopChecking();
     this.remindedItems.clear();
   }

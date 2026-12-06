@@ -34,6 +34,8 @@ interface SchedulePreferences {
   /** 顶部快速添加上次落到的日历 */
   lastQuickAddCalendarId: number | null;
   mapProvider: MapProvider | null;
+  /** 法定节假日角标（休/班）：null = 按语言默认（中文开、英文关） */
+  showHolidayBadges: boolean | null;
 }
 
 const defaults: SchedulePreferences = {
@@ -48,6 +50,7 @@ const defaults: SchedulePreferences = {
   lastTodoGroupId: null,
   lastQuickAddCalendarId: null,
   mapProvider: null,
+  showHolidayBadges: null,
 };
 
 export function sanitizeSchedulePreferences(value: unknown): SchedulePreferences {
@@ -93,6 +96,8 @@ export function sanitizeSchedulePreferences(value: unknown): SchedulePreferences
       source.mapProvider === "baidu"
         ? source.mapProvider
         : null,
+    showHolidayBadges:
+      typeof source.showHolidayBadges === "boolean" ? source.showHolidayBadges : null,
   };
 }
 
@@ -120,6 +125,7 @@ interface ScheduleState extends SchedulePreferences {
   setLastTodoGroupId(id: number): void;
   setLastQuickAddCalendarId(id: number): void;
   setMapProvider(provider: MapProvider): void;
+  setShowHolidayBadges(show: boolean): void;
   toggleMergeMode(): void;
   toggleCalendarForMerge(id: number): void;
   resetSession(): void;
@@ -161,6 +167,7 @@ export const useScheduleStore = create<ScheduleState>()(
         setLastTodoGroupId: lastTodoGroupId => set({ lastTodoGroupId }),
         setLastQuickAddCalendarId: lastQuickAddCalendarId => set({ lastQuickAddCalendarId }),
         setMapProvider: mapProvider => set({ mapProvider }),
+        setShowHolidayBadges: showHolidayBadges => set({ showHolidayBadges }),
         toggleMergeMode: () =>
           set(state => ({
             mergeModeEnabled: !state.mergeModeEnabled,

@@ -38,6 +38,7 @@ import { usePeekStore } from "../peekStore";
 import { DROP_MINUTES, isTodoDrag, readTodoDrag, useScheduleTodo } from "../todoDrop";
 import { extractCalendarTag } from "../quickAdd";
 import { AllDayBar } from "./EventChips";
+import { EventContextMenu } from "./EventContextMenu";
 import { EventTitle, useEventDecor } from "./EventTitle";
 import { EventLocation } from "./EventLocation";
 import { useNowMinutes } from "./TimeGridParts";
@@ -219,13 +220,19 @@ export function DayColumn() {
         {markers.length > 0 && (
           <div className="flex flex-col gap-1 pb-2.5 pl-[70px]">
             {markers.map(event => (
-              <AllDayBar
+              <EventContextMenu
                 key={event.id}
                 event={event}
                 calendars={calendars}
                 decor={decorOf(event)}
-                onClick={() => peek(event)}
-              />
+              >
+                <AllDayBar
+                  event={event}
+                  calendars={calendars}
+                  decor={decorOf(event)}
+                  onClick={() => peek(event)}
+                />
+              </EventContextMenu>
             ))}
           </div>
         )}
@@ -415,47 +422,46 @@ function EventCard({
   useScheduleI18n();
 
   const fill = ledgerFill(item.phase);
+  const decor = decorOf(item.event);
   return (
-    <div
-      onClick={e => onPeek(item.event, e.currentTarget)}
-      // 计划描边取数据色；记录无描边，软底即边界
-      style={{ ...fill.style, borderColor: recorded ? "transparent" : PLAN_OUTLINE }}
-      className={cn(
-        "ease-tau-out hover:shadow-lift my-[3px] cursor-pointer rounded-[10px] border px-2.5 py-1.5 transition-shadow duration-200",
-        fill.className
-      )}
-    >
-      <EventTitle
-        event={item.event}
-        decor={decorOf(item.event)}
-        className="text-tau-body font-medium"
-      />
-      <span className="text-ink-2 font-tau-mono text-[11px] tabular-nums">
-        {formatTime(item.start)} – {formatTime(item.end)} ·{" "}
-        {calendars.find(c => c.id === item.event.calendarId)?.title}
-      </span>
-      <EventLocation event={item.event} className="text-ink-3 text-tau-meta" />
-      {focus && focus.length > 0 && (
-        // 专注细轨：整条 = 日程起止，实段 = 收进来的番茄
-        <div style={focusTone} className={cn("mt-1 flex items-center gap-2", TONE)}>
-          <div className="bg-track relative h-[3px] flex-1 overflow-hidden rounded-full">
-            {focus.map(span => {
-              const { offset, size } = spanPercent(span, item.start, item.end);
-              return (
-                <i
-                  key={span.start}
-                  className="absolute inset-y-0 rounded-full bg-[var(--cal)]"
-                  style={{ left: `${offset}%`, width: `${size}%` }}
-                />
-              );
-            })}
+    <EventContextMenu event={item.event} calendars={calendars} decor={decor}>
+      <div
+        onClick={e => onPeek(item.event, e.currentTarget)}
+        // 计划描边取数据色；记录无描边，软底即边界
+        style={{ ...fill.style, borderColor: recorded ? "transparent" : PLAN_OUTLINE }}
+        className={cn(
+          "ease-tau-out hover:shadow-lift my-[3px] cursor-pointer rounded-[10px] border px-2.5 py-1.5 transition-shadow duration-200",
+          fill.className
+        )}
+      >
+        <EventTitle event={item.event} decor={decor} className="text-tau-body font-medium" />
+        <span className="text-ink-2 font-tau-mono text-[11px] tabular-nums">
+          {formatTime(item.start)} – {formatTime(item.end)} ·{" "}
+          {calendars.find(c => c.id === item.event.calendarId)?.title}
+        </span>
+        <EventLocation event={item.event} className="text-ink-3 text-tau-meta" />
+        {focus && focus.length > 0 && (
+          // 专注细轨：整条 = 日程起止，实段 = 收进来的番茄
+          <div style={focusTone} className={cn("mt-1 flex items-center gap-2", TONE)}>
+            <div className="bg-track relative h-[3px] flex-1 overflow-hidden rounded-full">
+              {focus.map(span => {
+                const { offset, size } = spanPercent(span, item.start, item.end);
+                return (
+                  <i
+                    key={span.start}
+                    className="absolute inset-y-0 rounded-full bg-[var(--cal)]"
+                    style={{ left: `${offset}%`, width: `${size}%` }}
+                  />
+                );
+              })}
+            </div>
+            <span className="text-ink-3 font-tau-mono shrink-0 text-[10.5px] tabular-nums">
+              {scheduleFormat.focus(focusMinutes(focus))}
+            </span>
           </div>
-          <span className="text-ink-3 font-tau-mono shrink-0 text-[10.5px] tabular-nums">
-            {scheduleFormat.focus(focusMinutes(focus))}
-          </span>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </EventContextMenu>
   );
 }
 

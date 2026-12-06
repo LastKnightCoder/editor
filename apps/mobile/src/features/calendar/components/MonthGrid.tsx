@@ -16,11 +16,17 @@ type MonthGridProps = {
   today: number;
   events: CalendarEvent[];
   expanded: boolean;
+  holidayBadges?: Record<string, "off" | "work">;
   resolveColor: (event: CalendarEvent) => string;
   onSelectDate: (date: number) => void;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+function holidayDateKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 function MonthGridImpl({
   anchorDate,
@@ -28,10 +34,11 @@ function MonthGridImpl({
   today,
   events,
   expanded,
+  holidayBadges,
   resolveColor,
   onSelectDate,
 }: MonthGridProps) {
-  const { locale } = useCalendarI18n();
+  const { t, locale } = useCalendarI18n();
   const cells = getMonthGrid(anchorDate);
   // 折叠态只渲染选中周行；selectedDate 不在当前网格（翻月后）时按周起始差定位并夹回网格，
   // 避免 findIndex = -1 折叠出空白
@@ -69,6 +76,7 @@ function MonthGridImpl({
           const timedCount = dayEvents.filter(event => !event.allDay).length;
           const dots = eventDotsForDay(events, cell.date, resolveColor);
           const moreCount = timedCount - dots.length;
+          const holidayKind = holidayBadges?.[holidayDateKey(cell.date)];
           return (
             <button
               key={cell.date}
@@ -76,8 +84,18 @@ function MonthGridImpl({
               onClick={() => onSelectDate(cell.date)}
               aria-label={formatDayHead(cell.date, locale).day}
               aria-pressed={isSelected}
-              className="flex h-[62px] cursor-pointer flex-col items-center pt-1.5"
+              className="relative flex h-[62px] cursor-pointer flex-col items-center pt-1.5"
             >
+              {holidayKind && (
+                <span
+                  aria-hidden
+                  className={`pointer-events-none absolute top-0.5 right-1 rounded-[3px] px-[3px] py-px text-[8.5px] leading-none font-bold ${
+                    holidayKind === "off" ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"
+                  } ${cell.inAnchorMonth ? "" : "opacity-55"}`}
+                >
+                  {t(holidayKind === "off" ? "holiday.off" : "holiday.work")}
+                </span>
+              )}
               {/* 数字盒固定 26px（保证各周行高一致），高亮圆画到盒外一圈 36px：
                   26px 的圆紧贴两位数，选中/今天看起来像"字把圆撑满了"。
                   圆底 = 6 + 26 + 5 = 37，故彩点行下移到 40 才留得下 3px 间隙，

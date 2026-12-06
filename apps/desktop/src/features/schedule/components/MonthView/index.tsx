@@ -10,16 +10,57 @@
 import { scheduleText, scheduleValue, scheduleFormat, useScheduleI18n } from "../../i18n";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Dialog, DialogBody, cn, toast } from "@tau/ui";
+import { addCalendarDays, calendarDayDifference } from "@tau/shared/calendar-utils";
+import { promptAppUpgradeFromError } from "@/app/upgradePromptStore";
+import type { CalendarEvent, UpdateCalendarEvent } from "@/types";
 import { useScheduleStore } from "../../uiStore";
-import { useCalendarCatalog, useCalendarEvents } from "../../queries";
+import { useCalendarCatalog, useCalendarEvents, useScheduleMutations } from "../../queries";
+import { isEditableEvent } from "../../eventTone";
 import { useDateRangeDrag } from "@/hooks/useDateRangeDrag";
 import { getDateStart, getMonthGridRange, isToday } from "@/utils/calendar";
 import { assignMonthViewLevels, type MonthEventSpan } from "@/utils/eventLayoutAlgorithm";
 import { usePeekStore } from "../../peekStore";
+import {
+  holidayDateKey,
+  resolveShowHolidayBadges,
+  useCalendarHolidays,
+} from "../../useCalendarHolidays";
+import { RecurrenceScopeDialog } from "../EventDialog/EventRecurrenceField";
 import { AllDayBar, TimedChip } from "../EventChips";
+import { EventContextMenu } from "../EventContextMenu";
 import { useEventDecor } from "../EventTitle";
 import { AgendaRow } from "../AgendaRow";
 import { isTodoDrag, readTodoDrag, useScheduleTodo } from "../../todoDrop";
+
+const EVENT_DRAG_TYPE = "application/x-tau-calendar-event";
+
+interface EventDragPayload {
+  eventId: number;
+  anchorDay: number;
+}
+
+const isEventDrag = (e: DragEvent) =>
+  Array.from(e.dataTransfer?.types ?? []).includes(EVENT_DRAG_TYPE);
+
+function readEventDrag(e: DragEvent): EventDragPayload | null {
+  try {
+    const raw = e.dataTransfer.getData(EVENT_DRAG_TYPE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<EventDragPayload>;
+    if (
+      typeof parsed.eventId === "number" &&
+      Number.isInteger(parsed.eventId) &&
+      parsed.eventId > 0 &&
+      typeof parsed.anchorDay === "number" &&
+      Number.isFinite(parsed.anchorDay)
+    ) {
+      return { eventId: parsed.eventId, anchorDay: parsed.anchorDay };
+    }
+  } catch {
+    /* 忽略无效拖拽数据 */
+  }
+  return null;
+}
 
 /** 日期行高度（事件条从这里往下排） */
 const DATE_AREA = 32;
@@ -54,20 +95,27 @@ function spansBetween(startIndex: number, endIndex: number) {
 }
 
 const MonthView = () => {
-  useScheduleI18n();
+  const { locale } = useScheduleI18n();
 
   const currentDate = useScheduleStore(s => s.currentDate);
+  const showHolidayPref = useScheduleStore(s => s.showHolidayBadges);
   const { calendars } = useCalendarCatalog();
   const editingEvent = useScheduleStore(s => s.editingEvent);
   const { setEditingEvent, setCurrentDate } = useScheduleStore.getState();
   const peek = usePeekStore(s => s.peek);
   const { events } = useCalendarEvents();
+  const { updateEvent, updateRecurringEvent } = useScheduleMutations();
   const decorOf = useEventDecor(events);
   const scheduleTodo = useScheduleTodo();
 
   const [dropDay, setDropDay] = useState<number | null>(null);
   const [moreDay, setMoreDay] = useState<number | null>(null);
   const [pending, setPending] = useState<{ start: number; end: number } | null>(null);
+  const [recurringDrag, setRecurringDrag] = useState<{
+    event: CalendarEvent;
+    next: UpdateCalendarEvent;
+  } | null>(null);
+  const draggingEventRef = useRef<EventDragPayload | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerHeight, setContainerHeight] = useState(0);
 
@@ -99,20 +147,28 @@ const MonthView = () => {
     );
     return { grid: cells, totalRows: range.rows };
   }, [year, month]);
+  const showHolidayBadges = resolveShowHolidayBadges(showHolidayPref, locale);
+  const holidayBadges = useCalendarHolidays(
+    [new Date(grid[0]).getFullYear(), new Date(grid[grid.length - 1]).getFullYear()],
+    showHolidayBadges
+  );
   const gridIndex = (ts: number) => grid.indexOf(getDateStart(ts));
 
   useEffect(() => {
-    const clearDrop = () => setDropDay(null);
+    const clearDrop = () => {
+      setDropDay(null);
+      draggingEventRef.current = null;
+    };
     clearDrop();
     document.addEventListener("dragend", clearDrop);
     return () => document.removeEventListener("dragend", clearDrop);
   }, [year, month]);
 
-  // 日程条覆盖日期格，落点按整个网格坐标计算，避免依赖事件目标。
-  const dayAtDrop = (e: DragEvent<HTMLDivElement>): number | null => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+  const dayAtClientPoint = (clientX: number, clientY: number): number | null => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
     if (
       rect.width <= 0 ||
       rect.height <= 0 ||
@@ -125,6 +181,40 @@ const MonthView = () => {
     const col = Math.floor((x / rect.width) * 7);
     const row = Math.floor((y / rect.height) * totalRows);
     return grid[row * 7 + col] ?? null;
+  };
+
+  // 日程条覆盖日期格，落点按整个网格坐标计算，避免依赖事件目标。
+  const dayAtDrop = (e: DragEvent<HTMLDivElement>): number | null =>
+    dayAtClientPoint(e.clientX, e.clientY);
+
+  const commitEventMove = (payload: EventDragPayload, targetDay: number) => {
+    const event = (events ?? []).find(ev => ev.id === payload.eventId);
+    if (!event || !isEditableEvent(event, calendars)) return;
+    const deltaDays = calendarDayDifference(payload.anchorDay, targetDay);
+    if (!deltaDays) return;
+    const nextStartDate = addCalendarDays(getDateStart(event.startDate), deltaDays);
+    const nextEndDate =
+      event.endDate != null ? addCalendarDays(getDateStart(event.endDate), deltaDays) : null;
+    const nextEvent: UpdateCalendarEvent = {
+      ...event,
+      startDate: nextStartDate,
+      endDate: nextEndDate,
+    };
+    if (event.recurrence && !event.isRecurringOverride) {
+      setRecurringDrag({ event, next: nextEvent });
+      return;
+    }
+    void updateEvent(nextEvent).catch(error => {
+      if (
+        promptAppUpgradeFromError(error, {
+          reason: "calendar-timezone-drag",
+          context: event.title,
+        })
+      ) {
+        return;
+      }
+      toast.error(scheduleText("feedback.adjustFailed"));
+    });
   };
 
   const eventsOfDay = (day: number) =>
@@ -232,6 +322,24 @@ const MonthView = () => {
 
   return (
     <div className="flex h-full flex-col pt-1 pr-[18px] pb-4 pl-1.5">
+      <RecurrenceScopeDialog
+        open={recurringDrag !== null}
+        mode="edit"
+        title={recurringDrag?.event.title}
+        onClose={() => setRecurringDrag(null)}
+        onSelect={scope => {
+          const pendingMove = recurringDrag;
+          setRecurringDrag(null);
+          if (!pendingMove) return;
+          void updateRecurringEvent({
+            masterId: pendingMove.event.recurringMasterId ?? pendingMove.event.id,
+            occurrenceDate: pendingMove.event.occurrenceDate ?? pendingMove.event.startDate,
+            expectedUpdateTime: pendingMove.event.updateTime,
+            scope,
+            event: pendingMove.next,
+          }).catch(() => toast.error(scheduleText("feedback.adjustFailed")));
+        }}
+      />
       <div className="grid flex-none grid-cols-7 pt-2 pb-1.5">
         {WEEKDAYS.map(day => (
           <span key={day} className="text-ink-3 pl-2.5 text-[12px]">
@@ -246,25 +354,37 @@ const MonthView = () => {
         className="relative grid min-h-0 flex-1 grid-cols-7"
         style={{ gridTemplateRows: `repeat(${totalRows}, minmax(0, 1fr))` }}
         onDragOver={e => {
-          if (!isTodoDrag(e)) return;
+          const todoDrag = isTodoDrag(e);
+          const eventDrag = !todoDrag && (isEventDrag(e) || draggingEventRef.current !== null);
+          if (!todoDrag && !eventDrag) return;
           const day = dayAtDrop(e);
           setDropDay(day);
           if (day === null) return;
           e.preventDefault();
           e.stopPropagation();
-          e.dataTransfer.dropEffect = "copy";
+          e.dataTransfer.dropEffect = todoDrag ? "copy" : "move";
         }}
         onDragLeave={e => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropDay(null);
         }}
         onDrop={e => {
           setDropDay(null);
-          if (!isTodoDrag(e)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const todoId = readTodoDrag(e);
-          const day = dayAtDrop(e);
-          if (todoId !== null && day !== null) void scheduleTodo(todoId, day, null);
+          if (isTodoDrag(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            const todoId = readTodoDrag(e);
+            const day = dayAtDrop(e);
+            if (todoId !== null && day !== null) void scheduleTodo(todoId, day, null);
+            return;
+          }
+          if (isEventDrag(e) || draggingEventRef.current !== null) {
+            e.preventDefault();
+            e.stopPropagation();
+            const payload = readEventDrag(e) ?? draggingEventRef.current;
+            draggingEventRef.current = null;
+            const day = dayAtDrop(e);
+            if (payload !== null && day !== null) commitEventMove(payload, day);
+          }
         }}
       >
         {grid.map((day, index) => {
@@ -283,6 +403,8 @@ const MonthView = () => {
           ).size;
           const moreCount = eventsOfDay(day).length - shown;
 
+          const holidayKind = showHolidayBadges ? holidayBadges[holidayDateKey(day)] : undefined;
+
           return (
             <div
               key={day}
@@ -300,7 +422,7 @@ const MonthView = () => {
                 dropDay === day ? "bg-accent-soft" : selected ? "bg-selected" : "hover:bg-hover"
               )}
             >
-              <div className="flex h-[30px] items-center px-2 pt-1">
+              <div className="flex h-[30px] items-center justify-between px-2 pt-1">
                 <span
                   className={cn(
                     "font-tau-mono grid h-[22px] min-w-[22px] place-items-center rounded-full px-[5px] text-[12px] tabular-nums",
@@ -310,6 +432,17 @@ const MonthView = () => {
                 >
                   {new Date(day).getDate()}
                 </span>
+                {holidayKind && (
+                  <span
+                    className={cn(
+                      "inline-flex h-[16px] items-center rounded-[4px] px-1 text-[10px] leading-none font-medium",
+                      holidayKind === "off" ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn",
+                      outside && "opacity-55"
+                    )}
+                  >
+                    {scheduleText(holidayKind === "off" ? "holiday.off" : "holiday.work")}
+                  </span>
+                )}
               </div>
               <div className="flex-1" />
               {moreCount > 0 && (
@@ -332,6 +465,7 @@ const MonthView = () => {
         {/* 事件层：全天 / 跨天 = 软底色条；单日定时 = 色点 + 时间 */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           {rowLayout.map(({ event, span, level }) => {
+            const editable = isEditableEvent(event, calendars);
             const common = {
               event,
               calendars,
@@ -339,19 +473,45 @@ const MonthView = () => {
               onClick: () => peek(event),
               className: "pointer-events-auto absolute",
               style: { ...barPosition(span, level), zIndex: 10 + level },
+              draggable: editable,
+              onDragStart: editable
+                ? (e: DragEvent<HTMLDivElement>) => {
+                    e.stopPropagation();
+                    const anchorDay =
+                      dayAtClientPoint(e.clientX, e.clientY) ?? getDateStart(event.startDate);
+                    const payload: EventDragPayload = { eventId: event.id, anchorDay };
+                    draggingEventRef.current = payload;
+                    e.dataTransfer.setData(EVENT_DRAG_TYPE, JSON.stringify(payload));
+                    e.dataTransfer.effectAllowed = "move";
+                  }
+                : undefined,
+              onDragEnd: editable
+                ? () => {
+                    draggingEventRef.current = null;
+                    setDropDay(null);
+                  }
+                : undefined,
             };
             const multiDay =
               event.endDate !== null &&
               getDateStart(event.endDate) !== getDateStart(event.startDate);
-            return event.allDay || multiDay ? (
-              <AllDayBar
+            return (
+              <EventContextMenu
                 key={`${event.id}-${span.row}`}
-                {...common}
-                continuesLeft={span.spanType === "middle" || span.spanType === "end"}
-                continuesRight={span.spanType === "middle" || span.spanType === "start"}
-              />
-            ) : (
-              <TimedChip key={`${event.id}-${span.row}`} {...common} />
+                event={event}
+                calendars={calendars}
+                decor={common.decor}
+              >
+                {event.allDay || multiDay ? (
+                  <AllDayBar
+                    {...common}
+                    continuesLeft={span.spanType === "middle" || span.spanType === "end"}
+                    continuesRight={span.spanType === "middle" || span.spanType === "start"}
+                  />
+                ) : (
+                  <TimedChip {...common} />
+                )}
+              </EventContextMenu>
             );
           })}
 
@@ -384,16 +544,22 @@ const MonthView = () => {
         <DialogBody>
           <div className="-mx-2.5 flex flex-col gap-0.5">
             {moreList.map(event => (
-              <AgendaRow
+              <EventContextMenu
                 key={event.id}
                 event={event}
                 calendars={calendars}
                 decor={decorOf(event)}
-                onClick={() => {
-                  setMoreDay(null);
-                  peek(event);
-                }}
-              />
+              >
+                <AgendaRow
+                  event={event}
+                  calendars={calendars}
+                  decor={decorOf(event)}
+                  onClick={() => {
+                    setMoreDay(null);
+                    peek(event);
+                  }}
+                />
+              </EventContextMenu>
             ))}
           </div>
         </DialogBody>

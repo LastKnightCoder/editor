@@ -19,9 +19,15 @@ vi.mock("@/components/FadeScroll", () => ({
 }));
 vi.mock("@/features/todos/queries", () => ({
   useTodoSnapshot: () => ({ snapshot: mocks.snapshot, loading: false }),
-  useTodoMutations: () => ({ setCompleted: mocks.setCompleted }),
+  useTodoMutations: () => ({
+    setCompleted: mocks.setCompleted,
+    createFromQuickAdd: vi.fn(),
+  }),
 }));
-vi.mock("../queries", () => ({ useTodoSchedules: () => mocks.schedules }));
+vi.mock("../queries", () => ({
+  useTodoSchedules: () => mocks.schedules,
+  useScheduleMutations: () => ({ scheduleTodo: vi.fn(), deleteEvent: vi.fn() }),
+}));
 
 import { TodoPanel } from "../components/TodoPanel";
 import { TODO_DRAG_TYPE } from "@/features/todos/model";

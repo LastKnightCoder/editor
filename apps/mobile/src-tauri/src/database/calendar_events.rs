@@ -246,7 +246,7 @@ pub async fn calendar_event_get_by_date_range(
     }
     let needs_holidays = {
         let conn = schema::open_active_database(&app)?;
-        conn.query_row("SELECT EXISTS(SELECT 1 FROM todo_recurrence r JOIN todo_item t ON t.id = r.todo_item_id WHERE r.exclude_holidays = 1 AND t.type = 'recurring' AND t.is_archived = 0)", [], |row| row.get::<_, bool>(0))
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM todo_recurrence r JOIN todo_item t ON t.id = r.todo_item_id WHERE r.exclude_holidays = 1 AND t.type = 'recurring' AND t.is_archived = 0) OR EXISTS(SELECT 1 FROM calendar_event_recurrence WHERE exclude_holidays = 1)", [], |row| row.get::<_, bool>(0))
             .map_err(|e| db_err("CALENDAR_EVENT_QUERY_FAILED", "check holiday rules", e))?
     };
     let holidays = if needs_holidays {
@@ -323,13 +323,15 @@ pub async fn calendar_event_get_by_date_range(
 
     // 整个范围查询原子物化：任何一条失败都回滚，避免向用户呈现部分成功的空日程。
     let mut events = static_events;
-    let recurring_expanded = super::calendar_recurrence::expand_recurring_events_in_tx(
-        &tx,
-        payload.start_date,
-        payload.end_date,
-        static_ids.as_deref(),
-        payload.time_zone,
-    )?;
+    let recurring_expanded =
+        super::calendar_recurrence::expand_recurring_events_in_tx_with_holidays(
+            &tx,
+            payload.start_date,
+            payload.end_date,
+            static_ids.as_deref(),
+            payload.time_zone,
+            Some(&holidays),
+        )?;
     events.extend(recurring_expanded);
     let should_materialize = filter_ids
         .as_ref()

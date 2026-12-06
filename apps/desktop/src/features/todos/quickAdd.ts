@@ -10,7 +10,12 @@
  */
 
 import type { RecurrenceType, TodoGroup, TodoPriority } from "@/types";
-import { extractDateTime } from "@/utils/quickDateTime";
+import {
+  extractDateTime,
+  extractRecurrence,
+  matchQuickText,
+  removeQuickText,
+} from "@/utils/quickDateTime";
 import { DAY_MS, startOfDay } from "@/utils/dayWords";
 
 export interface QuickAddRecurrence {
@@ -41,8 +46,6 @@ export interface QuickAddResult {
 /** 回显用的种类：写了时段的是「安排」 */
 export const quickAddKind = (parsed: QuickAddResult) =>
   parsed.schedule ? ("scheduled" as const) : parsed.type;
-
-const WEEKDAY: Record<string, number> = { 日: 0, 天: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
 
 const PRIORITY_PATTERNS: Array<{ re: RegExp; value: TodoPriority }> = [
   { re: /(?:^|\s)(?:[!！]高|p1|P1|!!!)(?=\s|$)/, value: "high" },
@@ -82,29 +85,19 @@ export function parseQuickAdd(
   });
 
   let groupId: number | null = null;
-  const tag = rest.match(/[#＃](\S+)/);
+  const tag = matchQuickText(rest, /[#＃](\S+)/);
   if (tag) {
     const hit = groups.find(g => g.title.includes(tag[1]) || tag[1].includes(g.title));
     // 未命中的 #词保留在标题里
     if (hit) {
       groupId = hit.id;
-      rest = rest.replace(tag[0], " ");
+      rest = removeQuickText(rest, tag);
     }
   }
 
-  let recurrence: QuickAddRecurrence | null = null;
-  let m: RegExpMatchArray | null;
-  if (take(/每天|每日/)) recurrence = { type: "daily" };
-  else if (take(/工作日/)) recurrence = { type: "weekdays" };
-  else if ((m = take(/每周([一二三四五六日天、,，]+)/)))
-    recurrence = {
-      type: "weekly",
-      weekdays: [...new Set([...m[1].replace(/[、,，]/g, "")].map(c => WEEKDAY[c]))],
-    };
-  else if ((m = take(/每月\s?(\d{1,2})\s?[号日]/)))
-    recurrence = { type: "monthly", monthDay: Math.min(31, Math.max(1, Number(m[1]))) };
-
-  const dt = extractDateTime(rest, new Date(now));
+  const rec = extractRecurrence(rest);
+  const recurrence: QuickAddRecurrence | null = rec.recurrence;
+  const dt = extractDateTime(rec.rest, new Date(now));
   const title = dt.rest.replace(/\s+/g, " ").trim();
   const today = startOfDay(now);
   const at = (base: number, minutes: number) => base + minutes * 60_000;

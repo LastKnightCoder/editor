@@ -206,6 +206,10 @@ export function ensureMainSchema(db: Database.Database): void {
             ["cycle_round", "INTEGER"],
           ],
         ],
+        [
+          "calendar_event_recurrence",
+          [["exclude_holidays", "INTEGER NOT NULL DEFAULT 0 CHECK(exclude_holidays IN (0,1))"]],
+        ],
         ["video_notes", VIDEO_NOTE_META_COLUMNS],
         ["audio_note_sources", AUDIO_NOTE_META_COLUMNS],
         ["pdfs", PDF_META_COLUMNS],

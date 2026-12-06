@@ -80,6 +80,7 @@ import { TodoDrawer } from "../components/TodoDrawer";
 import { GroupDot, PRIORITY_TONE, PriorityIcon } from "../components/TodoBits";
 import { ActiveFilterStrip, TodoFilterPopover } from "../components/TodoFilterPopover";
 import { useAppContextProvider } from "@/hooks/useAppContextProvider";
+import { usePageShortcuts } from "@/features/shortcuts/usePageShortcuts";
 import { readSavedGroupFilter, readSavedMode, saveGroupFilter, saveMode } from "../preferences";
 import type { DocTaskItem, DocTaskSource } from "@/types/doc-tasks";
 import {
@@ -154,12 +155,16 @@ export function TodosView() {
   const setGroupFilter = (groupId: number) =>
     navigator.push("todos", { id: groupId ? String(groupId) : "" });
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [focusedId, setFocusedId] = useState<number | null>(null);
   const [todayOpen, setTodayOpen] = useState(false);
   const [priorityFilters, setPriorityFilters] = useState<Set<TodoPriority>>(() => new Set());
   const [tagFilters, setTagFilters] = useState<Set<string>>(() => new Set());
   const [groupDialog, setGroupDialog] = useState<{ group: TodoGroup | null } | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [visibleIds, setVisibleIds] = useState<number[]>([]);
+  useEffect(() => {
+    setFocusedId(current => (current != null && visibleIds.includes(current) ? current : null));
+  }, [visibleIds]);
   const [batchSelectedIds, setBatchSelectedIds] = useState<Set<number>>(() => new Set());
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchTagOpen, setBatchTagOpen] = useState(false);
@@ -477,6 +482,88 @@ export function TodosView() {
     lastBatchAnchorRef.current = id;
   };
 
+  const shortcutActionsRef = useRef<{
+    toggle(entry: TodoEntry): void;
+    reschedule(entry: TodoEntry, day: number): void;
+  } | null>(null);
+
+  usePageShortcuts(
+    "todos",
+    event => {
+      if (docView || !snapshot) return;
+      const key = event.key.toLowerCase();
+      if (key === "n") {
+        event.preventDefault();
+        quickAddRef.current?.focus();
+        return;
+      }
+      if (visibleIds.length === 0) return;
+
+      const moveFocus = (delta: number) => {
+        event.preventDefault();
+        const anchor = focusedId ?? selectedId;
+        const currentIdx = anchor != null ? visibleIds.indexOf(anchor) : -1;
+        const nextIdx =
+          currentIdx === -1
+            ? delta > 0
+              ? 0
+              : visibleIds.length - 1
+            : (currentIdx + delta + visibleIds.length) % visibleIds.length;
+        const nextId = visibleIds[nextIdx];
+        setFocusedId(nextId);
+        requestAnimationFrame(() => {
+          agendaAnchor.current
+            ?.querySelector<HTMLElement>(`[data-row-id="${nextId}"]`)
+            ?.scrollIntoView({ block: "nearest" });
+        });
+      };
+
+      if (key === "j" || event.key === "ArrowDown") {
+        moveFocus(1);
+        return;
+      }
+      if (key === "k" || event.key === "ArrowUp") {
+        moveFocus(-1);
+        return;
+      }
+
+      const activeId = focusedId ?? selectedId;
+      if (activeId == null || !visibleIds.includes(activeId)) return;
+      const entry = snapshot.byId.get(activeId);
+      if (!entry) return;
+
+      if (event.key === " ") {
+        event.preventDefault();
+        shortcutActionsRef.current?.toggle(entry);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        setSelectedDocKey(null);
+        setSelectedId(entry.id);
+      } else if (key === "1" || key === "2" || key === "3" || key === "0") {
+        event.preventDefault();
+        const priorityMap: Record<string, TodoPriority> = {
+          "1": "high",
+          "2": "medium",
+          "3": "low",
+          "0": "none",
+        };
+        void mutations.updateItem(entry, { priority: priorityMap[key] });
+      } else if (key === "t") {
+        event.preventDefault();
+        if (entry.type === "recurring") return;
+        shortcutActionsRef.current?.reschedule(entry, startOfDay(now));
+      } else if (key === "d") {
+        event.preventDefault();
+        if (entry.type === "recurring") return;
+        setCustomReschedule({ kind: "single", entry });
+      } else if (key === "x") {
+        event.preventDefault();
+        toggleBatchSelect(entry.id);
+      }
+    },
+    !docView
+  );
+
   // AI 上下文：当前打开的待办详情（selectedId 经 ref 保鲜，详情抽屉关闭时返回 null）
   useAppContextProvider("todo-detail", t("context.details"), () => {
     if (selectedId == null || !snapshot) return null;
@@ -561,6 +648,7 @@ export function TodosView() {
       void mutations.updateItem(entry, { type: "deadline", dueAt: day });
     }
   };
+  shortcutActionsRef.current = { toggle, reschedule };
 
   const createFromQuickAdd = async (parsed: QuickAddResult, groupId: number) => {
     try {
@@ -939,7 +1027,9 @@ export function TodosView() {
                   now={now}
                   showGroup={mode !== "group" && groupFilter === 0}
                   selectedId={selectedId}
+                  focusedId={focusedId}
                   onOpen={entry => {
+                    setFocusedId(entry.id);
                     setSelectedDocKey(null);
                     setSelectedId(entry.id);
                   }}

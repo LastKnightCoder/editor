@@ -17,6 +17,57 @@ import type { SqliteRow } from "../../types/table";
 import ItemReminderTable from "./item-reminder";
 import ContentTable from "./content";
 import CalendarEventNoteLinkTable from "./calendar-event-note-link";
+import holidayService from "../holiday-service";
+
+export async function prepareRecurringEventHolidays(
+  db: Database.Database,
+  rangeStart: number,
+  rangeEnd: number
+): Promise<void> {
+  const rules = db
+    .prepare(
+      `SELECT e.start_date, e.end_date, r.max_occurrences
+     FROM calendar_event e JOIN calendar_event_recurrence r ON r.event_id=e.id
+     WHERE r.exclude_holidays=1`
+    )
+    .all() as Array<{
+    start_date: number;
+    end_date: number | null;
+    max_occurrences: number | null;
+  }>;
+  if (!rules.length) return;
+  let start = rangeStart;
+  for (const rule of rules) {
+    const span =
+      rule.end_date == null
+        ? 0
+        : Math.max(0, calendarDayDifference(rule.start_date, rule.end_date));
+    start = Math.min(start, addCalendarDays(rangeStart, -span));
+    if (rule.max_occurrences != null) start = Math.min(start, rule.start_date);
+  }
+  await holidayService.preloadHolidayYears(start, rangeEnd);
+}
+
+function eventOccurrencesInRange(
+  rule: CalendarEventRecurrence,
+  masterStartDate: number,
+  rangeStart: number,
+  rangeEnd: number
+): number[] {
+  const sets = rule.excludeHolidays
+    ? holidayService.cachedHolidaySets(
+        rule.maxOccurrences != null ? Math.min(masterStartDate, rangeStart) : rangeStart,
+        rangeEnd
+      )
+    : undefined;
+  return calendarOccurrencesInRange(
+    { ...rule, startDate: masterStartDate },
+    rangeStart,
+    rangeEnd,
+    sets?.holidays,
+    sets ? { holidayBehavior: "skip", workdays: sets.workdays } : undefined
+  );
+}
 
 function parseWeekdays(raw: unknown): number[] | null {
   if (typeof raw !== "string" || !raw) return null;
@@ -42,6 +93,7 @@ export function parseEventRecurrenceRow(row: SqliteRow): CalendarEventRecurrence
     yearDay: (row.year_day as number | null) ?? null,
     endDate: (row.end_date as number | null) ?? null,
     maxOccurrences: (row.max_occurrences as number | null) ?? null,
+    excludeHolidays: Boolean(row.exclude_holidays),
   };
 }
 
@@ -73,8 +125,8 @@ export function upsertEventRecurrence(
     rule.weekdays && rule.weekdays.length > 0 ? JSON.stringify(rule.weekdays) : null;
   db.prepare(
     `INSERT INTO calendar_event_recurrence
-      (event_id, type, interval, weekdays, month_day, month_nth, month_weekday, year_month, year_day, end_date, max_occurrences, create_time, update_time)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (event_id, type, interval, weekdays, month_day, month_nth, month_weekday, year_month, year_day, end_date, max_occurrences, exclude_holidays, create_time, update_time)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(event_id) DO UPDATE SET
       type = excluded.type,
       interval = excluded.interval,
@@ -86,6 +138,7 @@ export function upsertEventRecurrence(
       year_day = excluded.year_day,
       end_date = excluded.end_date,
       max_occurrences = excluded.max_occurrences,
+      exclude_holidays = excluded.exclude_holidays,
       update_time = excluded.update_time`
   ).run(
     eventId,
@@ -99,6 +152,7 @@ export function upsertEventRecurrence(
     rule.yearDay ?? null,
     rule.endDate ?? null,
     rule.maxOccurrences ?? null,
+    rule.excludeHolidays ? 1 : 0,
     now,
     now
   );
@@ -184,7 +238,8 @@ export function expandRecurringCalendarEvents(
       r.weekdays AS rec_weekdays, r.month_day AS rec_month_day,
       r.month_nth AS rec_month_nth, r.month_weekday AS rec_month_weekday,
       r.year_month AS rec_year_month, r.year_day AS rec_year_day,
-      r.end_date AS rec_end_date, r.max_occurrences AS rec_max_occurrences
+      r.end_date AS rec_end_date, r.max_occurrences AS rec_max_occurrences,
+      r.exclude_holidays AS rec_exclude_holidays
     FROM calendar_event e
     JOIN calendar_event_recurrence r ON r.event_id = e.id
     LEFT JOIN content_snapshots c ON e.detail_content_id = c.id
@@ -237,26 +292,16 @@ export function expandRecurringCalendarEvents(
       yearDay: (row.rec_year_day as number | null) ?? null,
       endDate: (row.rec_end_date as number | null) ?? null,
       maxOccurrences: (row.rec_max_occurrences as number | null) ?? null,
+      excludeHolidays: Boolean(row.rec_exclude_holidays),
     };
 
     const spanDays =
       master.endDate != null
         ? Math.max(0, calendarDayDifference(master.startDate, master.endDate))
         : 0;
-    const occDates = calendarOccurrencesInRange(
-      {
-        type: recurrence.type,
-        interval: recurrence.interval,
-        startDate: master.startDate,
-        endDate: recurrence.endDate,
-        maxOccurrences: recurrence.maxOccurrences,
-        weekdays: recurrence.weekdays,
-        monthDay: recurrence.monthDay,
-        monthNth: recurrence.monthNth,
-        monthWeekday: recurrence.monthWeekday,
-        yearMonth: recurrence.yearMonth,
-        yearDay: recurrence.yearDay,
-      },
+    const occDates = eventOccurrencesInRange(
+      recurrence,
+      master.startDate,
       addCalendarDays(startDate, -spanDays),
       endDate
     );
@@ -306,11 +351,9 @@ function assertOccurrence(
   if (
     !rule ||
     (expectedUpdateTime !== undefined && expectedUpdateTime !== master.updateTime) ||
-    !calendarOccurrencesInRange(
-      { ...rule, startDate: master.startDate },
-      occurrenceDate,
+    !eventOccurrencesInRange(rule, master.startDate, occurrenceDate, occurrenceDate).includes(
       occurrenceDate
-    ).includes(occurrenceDate) ||
+    ) ||
     db
       .prepare("SELECT 1 FROM calendar_event_exception WHERE event_id = ? AND occurrence_date = ?")
       .get(master.id, occurrenceDate)
@@ -436,8 +479,9 @@ export function applyRecurringUpdate(
         nextRule?.maxOccurrences != null &&
         nextRule.maxOccurrences === existingRule.maxOccurrences
       ) {
-        const consumed = calendarOccurrencesInRange(
-          { ...existingRule, startDate: master.startDate },
+        const consumed = eventOccurrencesInRange(
+          existingRule,
+          master.startDate,
           master.startDate,
           cutoff
         ).length;

@@ -131,6 +131,7 @@ export function EventRecurrenceSheet({
                   interval: value?.interval ?? 1,
                   endDate: value?.endDate ?? null,
                   maxOccurrences: value?.maxOccurrences ?? null,
+                  excludeHolidays: value?.excludeHolidays ?? false,
                 });
               }}
               className={`flex items-center justify-between rounded-[12px] border px-3.5 py-3 text-left text-[13.5px] font-semibold ${preset.key === activeKey ? "border-accent bg-accent-soft text-accent-text" : "border-line-2 bg-surface text-ink-1"}`}
@@ -224,6 +225,27 @@ export function EventRecurrenceSheet({
                   </div>
                 </>
               )}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(value.excludeHolidays)}
+                onClick={() => onChange({ ...value, excludeHolidays: !value.excludeHolidays })}
+                className="border-line-2 bg-surface flex items-center justify-between rounded-[12px] border px-3 py-2.5 text-sm"
+              >
+                <span className="text-ink-1">{t("recurrence.excludeHolidays")}</span>
+                <span
+                  aria-hidden
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                    value.excludeHolidays ? "bg-accent" : "bg-line-1"
+                  }`}
+                >
+                  <span
+                    className={`bg-surface h-4 w-4 rounded-full shadow transition-transform ${
+                      value.excludeHolidays ? "translate-x-[18px]" : "translate-x-[2px]"
+                    }`}
+                  />
+                </span>
+              </button>
               <div aria-label={t("recurrence.end")} className="flex flex-wrap gap-1.5">
                 {(["never", "date", "count"] as const).map(mode => (
                   <button

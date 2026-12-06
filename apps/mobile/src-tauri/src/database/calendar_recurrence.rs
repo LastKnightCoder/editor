@@ -11,6 +11,7 @@ use super::calendar_events::{
 use super::calendar_types::{
     CalendarEventDto, CreateCalendarEventPayload, UpdateCalendarEventPayload,
 };
+use crate::database::calendar_holidays::{cached_holidays_snapshot, HolidayDays};
 use crate::database::calendar_time::CalendarTimeZone;
 use crate::database::common::{db_err, now_millis, trigger_reconcile};
 use crate::database::schema;
@@ -31,6 +32,8 @@ pub struct CalendarEventRecurrenceDto {
     pub year_day: Option<i64>,
     pub end_date: Option<i64>,
     pub max_occurrences: Option<i64>,
+    #[serde(default)]
+    pub exclude_holidays: bool,
 }
 
 fn default_interval() -> i64 {
@@ -71,7 +74,7 @@ pub(crate) fn get_recurrence_by_event_id(
 ) -> Result<Option<CalendarEventRecurrenceDto>, String> {
     conn.query_row(
         "SELECT id, event_id, type, interval, weekdays, month_day, month_nth, month_weekday,
-                year_month, year_day, end_date, max_occurrences
+                year_month, year_day, end_date, max_occurrences, exclude_holidays
          FROM calendar_event_recurrence WHERE event_id = ?1 LIMIT 1",
         params![event_id],
         |row| {
@@ -88,6 +91,7 @@ pub(crate) fn get_recurrence_by_event_id(
                 year_day: row.get(9)?,
                 end_date: row.get(10)?,
                 max_occurrences: row.get(11)?,
+                exclude_holidays: row.get::<_, i64>(12).unwrap_or(0) != 0,
             })
         },
     )
@@ -128,8 +132,8 @@ pub(crate) fn upsert_recurrence_in_tx(
     tx.execute(
         "INSERT INTO calendar_event_recurrence
           (event_id, type, interval, weekdays, month_day, month_nth, month_weekday,
-           year_month, year_day, end_date, max_occurrences, create_time, update_time)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)
+           year_month, year_day, end_date, max_occurrences, exclude_holidays, create_time, update_time)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)
          ON CONFLICT(event_id) DO UPDATE SET
           type = excluded.type,
           interval = excluded.interval,
@@ -141,6 +145,7 @@ pub(crate) fn upsert_recurrence_in_tx(
           year_day = excluded.year_day,
           end_date = excluded.end_date,
           max_occurrences = excluded.max_occurrences,
+          exclude_holidays = excluded.exclude_holidays,
           update_time = excluded.update_time",
         params![
             event_id,
@@ -154,6 +159,7 @@ pub(crate) fn upsert_recurrence_in_tx(
             r.year_day,
             r.end_date,
             r.max_occurrences,
+            if r.exclude_holidays { 1 } else { 0 },
             now
         ],
     )
@@ -255,6 +261,35 @@ pub(crate) fn expand_occurrence_dates(
     range_end_ms: i64,
     zone: CalendarTimeZone,
 ) -> Vec<i64> {
+    if rule.exclude_holidays {
+        let snap = cached_holidays_snapshot();
+        return expand_occurrence_dates_with_holidays(
+            rule,
+            start_date_ms,
+            range_start_ms,
+            range_end_ms,
+            zone,
+            Some(&snap),
+        );
+    }
+    expand_occurrence_dates_with_holidays(
+        rule,
+        start_date_ms,
+        range_start_ms,
+        range_end_ms,
+        zone,
+        None,
+    )
+}
+
+pub(crate) fn expand_occurrence_dates_with_holidays(
+    rule: &CalendarEventRecurrenceDto,
+    start_date_ms: i64,
+    range_start_ms: i64,
+    range_end_ms: i64,
+    zone: CalendarTimeZone,
+    holidays: Option<&HolidayDays>,
+) -> Vec<i64> {
     if range_end_ms < range_start_ms {
         return Vec::new();
     }
@@ -298,6 +333,14 @@ pub(crate) fn expand_occurrence_dates(
         let days = (cur - start).num_days();
         let wday = sunday_zero_weekday(cur);
         let start_wday = sunday_zero_weekday(start);
+        let epoch_day = i64::from(cur.num_days_from_ce() - 719_163);
+        let holiday_flag = if rule.exclude_holidays {
+            holidays.and_then(|h| h.get(&epoch_day).copied())
+        } else {
+            None
+        };
+        let is_statutory_off = holiday_flag == Some(true);
+        let is_makeup_workday = holiday_flag == Some(false);
         let matches = match rule.r#type.as_str() {
             "weekly" => {
                 let weeks = (days - wday + start_wday) / 7;
@@ -331,10 +374,17 @@ pub(crate) fn expand_occurrence_dates(
                     && cur.month() == ym
                     && cur.day() == yd.min(days_in_month(cur.year(), cur.month()))
             }
-            "weekdays" => days % interval == 0 && (1..=5).contains(&wday),
+            "weekdays" => {
+                let is_workday = if rule.exclude_holidays {
+                    !is_statutory_off && (is_makeup_workday || (1..=5).contains(&wday))
+                } else {
+                    (1..=5).contains(&wday)
+                };
+                days % interval == 0 && is_workday
+            }
             _ => days % interval == 0,
         };
-        if matches {
+        if matches && !(rule.exclude_holidays && is_statutory_off) {
             count += 1;
             if count > limit {
                 break;
@@ -351,12 +401,31 @@ pub(crate) fn expand_occurrence_dates(
     out
 }
 
+#[cfg(test)]
 pub(crate) fn expand_recurring_events_in_tx(
     tx: &Transaction<'_>,
     range_start: i64,
     range_end: i64,
     calendar_ids: Option<&[i64]>,
     zone: CalendarTimeZone,
+) -> Result<Vec<CalendarEventDto>, String> {
+    expand_recurring_events_in_tx_with_holidays(
+        tx,
+        range_start,
+        range_end,
+        calendar_ids,
+        zone,
+        None,
+    )
+}
+
+pub(crate) fn expand_recurring_events_in_tx_with_holidays(
+    tx: &Transaction<'_>,
+    range_start: i64,
+    range_end: i64,
+    calendar_ids: Option<&[i64]>,
+    zone: CalendarTimeZone,
+    holidays: Option<&HolidayDays>,
 ) -> Result<Vec<CalendarEventDto>, String> {
     let groups = load_group_map(tx)?;
     let filter_clause = match calendar_ids {
@@ -418,12 +487,13 @@ pub(crate) fn expand_recurring_events_in_tx(
             .end_date
             .map(|ed| (zone.day(ed) - zone.day(master.start_date)).max(0))
             .unwrap_or(0);
-        let occs = expand_occurrence_dates(
+        let occs = expand_occurrence_dates_with_holidays(
             &rule,
             master.start_date,
             zone.day_start(zone.day(range_start) - span_days),
             range_end,
             zone,
+            holidays,
         );
         for occ_date in occs {
             if skipped.contains(&occ_date) {
@@ -905,6 +975,7 @@ mod tests {
             year_day: None,
             end_date: None,
             max_occurrences: None,
+            exclude_holidays: false,
         };
         let out: Vec<String> = expand_occurrence_dates(
             &second_tue,
@@ -937,6 +1008,76 @@ mod tests {
         .map(fmt_utc)
         .collect();
         assert_eq!(out2, vec!["2026-01-30", "2026-02-27", "2026-03-27"]);
+    }
+
+    #[test]
+    fn exclude_holidays_skips_off_days_and_includes_makeup_workdays() {
+        let zone = CalendarTimeZone(chrono_tz::UTC);
+        let mut holidays = HolidayDays::new();
+        // 2026-10-01 (Thu) .. 2026-10-07 (Wed) 休; 2026-10-10 (Sat) 班
+        for d in 1..=7 {
+            let day = NaiveDate::from_ymd_opt(2026, 10, d).unwrap();
+            holidays.insert(i64::from(day.num_days_from_ce() - 719_163), true);
+        }
+        let makeup = NaiveDate::from_ymd_opt(2026, 10, 10).unwrap();
+        holidays.insert(i64::from(makeup.num_days_from_ce() - 719_163), false);
+
+        let weekdays_rule = CalendarEventRecurrenceDto {
+            id: None,
+            event_id: None,
+            r#type: "weekdays".into(),
+            interval: 1,
+            weekdays: None,
+            month_day: None,
+            month_nth: None,
+            month_weekday: None,
+            year_month: None,
+            year_day: None,
+            end_date: None,
+            max_occurrences: None,
+            exclude_holidays: true,
+        };
+        let out: Vec<String> = expand_occurrence_dates_with_holidays(
+            &weekdays_rule,
+            utc_day(2026, 9, 30),
+            utc_day(2026, 9, 30),
+            utc_day(2026, 10, 12),
+            zone,
+            Some(&holidays),
+        )
+        .into_iter()
+        .map(fmt_utc)
+        .collect();
+        // 跳过 10/1–10/7（不顺延堆积），纳入周六补班 10/10，周日 10/11 休息
+        assert_eq!(
+            out,
+            vec![
+                "2026-09-30",
+                "2026-10-08",
+                "2026-10-09",
+                "2026-10-10",
+                "2026-10-12"
+            ]
+        );
+
+        let weekly_tue = CalendarEventRecurrenceDto {
+            r#type: "weekly".into(),
+            weekdays: Some(vec![2]),
+            ..weekdays_rule
+        };
+        let tue_out: Vec<String> = expand_occurrence_dates_with_holidays(
+            &weekly_tue,
+            utc_day(2026, 9, 29),
+            utc_day(2026, 9, 29),
+            utc_day(2026, 10, 14),
+            zone,
+            Some(&holidays),
+        )
+        .into_iter()
+        .map(fmt_utc)
+        .collect();
+        // 10/06 周二落在国庆假期内直接跳过，不顺延到 10/08
+        assert_eq!(tue_out, vec!["2026-09-29", "2026-10-13"]);
     }
     fn database() -> Connection {
         let db = Connection::open_in_memory().unwrap();

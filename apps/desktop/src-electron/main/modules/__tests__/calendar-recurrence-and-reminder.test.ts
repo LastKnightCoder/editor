@@ -7,6 +7,7 @@ vi.mock("electron");
 vi.mock("../video-note-index-queue");
 
 import INDEX_SCHEMA_SQL from "../../../../../../packages/db-schema/schema/index.sql?raw";
+import { queryEvents } from "../task-assistant/query";
 import databaseModule from "../database";
 import holidayService from "../holiday-service";
 import * as windows from "../../windows";
@@ -1295,5 +1296,139 @@ describe("P1 核心契约：重复日程状态机、提醒持久化与批量撤�
         snapshot: completion.undoSnapshot,
       })
     ).toThrow("TODO_UNDO_CONFLICT");
+  });
+
+  it("重复日程开启跳过法定节假日后直接跳过休假日并纳入调休补班日，提醒同步跳过", async () => {
+    const holidays = new Set([1, 2, 3, 4, 5, 6, 7].map(d => day(10, d)));
+    const workdays = new Set([day(10, 10)]);
+    vi.spyOn(holidayService, "preloadHolidayYears").mockResolvedValue(undefined);
+    vi.spyOn(holidayService, "cachedHolidaySets").mockReturnValue({ holidays, workdays });
+
+    const created = CalendarEventTable.createEvent(db, {
+      calendarId,
+      title: "晨会",
+      detailContentId: 0,
+      startDate: day(9, 30),
+      endDate: null,
+      startTime: 9 * 60 + 30,
+      endTime: 10 * 60,
+      allDay: false,
+      color: null,
+      recurrence: { type: "weekdays", interval: 1, excludeHolidays: true },
+    });
+    expect(created.recurrence?.excludeHolidays).toBe(true);
+
+    const listed = await CalendarEventTable.getEventsByDateRange(db, day(9, 30), day(10, 12), [
+      calendarId,
+    ]);
+    const dates = listed.map(e => e.startDate).sort((a, b) => a - b);
+    expect(dates).toEqual([day(9, 30), day(10, 8), day(10, 9), day(10, 10), day(10, 12)]);
+
+    ItemReminderTable.replace(db, "event", created.id, [0]);
+    const onHoliday = eventReminders(db, at(10, 2, 9, 0), at(10, 2, 10, 0));
+    expect(onHoliday).toEqual([]);
+    const onMakeup = eventReminders(db, at(10, 10, 9, 0), at(10, 10, 10, 0));
+    expect(onMakeup).toHaveLength(1);
+    expect(onMakeup[0].recurrenceDate).toBe(day(10, 10));
+  });
+  it("冷启动提醒等节假日加载后计算，不发送被跳过的实例", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(at(10, 1, 10));
+    const master = CalendarEventTable.createEvent(db, {
+      calendarId,
+      title: "晨会",
+      detailContentId: 0,
+      startDate: day(9, 30),
+      endDate: null,
+      startTime: 570,
+      endTime: 600,
+      allDay: false,
+      color: null,
+      recurrence: { type: "daily", interval: 1, excludeHolidays: true },
+    });
+    ItemReminderTable.replace(db, "event", master.id, [0]);
+    let finish!: () => void;
+    let ready = false;
+    vi.spyOn(holidayService, "preloadHolidayYears").mockImplementation(
+      () =>
+        new Promise(resolve => {
+          finish = () => {
+            ready = true;
+            resolve();
+          };
+        })
+    );
+    vi.spyOn(holidayService, "cachedHolidaySets").mockImplementation(() => ({
+      holidays: new Set(ready ? [day(10, 1)] : []),
+      workdays: new Set(),
+    }));
+    vi.spyOn(databaseModule, "getCurrentDatabase").mockReturnValue(db);
+    vi.spyOn(databaseModule, "getCurrentDatabaseName").mockReturnValue("review");
+    vi.spyOn(databaseModule, "getIndexDatabase").mockReturnValue(undefined);
+    vi.spyOn(databaseModule, "onDatabaseChange").mockReturnValue(vi.fn());
+    const send = vi.spyOn(windows, "routeNotification").mockReturnValue("system");
+    const initialized = todoReminderModule.init();
+    expect(send).not.toHaveBeenCalled();
+    finish();
+    await initialized;
+    expect(send).not.toHaveBeenCalled();
+    expect(db.prepare("SELECT occurrence_date FROM reminder_delivery").all()).toEqual([]);
+  });
+
+  it("跨年限次规则查询和后续拆分按历史节假日保留剩余次数，助手查询共用同一准备链路", async () => {
+    type CacheEntry = { year: number; data: Record<string, number>; fetchedAt: number };
+    const cache = Reflect.get(holidayService, "cache") as Map<number, CacheEntry>;
+    const previous = new Map(cache);
+    cache.clear();
+    vi.spyOn(holidayService, "preloadHolidayYears").mockImplementation(async (start, end) => {
+      for (let year = new Date(start).getFullYear(); year <= new Date(end).getFullYear(); year++) {
+        cache.set(year, {
+          year,
+          data: year === 2025 ? { "2025-10-07": 2 } : {},
+          fetchedAt: Date.now(),
+        });
+      }
+    });
+    try {
+      const master = CalendarEventTable.createEvent(db, {
+        calendarId,
+        title: "周会",
+        detailContentId: 0,
+        startDate: new Date(2025, 8, 30).getTime(),
+        endDate: null,
+        startTime: 570,
+        endTime: 600,
+        allDay: false,
+        color: null,
+        recurrence: {
+          type: "weekly",
+          interval: 1,
+          weekdays: [2],
+          maxOccurrences: 14,
+          excludeHolidays: true,
+        },
+      });
+      const assistant = await queryEvents(db, "review", {
+        start: "2026-01-06",
+        end: "2026-01-06",
+        calendarIds: [calendarId],
+      });
+      expect(assistant.items.map(item => item.series?.originalDate)).toEqual(["2026-01-06"]);
+      cache.clear();
+      const events = await CalendarEventTable.getEventsByDateRange(db, day(1, 6), day(1, 6), [
+        calendarId,
+      ]);
+      expect(events.map(event => event.startDate)).toEqual([day(1, 6)]);
+      const following = CalendarEventTable.updateRecurringEvent(db, {
+        masterId: master.id,
+        occurrenceDate: day(1, 6),
+        scope: "following",
+        event: { ...master, startDate: day(1, 6), title: "剩余周会" },
+      });
+      expect(following.recurrence?.maxOccurrences).toBe(1);
+    } finally {
+      cache.clear();
+      for (const [year, entry] of previous) cache.set(year, entry);
+    }
   });
 });

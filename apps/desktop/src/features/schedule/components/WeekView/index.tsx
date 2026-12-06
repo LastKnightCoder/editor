@@ -20,7 +20,7 @@ import {
   usePomodoroBindings,
   useScheduleMutations,
 } from "../../queries";
-import { useEventDrag, type EventDragDraft } from "@/hooks/useEventDrag";
+import { useEventDrag, type EventDragDraft, type EventDragMode } from "@/hooks/useEventDrag";
 import {
   DROP_MINUTES,
   dropMinutes,
@@ -42,8 +42,14 @@ import { getWeekStart, isToday, getDateStart } from "@/utils/calendar";
 import { assignWeekViewLevels } from "@/utils/eventLayoutAlgorithm";
 import type { Calendar, CalendarEvent, UpdateCalendarEvent } from "@/types";
 import { usePeekStore } from "../../peekStore";
+import {
+  holidayDateKey,
+  resolveShowHolidayBadges,
+  useCalendarHolidays,
+} from "../../useCalendarHolidays";
 import { RecurrenceScopeDialog } from "../EventDialog/EventRecurrenceField";
 import { AllDayBar, TimedBlock } from "../EventChips";
+import { EventContextMenu } from "../EventContextMenu";
 import { useEventDecor, type EventDecor } from "../EventTitle";
 import {
   CELL_HEIGHT,
@@ -68,10 +74,11 @@ interface PendingWeekEvent {
 const LANE = 22;
 
 const WeekView = () => {
-  useScheduleI18n();
+  const { locale } = useScheduleI18n();
 
   const currentDate = useScheduleStore(s => s.currentDate);
   const todayJumpToken = useScheduleStore(s => s.todayJumpToken);
+  const showHolidayPref = useScheduleStore(s => s.showHolidayBadges);
   const { calendars } = useCalendarCatalog();
   const editingEvent = useScheduleStore(s => s.editingEvent);
   const setEditingEvent = useScheduleStore(s => s.setEditingEvent);
@@ -112,6 +119,11 @@ const WeekView = () => {
         return date;
       }),
     [weekStart]
+  );
+  const showHolidayBadges = resolveShowHolidayBadges(showHolidayPref, locale);
+  const holidayBadges = useCalendarHolidays(
+    [weekDays[0].getFullYear(), weekDays[6].getFullYear()],
+    showHolidayBadges
   );
 
   const createAt = (dayIndex: number, startMinutes: number, endMinutes: number) => {
@@ -257,6 +269,9 @@ const WeekView = () => {
         {weekDays.map((day, index) => {
           const today = isToday(day.getTime());
           const selected = getDateStart(day.getTime()) === getDateStart(currentDate);
+          const holidayKind = showHolidayBadges
+            ? holidayBadges[holidayDateKey(day.getTime())]
+            : undefined;
           return (
             <button
               type="button"
@@ -264,7 +279,7 @@ const WeekView = () => {
               title={scheduleText("day.open")}
               onClick={() => setCurrentDate(day.getTime())}
               className={cn(
-                "text-ink-3 hover:bg-hover mx-0.5 flex flex-1 items-baseline gap-1.5 rounded-[8px] py-0.5 pl-2 text-[12px]",
+                "text-ink-3 hover:bg-hover mx-0.5 flex flex-1 items-baseline gap-1.5 rounded-[8px] py-0.5 pl-2 pr-1.5 text-[12px]",
                 today && "text-accent-text",
                 selected && "bg-selected hover:bg-selected"
               )}
@@ -277,7 +292,17 @@ const WeekView = () => {
               >
                 {day.getDate()}
               </b>
-              {scheduleFormat.weekday(day.getTime())}
+              <span>{scheduleFormat.weekday(day.getTime())}</span>
+              {holidayKind && (
+                <span
+                  className={cn(
+                    "ml-auto inline-flex h-[16px] self-center items-center rounded-[4px] px-1 text-[10px] leading-none font-medium",
+                    holidayKind === "off" ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"
+                  )}
+                >
+                  {scheduleText(holidayKind === "off" ? "holiday.off" : "holiday.work")}
+                </span>
+              )}
             </button>
           );
         })}
@@ -290,21 +315,27 @@ const WeekView = () => {
         </span>
         <div className="relative flex-1" style={{ height: Math.max(1, laneCount) * LANE }}>
           {allDayPlacements.map(p => (
-            <AllDayBar
+            <EventContextMenu
               key={p.event.id}
               event={p.event}
               calendars={calendars}
               decor={decorOf(p.event)}
-              onClick={() => peek(p.event)}
-              continuesLeft={p.continuesLeft}
-              continuesRight={p.continuesRight}
-              className="absolute"
-              style={{
-                top: p.level * LANE,
-                left: `calc(${(p.startCol / 7) * 100}% + 2px)`,
-                width: `calc(${((p.endCol - p.startCol + 1) / 7) * 100}% - 4px)`,
-              }}
-            />
+            >
+              <AllDayBar
+                event={p.event}
+                calendars={calendars}
+                decor={decorOf(p.event)}
+                onClick={() => peek(p.event)}
+                continuesLeft={p.continuesLeft}
+                continuesRight={p.continuesRight}
+                className="absolute"
+                style={{
+                  top: p.level * LANE,
+                  left: `calc(${(p.startCol / 7) * 100}% + 2px)`,
+                  width: `calc(${((p.endCol - p.startCol + 1) / 7) * 100}% - 4px)`,
+                }}
+              />
+            </EventContextMenu>
           ))}
         </div>
       </div>
@@ -404,7 +435,7 @@ function WeekDayColumn({
   focus: Map<number, FocusSpan[]>;
   draggingId: number | null;
   canDrag(event: CalendarEvent): boolean;
-  onDragStart(e: PointerEvent, event: CalendarEvent, mode: "move" | "resize"): void;
+  onDragStart(e: PointerEvent, event: CalendarEvent, mode: EventDragMode): void;
   consumeClick(): boolean;
   onDropTodo(todoId: number, start: number): void;
   focusTone: CSSProperties | undefined;
@@ -490,35 +521,42 @@ function WeekDayColumn({
         const { start, end } = bounds;
         const height = Math.max(minutesToPx(end - start) - 2, 20);
         return (
-          <TimedBlock
+          <EventContextMenu
             key={event.id}
             event={event}
             calendars={calendars}
             decor={decorOf(event)}
-            onClick={anchor => {
-              if (!consumeClick()) onOpen(event, anchor);
-            }}
-            compact={height < 40}
-            phase={eventPhaseOnDay(event, dayStart, nowMs)}
-            focus={focus.get(event.id)}
-            focusTone={focusTone}
-            drag={
-              canDrag(event)
-                ? {
-                    onMove: e => onDragStart(e, event, "move"),
-                    onResize: e => onDragStart(e, event, "resize"),
-                    dragging: draggingId === event.id,
-                  }
-                : undefined
-            }
-            style={{
-              top: minutesToPx(start),
-              height,
-              left: `calc(${position?.left ?? 0}% + 2px)`,
-              width: `calc(${position?.width ?? 100}% - 5px)`,
-              zIndex: position?.zIndex || 1,
-            }}
-          />
+          >
+            <TimedBlock
+              event={event}
+              calendars={calendars}
+              decor={decorOf(event)}
+              onClick={anchor => {
+                if (!consumeClick()) onOpen(event, anchor);
+              }}
+              compact={height < 40}
+              phase={eventPhaseOnDay(event, dayStart, nowMs)}
+              focus={focus.get(event.id)}
+              focusTone={focusTone}
+              drag={
+                canDrag(event)
+                  ? {
+                      onMove: e => onDragStart(e, event, "move"),
+                      onResizeStart: e => onDragStart(e, event, "resize-start"),
+                      onResize: e => onDragStart(e, event, "resize-end"),
+                      dragging: draggingId === event.id,
+                    }
+                  : undefined
+              }
+              style={{
+                top: minutesToPx(start),
+                height,
+                left: `calc(${position?.left ?? 0}% + 2px)`,
+                width: `calc(${position?.width ?? 100}% - 5px)`,
+                zIndex: position?.zIndex || 1,
+              }}
+            />
+          </EventContextMenu>
         );
       })}
     </div>

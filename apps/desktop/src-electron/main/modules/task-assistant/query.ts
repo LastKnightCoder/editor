@@ -1,5 +1,15 @@
 import CalendarEventTable from "../tables/calendar-event";
+import {
+  getRecurrenceByEventId,
+  prepareRecurringEventHolidays,
+} from "../tables/calendar-event-recurrence";
+import {
+  addCalendarDays,
+  calendarDayDifference,
+  calendarOccurrencesInRange,
+} from "@tau/shared/calendar-utils";
 import type Database from "better-sqlite3";
+import type { SqliteRow } from "../../types/table";
 import {
   taskKey,
   type AssistantQueryResult,
@@ -23,7 +33,7 @@ import {
   instanceRevision,
   type Row,
 } from "./common";
-import { readCalendarEvent } from "./calendar";
+import { expandCalendarOccurrenceEvent, readCalendarEvent } from "./calendar";
 import holidayService from "../holiday-service";
 import ContentTable from "../tables/content";
 import { readDocumentTask } from "./documents";
@@ -372,7 +382,7 @@ export function queryTasks(
   };
 }
 
-export function queryEvents(
+export async function queryEvents(
   db: Database.Database,
   databaseName: string,
   query: {
@@ -384,11 +394,12 @@ export function queryEvents(
     calendarIds?: number[];
   },
   indexDb?: Database.Database
-): AssistantQueryResult<AssistantCalendarEvent> {
+): Promise<AssistantQueryResult<AssistantCalendarEvent>> {
   if (query.view === "stored") return queryStoredEvents(db, databaseName, query);
   const windowStart = query.start ?? fail("INVALID_ARGUMENT", "日程展示查询需要开始时间");
   const windowStop = query.end ?? fail("INVALID_ARGUMENT", "日程展示查询需要结束时间");
   const [start, end] = checkedWindow(windowStart, windowStop);
+  await prepareRecurringEventHolidays(db, start, end);
   const cursor = cursorOf(query as Record<string, unknown>),
     size = query.pageSize ?? 20;
   const ids = query.calendarIds;
@@ -396,6 +407,7 @@ export function queryEvents(
     `SELECT e.id FROM calendar_event e WHERE
     COALESCE(e.start_utc_ms,e.start_date)<? AND COALESCE(e.end_utc_ms,e.start_utc_ms,e.end_date,e.start_date)>=?
     AND NOT EXISTS(SELECT 1 FROM todo_calendar_mapping m WHERE m.calendar_event_id=e.id AND m.sync_type='recurring')
+    AND NOT EXISTS(SELECT 1 FROM calendar_event_recurrence r WHERE r.event_id=e.id)
     ${ids?.length ? `AND e.calendar_id IN (${ids.map(() => "?").join(",")})` : ""}
     ORDER BY COALESCE(e.start_utc_ms,e.start_date+COALESCE(e.start_time,0)*60000),e.id LIMIT ? OFFSET ?`
   );
@@ -425,6 +437,54 @@ export function queryEvents(
   const warnings: string[] = [];
   if (scanned >= 2000) warnings.push("日程候选达到本页扫描上限，请继续分页或缩小时间窗口");
   const markers: AssistantCalendarEvent[] = [];
+  const masterRows = db
+    .prepare(
+      `SELECT e.* FROM calendar_event e
+       JOIN calendar_event_recurrence r ON r.event_id=e.id
+       WHERE 1=1
+       ${ids?.length ? `AND e.calendar_id IN (${ids.map(() => "?").join(",")})` : ""}`
+    )
+    .all(...(ids ?? [])) as SqliteRow[];
+  const rangeStartDay = dateTime(localDate(start));
+  const rangeEndDay = dateTime(localDate(end));
+  for (const masterRow of masterRows) {
+    const masterId = Number(masterRow.id);
+    const dbRule = getRecurrenceByEventId(db, masterId);
+    if (!dbRule) continue;
+    const parsedMaster = CalendarEventTable.parseCalendarEvent(masterRow);
+    const spanDays =
+      parsedMaster.endDate != null
+        ? Math.max(0, calendarDayDifference(parsedMaster.startDate, parsedMaster.endDate))
+        : 0;
+    const excRows = db
+      .prepare("SELECT occurrence_date FROM calendar_event_exception WHERE event_id=?")
+      .all(masterId) as Array<{ occurrence_date: number }>;
+    const skippedDates = new Set(excRows.map(row => Number(row.occurrence_date)));
+    const holidaySets = dbRule.excludeHolidays
+      ? holidayService.cachedHolidaySets(
+          Math.min(parsedMaster.startDate, addCalendarDays(rangeStartDay, -spanDays)),
+          rangeEndDay
+        )
+      : undefined;
+    const occDates = calendarOccurrencesInRange(
+      { ...dbRule, startDate: parsedMaster.startDate },
+      addCalendarDays(rangeStartDay, -spanDays),
+      rangeEndDay,
+      holidaySets?.holidays,
+      holidaySets ? { holidayBehavior: "skip", workdays: holidaySets.workdays } : undefined
+    );
+    let masterEvent: AssistantCalendarEvent | undefined;
+    for (const occDateMs of occDates) {
+      if (skippedDates.has(occDateMs)) continue;
+      masterEvent ??= readCalendarEvent(db, masterId);
+      const item = expandCalendarOccurrenceEvent(masterRow, masterEvent, occDateMs);
+      const from = dateTime(item.start);
+      const to = dateTime(item.end);
+      if (from < windowEnd && (to > start || (from === to && from >= start))) {
+        markers.push(item);
+      }
+    }
+  }
   const calendars = db
     .prepare(
       `SELECT c.id,c.title FROM calendar c JOIN calendar_group g ON g.id=c.group_id WHERE g.name='待办清单'`
@@ -475,15 +535,17 @@ export function queryEvents(
       }
     } while (taskCursor);
   }
-  markers.sort((a, b) => a.start.localeCompare(b.start) || a.eventId - b.eventId);
+  const compareEvents = (a: AssistantCalendarEvent, b: AssistantCalendarEvent) =>
+    dateTime(a.start) - dateTime(b.start) ||
+    a.eventId - b.eventId ||
+    (a.series?.originalDate ?? "").localeCompare(b.series?.originalDate ?? "");
+  markers.sort(compareEvents);
   const virtual = markers.slice(cursor.document, cursor.document + size + 1).map((item, index) => ({
     item,
     source: "document" as const,
     offset: cursor.document + index + 1,
   }));
-  const combined = [...physical, ...virtual].sort(
-    (a, b) => dateTime(a.item.start) - dateTime(b.item.start) || a.item.eventId - b.item.eventId
-  );
+  const combined = [...physical, ...virtual].sort((a, b) => compareEvents(a.item, b.item));
   const selected = combined.slice(0, size),
     next = { ...cursor };
   for (const value of selected) next[value.source] = value.offset;

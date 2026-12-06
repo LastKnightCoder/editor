@@ -156,6 +156,7 @@ export function AgendaPanel({
   now,
   showGroup,
   selectedId,
+  focusedId = null,
   onOpen,
   onToggle,
   renderMenu,
@@ -182,6 +183,7 @@ export function AgendaPanel({
   /** 全部视图下行尾显示所属项目 */
   showGroup: boolean;
   selectedId: number | null;
+  focusedId?: number | null;
   onOpen(entry: TodoEntry): void;
   onToggle(entry: TodoEntry): void;
   renderMenu(entry: TodoEntry): ReactNode;
@@ -597,6 +599,7 @@ export function AgendaPanel({
         snapshot={snapshot}
         group={showGroup ? groups.find(g => g.id === entry.groupId) : undefined}
         selected={batchMode ? Boolean(batchSelectedIds?.has(entry.id)) : selectedId === entry.id}
+        focused={!batchMode && focusedId === entry.id}
         batchMode={batchMode}
         batchChecked={Boolean(batchSelectedIds?.has(entry.id))}
         dragging={dragPreview?.id === entry.id}
@@ -883,6 +886,7 @@ function AgendaRow({
   snapshot,
   group,
   selected,
+  focused = false,
   batchMode = false,
   batchChecked = false,
   dragging = false,
@@ -902,6 +906,7 @@ function AgendaRow({
   snapshot: TodoSnapshot;
   group?: TodoGroup;
   selected: boolean;
+  focused?: boolean;
   batchMode?: boolean;
   batchChecked?: boolean;
   dragging?: boolean;
@@ -955,7 +960,9 @@ function AgendaRow({
             ? "border-line-1 bg-hover border border-dashed opacity-35"
             : selected
               ? "bg-selected"
-              : "hover:bg-hover"
+              : focused
+                ? "bg-selected/60 ring-accent/35 ring-1"
+                : "hover:bg-hover"
         )}
       >
         {!noSlot && <Slot slot={slot} checked={checked} />}

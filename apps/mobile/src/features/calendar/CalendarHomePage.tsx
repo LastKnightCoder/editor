@@ -1,6 +1,7 @@
 // 日历主页——月份标题/把手均可逆切换月历与选中周条，
 // 切换保留选中日与列表位置；月历 6 周范围一次拉取，彩点与列表同源派生。
 
+import { useQueries } from "@tanstack/react-query";
 import { formatDayHead, formatMonthNav } from "./format";
 import { useCalendarI18n } from "./i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,6 +17,7 @@ import { MonthGrid } from "./components/MonthGrid";
 import { EventListSection } from "./components/EventListSection";
 import { CalendarFilterChips } from "./components/CalendarFilterChips";
 import { toast } from "../../components/toast";
+import * as tauri from "../../services/tauri";
 import type { CalendarEvent } from "./types";
 
 type CalendarHomePageProps = {
@@ -69,6 +71,28 @@ export function CalendarHomePage({
   const grid = useMemo(() => getMonthGrid(anchorMonth), [anchorMonth]);
   const rangeStart = grid[0].date;
   const rangeEnd = addDays(grid[grid.length - 1].date, 1) - 1;
+  const showHolidayBadges = locale.startsWith("zh");
+  const holidayYearsKey = useMemo(() => {
+    const firstYear = new Date(grid[0].date).getFullYear();
+    const lastYear = new Date(grid[grid.length - 1].date).getFullYear();
+    return firstYear === lastYear ? `${firstYear}` : `${firstYear},${lastYear}`;
+  }, [grid]);
+  const holidayQueries = useQueries({
+    queries: holidayYearsKey
+      .split(",")
+      .map(Number)
+      .map(year => ({
+        queryKey: ["calendar-holidays", year],
+        queryFn: () => tauri.calendarGetHolidaysByYear(year),
+        enabled: showHolidayBadges,
+        staleTime: (query: { state: { data: Record<string, "off" | "work"> | undefined } }) =>
+          Object.keys(query.state.data ?? {}).length ? 30 * 86_400_000 : 0,
+        retry: false,
+      })),
+  });
+  const holidayBadges: Record<string, "off" | "work"> = {};
+  if (showHolidayBadges)
+    for (const query of holidayQueries) Object.assign(holidayBadges, query.data);
   const eventsQuery = useCalendarEventsByRange({
     startDate: rangeStart,
     endDate: rangeEnd,
@@ -317,6 +341,7 @@ export function CalendarHomePage({
             today={todayStart()}
             events={rangeEvents}
             expanded={expanded}
+            holidayBadges={holidayBadges}
             resolveColor={resolveColor}
             onSelectDate={setSelectedDate}
           />

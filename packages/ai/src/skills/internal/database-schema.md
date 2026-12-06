@@ -1266,24 +1266,25 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `calendar_event_recurrence`
 
-| 字段              | SQLite 定义                         |
-| ----------------- | ----------------------------------- |
-| `id`              | `INTEGER PRIMARY KEY AUTOINCREMENT` |
-| `event_id`        | `INTEGER NOT NULL UNIQUE`           |
-| `type`            | `TEXT NOT NULL`                     |
-| `interval`        | `INTEGER NOT NULL DEFAULT 1`        |
-| `weekdays`        | `TEXT`                              |
-| `month_day`       | `INTEGER`                           |
-| `month_nth`       | `INTEGER`                           |
-| `month_weekday`   | `INTEGER`                           |
-| `year_month`      | `INTEGER`                           |
-| `year_day`        | `INTEGER`                           |
-| `end_date`        | `INTEGER`                           |
-| `max_occurrences` | `INTEGER`                           |
-| `create_time`     | `INTEGER NOT NULL`                  |
-| `update_time`     | `INTEGER NOT NULL`                  |
+| 字段               | SQLite 定义                         |
+| ------------------ | ----------------------------------- |
+| `id`               | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `event_id`         | `INTEGER NOT NULL UNIQUE`           |
+| `type`             | `TEXT NOT NULL`                     |
+| `interval`         | `INTEGER NOT NULL DEFAULT 1`        |
+| `weekdays`         | `TEXT`                              |
+| `month_day`        | `INTEGER`                           |
+| `month_nth`        | `INTEGER`                           |
+| `month_weekday`    | `INTEGER`                           |
+| `year_month`       | `INTEGER`                           |
+| `year_day`         | `INTEGER`                           |
+| `end_date`         | `INTEGER`                           |
+| `max_occurrences`  | `INTEGER`                           |
+| `exclude_holidays` | `INTEGER NOT NULL DEFAULT 0`        |
+| `create_time`      | `INTEGER NOT NULL`                  |
+| `update_time`      | `INTEGER NOT NULL`                  |
 
-日程原生重复规则。`type` 取 `'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly'`；`weekdays` 为 JSON 星期数组（0=周日..6=周六）；`month_nth`（1..4 或 -1）与 `month_weekday`（0..6）配合表达「每月第 N 个 / 最后一个周几」。
+日程原生重复规则。`type` 取 `'daily' | 'weekdays' | 'weekly' | 'monthly' | 'yearly'`；`weekdays` 为 JSON 星期数组（0=周日..6=周六）；`month_nth`（1..4 或 -1）与 `month_weekday`（0..6）配合表达「每月第 N 个 / 最后一个周几」；`exclude_holidays = 1` 时跳过法定节假日（不顺延，调休补班日按工作日纳入 `weekdays`）。
 
 ### `calendar_event_exception`
 

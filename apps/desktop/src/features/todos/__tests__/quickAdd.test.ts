@@ -111,4 +111,62 @@ describe("parseQuickAdd", () => {
     expect(parse("买猫粮")).toMatchObject({ type: "normal", title: "买猫粮", groupId: null });
     expect(parse("#不存在 整理桌面")).toMatchObject({ title: "#不存在 整理桌面", groupId: null });
   });
+
+  it("支持英文日期、12h 时段与周期表达", () => {
+    expect(parse("tomorrow 3pm Submit deck p1 @review #编辑器")).toMatchObject({
+      title: "Submit deck",
+      type: "deadline",
+      dueAt: at(9, 25, 15),
+      priority: "high",
+      tags: ["review"],
+      groupId: 1,
+    });
+    expect(parse("today 2-4:30pm Deep work")).toMatchObject({
+      title: "Deep work",
+      type: "normal",
+      schedule: { startDate: at(9, 24), startTime: 14 * 60, endTime: 16 * 60 + 30 },
+    });
+    expect(parse("every mon, wed Standup")).toMatchObject({
+      title: "Standup",
+      type: "recurring",
+      recurrence: { type: "weekly", weekdays: [1, 3] },
+    });
+    expect(parse("monthly 15 Pay rent")).toMatchObject({
+      title: "Pay rent",
+      type: "recurring",
+      recurrence: { type: "monthly", monthDay: 15 },
+    });
+  });
+});
+
+it.each([
+  "联系 fri@example.com",
+  "联系 daily@example.com",
+  "打开 https://example.com/tomorrow#工作",
+  "打开 https://example.com/3pm",
+])("保留链接与邮箱中的自然语言片段：%s", input => {
+  expect(parse(input)).toMatchObject({
+    title: input,
+    recurrence: null,
+    type: "normal",
+    groupId: null,
+    dueAt: null,
+    schedule: null,
+  });
+});
+
+it("保留紧贴标题的项目标签兼容，链接锚点不会抢占项目匹配", () => {
+  expect(parse("任务#编辑器")).toMatchObject({ title: "任务", groupId: 1 });
+  expect(parse("https://example.com/#编辑器 任务#编辑器")).toMatchObject({
+    title: "https://example.com/#编辑器 任务",
+    groupId: 1,
+  });
+});
+
+it("链接与外部周期词相同时按命中位置摘除外部片段", () => {
+  expect(parse("打开 https://example.com/daily daily 检查")).toMatchObject({
+    title: "打开 https://example.com/daily 检查",
+    type: "recurring",
+    recurrence: { type: "daily" },
+  });
 });

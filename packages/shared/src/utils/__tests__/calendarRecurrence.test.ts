@@ -55,6 +55,43 @@ describe("calendarOccurrencesInRange", () => {
     ).map(fmt);
     expect(out).toEqual(["2026-11-30", "2026-12-01", "2026-12-02"]);
   });
+
+  it("skips public holidays without shifting and includes makeup workdays in skip mode", () => {
+    const holidays = new Set([1, 2, 3, 4, 5, 6, 7].map(day => d(2026, 10, day)));
+    const workdays = new Set([d(2026, 10, 10)]); // 周六补班
+
+    const weekdays = calendarOccurrencesInRange(
+      { type: "weekdays", interval: 1, startDate: d(2026, 9, 30), excludeHolidays: true },
+      d(2026, 9, 30),
+      d(2026, 10, 12),
+      holidays,
+      { holidayBehavior: "skip", workdays }
+    ).map(fmt);
+    expect(weekdays).toEqual([
+      "2026-09-30",
+      "2026-10-08",
+      "2026-10-09",
+      "2026-10-10",
+      "2026-10-12",
+    ]);
+
+    const weeklyTue = calendarOccurrencesInRange(
+      {
+        type: "weekly",
+        interval: 1,
+        weekdays: [2],
+        startDate: d(2026, 9, 29),
+        excludeHolidays: true,
+        maxOccurrences: 2,
+      },
+      d(2026, 9, 29),
+      d(2026, 10, 25),
+      holidays,
+      { holidayBehavior: "skip", workdays }
+    ).map(fmt);
+    // 10/06 落在国庆假期直接跳过且不计入 maxOccurrences，第 2 次正常落在 10/13
+    expect(weeklyTue).toEqual(["2026-09-29", "2026-10-13"]);
+  });
 });
 
 describe("日期改期保持重复选择器与目标一致", () => {

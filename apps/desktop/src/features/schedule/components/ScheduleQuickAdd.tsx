@@ -4,15 +4,22 @@
  * 没写日期时落在当前选中日。创建后主视图翻到该日，toast 可直接打开详情。
  */
 
-import { useMemo, useState, type Ref } from "react";
-import { ChevronDown, Clock, MapPin, Sparkles, Sun, TriangleAlert } from "lucide-react";
-import { Menu, cn, toast } from "@tau/ui";
+import { useCallback, useMemo, useRef, useState, type Ref } from "react";
+import { ChevronDown, Clock, MapPin, Repeat, Sparkles, Sun, TriangleAlert } from "lucide-react";
+import { Menu, cn, mergeRefs, toast } from "@tau/ui";
 import { useQuickAddI18n } from "@/features/shared/quick-add/i18n";
-import { describeEventQuickAdd } from "@/features/shared/quick-add/format";
+import { describeEventQuickAdd, describeRecurrenceRule } from "@/features/shared/quick-add/format";
+import {
+  QuickAddAutocompleteMenu,
+  useQuickAddAutocomplete,
+  type QuickAddAutocompleteOption,
+  type QuickAddTrigger,
+} from "@/features/shared/quick-add/QuickAddAutocomplete";
 import { getDateStart } from "@/utils/calendar";
 import {
   scheduleRange,
   useCalendarCatalog,
+  useRecentEventLocations,
   useScheduleMutations,
   useWritableCalendars,
 } from "../queries";
@@ -36,12 +43,59 @@ export function ScheduleQuickAdd({ inputRef }: { inputRef?: Ref<HTMLInputElement
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [manualCalendarId, setManualCalendarId] = useState<number | null>(null);
+  const [manualLocation, setManualLocation] = useState<string | null>(null);
+  const [anchorEl, setAnchorEl] = useState<HTMLDivElement | null>(null);
+  const localInputRef = useRef<HTMLInputElement | null>(null);
+  const recentLocations = useRecentEventLocations(/(?:^|\s)[@＠]/.test(text));
+
+  const getAutocompleteOptions = useCallback(
+    (trigger: QuickAddTrigger, query: string): QuickAddAutocompleteOption[] => {
+      const kw = query.toLowerCase();
+      if (trigger === "#") {
+        return writable
+          .filter(c => !kw || c.title.toLowerCase().includes(kw))
+          .slice(0, 8)
+          .map(c => ({
+            key: `cal-${c.id}`,
+            label: c.title,
+            insertValue: c.title,
+            onSelect: () => setManualCalendarId(c.id),
+            icon: (
+              <span
+                style={toneStyle(c.color)}
+                className={cn("size-2 rounded-full bg-[var(--cal)]", TONE)}
+              />
+            ),
+          }));
+      }
+      return (recentLocations.data ?? [])
+        .filter(item => !kw || item.location.toLowerCase().includes(kw))
+        .slice(0, 6)
+        .map(item => ({
+          key: `loc-${item.location}`,
+          label: item.location,
+          insertValue: item.location,
+          onSelect: () => setManualLocation(item.location),
+          icon: <MapPin className="text-ink-3 size-3" strokeWidth={1.75} />,
+          meta: item.count > 1 ? String(item.count) : undefined,
+        }));
+    },
+    [recentLocations.data, writable]
+  );
+
+  const ac = useQuickAddAutocomplete({
+    inputRef: localInputRef,
+    value: text,
+    onChange: setText,
+    getOptions: getAutocompleteOptions,
+  });
 
   const day = getDateStart(currentDate);
-  const parsed = useMemo(
-    () => (text.trim() ? parseQuickAdd(text, { baseDate: day, calendars: writable }) : null),
-    [text, day, writable]
-  );
+  const parsed = useMemo(() => {
+    if (!text.trim()) return null;
+    const result = parseQuickAdd(text, { baseDate: day, calendars: writable });
+    return { ...result, location: result.location ?? manualLocation };
+  }, [text, day, writable, manualLocation]);
 
   const byId = (id: number | null) => (id == null ? undefined : writable.find(c => c.id === id));
   const explicit = byId(parsed?.calendarId ?? null) ?? byId(manualCalendarId);
@@ -77,6 +131,7 @@ export function ScheduleQuickAdd({ inputRef }: { inputRef?: Ref<HTMLInputElement
         color: null,
         allDay: !timed,
         location: parsed.location,
+        recurrence: parsed.recurrence ?? undefined,
       });
       const { setCurrentDate, setLastQuickAddCalendarId } = useScheduleStore.getState();
       setLastQuickAddCalendarId(calendar.id);
@@ -86,6 +141,7 @@ export function ScheduleQuickAdd({ inputRef }: { inputRef?: Ref<HTMLInputElement
       });
       setText("");
       setManualCalendarId(null);
+      setManualLocation(null);
     } catch (error) {
       console.error("Failed to quick add event:", error);
       toast.error(t("event.failed"));
@@ -95,18 +151,36 @@ export function ScheduleQuickAdd({ inputRef }: { inputRef?: Ref<HTMLInputElement
   };
 
   const whenLabel = parsed ? describeEventQuickAdd(parsed, Date.now(), language) : "";
+  const recurrenceLabel = parsed?.recurrence
+    ? describeRecurrenceRule(parsed.recurrence, parsed.date, language)
+    : null;
 
   return (
-    <div className="border-line-1 focus-within:shadow-lift ease-tau-out mb-2.5 flex flex-none flex-col rounded-[14px] border transition-[box-shadow,border-color] duration-150 focus-within:border-transparent">
+    <div
+      ref={setAnchorEl}
+      className="border-line-1 focus-within:shadow-lift ease-tau-out mb-2.5 flex flex-none flex-col rounded-[14px] border transition-[box-shadow,border-color] duration-150 focus-within:border-transparent"
+    >
       <div className="flex h-[42px] items-center gap-2 pr-2 pl-3.5">
         <Sparkles className="text-accent size-4 shrink-0" strokeWidth={1.75} />
         <input
-          ref={inputRef}
+          ref={mergeRefs(inputRef, localInputRef)}
           value={text}
           disabled={disabled || busy}
-          onChange={e => setText(e.target.value)}
+          aria-expanded={ac.open}
+          aria-controls={ac.open ? ac.listId : undefined}
+          aria-activedescendant={ac.open ? `${ac.listId}-${ac.activeIndex}` : undefined}
+          onFocus={e => ac.onFocus(e.currentTarget)}
+          onBlur={ac.onBlur}
+          onSelect={e => ac.syncCaret(e.currentTarget)}
+          onClick={e => ac.syncCaret(e.currentTarget)}
+          onKeyUp={e => ac.syncCaret(e.currentTarget)}
+          onChange={e => {
+            setText(e.target.value);
+            ac.syncCaret(e.currentTarget);
+          }}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing) return;
+            if (ac.handleKeyDown(e)) return;
             if (e.key === "Enter") {
               e.preventDefault();
               void submit();
@@ -174,6 +248,15 @@ export function ScheduleQuickAdd({ inputRef }: { inputRef?: Ref<HTMLInputElement
         </span>
       </div>
 
+      <QuickAddAutocompleteMenu
+        anchor={anchorEl}
+        open={ac.open}
+        listId={ac.listId}
+        options={ac.options}
+        activeIndex={ac.activeIndex}
+        onSelect={ac.selectOption}
+      />
+
       {parsed && (
         <div className="text-ink-3 flex flex-wrap items-center gap-1.5 pr-3.5 pb-2.5 pl-10 text-[11.5px]">
           {t("todo.parsed")}
@@ -189,6 +272,12 @@ export function ScheduleQuickAdd({ inputRef }: { inputRef?: Ref<HTMLInputElement
             {parsed.startTime === null ? <Sun strokeWidth={1.75} /> : <Clock strokeWidth={1.75} />}
             <span className={cn(outOfView && "text-accent-text")}>{whenLabel}</span>
           </span>
+          {recurrenceLabel && (
+            <span className={cn(TOKEN, "bg-ok-soft text-ink-1 [&_svg]:text-ok")}>
+              <Repeat strokeWidth={1.75} />
+              {recurrenceLabel}
+            </span>
+          )}
           {calendar && (
             <span
               style={toneStyle(calendar.color)}

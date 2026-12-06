@@ -41,6 +41,12 @@ export const getVisibleCalendars = async (): Promise<Calendar[]> => {
   return await invoke("calendar:get-visible");
 };
 
+export const getCalendarHolidays = async (
+  year: number
+): Promise<Record<string, "off" | "work">> => {
+  return await invoke("calendar:get-holidays-by-year", year);
+};
+
 // 事件管理
 export const createCalendarEvent = async (event: CreateCalendarEvent): Promise<CalendarEvent> => {
   return await invoke("calendar-event:create", event);

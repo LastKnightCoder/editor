@@ -1,11 +1,17 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createDragDropManager } from "dnd-core";
 import { HTML5Backend } from "react-dnd-html5-backend";
 import type { CalendarEvent } from "@/types";
 
-const mocks = vi.hoisted(() => ({ scheduleTodo: vi.fn(), events: [] as CalendarEvent[] }));
+const mocks = vi.hoisted(() => ({
+  scheduleTodo: vi.fn(),
+  updateEvent: vi.fn().mockResolvedValue(undefined),
+  updateRecurringEvent: vi.fn().mockResolvedValue(undefined),
+  events: [] as CalendarEvent[],
+}));
 vi.mock("../uiStore", async () => {
   const { create } = await import("zustand");
   return {
@@ -23,8 +29,14 @@ vi.mock("../uiStore", async () => {
   };
 });
 vi.mock("../queries", () => ({
-  useCalendarCatalog: () => ({ calendars: [{ id: 1, title: "工作", color: "blue" }] }),
+  useCalendarCatalog: () => ({
+    calendars: [{ id: 1, title: "工作", color: "blue", archived: false, isInSystemGroup: false }],
+  }),
   useCalendarEvents: () => ({ events: mocks.events }),
+  useScheduleMutations: () => ({
+    updateEvent: mocks.updateEvent,
+    updateRecurringEvent: mocks.updateRecurringEvent,
+  }),
 }));
 vi.mock("../components/EventTitle", () => ({
   useEventDecor: () => () => ({}),
@@ -43,6 +55,7 @@ const day = (date: number) => new Date(2026, 9, date).getTime();
 let host: HTMLDivElement;
 let root: Root;
 let grid: HTMLElement;
+let client: QueryClient;
 const backend = createDragDropManager(HTML5Backend, window).getBackend();
 const cells = () => [...host.querySelectorAll<HTMLElement>("[data-month-day]")];
 const cell = (date: number) => host.querySelector<HTMLElement>(`[data-month-day="${date}"]`)!;
@@ -76,7 +89,14 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  act(() => root.render(<MonthView />));
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <MonthView />
+      </QueryClientProvider>
+    )
+  );
   grid = host.querySelector<HTMLElement>("[data-month-grid]")!;
   vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({
     left: 20,
@@ -93,6 +113,7 @@ beforeEach(() => {
 afterEach(() => {
   backend.teardown();
   act(() => root.unmount());
+  client.clear();
   host.remove();
   vi.unstubAllGlobals();
 });
@@ -207,4 +228,53 @@ it("保留日期点击与双击创建全天日程", () => {
   });
   expect(useScheduleStore.getState().editingEvent?.todoItemId).toBeUndefined();
   expect(mocks.scheduleTodo).not.toHaveBeenCalled();
+});
+
+it("拖动跨天日程条到目标日期，保持原有天数跨度并按差值平移起止日期", () => {
+  const bar = host.querySelector<HTMLElement>('[title="跨天安排"]')!;
+  expect(bar.draggable).toBe(true);
+  const store: Record<string, string> = {};
+  const startEvent = new MouseEvent("dragstart", {
+    bubbles: true,
+    cancelable: true,
+    clientX: 20 + (cells().findIndex(c => Number(c.dataset.monthDay) === day(8)) % 7) * 100 + 50,
+    clientY:
+      30 +
+      Math.floor(cells().findIndex(c => Number(c.dataset.monthDay) === day(8)) / 7) *
+        (500 / (cells().length / 7)) +
+      40,
+  });
+  Object.defineProperty(startEvent, "dataTransfer", {
+    value: {
+      setData: (k: string, v: string) => {
+        store[k] = v;
+      },
+      effectAllowed: "",
+    },
+  });
+  act(() => bar.dispatchEvent(startEvent));
+
+  const targetIndex = cells().findIndex(c => Number(c.dataset.monthDay) === day(11));
+  const dropEvent = new MouseEvent("drop", {
+    bubbles: true,
+    cancelable: true,
+    clientX: 20 + (targetIndex % 7) * 100 + 50,
+    clientY: 30 + Math.floor(targetIndex / 7) * (500 / (cells().length / 7)) + 40,
+  });
+  Object.defineProperty(dropEvent, "dataTransfer", {
+    value: {
+      types: Object.keys(store),
+      getData: (k: string) => store[k] ?? "",
+      dropEffect: "none",
+    },
+  });
+  act(() => grid.dispatchEvent(dropEvent));
+
+  expect(mocks.updateEvent).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      id: 7,
+      startDate: day(10),
+      endDate: day(12),
+    })
+  );
 });

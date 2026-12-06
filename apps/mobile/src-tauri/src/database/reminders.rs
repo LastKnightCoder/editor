@@ -590,6 +590,7 @@ fn recurring_events(
     tx: &Transaction<'_>,
     window: &Window,
     zone: CalendarTimeZone,
+    holidays: &HolidayDays,
     eligible: &HashSet<i64>,
     list: &mut Vec<UpcomingReminder>,
     owners: &mut BTreeSet<String>,
@@ -610,12 +611,13 @@ fn recurring_events(
     }
     let low = offsets.values().flatten().min().copied().unwrap_or(0);
     let high = offsets.values().flatten().max().copied().unwrap_or(0);
-    let events = super::calendar::expand_recurring_events_in_tx(
+    let events = super::calendar::expand_recurring_events_in_tx_with_holidays(
         tx,
         zone.day_start(zone.day(window.from.saturating_add(low)) - 1),
         zone.day_start(zone.day(window.to.saturating_add(high)) + 1),
         None,
         zone,
+        Some(holidays),
     )?;
     for event in events {
         if event.todo_item_id.is_some() {
@@ -834,7 +836,15 @@ pub(crate) fn upcoming(
     recurring_todos(tx, &window, zone, holidays, &mut list, &mut owners)?;
     let eligible = eligible_event_ids(tx)?;
     events(tx, &window, zone, &eligible, &mut list, &mut owners)?;
-    recurring_events(tx, &window, zone, &eligible, &mut list, &mut owners)?;
+    recurring_events(
+        tx,
+        &window,
+        zone,
+        holidays,
+        &eligible,
+        &mut list,
+        &mut owners,
+    )?;
     document_tasks(tx, &window, zone, holidays, &mut list, &mut owners)?;
     list.sort_by(|a, b| {
         a.remind_at
@@ -853,6 +863,7 @@ fn needs_holidays(conn: &Connection) -> Result<bool, String> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM todo_recurrence r JOIN todo_item t ON t.id = r.todo_item_id
            WHERE r.exclude_holidays = 1 AND t.type = 'recurring' AND t.remind_before IS NOT NULL)
+         OR EXISTS(SELECT 1 FROM calendar_event_recurrence WHERE exclude_holidays = 1)
          OR EXISTS(SELECT 1 FROM todo_recurrence_history WHERE instr(COALESCE(rule_json, ''), '\"excludeHolidays\":true') > 0)
          OR EXISTS(SELECT 1 FROM content_snapshots WHERE instr(content, '\"taskReminder\"') > 0 AND instr(content, '\"excludeHolidays\":true') > 0)",
         [],

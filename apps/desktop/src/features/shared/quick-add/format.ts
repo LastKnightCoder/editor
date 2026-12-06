@@ -15,6 +15,44 @@ function dateTime(ts: number, now: number, { t, locale }: Language): string {
   const date = dayWord(ts, now, locale);
   return isDateOnlyTs(ts) ? date : t("date.time", { date, time: clock(ts, locale) });
 }
+export function describeRecurrenceRule(
+  recurrence: {
+    type: string;
+    weekdays?: number[] | null;
+    monthDay?: number | null;
+  },
+  now: number,
+  language: Language
+): string {
+  const { t, locale } = language;
+  const start = new Date(now);
+  switch (recurrence.type) {
+    case "weekdays":
+      return t("recurrence.weekdays");
+    case "weekly": {
+      const days = recurrence.weekdays?.length ? recurrence.weekdays : [start.getDay()];
+      const sorted = mondayFirstWeekdays(days);
+      const formatter = new Intl.DateTimeFormat(locale, {
+        weekday: locale.startsWith("zh") ? "narrow" : "long",
+      });
+      const names = sorted.map(day => formatter.format(new Date(2026, 0, 4 + day)));
+      return t("recurrence.weekly", {
+        days: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(names),
+      });
+    }
+    case "monthly":
+      return t("recurrence.monthly", {
+        day: (recurrence.monthDay ?? start.getDate()).toLocaleString(locale),
+      });
+    case "yearly":
+      return t("recurrence.yearly", {
+        date: new Intl.DateTimeFormat(locale, { month: "long", day: "numeric" }).format(now),
+      });
+    default:
+      return t("recurrence.daily");
+  }
+}
+
 export function describeTodoQuickAdd(
   parsed: TodoQuickAdd,
   now: number,
@@ -31,39 +69,7 @@ export function describeTodoQuickAdd(
   if (parsed.type === "deadline" && parsed.dueAt !== null)
     return t("todo.deadline", { when: dateTime(parsed.dueAt, now, language) });
   if (parsed.type !== "recurring" || parsed.recurrence === null) return t("todo.normal");
-  const recurrence = parsed.recurrence;
-  const start = new Date(now);
-  let rule: string;
-  switch (recurrence.type) {
-    case "weekdays":
-      rule = t("recurrence.weekdays");
-      break;
-    case "weekly": {
-      const days = recurrence.weekdays?.length ? recurrence.weekdays : [start.getDay()];
-      const sorted = mondayFirstWeekdays(days);
-      const formatter = new Intl.DateTimeFormat(locale, {
-        weekday: locale.startsWith("zh") ? "narrow" : "long",
-      });
-      const names = sorted.map(day => formatter.format(new Date(2026, 0, 4 + day)));
-      rule = t("recurrence.weekly", {
-        days: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(names),
-      });
-      break;
-    }
-    case "monthly":
-      rule = t("recurrence.monthly", {
-        day: (recurrence.monthDay ?? start.getDate()).toLocaleString(locale),
-      });
-      break;
-    case "yearly":
-      rule = t("recurrence.yearly", {
-        date: new Intl.DateTimeFormat(locale, { month: "long", day: "numeric" }).format(now),
-      });
-      break;
-    default:
-      rule = t("recurrence.daily");
-  }
-  return t("todo.recurring", { rule });
+  return t("todo.recurring", { rule: describeRecurrenceRule(parsed.recurrence, now, language) });
 }
 export function describeEventQuickAdd(
   parsed: EventQuickAdd,

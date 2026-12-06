@@ -10,11 +10,20 @@
 
 import { scheduleText, useScheduleI18n } from "../i18n";
 import { useEffect, useRef, type CSSProperties } from "react";
-import { Drawer, cn } from "@tau/ui";
+import { Drawer, cn, toast } from "@tau/ui";
 import { ErrorState } from "@/components/ErrorState";
 import { useOverlayDismiss, usePage, usePageParams } from "@/page/PageProvider";
+import { usePageShortcuts } from "@/features/shortcuts/usePageShortcuts";
+import { getDateStart } from "@/utils/calendar";
+import type { CalendarEvent } from "@/types";
 import { useScheduleStore } from "../uiStore";
-import { useCalendarEventDetail, useCalendarEvents } from "../queries";
+import {
+  useCalendarCatalog,
+  useCalendarEventDetail,
+  useCalendarEvents,
+  useScheduleMutations,
+} from "../queries";
+import { isEditableEvent } from "../eventTone";
 import CalendarHeader from "../components/CalendarHeader";
 import CalendarView from "../components/CalendarView";
 import EventDialog from "../components/EventDialog";
@@ -23,7 +32,7 @@ import { ScheduleQuickAdd } from "../components/ScheduleQuickAdd";
 import { DayColumn } from "../components/DayColumn";
 import { EventDrawer } from "../components/EventDrawer";
 import { TodoPanel } from "../components/TodoPanel";
-import { flushEventDeletes } from "../pendingDeleteStore";
+import { flushEventDeletes, scheduleEventDelete } from "../pendingDeleteStore";
 import { usePeekStore } from "../peekStore";
 import { useAppContextProvider } from "@/hooks/useAppContextProvider";
 
@@ -34,6 +43,8 @@ export function ScheduleView() {
   useScheduleI18n();
 
   const { error, retry } = useCalendarEvents();
+  const { calendars } = useCalendarCatalog();
+  const { deleteEvent } = useScheduleMutations();
   const showDayPanel = useScheduleStore(s => s.showDayPanel);
   const showTodoPanel = useScheduleStore(s => s.showTodoPanel);
   const todoPanelWidth = useScheduleStore(s => s.todoPanelWidth);
@@ -88,6 +99,66 @@ export function ScheduleView() {
     window.addEventListener("keydown", onKeydown);
     return () => window.removeEventListener("keydown", onKeydown);
   }, [navigator]);
+
+  usePageShortcuts("schedule", event => {
+    const store = useScheduleStore.getState();
+    const key = event.key.toLowerCase();
+    if (key === "m") {
+      event.preventDefault();
+      store.setCurrentView("month");
+    } else if (key === "w") {
+      event.preventDefault();
+      store.setCurrentView("week");
+    } else if (key === "a") {
+      event.preventDefault();
+      store.setCurrentView("agenda");
+    } else if (key === "t") {
+      event.preventDefault();
+      store.goToToday();
+    } else if (event.key === "[") {
+      event.preventDefault();
+      store.goToPrevious();
+    } else if (event.key === "]") {
+      event.preventDefault();
+      store.goToNext();
+    } else if (key === "p") {
+      event.preventDefault();
+      store.setShowTodoPanel(!store.showTodoPanel);
+    } else if (key === "l") {
+      event.preventDefault();
+      store.setShowDayPanel(!store.showDayPanel);
+    } else if (key === "c") {
+      event.preventDefault();
+      const target = calendars.find(c => !c.isInSystemGroup && !c.archived);
+      if (!target) {
+        toast.warning(scheduleText("feedback.createCalendarFirst"));
+        return;
+      }
+      const day = getDateStart(store.currentDate);
+      const draft: CalendarEvent = {
+        id: 0,
+        createTime: Date.now(),
+        updateTime: Date.now(),
+        calendarId: target.id,
+        title: "",
+        detailContentId: 0,
+        startDate: day,
+        endDate: day,
+        startTime: 9 * 60,
+        endTime: 10 * 60,
+        color: null,
+        allDay: false,
+      };
+      store.setEditingEvent(draft);
+    } else if (event.key === "Backspace" || event.key === "Delete") {
+      const activeEvent = usePeekStore.getState().event;
+      if (!activeEvent || activeEvent.recurrence || !isEditableEvent(activeEvent, calendars))
+        return;
+      event.preventDefault();
+      usePeekStore.getState().close();
+      scheduleEventDelete(activeEvent, () => deleteEvent(activeEvent.id));
+    }
+  });
 
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-[1720px] flex-col px-4 pt-1 pb-4">

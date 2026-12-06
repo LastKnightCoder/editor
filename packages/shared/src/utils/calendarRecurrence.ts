@@ -96,14 +96,24 @@ function matchesMonthlyNth(date: Date, monthNth: number, monthWeekday: number): 
   return false;
 }
 
-/** 规则锚定起始日；节假日顺延不改变后续节奏，次数上限按原始 occurrence 计数。 */
+export interface CalendarOccurrencesOptions {
+  /** shift = 顺延到下一工作日（待办周期默认）；skip = 跳过法定节假日（日程重复） */
+  holidayBehavior?: "shift" | "skip";
+  /** 调休补班日零点时间戳集合（skip 模式下纳入 weekdays 规则） */
+  workdays?: Set<number>;
+}
+
+/** 规则锚定起始日；shift 模式顺延不改后续节奏，skip 模式直接跳过法定节假日且不计入次数上限。 */
 export function calendarOccurrencesInRange(
   rule: CalendarRecurrenceRule,
   rangeStart: number,
   rangeEnd: number,
-  holidays: Set<number> = new Set()
+  holidays: Set<number> = new Set(),
+  options?: CalendarOccurrencesOptions
 ): number[] {
   if (rangeEnd < rangeStart) return [];
+  const behavior = options?.holidayBehavior ?? "shift";
+  const workdays = options?.workdays;
   const windowStart = new Date(rangeStart);
   windowStart.setHours(0, 0, 0, 0);
   const start = new Date(rule.startDate);
@@ -115,10 +125,10 @@ export function calendarOccurrencesInRange(
   const result: number[] = [];
   let count = 0;
   const first = new Date(start);
-  // 无限规则只扫描目标窗口；节假日顺延最多回看一年，计次规则仍从锚点计数。
+  // 无限规则只扫描目标窗口；shift 顺延最多回看一年，skip 不跨日顺延，计次规则仍从锚点计数。
   if (rule.maxOccurrences == null && windowStart > first) {
     first.setTime(windowStart.getTime());
-    if (rule.excludeHolidays) first.setDate(first.getDate() - 365);
+    if (rule.excludeHolidays && behavior === "shift") first.setDate(first.getDate() - 365);
     if (first < start) first.setTime(start.getTime());
   }
   for (const date = first; date <= end; date.setDate(date.getDate() + 1)) {
@@ -148,15 +158,24 @@ export function calendarOccurrencesInRange(
           date.getMonth() + 1 === (rule.yearMonth ?? start.getMonth() + 1) &&
           date.getDate() === Math.min(rule.yearDay ?? start.getDate(), lastDay(date));
         break;
+      case "weekdays": {
+        const ts = date.getTime();
+        const dow = date.getDay();
+        const isWorkday =
+          rule.excludeHolidays && behavior === "skip"
+            ? !holidays.has(ts) && (Boolean(workdays?.has(ts)) || (dow !== 0 && dow !== 6))
+            : dow !== 0 && dow !== 6;
+        matches = days % interval === 0 && isWorkday;
+        break;
+      }
       default:
-        matches =
-          days % interval === 0 &&
-          (rule.type !== "weekdays" || (date.getDay() !== 0 && date.getDay() !== 6));
+        matches = days % interval === 0;
     }
     if (!matches) continue;
+    if (rule.excludeHolidays && behavior === "skip" && holidays.has(date.getTime())) continue;
     if (++count > limit) break;
     const occurrence = new Date(date);
-    if (rule.excludeHolidays) {
+    if (rule.excludeHolidays && behavior === "shift") {
       for (let shifted = 0; shifted < 365; shifted++) {
         if (
           occurrence.getDay() !== 0 &&

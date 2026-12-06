@@ -7,6 +7,7 @@ export {
   addCalendarDays,
   sameCalendarRecurrencePattern,
   shiftCalendarRecurrence,
+  type CalendarOccurrencesOptions,
   type CalendarRecurrenceRule,
 } from "./src/utils/calendarRecurrence";
 export { localEventInstant } from "./src/utils/localEventInstant";

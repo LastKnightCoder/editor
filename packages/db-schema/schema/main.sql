@@ -1148,6 +1148,7 @@ CREATE TABLE IF NOT EXISTS calendar_event_recurrence (
   year_day INTEGER,
   end_date INTEGER,
   max_occurrences INTEGER,
+  exclude_holidays INTEGER NOT NULL DEFAULT 0 CHECK(exclude_holidays IN (0,1)),
   create_time INTEGER NOT NULL,
   update_time INTEGER NOT NULL
 );

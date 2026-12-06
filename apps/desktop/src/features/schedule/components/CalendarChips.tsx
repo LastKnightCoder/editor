@@ -6,16 +6,21 @@
 import { scheduleText, scheduleValue, useScheduleI18n } from "../i18n";
 import { useState } from "react";
 import { Plus, SlidersHorizontal } from "lucide-react";
-import { Button, Dialog, DialogBody, IconButton, Tooltip, cn, toast } from "@tau/ui";
+import { Button, Dialog, DialogBody, IconButton, Switch, Tooltip, cn, toast } from "@tau/ui";
 import { useCalendarCatalog, useScheduleMutations } from "../queries";
+import { useScheduleStore } from "../uiStore";
+import { resolveShowHolidayBadges } from "../useCalendarHolidays";
 import { TONE, toneStyle } from "../eventTone";
 import CalendarSidebar from "./CalendarSidebar";
 
 export function CalendarChips() {
-  useScheduleI18n();
+  const { locale } = useScheduleI18n();
 
   const { calendars } = useCalendarCatalog();
   const { toggleCalendarVisibility } = useScheduleMutations();
+  const showHolidayPref = useScheduleStore(s => s.showHolidayBadges);
+  const setShowHolidayBadges = useScheduleStore(s => s.setShowHolidayBadges);
+  const showHolidayBadges = resolveShowHolidayBadges(showHolidayPref, locale);
   const [managing, setManaging] = useState(false);
 
   // 我的日历在前、系统日历在后；归档不出现在筛选里
@@ -87,6 +92,15 @@ export function CalendarChips() {
         <DialogBody>
           <div className="-mx-1 flex max-h-[60vh] flex-col">
             <CalendarSidebar />
+          </div>
+          <div className="border-line-2 mt-3 flex items-center justify-between gap-3 border-t pt-3">
+            <span className="text-ink-2 text-[12.5px]">{scheduleText("holiday.showBadge")}</span>
+            <Switch
+              size="sm"
+              checked={showHolidayBadges}
+              onCheckedChange={setShowHolidayBadges}
+              aria-label={scheduleText("holiday.showBadge")}
+            />
           </div>
         </DialogBody>
       </Dialog>

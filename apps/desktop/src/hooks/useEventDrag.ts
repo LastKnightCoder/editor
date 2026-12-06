@@ -1,8 +1,8 @@
 /**
- * 时间网格里拖动日程块（周视图）：块体拖动 = 平移（可跨日列），下边缘热区拖动 = 改时长。
+ * 时间网格里拖动日程块（周视图）：块体拖动 = 平移（可跨日列），上/下边缘热区拖动 = 改起止时间。
  *
  * - pointer 事件 + 指针捕获；按下后移动 ≥ DRAG_THRESHOLD 才算拖拽，否则仍是点击（consumeClick 判别）；
- * - 15 分钟吸附，最短 15 分钟，不越过当天 23:59；
+ * - 15 分钟吸附，最短 15 分钟，不越过当天 00:00–23:59；
  * - 拖拽中按 Esc 取消并回到原位：capture 阶段消费这次按键，不让它再去关抽屉（进行中手势的局部消费，
  *   不进页面浮层仲裁）；
  * - 松手才回调 onCommit，拖动中只更新 draft 供渲染。
@@ -20,7 +20,7 @@ const DRAG_THRESHOLD = 4;
 const DAY_END = 24 * 60 - 1;
 const MIN_MINUTES = 15;
 
-export type EventDragMode = "move" | "resize";
+export type EventDragMode = "move" | "resize" | "resize-start" | "resize-end";
 
 export interface EventDragDraft {
   eventId: number;
@@ -49,9 +49,13 @@ export function dragTarget(
   cellHeight: number
 ): { dayIndex: number; start: number; end: number } {
   const delta = Math.round(deltaY / cellHeight) * 15;
-  if (origin.mode === "resize") {
+  if (origin.mode === "resize" || origin.mode === "resize-end") {
     const end = Math.min(Math.max(origin.end + delta, origin.start + MIN_MINUTES), DAY_END);
     return { dayIndex: origin.dayIndex, start: origin.start, end };
+  }
+  if (origin.mode === "resize-start") {
+    const start = Math.max(0, Math.min(origin.start + delta, origin.end - MIN_MINUTES));
+    return { dayIndex: origin.dayIndex, start, end: origin.end };
   }
   const length = origin.end - origin.start;
   const start = Math.min(Math.max(origin.start + delta, 0), DAY_END - length);
@@ -132,7 +136,7 @@ export function useEventDrag({
     };
   }, [finish]);
 
-  /** 绑在日程块（mode=move）或其下边缘热区（mode=resize）上 */
+  /** 绑在日程块（mode=move）或其上/下边缘热区（mode=resize-start / resize-end）上 */
   const start = useCallback(
     (
       e: ReactPointerEvent,

@@ -7,6 +7,7 @@ import {
   NumberInput,
   Popover,
   Select,
+  Switch,
   cn,
   type SelectOption,
 } from "@tau/ui";
@@ -112,6 +113,7 @@ export function EventRecurrenceField({
       interval: value?.interval ?? 1,
       endDate: value?.endDate ?? null,
       maxOccurrences: value?.maxOccurrences ?? null,
+      excludeHolidays: value?.excludeHolidays ?? false,
     };
     if (nextMode === "weekly") {
       base.weekdays = value?.weekdays?.length ? value.weekdays : [anchor.day()];
@@ -220,6 +222,20 @@ export function EventRecurrenceField({
               options={weekdayOptions}
               value={value.monthWeekday ?? anchor.day()}
               onValueChange={w => onChange({ ...value, monthWeekday: w })}
+            />
+          </div>
+        )}
+
+        {value && (
+          <div className="border-line-2 flex items-center justify-between gap-2 border-t pt-2.5">
+            <span className="text-ink-2 text-[12px]">
+              {scheduleText("recurrence.excludeHolidays")}
+            </span>
+            <Switch
+              size="sm"
+              checked={Boolean(value.excludeHolidays)}
+              onCheckedChange={checked => onChange({ ...value, excludeHolidays: checked })}
+              aria-label={scheduleText("recurrence.excludeHolidays")}
             />
           </div>
         )}

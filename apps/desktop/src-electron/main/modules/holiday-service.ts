@@ -5,7 +5,7 @@ import type { ClientRequest } from "http";
 import { parseHolidayYearResponse } from "@tau/shared/src/utils/holidayData";
 import fs from "fs";
 import path from "path";
-import { app } from "electron";
+import { app, ipcMain } from "electron";
 
 /**
  * 节假日类型
@@ -48,6 +48,12 @@ class HolidayServiceModule implements Module {
 
     // 加载已有的缓存
     this.loadCacheFromDisk();
+
+    ipcMain.removeHandler("calendar:get-holidays-by-year");
+    ipcMain.handle("calendar:get-holidays-by-year", async (_event, year: number) => {
+      if (!Number.isInteger(year) || year < 1970 || year > 2100) return {};
+      return this.getYearHolidayBadges(year);
+    });
 
     log.info("HolidayServiceModule initialized");
   }
@@ -259,6 +265,51 @@ class HolidayServiceModule implements Module {
     return results;
   }
 
+  /** 获取某年法定节假日与调休补班角标映射（断网降级为空对象，不阻塞日历渲染）。 */
+  async getYearHolidayBadges(year: number): Promise<Record<string, "off" | "work">> {
+    try {
+      const yearData = await this.getYearHolidayData(year);
+      const badges: Record<string, "off" | "work"> = {};
+      for (const [dateKey, kind] of Object.entries(yearData)) {
+        if (kind === 2) badges[dateKey] = "off";
+        else if (kind === 3) badges[dateKey] = "work";
+      }
+      return badges;
+    } catch {
+      return {};
+    }
+  }
+
+  /** 尽力预热日期跨度涉及的年份节假日缓存（失败静默降级）。 */
+  async preloadHolidayYears(start: number, end: number): Promise<void> {
+    if (end < start) return;
+    const startYear = new Date(start).getFullYear();
+    const endYear = new Date(end).getFullYear();
+    const years: number[] = [];
+    for (let y = startYear; y <= endYear; y++) years.push(y);
+    await Promise.all(years.map(y => this.getYearHolidayData(y).catch(() => null)));
+  }
+
+  /** 同步读取已缓存的法定节假日（休=2）与调休补班日（班=3）；未缓存年份静默跳过。 */
+  cachedHolidaySets(start: number, end: number): { holidays: Set<number>; workdays: Set<number> } {
+    const holidays = new Set<number>();
+    const workdays = new Set<number>();
+    if (end < start) return { holidays, workdays };
+    const date = new Date(start);
+    date.setHours(0, 0, 0, 0);
+    while (date.getTime() <= end) {
+      const year = this.cache.get(date.getFullYear());
+      if (year) {
+        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+        const kind = year.data[key];
+        if (kind === 2) holidays.add(date.getTime());
+        else if (kind === 3) workdays.add(date.getTime());
+      }
+      date.setDate(date.getDate() + 1);
+    }
+    return { holidays, workdays };
+  }
+
   /** 事务内只消费已加载年份，缺数据时明确失败，不降级成普通工作日规则。 */
   cachedHolidayWindow(start: number, end: number): Set<number> {
     const result = new Set<number>();
@@ -295,6 +346,7 @@ class HolidayServiceModule implements Module {
   }
 
   destroy(): void {
+    ipcMain.removeHandler("calendar:get-holidays-by-year");
     this.cache.clear();
   }
 }

@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CalendarEvent } from "@/types";
 import {
   ArrowUpRight,
+  Check,
   CircleCheck,
   ExternalLink,
   MoreHorizontal,
@@ -59,20 +60,43 @@ export function EventDrawer({ className }: { className?: string }) {
   /* 关闭时保留最后一条做退场动画 */
   const event = useRetainedValue(selected);
   const decorOf = useEventDecor(event ? [event] : []);
-  const form = useEventForm(event, () => {
-    close();
-    toast.success(scheduleText("feedback.saved"));
-  });
+  const form = useEventForm(
+    event,
+    () => {
+      close();
+      toast.success(scheduleText("feedback.saved"));
+    },
+    { autoSave: true }
+  );
 
   useEffect(() => {
     if (requested === selected) return;
-    if (form.dirty) setPending({ next: requested });
-    else setSelected(requested);
-    // 只响应外部请求；form.dirty 取本次渲染的值
+    if (
+      form.autoSaveEnabled &&
+      (form.dirty || form.autoSaveStatus === "saving") &&
+      form.autoSaveStatus !== "error" &&
+      form.canFlushAutoSave
+    ) {
+      let cancelled = false;
+      void form.flushAutoSave().then(saved => {
+        if (cancelled) return;
+        if (saved) setSelected(requested);
+        else setPending({ next: requested });
+      });
+      return () => {
+        cancelled = true;
+      };
+    } else if (form.dirty) {
+      setPending({ next: requested });
+    } else {
+      setSelected(requested);
+    }
+    // 只响应外部请求；form 状态取本次渲染的值
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requested]);
 
-  const calendar = event ? calendars.find(c => c.id === event.calendarId) : undefined;
+  const headerEvent = form.liveEvent ?? event;
+  const calendar = headerEvent ? calendars.find(c => c.id === headerEvent.calendarId) : undefined;
   const { navigator } = usePage();
   const mutations = useScheduleMutations();
   const [converting, setConverting] = useState<CalendarEvent | null>(null);
@@ -168,18 +192,18 @@ export function EventDrawer({ className }: { className?: string }) {
         width={440}
         className={className}
         icon={
-          event && (
+          headerEvent && (
             <i
-              style={eventToneStyle(event, calendars)}
+              style={eventToneStyle(headerEvent, calendars)}
               className={cn("mt-[7px] block size-2.5 rounded-[3px] bg-[var(--cal)]", TONE)}
             />
           )
         }
         title={
-          event && (
+          headerEvent && (
             <EventTitle
-              event={event}
-              decor={decorOf(event)}
+              event={headerEvent}
+              decor={decorOf(headerEvent)}
               className="min-w-0 flex-1 truncate font-semibold"
             />
           )
@@ -187,10 +211,30 @@ export function EventDrawer({ className }: { className?: string }) {
         actions={
           event && (
             <>
+              {form.autoSaveEnabled && form.autoSaveStatus === "saving" && (
+                <span className="text-ink-3 text-[11.5px] whitespace-nowrap">
+                  {scheduleText("drawer.saving")}
+                </span>
+              )}
+              {form.autoSaveEnabled && form.autoSaveStatus === "saved" && !form.dirty && (
+                <span className="text-ok inline-flex items-center gap-1 text-[11.5px] whitespace-nowrap">
+                  <Check className="size-3" strokeWidth={2} />
+                  {scheduleText("drawer.saved")}
+                </span>
+              )}
+              {form.autoSaveEnabled && form.autoSaveStatus === "error" && (
+                <button
+                  type="button"
+                  onClick={() => void form.retryAutoSave()}
+                  className="text-danger cursor-pointer text-[11.5px] whitespace-nowrap hover:underline"
+                >
+                  {scheduleText("drawer.saveFailed")} · {scheduleText("drawer.retry")}
+                </button>
+              )}
               {!event.allDay && decorOf(event).kind !== "pomodoro" && (
                 <FocusStartButton
                   target={{ kind: "event", eventId: event.id }}
-                  title={event.title}
+                  title={headerEvent?.title ?? event.title}
                 />
               )}
               {moreMenu}
@@ -198,19 +242,20 @@ export function EventDrawer({ className }: { className?: string }) {
           )
         }
         subtitle={
-          event && (
+          headerEvent && (
             <span className="font-tau-mono block truncate tabular-nums">
-              {scheduleFormat.dateRange(event.startDate, event.endDate)} · {eventTimeLabel(event)}
+              {scheduleFormat.dateRange(headerEvent.startDate, headerEvent.endDate)} ·{" "}
+              {eventTimeLabel(headerEvent)}
               {calendar && <span className="font-sans"> · {calendar.title}</span>}
             </span>
           )
         }
         footer={
           <>
-            {form.dirty && (
+            {!form.autoSaveEnabled && form.dirty && (
               <span className="text-warn text-tau-sm mr-auto">{scheduleText("event.unsaved")}</span>
             )}
-            {!form.isSystemCalendarEvent && !form.dirty && (
+            {!form.isSystemCalendarEvent && (form.autoSaveEnabled || !form.dirty) && (
               <Button
                 variant="danger-soft"
                 size="sm"
@@ -227,15 +272,17 @@ export function EventDrawer({ className }: { className?: string }) {
             <Button variant="secondary" size="sm" disabled={form.saving} onClick={close}>
               {scheduleText("action.close")}
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              loading={form.saving}
-              disabled={!form.canSave}
-              onClick={form.save}
-            >
-              {scheduleText("action.save")}
-            </Button>
+            {!form.autoSaveEnabled && (
+              <Button
+                variant="primary"
+                size="sm"
+                loading={form.saving}
+                disabled={!form.canSave}
+                onClick={form.save}
+              >
+                {scheduleText("action.save")}
+              </Button>
+            )}
           </>
         }
       >

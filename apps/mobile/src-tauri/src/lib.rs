@@ -314,6 +314,7 @@ pub fn run() {
             database::pomodoro_delete_session,
             database::pomodoro_delete_sessions,
             database::calendar_get_all,
+            database::calendar_get_holidays_by_year,
             database::calendar_create,
             database::calendar_update,
             database::calendar_delete,

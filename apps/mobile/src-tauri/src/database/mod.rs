@@ -73,6 +73,7 @@ mod todo_calendar_sync;
 pub use article::*;
 pub use assistant_tasks::*;
 pub use calendar::*;
+pub use calendar_holidays::*;
 pub use collaboration::*;
 pub use diary::*;
 pub use entity_context::*;

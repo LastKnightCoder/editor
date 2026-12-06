@@ -68,7 +68,7 @@ describe("统一只读查询", () => {
       queryTasks(db, index, "test", { completed: true }).items.map(item => item.title)
     ).toEqual(["正文待办"]);
   });
-  it("日程查询动态投影周期实例，不增加物化事件", () => {
+  it("日程查询动态投影周期实例，不增加物化事件", async () => {
     engine.execute(
       "create_todo",
       {
@@ -80,7 +80,7 @@ describe("统一只读查询", () => {
       "b"
     );
     const before = db.prepare("SELECT count(*) n FROM calendar_event").get();
-    const result = queryEvents(db, "test", { start: "2026-10-10", end: "2026-10-12" }, index);
+    const result = await queryEvents(db, "test", { start: "2026-10-10", end: "2026-10-12" }, index);
     expect(result.items).toHaveLength(3);
     expect(result.items.every(item => !item.writable && !!item.occurrence)).toBe(true);
     expect(db.prepare("SELECT count(*) n FROM calendar_event").get()).toEqual(before);
@@ -141,7 +141,7 @@ describe("统一只读查询", () => {
     ).toMatchObject({ archived: true, writable: false });
   });
 
-  it("持久日程按身份分页，不因日期顺序漏掉不同年份的安排", () => {
+  it("持久日程按身份分页，不因日期顺序漏掉不同年份的安排", async () => {
     const calendar = CalendarTable.createCalendar(db, {
       title: "工作日历",
       color: "blue",
@@ -171,7 +171,7 @@ describe("统一只读查询", () => {
     const actual = new Set<number>();
     let cursor: string | undefined;
     do {
-      const page = queryEvents(db, "test", {
+      const page = await queryEvents(db, "test", {
         view: "stored",
         calendarIds: [calendar.id],
         pageSize: 1,

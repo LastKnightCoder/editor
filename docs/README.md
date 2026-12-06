@@ -115,6 +115,8 @@ Notebook 阅读、跨资料检索、摘录与测验导入闪卡的契约见[桌�
 
 [白板思维导图增强](./tasks/whiteboard-mindmap.md) 记录多种布局、快捷键与 Markdown 互转、概要/外框/联系线的分批方案与验证。
 
+[待办与日程 P1 手感打磨](./tasks/todo-schedule-p1-ergonomics/README.md) 记录统一快录、日程直接操纵、轻编辑、快捷键、节假日与连续快录的方案及验收范围。
+
 [平板适配](./tasks/tablet-layout.md) 记录窗口三档、左导航条、浮层居中与宽屏排版的方案、批次与验证。
 
 [视频笔记作为卡片、文章、项目文档使用](./tasks/video-note-sharing/README.md) 记录共用正文的添加入口、视频引用节点的来源身份、右栏预览、来源不可用的恢复与删除语义。

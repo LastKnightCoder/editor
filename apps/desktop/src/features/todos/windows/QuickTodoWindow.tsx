@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Inbox } from "lucide-react";
-import { Button, Loading, Select, ToastHost, toast, type SelectOption } from "@tau/ui";
+import { Button, Loading, Select, Switch, ToastHost, toast, type SelectOption } from "@tau/ui";
 import { invoke } from "@/electron";
 import useSettingStore from "@/stores/useSettingStore";
 import { ensureDatabaseReady } from "@/app/databaseReady";
 import { useThemeRuntime } from "@/app/useThemeRuntime";
+import { countTags } from "@/utils/tags";
 import { todosTranslator, useTodosI18n } from "../i18n";
+import { liveEntries, tagsOf } from "../model";
 import { useNow, useTodoMutations, useTodoSnapshot } from "../queries";
 import { QuickAddBar } from "../components/QuickAddBar";
 import { GroupDot } from "../components/TodoBits";
@@ -13,6 +15,8 @@ import type { QuickAddResult } from "../quickAdd";
 import "@/app/base.css";
 
 const t = todosTranslator.t;
+const COMPACT_HEIGHT = 184;
+const EXPANDED_HEIGHT = 340;
 
 export default function QuickTodoWindow() {
   useThemeRuntime();
@@ -60,6 +64,10 @@ export default function QuickTodoWindow() {
 function QuickTodoForm({ databaseName }: { databaseName: string }) {
   useTodosI18n();
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [continuous, setContinuous] = useState(false);
+  const [sessionCount, setSessionCount] = useState(0);
+  const [barExpanded, setBarExpanded] = useState(false);
+  const [groupMenuOpen, setGroupMenuOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const now = useNow();
   const { snapshot } = useTodoSnapshot();
@@ -77,18 +85,27 @@ function QuickTodoForm({ databaseName }: { databaseName: string }) {
   }, [snapshotLoaded]);
 
   useEffect(() => {
+    const height = barExpanded || groupMenuOpen ? EXPANDED_HEIGHT : COMPACT_HEIGHT;
+    void invoke("quick-todo:resize", height);
+  }, [barExpanded, groupMenuOpen]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
+        setSessionCount(0);
         void invoke("quick-todo:hide");
       }
     };
     const onFocus = () => inputRef.current?.focus();
+    const onBlur = () => setSessionCount(0);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
     };
   }, []);
 
@@ -96,6 +113,13 @@ function QuickTodoForm({ databaseName }: { databaseName: string }) {
   const defaultGroup = groups.find(g => g.systemType === "inbox") ?? groups[0] ?? null;
   const fallbackGroupId =
     groups.find(group => String(group.id) === selectedGroupId)?.id ?? defaultGroup?.id ?? null;
+
+  const tagSuggestions = useMemo(() => {
+    if (!snapshot) return [];
+    return countTags(
+      liveEntries(snapshot).map(entry => ({ tags: tagsOf(entry), usedAt: entry.updateTime }))
+    );
+  }, [snapshot]);
 
   const groupOptions: SelectOption<string>[] = groups.map(g => {
     const labelText = g.systemType === "inbox" ? t("nav.inbox") : g.title;
@@ -115,21 +139,38 @@ function QuickTodoForm({ databaseName }: { databaseName: string }) {
     };
   });
 
-  const handleSubmit = async (parsed: QuickAddResult, groupId: number) => {
-    if (useSettingStore.getState().setting.database.active !== databaseName) return;
-    await mutations.createFromQuickAdd(parsed, groupId);
-    if (useSettingStore.getState().setting.database.active !== databaseName) return;
-    toast.success(t("toast.added", { title: parsed.title }));
-    hideTimer.current = setTimeout(() => {
-      if (useSettingStore.getState().setting.database.active === databaseName)
-        void invoke("quick-todo:hide");
-    }, 380);
-  };
+  const handleSubmit = useCallback(
+    async (parsed: QuickAddResult, groupId: number, options?: { keepOpen?: boolean }) => {
+      if (useSettingStore.getState().setting.database.active !== databaseName) return;
+      await mutations.createFromQuickAdd(parsed, groupId);
+      if (useSettingStore.getState().setting.database.active !== databaseName) return;
+      const keepOpen = continuous || Boolean(options?.keepOpen);
+      toast.success(t("toast.added", { title: parsed.title }));
+      if (keepOpen) {
+        setSessionCount(count => count + 1);
+        requestAnimationFrame(() => inputRef.current?.focus());
+        return;
+      }
+      setSessionCount(0);
+      hideTimer.current = setTimeout(() => {
+        if (useSettingStore.getState().setting.database.active === databaseName)
+          void invoke("quick-todo:hide");
+      }, 380);
+    },
+    [continuous, databaseName, mutations]
+  );
 
   return (
     <div className="app bg-surface text-ink-1 font-tau text-tau-body flex h-screen flex-col justify-between overflow-hidden px-4 pt-3 pb-3 antialiased">
       <div className="flex items-center justify-between gap-2 pb-2 [-webkit-app-region:drag]">
-        <span className="text-ink-3 text-[12px] font-medium">{t("nav.todos")}</span>
+        <div className="flex items-center gap-2">
+          <span className="text-ink-3 text-[12px] font-medium">{t("nav.todos")}</span>
+          {sessionCount > 0 && (
+            <span className="bg-ok-soft text-ok rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums">
+              {t("quick.sessionCount", { count: sessionCount })}
+            </span>
+          )}
+        </div>
         <span className="border-line-1 bg-page text-ink-3 rounded-[5px] border px-1.5 py-0.5 font-mono text-[10.5px]">
           Esc
         </span>
@@ -141,7 +182,9 @@ function QuickTodoForm({ databaseName }: { databaseName: string }) {
             groups={groups}
             fallbackGroupId={fallbackGroupId}
             now={now}
+            tagSuggestions={tagSuggestions}
             onSubmit={handleSubmit}
+            onExpandedChange={setBarExpanded}
             inputRef={inputRef}
           />
         )}
@@ -155,10 +198,21 @@ function QuickTodoForm({ databaseName }: { databaseName: string }) {
             options={groupOptions}
             value={fallbackGroupId != null ? String(fallbackGroupId) : null}
             onValueChange={v => setSelectedGroupId(v)}
-            className="w-[156px]"
+            onOpenChange={setGroupMenuOpen}
+            className="w-[144px]"
           />
         </div>
-        <span className="text-ink-3 font-mono text-[11px]">↵</span>
+        <div className="flex items-center gap-3">
+          <Switch
+            size="sm"
+            label={t("quick.continuous")}
+            checked={continuous}
+            onCheckedChange={setContinuous}
+          />
+          <span className="text-ink-3 font-mono text-[11px]">
+            {continuous ? t("quick.submitKeep") : t("quick.submitHide")}
+          </span>
+        </div>
       </div>
 
       <ToastHost />

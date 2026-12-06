@@ -115,4 +115,71 @@ describe("parseQuickAdd", () => {
     expect(r.calendarId).toBeNull();
     expect(r.title).toBe("背单词 #不存在");
   });
+
+  it("支持英文日期 / 12h 时刻范围 / 中英文重复规则，且不误伤 @地点 中的重复词", () => {
+    expect(parse("tomorrow 3pm-4:30pm Design review #工作")).toMatchObject({
+      title: "Design review",
+      date: day(9, 25),
+      startTime: 15 * 60,
+      endTime: 16 * 60 + 30,
+      calendarId: 1,
+      recurrence: null,
+    });
+    expect(parse("next fri 9-11am Sprint demo")).toMatchObject({
+      title: "Sprint demo",
+      date: day(10, 2),
+      startTime: 9 * 60,
+      endTime: 11 * 60,
+    });
+    expect(parse("每周二 10:00 产品例会 #工作")).toMatchObject({
+      title: "产品例会",
+      date: day(9, 29),
+      startTime: 10 * 60,
+      endTime: 11 * 60,
+      calendarId: 1,
+      recurrence: { type: "weekly", interval: 1, weekdays: [2] },
+    });
+    expect(parse("every mon,wed 9am-9:30am Standup")).toMatchObject({
+      title: "Standup",
+      date: day(9, 28),
+      startTime: 9 * 60,
+      endTime: 9 * 60 + 30,
+      recurrence: { type: "weekly", interval: 1, weekdays: [1, 3] },
+    });
+    expect(parse("评审 @每周二会议室")).toMatchObject({
+      title: "评审",
+      location: "每周二会议室",
+      recurrence: null,
+    });
+  });
+});
+
+it.each([
+  "联系 fri@example.com",
+  "联系 daily@example.com",
+  "打开 https://example.com/tomorrow#工作",
+  "打开 https://example.com/3pm",
+])("保留链接与邮箱中的自然语言片段：%s", input => {
+  expect(parse(input)).toMatchObject({
+    title: input,
+    recurrence: null,
+    calendarId: null,
+    startTime: null,
+  });
+});
+
+it("保留紧贴标题的日历标签兼容，链接中的锚点不参与匹配", () => {
+  expect(parse("会议#工作")).toMatchObject({ title: "会议", calendarId: 1 });
+  expect(parse("https://example.com/#工作 会议#学习成长")).toMatchObject({
+    title: "https://example.com/#工作 会议",
+    calendarId: 2,
+  });
+});
+
+it("链接与外部时间词相同时只移除外部片段", () => {
+  expect(parse("打开 https://example.com/tomorrow/3pm tomorrow 3pm 会议")).toMatchObject({
+    title: "打开 https://example.com/tomorrow/3pm 会议",
+    date: day(9, 25),
+    startTime: 900,
+  });
 });

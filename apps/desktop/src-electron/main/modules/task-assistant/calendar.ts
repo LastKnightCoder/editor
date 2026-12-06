@@ -1,5 +1,11 @@
 import { requireCalendar } from "./directory-access";
 import type Database from "better-sqlite3";
+import {
+  addCalendarDays,
+  calendarDayDifference,
+  localEventInstant,
+} from "@tau/shared/calendar-utils";
+import type { SqliteRow } from "../../types/table";
 import type {
   AssistantCalendarEvent,
   TaskOccurrenceRef,
@@ -106,6 +112,52 @@ export function readCalendarEvent(db: Database.Database, id: number): AssistantC
         : {};
     })(),
     writable,
+  };
+}
+
+export function expandCalendarOccurrenceEvent(
+  masterRow: SqliteRow,
+  masterEvent: AssistantCalendarEvent,
+  occDateMs: number
+): AssistantCalendarEvent {
+  const parsed = CalendarEventTable.parseCalendarEvent(masterRow);
+  const occDateStr = localDate(occDateMs);
+  const spanDays =
+    parsed.endDate != null
+      ? Math.max(0, calendarDayDifference(parsed.startDate, parsed.endDate))
+      : 0;
+  let start: string;
+  let end: string;
+  if (parsed.allDay) {
+    start = occDateStr;
+    end = localDate(addCalendarDays(occDateMs, spanDays + 1));
+  } else if (occDateMs === parsed.startDate && masterRow.start_utc_ms != null) {
+    start = masterEvent.start;
+    end = masterEvent.end;
+  } else {
+    const startMs = localEventInstant(occDateMs, parsed.startTime ?? 0);
+    const endDayMs = addCalendarDays(occDateMs, spanDays);
+    let endMs = localEventInstant(endDayMs, parsed.endTime ?? parsed.startTime ?? 0);
+    if (endMs <= startMs) {
+      const duration = Math.max(
+        60_000,
+        Date.parse(masterEvent.end) - Date.parse(masterEvent.start)
+      );
+      endMs = startMs + duration;
+    }
+    start = new Date(startMs).toISOString();
+    end = new Date(endMs).toISOString();
+  }
+  return {
+    ...masterEvent,
+    start,
+    end,
+    series: {
+      masterId: `${masterEvent.eventId}:${masterEvent.createdAt}`,
+      originalDate: occDateStr,
+      detached: false,
+    },
+    revision: revision({ masterRevision: masterEvent.revision, originalDate: occDateStr }),
   };
 }
 

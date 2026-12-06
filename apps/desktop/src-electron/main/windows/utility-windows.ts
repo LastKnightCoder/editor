@@ -14,6 +14,8 @@ import { hasRememberedBounds, initialBounds, rememberBounds } from "./window-sta
 const QUICK_CARD_KEY = "quick-card";
 const QUICK_TODO_KEY = "quick-todo";
 const QUICK_TODO_SIZE = { width: 560, height: 184 };
+const QUICK_TODO_MIN_HEIGHT = 184;
+const QUICK_TODO_MAX_HEIGHT = 420;
 const FEEDBACK_KEY = "feedback";
 const FEEDBACK_SIZE = { width: 440, height: 640 };
 
@@ -131,11 +133,23 @@ function ensureQuickTodoWindow(): BrowserWindow {
 export function showQuickTodoWindow(): BrowserWindow {
   const win = ensureQuickTodoWindow();
   if (!win.isVisible()) {
-    win.setBounds(quickTodoBounds());
+    win.setBounds({ ...quickTodoBounds(), height: win.getBounds().height });
   }
   revealWindow(win);
   win.webContents.send("quick-todo:focus");
   return win;
+}
+
+export function resizeQuickTodoWindow(height: number) {
+  const win = findWindow(QUICK_TODO_KEY);
+  if (!win || win.isDestroyed()) return;
+  const clamped = Math.max(
+    QUICK_TODO_MIN_HEIGHT,
+    Math.min(QUICK_TODO_MAX_HEIGHT, Math.round(height))
+  );
+  const bounds = win.getBounds();
+  if (bounds.height === clamped) return;
+  win.setBounds({ ...bounds, height: clamped });
 }
 
 export function hideQuickTodoWindow() {
