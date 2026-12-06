@@ -217,6 +217,8 @@ const metricKeys = new Set([
   "cpuMachinePercent",
   "count",
   "bytes",
+  "contractBytes",
+  "contractCount",
   "pendingNodes",
   "selectedBlocks",
   "writtenBlocks",

@@ -25,6 +25,8 @@
 
 接入点包括正文会话打开、契约准备/安装、文档绑定、编辑器命令、正文快照的 Markdown/偏移/哈希、改写计划、差异摘要、合并预览、delta 写入与投影。编辑器 ready 只记规模，不能解释为完整首屏耗时。已有启动、知识地图、向量扫描和插件加载阶段也进入同一时间线。搜索启动预热通过 trace 关联模型健康检查与真实搜索；主内容索引记录触发原因、排队、索引库准备、扫描、嵌入批次、写入及最终计数，学习资料与视频笔记的嵌入批次带各自任务身份。本地推理请求携带 trace 到隔离进程，记录主进程排队/应答等待及子进程模块加载、后端初始化、模型加载、上下文创建、分词、分窗推理、上下文回收和卸载。推理阶段只记长度、token/窗口数、线程与实际后端，不记模型路径或正文。
 
+正文建议的 `content.suggestions.create/read/claim/accept` 阶段在开始与结束采集进程 RSS、主线程 JS 堆、external 与 ArrayBuffer 占用，并保留耗时和成功或失败状态。`count` 分别表示创建条数、列表读取条数、实际认领条数及请求接纳条数；`bytes` 是已编码 SQLite 文本字段的 UTF-8 总字节数，接纳入口则为请求建议 ID 的 UTF-8 总字节数。创建与认领另记不同契约载荷的 `contractCount/contractBytes`；同次认领共享相同契约字符串和解析结果。采样不重新序列化建议或返回对象，不记录正文、理由、契约原文或建议 ID；RSS 涵盖进程内 Worker，堆与 external 只覆盖采样线程，阶段端点不能代替期间峰值。
+
 选定正文读写、快照与建议命令在数据库 IPC 尾参数内携带 `perfTrace`，与原数据库连接作用域共用一份元数据；主进程在业务分发前剥离。其他 IPC 保持原参数协议。`db-command` 是整次命令耗时，包含等待、转换及持久化，不能解释成 SQL 执行时间。IPC ≥100ms、数据库命令 ≥50ms、同步 IO ≥50ms 记明细；带 trace 的数据库命令及失败不受此阈值过滤。返回值尺寸只读取字符串/字节数组，不为诊断序列化返回对象。
 
 知识洞察候选记录 `insights:queue`、`insights:threshold`、`insights:bridges`、`insights:asked`、`insights:vectors`、`insights:pairs`、`insights:sections`、`insights:project` 及作业总耗时。排队与总耗时包括等待 Worker，工作阶段来自子线程；它们不是主线程 CPU 时间。`app.getAppMetrics()` 的进程 CPU 包含 Worker 线程，迁出计算后仍可能接近一个核心；是否阻塞需结合主线程事件循环和输入观测判断。

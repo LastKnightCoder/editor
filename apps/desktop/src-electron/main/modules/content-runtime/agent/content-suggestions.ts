@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { ScopedContentEdit, ScopedContentEdits } from "@tau/collaboration";
+import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import {
   SUGGESTION_HISTORY_MS,
   type ContentQuestionRequest,
@@ -10,6 +11,7 @@ import {
   type ContentSuggestionQuery,
   type ContentSuggestionStatus,
 } from "@/types/content-suggestion";
+import { measureSuggestionStage, suggestionPayloadBytes } from "./suggestion-diagnostics";
 
 interface Row {
   id: string;
@@ -39,6 +41,31 @@ interface Row {
   updated_at: number;
 }
 
+type SuggestionRow = Omit<Row, "workspace_id" | "contracts">;
+type ClaimedRow = Omit<
+  Row,
+  | "kind"
+  | "before_text"
+  | "after_text"
+  | "options"
+  | "inverse"
+  | "feedback"
+  | "error"
+  | "created_at"
+  | "updated_at"
+>;
+type AnchorRow = Pick<Row, "id" | "proposal_id" | "document_id" | "baseline_id" | "epoch" | "edit">;
+type LookupRow = Pick<Row, "id" | "workspace_id" | "content_id" | "proposal_id" | "status">;
+type UndoableRow = Pick<
+  Row,
+  "id" | "document_id" | "baseline_id" | "epoch" | "proposal_id" | "inverse"
+>;
+
+const SUGGESTION_COLUMNS =
+  "id,content_id,document_id,baseline_id,epoch,proposal_id,conversation_key,agent_id,agent_label,sequence,kind,mode,edit,before_text,after_text,reason,options,status,inverse,feedback,error,created_at,updated_at";
+const CLAIM_COLUMNS =
+  "id,workspace_id,content_id,document_id,baseline_id,epoch,proposal_id,conversation_key,agent_id,agent_label,sequence,mode,edit,contracts,reason,status";
+
 type TextEdit = Extract<ScopedContentEdit, { kind: "text" }>;
 
 /** 已处理的建议保留 30 天供对话回看与撤销，之后清理。 */
@@ -67,7 +94,7 @@ const appliedRange = (inverse: ScopedContentEdits | undefined): ScopedContentEdi
   };
 };
 
-const toSuggestion = (row: Row): ContentSuggestion => {
+const toSuggestion = (row: SuggestionRow): ContentSuggestion => {
   const applied = appliedRange(
     row.inverse ? (JSON.parse(row.inverse) as ScopedContentEdits) : undefined
   );
@@ -112,43 +139,55 @@ export class ContentSuggestionStore {
   constructor(private readonly db: Database.Database) {}
 
   create(workspaceId: string, contentId: number, batch: ContentSuggestionBatch, at = Date.now()) {
-    if (!batch.items.length || batch.items.length > MAX_ITEMS) throw new Error("建议条数无效");
-    const insert = this.db.prepare(INSERT);
-    const contracts = batch.contracts ? JSON.stringify(batch.contracts) : null;
-    this.db.transaction(() => {
-      // 同一对话对同一正文的新提案替换旧的未处理与已过期改动，避免两轮改法叠在一起
-      this.db
-        .prepare(
-          `UPDATE content_suggestions SET status='superseded',updated_at=? WHERE workspace_id=? AND content_id=? AND conversation_key=? AND kind='edit' AND status IN ('pending','expired') AND proposal_id<>?`
-        )
-        .run(at, workspaceId, contentId, batch.conversationKey, batch.proposalId);
-      batch.items.forEach((item, sequence) =>
-        insert.run(
-          suggestionId(batch.proposalId, sequence),
-          workspaceId,
-          contentId,
-          batch.baseline.documentId,
-          batch.baseline.baselineId,
-          batch.baseline.epoch,
-          batch.proposalId,
-          batch.conversationKey,
-          batch.agentId ?? null,
-          batch.agentLabel ?? null,
-          sequence,
-          "edit",
-          batch.mode ?? "suggest",
-          JSON.stringify(item.edit),
-          contracts,
-          item.beforeText,
-          item.afterText,
-          item.reason?.trim() || null,
-          null,
-          at,
-          at
-        )
-      );
-      this.prune(workspaceId, at);
-    })();
+    const metrics = { count: batch.items.length, bytes: 0, contractBytes: 0, contractCount: 0 };
+    return measureSuggestionStage(
+      "create",
+      metrics,
+      () => {
+        if (!batch.items.length || batch.items.length > MAX_ITEMS) throw new Error("建议条数无效");
+        const insert = this.db.prepare(INSERT);
+        const contracts = batch.contracts ? JSON.stringify(batch.contracts) : null;
+        metrics.contractBytes = contracts ? Buffer.byteLength(contracts) : 0;
+        metrics.contractCount = contracts ? 1 : 0;
+        this.db.transaction(() => {
+          // 同一对话对同一正文的新提案替换旧的未处理与已过期改动，避免两轮改法叠在一起
+          this.db
+            .prepare(
+              `UPDATE content_suggestions SET status='superseded',updated_at=? WHERE workspace_id=? AND content_id=? AND conversation_key=? AND kind='edit' AND status IN ('pending','expired') AND proposal_id<>?`
+            )
+            .run(at, workspaceId, contentId, batch.conversationKey, batch.proposalId);
+          batch.items.forEach((item, sequence) => {
+            const parameters = [
+              suggestionId(batch.proposalId, sequence),
+              workspaceId,
+              contentId,
+              batch.baseline.documentId,
+              batch.baseline.baselineId,
+              batch.baseline.epoch,
+              batch.proposalId,
+              batch.conversationKey,
+              batch.agentId ?? null,
+              batch.agentLabel ?? null,
+              sequence,
+              "edit",
+              batch.mode ?? "suggest",
+              JSON.stringify(item.edit),
+              contracts,
+              item.beforeText,
+              item.afterText,
+              item.reason?.trim() || null,
+              null,
+              at,
+              at,
+            ];
+            metrics.bytes += suggestionPayloadBytes(parameters);
+            insert.run(...parameters);
+          });
+          this.prune(workspaceId, at);
+        })();
+      },
+      contentId
+    );
   }
 
   createQuestion(workspaceId: string, contentId: number, request: ContentQuestionRequest) {
@@ -185,7 +224,7 @@ export class ContentSuggestionStore {
   }
 
   /** 直接改让出时，剩下的文字转成同一提案里的一条待处理条目（接在已落地文字之后，接受即接着改）。 */
-  createRemainder(row: Row, edit: ScopedContentEdit, afterText: string, at = Date.now()) {
+  createRemainder(row: ClaimedRow, edit: ScopedContentEdit, afterText: string, at = Date.now()) {
     const { value } = this.db
       .prepare("SELECT MAX(sequence) AS value FROM content_suggestions WHERE proposal_id=?")
       .get(row.proposal_id) as { value: number | null };
@@ -228,55 +267,99 @@ export class ContentSuggestionStore {
   }
 
   list(workspaceId: string, query: ContentSuggestionQuery): ContentSuggestion[] {
-    if (query.suggestionId !== undefined) {
-      const row = this.db
-        .prepare("SELECT * FROM content_suggestions WHERE workspace_id=? AND content_id=? AND id=?")
-        .get(workspaceId, query.contentId ?? -1, query.suggestionId) as Row | undefined;
-      return row ? [toSuggestion(row)] : [];
-    }
-    if (query.proposalId)
-      return (
-        this.db
-          .prepare(
-            "SELECT * FROM content_suggestions WHERE workspace_id=? AND proposal_id=? ORDER BY sequence"
-          )
-          .all(workspaceId, query.proposalId) as Row[]
-      ).map(toSuggestion);
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM content_suggestions WHERE workspace_id=? AND content_id=? AND (status IN ('pending','applying','expired') OR (status IN ('accepted','rejected','answered','undone') AND updated_at>=?)) ORDER BY updated_at DESC LIMIT ${CONTENT_VIEW_LIMIT}`
-      )
-      .all(workspaceId, query.contentId ?? -1, Date.now() - SUGGESTION_HISTORY_MS) as Row[];
-    return rows
-      .sort((a, b) => a.created_at - b.created_at || a.sequence - b.sequence)
-      .map(toSuggestion);
+    const metrics = { count: 0, bytes: 0 };
+    return measureSuggestionStage(
+      "read",
+      metrics,
+      () => {
+        let rows: SuggestionRow[];
+        if (query.suggestionId !== undefined) {
+          const row = this.db
+            .prepare(
+              `SELECT ${SUGGESTION_COLUMNS} FROM content_suggestions WHERE workspace_id=? AND content_id=? AND id=?`
+            )
+            .get(workspaceId, query.contentId ?? -1, query.suggestionId) as
+            | SuggestionRow
+            | undefined;
+          rows = row ? [row] : [];
+        } else if (query.proposalId) {
+          rows = this.db
+            .prepare(
+              `SELECT ${SUGGESTION_COLUMNS} FROM content_suggestions WHERE workspace_id=? AND proposal_id=? ORDER BY sequence`
+            )
+            .all(workspaceId, query.proposalId) as SuggestionRow[];
+        } else {
+          rows = this.db
+            .prepare(
+              `SELECT ${SUGGESTION_COLUMNS} FROM content_suggestions WHERE workspace_id=? AND content_id=? AND (status IN ('pending','applying','expired') OR (status IN ('accepted','rejected','answered','undone') AND updated_at>=?)) ORDER BY updated_at DESC LIMIT ${CONTENT_VIEW_LIMIT}`
+            )
+            .all(
+              workspaceId,
+              query.contentId ?? -1,
+              Date.now() - SUGGESTION_HISTORY_MS
+            ) as SuggestionRow[];
+          rows.sort((a, b) => a.created_at - b.created_at || a.sequence - b.sequence);
+        }
+        metrics.count = rows.length;
+        for (const row of rows) metrics.bytes += suggestionPayloadBytes(Object.values(row));
+        return rows.map(toSuggestion);
+      },
+      query.contentId
+    );
   }
 
   /** 待处理的改动行：主进程据此按当前正文校验锚点与原文前提。 */
   pendingAnchors(workspaceId: string, contentId: number) {
     return this.db
       .prepare(
-        "SELECT * FROM content_suggestions WHERE workspace_id=? AND content_id=? AND status='pending'"
+        "SELECT id,proposal_id,document_id,baseline_id,epoch,edit FROM content_suggestions WHERE workspace_id=? AND content_id=? AND status='pending'"
       )
-      .all(workspaceId, contentId) as Row[];
+      .all(workspaceId, contentId) as AnchorRow[];
   }
 
   /** 取出可提交的建议并原子地置为 applying；已被另一视图处理的不返回。 */
   claim(workspaceId: string, ids: string[], contentId: number, at = Date.now()) {
-    const select = this.db.prepare(
-      "SELECT * FROM content_suggestions WHERE workspace_id=? AND id=? AND content_id=? AND kind='edit' AND status IN ('pending','applying')"
+    const metrics = { count: 0, bytes: 0, contractBytes: 0, contractCount: 0 };
+    return measureSuggestionStage(
+      "claim",
+      metrics,
+      () => {
+        const select = this.db.prepare(
+          `SELECT ${CLAIM_COLUMNS} FROM content_suggestions WHERE workspace_id=? AND id=? AND content_id=? AND kind='edit' AND status IN ('pending','applying')`
+        );
+        const update = this.db.prepare(
+          "UPDATE content_suggestions SET status='applying',error=NULL,updated_at=? WHERE id=?"
+        );
+        const dictionaries = new Map<
+          string,
+          { encoded: string; value: ContentContractDictionary }
+        >();
+        return this.db.transaction(() =>
+          ids.flatMap(id => {
+            const row = select.get(workspaceId, id, contentId) as ClaimedRow | undefined;
+            if (!row) return [];
+            metrics.count++;
+            metrics.bytes += suggestionPayloadBytes(Object.values(row));
+            let contracts: ContentContractDictionary | undefined;
+            if (row.contracts) {
+              let dictionary = dictionaries.get(row.contracts);
+              if (!dictionary) {
+                const value: ContentContractDictionary = JSON.parse(row.contracts);
+                dictionary = { encoded: row.contracts, value };
+                dictionaries.set(row.contracts, dictionary);
+                metrics.contractCount++;
+                metrics.contractBytes += Buffer.byteLength(row.contracts);
+              }
+              row.contracts = dictionary.encoded;
+              contracts = dictionary.value;
+            }
+            update.run(at, id);
+            return [{ row, contracts }];
+          })
+        )();
+      },
+      contentId
     );
-    const update = this.db.prepare(
-      "UPDATE content_suggestions SET status='applying',error=NULL,updated_at=? WHERE id=?"
-    );
-    return this.db.transaction(() =>
-      ids.flatMap(id => {
-        const row = select.get(workspaceId, id, contentId) as Row | undefined;
-        if (!row) return [];
-        update.run(at, id);
-        return [{ row, contracts: row.contracts ? JSON.parse(row.contracts) : undefined }];
-      })
-    )();
   }
 
   settle(
@@ -303,7 +386,7 @@ export class ContentSuggestionStore {
 
   /** 已落地部分与接续建议在同一事务中完成，重试只会生成一条剩余建议。 */
   finishYielded(
-    row: Row,
+    row: ClaimedRow,
     typed: string,
     inverse: ScopedContentEdit[],
     remainder?: { edit: ScopedContentEdit; text: string }
@@ -354,10 +437,10 @@ export class ContentSuggestionStore {
   /** 取出可撤销的已接受建议（含逆操作），撤销成功后由 markUndone 落状态。 */
   undoable(workspaceId: string, ids: string[]) {
     const select = this.db.prepare(
-      "SELECT * FROM content_suggestions WHERE workspace_id=? AND id=? AND status='accepted' AND inverse IS NOT NULL"
+      "SELECT id,document_id,baseline_id,epoch,proposal_id,inverse FROM content_suggestions WHERE workspace_id=? AND id=? AND status='accepted' AND inverse IS NOT NULL"
     );
     return ids.flatMap(id => {
-      const row = select.get(workspaceId, id) as Row | undefined;
+      const row = select.get(workspaceId, id) as UndoableRow | undefined;
       return row ? [row] : [];
     });
   }
@@ -371,15 +454,19 @@ export class ContentSuggestionStore {
   }
 
   row(id: string) {
-    return this.db.prepare("SELECT * FROM content_suggestions WHERE id=?").get(id) as
-      | Row
-      | undefined;
+    return this.db
+      .prepare(
+        "SELECT id,workspace_id,content_id,proposal_id,status FROM content_suggestions WHERE id=?"
+      )
+      .get(id) as LookupRow | undefined;
   }
 
   suggestion(id: string) {
-    const row = this.row(id);
+    const row = this.db
+      .prepare(`SELECT ${SUGGESTION_COLUMNS} FROM content_suggestions WHERE id=?`)
+      .get(id) as SuggestionRow | undefined;
     return row && toSuggestion(row);
   }
 }
 
-export type { Row as ContentSuggestionRow };
+export type { ClaimedRow as ContentSuggestionRow };

@@ -17,6 +17,8 @@ import type { ContentSuggestionBatch } from "@/types/content-suggestion";
 import { createContentAgentCommands } from "../../content-runtime/agent/commands";
 import type { ContentAgent } from "../../content-runtime/agent";
 import { executeDatabaseCommand } from "../../database-command";
+import { prepareContentContract } from "@tau/db-schema/content-contracts";
+import { perfDiagnostics } from "../../perf-record";
 
 vi.mock("../../database-notifications", () => ({ broadcastDatabaseChange: vi.fn() }));
 const { ContentSuggestionStore } = await import("../../content-runtime/agent/content-suggestions");
@@ -275,4 +277,143 @@ it("原文发生变化时过期锚定提问，迟到的回答不能接到旧问�
     tree.dispose();
     doc.destroy();
   }
+});
+
+it("列表、锚点和身份查询不读取各自不需要的大字段", async () => {
+  const store = new ContentSuggestionStore(db);
+  const [accepted, pending] = service.create(main, 7, batch("projected", ["first", "second"]));
+  await service.accept(main, 7, [accepted.id]);
+  const protectedFields = new Set(["contracts"]);
+  const largeFields = new Set([
+    "contracts",
+    "before_text",
+    "after_text",
+    "inverse",
+    "reason",
+    "options",
+    "feedback",
+    "error",
+  ]);
+  const columns = db.prepare("PRAGMA table_info(content_suggestions)").all() as { name: string }[];
+  // 误读大字段时由 SQLite 立即报错，避免只验证返回值已丢弃这些字段。
+  db.function("guard_suggestion_field", (column: string, value: string | null) => {
+    if (protectedFields.has(column)) throw new Error(`不应读取 ${column}`);
+    return value;
+  });
+  db.exec("ALTER TABLE content_suggestions RENAME TO stored_suggestions");
+  db.exec(
+    `CREATE VIEW content_suggestions AS SELECT ${columns
+      .map(({ name }) =>
+        largeFields.has(name) ? `guard_suggestion_field('${name}',${name}) AS ${name}` : name
+      )
+      .join(",")} FROM stored_suggestions`
+  );
+
+  expect(store.list("library", { proposalId: "projected" }).map(item => item.id)).toEqual([
+    accepted.id,
+    pending.id,
+  ]);
+  expect(store.list("library", { contentId: 7 }).map(item => item.id)).toEqual([
+    accepted.id,
+    pending.id,
+  ]);
+  expect(store.list("library", { contentId: 7, suggestionId: accepted.id })[0]).toMatchObject({
+    id: accepted.id,
+    status: "accepted",
+    applied: { kind: "text" },
+  });
+  expect(store.suggestion(pending.id)).toMatchObject({ id: pending.id, status: "pending" });
+
+  for (const field of largeFields) protectedFields.add(field);
+  expect(store.pendingAnchors("library", 7).map(row => row.id)).toEqual([pending.id]);
+  expect(store.row(pending.id)).toMatchObject({ proposal_id: "projected", status: "pending" });
+  protectedFields.delete("inverse");
+  expect(store.undoable("library", [accepted.id]).map(row => row.id)).toEqual([accepted.id]);
+});
+
+it("同次认领复用相同契约，仍分别保留不同契约并在下次认领时重新读取", async () => {
+  const first = await prepareContentContract("test.first", {
+    type: "paragraph",
+    dataVersion: 1,
+    kind: "block",
+  });
+  const second = await prepareContentContract("test.second", {
+    type: "paragraph",
+    dataVersion: 2,
+    kind: "block",
+  });
+  const firstContracts = { [first.id]: first.contract };
+  const secondContracts = { [second.id]: second.contract };
+  const input = { ...batch("contracts", ["a", "b", "c"]), contracts: firstContracts };
+  service.create(main, 7, input);
+  db.prepare("UPDATE content_suggestions SET contracts=? WHERE id=?").run(
+    JSON.stringify(secondContracts),
+    "contracts.2"
+  );
+  const store = new ContentSuggestionStore(db);
+  const [a, b, c] = store.claim("library", ["contracts.0", "contracts.1", "contracts.2"], 7);
+  expect(a.contracts).toEqual(firstContracts);
+  expect(b.contracts).toBe(a.contracts);
+  expect(c.contracts).toEqual(secondContracts);
+  expect(c.contracts).not.toBe(a.contracts);
+
+  db.prepare("UPDATE content_suggestions SET contracts=? WHERE id=?").run(
+    JSON.stringify(secondContracts),
+    "contracts.0"
+  );
+  expect(store.claim("library", ["contracts.0"], 7)[0].contracts).toEqual(secondContracts);
+});
+
+it("建议阶段保留资源和载荷规模、失败状态，诊断不包含建议正文", async () => {
+  const before = perfDiagnostics.snapshot().events.at(-1)?.id ?? 0;
+  const privateText = "仅属于建议正文的私有内容";
+  const contract = await prepareContentContract("test.diagnostics", {
+    type: "paragraph",
+    dataVersion: 1,
+    kind: "block",
+  });
+  const input = {
+    ...batch("diagnostics", [privateText]),
+    contracts: { [contract.id]: contract.contract },
+  };
+  const items = service.create(main, 7, input);
+  service.list(main, { contentId: 7 });
+  await service.accept(
+    main,
+    7,
+    items.map(item => item.id)
+  );
+  expect(() => service.create(main, 7, input)).toThrow();
+  const [broken] = service.create(main, 7, { ...input, proposalId: "broken-contracts" });
+  db.prepare("UPDATE content_suggestions SET contracts=? WHERE id=?").run("{", broken.id);
+  await expect(service.accept(main, 7, [broken.id])).rejects.toThrow();
+
+  const events = perfDiagnostics.snapshot().events.filter(event => event.id > before);
+  for (const stage of ["create", "read", "claim", "accept"]) {
+    const samples = events.filter(event => event.label === `content.suggestions.${stage}`);
+    expect(samples.some(event => event.kind === "stage-start")).toBe(true);
+    expect(samples.find(event => event.kind === "stage" && event.status === "ok")).toMatchObject({
+      values: {
+        count: input.items.length,
+        bytes: expect.any(Number),
+        rssMB: expect.any(Number),
+        usedMB: expect.any(Number),
+        externalMB: expect.any(Number),
+        arrayBuffersMB: expect.any(Number),
+      },
+    });
+  }
+  const claim = events.find(
+    event => event.label === "content.suggestions.claim" && event.kind === "stage"
+  );
+  expect(claim).toMatchObject({
+    values: { contractCount: 1, contractBytes: Buffer.byteLength(JSON.stringify(input.contracts)) },
+  });
+  expect(
+    events.some(event => event.label === "content.suggestions.create" && event.status === "error")
+  ).toBe(true);
+  expect(
+    events.some(event => event.label === "content.suggestions.accept" && event.status === "error")
+  ).toBe(true);
+  expect(JSON.stringify(events)).not.toContain(privateText);
 });

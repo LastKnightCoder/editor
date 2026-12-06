@@ -24,6 +24,7 @@ import { broadcastDatabaseChange } from "../../database-notifications";
 import { ContentSuggestionStore, type ContentSuggestionRow } from "./content-suggestions";
 import { agentEditSignal } from "../../agent-run-events";
 import { canType, humanEditing, typeEdit, type TypingHost } from "./agent-typing";
+import { measureSuggestionStage, suggestionPayloadBytes } from "./suggestion-diagnostics";
 
 export interface ScopedWriteOptions {
   assertCanWrite?: () => void;
@@ -128,6 +129,20 @@ export class ContentSuggestionService {
     contentId: number,
     ids: string[],
     options: ContentSuggestionAcceptOptions = {}
+  ) {
+    return measureSuggestionStage(
+      "accept",
+      { count: ids.length, bytes: suggestionPayloadBytes(ids) },
+      () => this.acceptItems(db, contentId, ids, options),
+      contentId
+    );
+  }
+
+  private async acceptItems(
+    db: Database.Database,
+    contentId: number,
+    ids: string[],
+    options: ContentSuggestionAcceptOptions
   ) {
     const workspaceId = workspaceOf(db);
     const outcomes: SuggestionOutcome[] = [];
