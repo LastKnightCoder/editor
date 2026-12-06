@@ -7,9 +7,9 @@ export const TAU_MARKDOWN_HELP =
   "Tau Markdown v1: :::tau 后的 JSON 是完整节点属性，独立 ::: 结束节点。" +
   "tau-inline 围栏内是行内 Markdown；tau-text/tau-field 围栏内是原始文字/字符串属性，" +
   "反引号围栏长度必须大于正文中的反引号串；-json 后缀表示 JSON 字符串。" +
-  "保留无关属性、collabId、tauContract 和 tau-meta；修改颜色直接修改行节点 color，清色删除 color。" +
+  "保留无关属性、collabId 和 tauContract；修改颜色直接修改行节点 color，清色删除 color。" +
   "完整节点用 locator:{kind:block-id,blockId:原文collabId} 定位，可先按 blockId 读取其完整源；局部替换先用读取的 snapshotId 查找，编辑使用同一快照。不要手算 Markdown 行号。" +
-  "已有块必须保持 Tau 结构，全文替换保留版本头及元信息；不能改写成普通 GFM。";
+  "已有块必须保持 Tau 结构，全文替换保留版本头；tau-meta 可省略或只传本次用到的契约，其余沿用原文，已有契约不可修改。不能改写成普通 GFM。";
 
 export interface TauMarkdownLimits {
   maxChars: number;

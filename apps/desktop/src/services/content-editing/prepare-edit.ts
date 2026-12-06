@@ -1,7 +1,6 @@
 import { isElectron } from "@/electron";
-import { encodeTauMarkdown, isTauMarkdown, tauMarkdownEquals } from "@tau/markdown";
-import { desktopMarkdown } from "@/utils/markdown";
-import { compileTauScopedPlan, decodeTauEditSource } from "./tau-scoped-plan";
+import { compileTauScopedPlan } from "./tau-scoped-plan";
+import { prepareTauDocumentReplacement } from "./tau-document-replacement";
 import { getChatDatabase } from "@/services/chatDatabase";
 import { getActiveEditingSessionByContentId } from "./active-editor-session";
 import { applyEditOperations } from "./edit-engine";
@@ -111,27 +110,16 @@ export async function prepareEditRequest(
   });
 
   if (wholeDocument && snapshot.format === "tau-markdown/1") {
-    const original = decodeTauEditSource(snapshot.markdown, false);
-    if (editResult.markdown.trim()) {
-      if (!isTauMarkdown(editResult.markdown))
-        return {
-          success: false as const,
-          errorCode: "FORMAT_REQUIRED",
-          message: "全文回写必须使用读取到的 Tau Markdown 协议，不能降级为普通 Markdown",
-        };
-      const parsed = decodeTauEditSource(editResult.markdown, false);
-      if (!tauMarkdownEquals(parsed.metadata, original.metadata))
-        return {
-          success: false as const,
-          errorCode: "IMMUTABLE_METADATA",
-          message: "保留原有协议版本和文档契约元信息",
-        };
-    } else {
-      editResult.markdown = encodeTauMarkdown([], {
-        metadata: original.metadata,
-        processor: desktopMarkdown,
-      });
-    }
+    editResult.markdown = await prepareTauDocumentReplacement(
+      snapshot.markdown,
+      editResult.markdown
+    );
+    editResult.hash = hashMarkdown(editResult.markdown);
+    editResult.patches = editResult.patches.map(patch => ({
+      ...patch,
+      afterText: editResult.markdown,
+      charDelta: editResult.markdown.length - patch.beforeText.length,
+    }));
   }
   const compiled =
     scoped && snapshot.editState

@@ -652,7 +652,7 @@ export const contentEditToolsProvider: MCPProviderDefinition = {
       name: "apply_content_edit_operations",
       risk: "write",
       description:
-        "对 Tau Markdown 正文执行批量编辑（insert/delete/replace），也是全文改写的唯一入口。先用 get_content_markdown 或 find_content_ranges 读取并传入 snapshotId；现有原生块必须保留容器、字段和围栏。精确替换使用 match-id；修改颜色只改目标行的 color 属性，清色删除该字段并保持 JSON 有效。删除整表要覆盖完整的 :::tau 容器，用 collabId 区别同文表格。整篇改写使用 full-document 并保留版本头和文档元信息。SCOPE_CONFLICT 时用返回的 blockId 调用 get_content_markdown 重读目标，再基于当前正文决定是否生成新操作。COMMIT_PENDING 表示平台尚未确认上次修改，请说明哪些结果待确认，结束本轮重试。下次编辑会自动核对。手动确认模式下工具会等待审阅。",
+        "对 Tau Markdown 正文执行批量编辑（insert/delete/replace），也是全文改写的唯一入口。先用 get_content_markdown 或 find_content_ranges 读取并传入 snapshotId；现有原生块必须保留容器、字段和围栏。精确替换使用 match-id；修改颜色只改目标行的 color 属性，清色删除该字段并保持 JSON 有效。删除整表要覆盖完整的 :::tau 容器，用 collabId 区别同文表格。整篇改写使用 full-document 并保留版本头；tau-meta 可省略或只携带本次用到的契约，其余自动沿用原文，已有契约不可修改。SCOPE_CONFLICT 时用返回的 blockId 调用 get_content_markdown 重读目标，再基于当前正文决定是否生成新操作。COMMIT_PENDING 表示平台尚未确认上次修改，请说明哪些结果待确认，结束本轮重试。下次编辑会自动核对。手动确认模式下工具会等待审阅。",
       execution: reviewToolExecution,
       parameters: {
         type: "object",
