@@ -56,7 +56,10 @@ function LocalOnlineAudioPickerSlot({
   const registration = useAudioPickerRegistration(providerId);
   const providerName = String(useAudioProviderName(providerId) ?? providerId);
   const storedConfig = useSettingStore(
-    state => (state.setting.onlineAudio?.configurations?.[providerId] ?? EMPTY_CONFIG) as JsonValue
+    state =>
+      (state.setting.onlineAudio?.configurations?.[providerId] ??
+        state.setting.onlineVideo?.configurations?.[providerId] ??
+        EMPTY_CONFIG) as JsonValue
   );
 
   const saveConfig = useCallback(

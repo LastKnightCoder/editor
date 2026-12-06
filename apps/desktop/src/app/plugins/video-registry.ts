@@ -122,7 +122,7 @@ function validatePlayback(value: VideoPlaybackSource): VideoPlaybackSource {
   throw new VideoHostFailure("playback");
 }
 
-function validateCaptions(value: VideoCaptions | null): VideoCaptions | null {
+export function validateCaptions(value: VideoCaptions | null): VideoCaptions | null {
   if (value === null) return null;
   if (!isRecord(value) || !Array.isArray(value.segments)) throw new VideoHostFailure("captions");
   const segments = value.segments

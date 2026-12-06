@@ -347,6 +347,54 @@ it("音频注册表按配置创建实例、校验选音提交与带请求头/过
     mimeType: "audio/mp4",
     expiresAt: 1_900_000_000_000,
   });
+  expect(await registry.execute({ kind: "captions", pluginId: "drive.audio", ref: {} })).toBeNull();
+
+  let extractSource: unknown = {
+    kind: "extract",
+    url: "https://www.youtube.com/watch?v=abc",
+    audioFormat: "140",
+    proxy: "http://127.0.0.1:7890",
+  };
+  registry.register(context("yt.audio"), {
+    id: "yt.audio",
+    name: "YouTube",
+    picker: () => null,
+    create: () => ({
+      getPlayback: async () => extractSource as never,
+      getCaptions: async () => ({
+        language: "en",
+        segments: [
+          { text: "second", start: 2000, end: 3000 },
+          { text: " first ", start: 0, end: 1000 },
+        ],
+      }),
+    }),
+  });
+  expect(await registry.execute({ kind: "playback", pluginId: "yt.audio", ref: {} })).toEqual(
+    extractSource
+  );
+  extractSource = { kind: "extract", url: "file:///etc/passwd" };
+  await expect(
+    registry.execute({ kind: "playback", pluginId: "yt.audio", ref: {} })
+  ).rejects.toThrow("播放源无效");
+  for (const source of [
+    { url: "https://127.0.0.1/audio" },
+    { url: "https://user:password@www.youtube.com/watch?v=abc" },
+    { url: "https://www.youtube.com/watch?v=abc", audioFormat: "140+137" },
+    { url: "https://www.youtube.com/watch?v=abc", proxy: "file:///tmp/proxy" },
+  ]) {
+    extractSource = { kind: "extract", ...source };
+    await expect(
+      registry.execute({ kind: "playback", pluginId: "yt.audio", ref: {} })
+    ).rejects.toThrow("播放源无效");
+  }
+  expect(await registry.execute({ kind: "captions", pluginId: "yt.audio", ref: {} })).toEqual({
+    language: "en",
+    segments: [
+      { text: "first", start: 0, end: 1000 },
+      { text: "second", start: 2000, end: 3000 },
+    ],
+  });
 
   const single = validateAudioPickerSelection(
     {

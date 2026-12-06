@@ -3,6 +3,7 @@ import log from "electron-log";
 import { asynchronousDatabaseCommand } from "../database-command";
 import Database from "better-sqlite3";
 import { basename } from "node:path";
+import type { VideoCaptions } from "@tau/plugins";
 import type { AudioNote, TranscriptSegment } from "@/types";
 import { isVideoNoteInsights } from "@/types/video-note";
 import Operation from "./operation";
@@ -49,6 +50,7 @@ export default class AudioNoteTable {
       "update-audio-note-meta": this.updateMeta.bind(this),
       "update-audio-note-duration": this.updateDuration.bind(this),
       "update-audio-note-transcript": this.updateTranscript.bind(this),
+      "import-audio-note-captions": this.importCaptions.bind(this),
       "update-audio-note-insights": this.updateInsights.bind(this),
       "update-audio-note-speaker-assignments": this.updateSpeakerAssignments.bind(this),
       "edit-audio-note-transcript-segment": this.editTranscriptSegment.bind(this),
@@ -143,6 +145,25 @@ export default class AudioNoteTable {
       payload.id
     );
     return this.getById(db, payload.id);
+  }
+
+  static importCaptions(
+    db: Database.Database,
+    payload: { id: number; expectedUpdateTime: number; captions: VideoCaptions }
+  ): AudioNote | null {
+    const note = this.getById(db, payload.id);
+    if (
+      !note ||
+      note.updateTime !== payload.expectedUpdateTime ||
+      note.transcript?.trim() ||
+      note.transcriptSegments?.length
+    )
+      return null;
+    return this.updateTranscript(db, {
+      id: payload.id,
+      transcript: payload.captions.segments.map(segment => segment.text).join(" "),
+      transcriptSegments: [...payload.captions.segments],
+    });
   }
 
   static updateTranscript(

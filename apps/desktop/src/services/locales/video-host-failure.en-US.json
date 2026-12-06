@@ -14,5 +14,6 @@
   "failure.callerClosed": "The window that sent the request has closed",
   "failure.requestDuplicate": "This request already exists",
   "failure.requestCancelled": "The request was cancelled",
-  "failure.audioResolved": "The audio information returned by the plugin is invalid"
+  "failure.audioResolved": "The audio information returned by the plugin is invalid",
+  "failure.audioLibraryRequired": "Open this audio in a library note or whiteboard so it can be downloaded for playback"
 }

@@ -77,6 +77,7 @@ import { useProjectContext } from "../ProjectContext";
 import { useMediaNoteEntry } from "@/components/MediaNote/libraryQueries";
 import { useMediaPlaybackTracking } from "@/components/MediaNote/useMediaPlaybackTracking";
 import { AudioNotesStage, type AudioNotesStageHandle } from "./AudioNotesStage";
+import { useAudioNoteCaptions } from "./useAudioNoteCaptions";
 import type { TranscriptExcerpt } from "@/components/MediaNote/transcriptSelection";
 import { RecordingStrip } from "./RecordingStrip";
 import {
@@ -209,6 +210,12 @@ function usePlaybackSource(note: AudioNote | null) {
           return;
         }
         streamSessionId = opened.sessionId;
+        if (opened.localPath) {
+          const { url } = await toLocalMediaPreviewUrl(opened.localPath);
+          ownUrl(url);
+          if (!cancelled) setSource({ url, localPath: opened.localPath });
+          return;
+        }
         setSource({ url: opened.url });
         try {
           const local = await ensureOnlineAudio(target, { signal: controller.signal });
@@ -560,13 +567,22 @@ const AudioNoteView = ({
       }),
   });
   const { diarizing, quoteText, refineSegments } = speakerState;
+  const handleTranscriptSaved = useCallback(
+    (patch: {
+      transcript: string;
+      transcriptSegments: TranscriptSegment[];
+      transcriptWordSegments?: TranscriptSegment[];
+    }) => setNote(prev => (prev ? { ...prev, ...patch } : prev)),
+    []
+  );
   const transcription = useMediaNoteTranscription({
     media: "audio",
     record: note,
     getLocalPath,
     saveTranscript,
     saveSegment: editAudioNoteTranscriptSegment,
-    onTranscriptSaved: patch => setNote(prev => (prev ? { ...prev, ...patch } : prev)),
+    onTranscriptSaved: handleTranscriptSaved,
+    useCaptions: manual => useAudioNoteCaptions(note, manual, handleTranscriptSaved),
     refineSegments,
   });
 
