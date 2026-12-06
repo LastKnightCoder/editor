@@ -112,3 +112,6 @@
 [submodule "plugins/tau-plugin-tag"]
 	path = plugins/tau-plugin-tag
 	url = https://github.com/LastKnightCoder/tau-plugin-tag.git
+[submodule "plugins/tau-plugin-quark-drive"]
+	path = plugins/tau-plugin-quark-drive
+	url = https://github.com/LastKnightCoder/tau-plugin-quark-drive.git
