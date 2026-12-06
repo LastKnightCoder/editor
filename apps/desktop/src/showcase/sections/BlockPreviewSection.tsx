@@ -36,13 +36,6 @@ h1{font-size:42px;font-weight:500;margin:0 0 12px}p{color:#bfae95;margin:0}a{col
   L --> G{评分}
   G -->|忘记| RL[重新学习]
   G -->|记得| S[计算 S / D]`,
-  whiteboard: `board: FSRS 调度流程
-layout: flow-right
-node: 新卡片 [id=new, tone=blue]
-node: 学习中 [id=learn]
-node: 复习中 [id=review, tone=green]
-edge: new -> learn
-edge: learn -> review [label=通过]`,
   plantuml: `@startuml
 title 同步时序
 客户端 -> 服务端: 推送变更

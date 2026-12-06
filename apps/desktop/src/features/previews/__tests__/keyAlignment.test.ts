@@ -40,12 +40,12 @@ describe("渲染期 key 与预览页 key 一致", () => {
             toolCall: {},
           } as AssistantBlock,
           text("```mermaid\ngraph TD\nA-->B\n```\n\n```mind-map\n- 根\n  - 子\n```"),
-          text("```whiteboard\ntitle 流程\nnode a", "streaming")
+          text("```plantuml\n@startuml\nA -> B", "streaming")
         ),
       ],
     };
     const derived = extractChatBlocks(chat, resolveBlockType);
-    expect(derived.map(b => b.type)).toEqual(["html", "mermaid", "mind-map", "whiteboard"]);
+    expect(derived.map(b => b.type)).toEqual(["html", "mermaid", "mind-map", "plantuml"]);
 
     const rendered: string[] = [];
     visibleMessages(chat).forEach((message, messageIndex) => {

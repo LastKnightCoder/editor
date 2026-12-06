@@ -1,6 +1,6 @@
 /**
  * 块预览的导出小工具：下载 Blob、SVG → PNG。
- * 画布类（导图 / 白板）截图仍走 utils/snapdom-export。
+ * 画布类（导图）截图仍走 utils/snapdom-export。
  */
 
 export function downloadBlob(blob: Blob, fileName: string) {
