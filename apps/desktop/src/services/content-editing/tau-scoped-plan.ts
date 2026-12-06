@@ -9,21 +9,37 @@ import {
   type ScopedContentEdit,
   type ScopedContentEdits,
 } from "@tau/collaboration";
-import { decodeTauMarkdown, isTauMarkdown, tauMarkdownEquals } from "@tau/markdown";
+import {
+  decodeTauMarkdown,
+  isTauBlockMarkdown,
+  isTauMarkdown,
+  tauMarkdownEquals,
+} from "@tau/markdown";
 import { desktopMarkdown } from "@/utils/markdown";
 import { prepareContentContracts, prepareContentMarkdown } from "@/services/editorKit";
 import { EditEngineError } from "./edit-engine";
+import { assertNoMarkdownInEditedTauText } from "./tau-raw-text-guard";
 import { resolveTextPoint } from "./text-position";
 import type { AppliedPatch, ContentSnapshot, EditOperation } from "./types";
 
 export function decodeTauEditSource(source: string, fragment: boolean) {
   try {
-    return decodeTauMarkdown(source, { processor: desktopMarkdown, fragment });
+    return decodeTauMarkdown(source, {
+      processor: desktopMarkdown,
+      fragment,
+      allowBlockMarkdown: true,
+    });
   } catch (error) {
+    const detail = error instanceof Error ? error.message : "";
     throw new EditEngineError(
       "INVALID_NATIVE_MARKDOWN",
-      "原生语法不完整或非法，请保留容器、围栏及 JSON 字段后重试",
-      { failure: error instanceof Error ? error.name : "unknown" }
+      detail
+        ? `原生语法不完整或非法（${detail}），请保留容器、围栏及 JSON 字段后重试`
+        : "原生语法不完整或非法，请保留容器、围栏及 JSON 字段后重试",
+      {
+        failure: error instanceof Error ? error.name : "unknown",
+        ...(detail ? { reason: detail } : {}),
+      }
     );
   }
 }
@@ -145,12 +161,15 @@ export async function compileTauScopedPlan(
         after =
           after.slice(0, patch.start - start) + patch.afterText + after.slice(patch.end - start);
       const decoded =
-        after.trim() && isTauMarkdown(after) ? decodeTauEditSource(after, true) : null;
+        after.trim() && (isTauMarkdown(after) || isTauBlockMarkdown(after))
+          ? decodeTauEditSource(after, true)
+          : null;
       if (after.trim() && !decoded && !group.insertion)
         throw new EditEngineError(
           "FORMAT_REQUIRED",
-          "已有正文块必须保留 Tau Markdown 结构，不能降级为普通 Markdown"
+          "已有正文块必须保留 Tau Markdown 结构，不能降级为普通 Markdown；新增或重写大段普通块请使用 ```tau-md 围栏"
         );
+      if (decoded) assertNoMarkdownInEditedTauText(before, after);
       if (
         decoded &&
         Object.keys(decoded.metadata).length &&
@@ -203,7 +222,11 @@ export async function compileTauScopedPlan(
         }
       }
       const parsed = after.trim()
-        ? await (await prepareContentMarkdown(dictionary)).importDocument(after)
+        ? await (
+            await prepareContentMarkdown(dictionary)
+          ).importDocument(after, undefined, {
+            allowBlockMarkdown: true,
+          })
         : { content: [], contracts: {} };
       const expected = roots.slice(group.first, group.last);
       const reconcile =

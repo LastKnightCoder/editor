@@ -1,18 +1,11 @@
-import { unified } from "unified";
-import remarkParse from "remark-parse";
-import remarkGfm from "remark-gfm";
-import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
-import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough/parseOnly";
-import remarkMath from "remark-math";
-import remarkDirective from "remark-directive";
 import remarkRehype from "remark-rehype";
+import { createMarkdownParser } from "./syntax.ts";
 import {
   UNKNOWN_NODE_DIRECTIVE,
   isRestoredNode,
   markRestored,
   parseUnknownNode,
 } from "./unknownNode.ts";
-import remarkFrontmatter from "remark-frontmatter";
 import type { Descendant } from "slate";
 import { visit } from "unist-util-visit";
 import type { FormattedText } from "./types.ts";
@@ -591,18 +584,6 @@ export const importFromMarkdownWithPositionsUsing = (
 ): SlateWithPositions =>
   withParseContext(config, options, () => importWithPositionsInContext(markdown, ignoreTypes));
 
-const createMarkdownParser = () =>
-  unified()
-    .use(remarkParse)
-    .use(remarkRehype, { allowDangerousHtml: true })
-    .use(remarkHtmlProcessor)
-    .use(remarkGfm)
-    .use(remarkCjkFriendly)
-    .use(remarkCjkFriendlyGfmStrikethrough)
-    .use(remarkMath)
-    .use(remarkDirective)
-    .use(remarkFrontmatter, ["yaml"]);
-
 const filterIgnoredNodes = (
   nodes: MarkdownAstNode[],
   ignoredTypes: ReadonlySet<string>
@@ -623,7 +604,10 @@ const importWithPositionsInContext = (
 
   const positionMap = new PositionMapper();
 
-  const parseResult = createMarkdownParser().parse(markdown);
+  const parseResult = createMarkdownParser()
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(remarkHtmlProcessor)
+    .parse(markdown);
   if (ignoreTypes.length > 0)
     parseResult.children = filterIgnoredNodes(
       parseResult.children as unknown as MarkdownAstNode[],

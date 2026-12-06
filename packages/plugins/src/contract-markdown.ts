@@ -1,6 +1,7 @@
 import {
   createMarkdownProcessor,
   decodeTauMarkdown,
+  isTauBlockMarkdown,
   isTauMarkdown,
   isInlinePosition,
   serializeUnknownBlock,
@@ -37,7 +38,11 @@ export async function createContractMarkdownProcessor(options: {
   onFallback?: (type: string, reason: "unsupported" | "failed") => void;
 }): Promise<
   MarkdownProcessor & {
-    importDocument(markdown: string, ignoreTypes?: string[]): Promise<ContractMarkdownDocument>;
+    importDocument(
+      markdown: string,
+      ignoreTypes?: string[],
+      importOptions?: { allowBlockMarkdown?: boolean }
+    ): Promise<ContractMarkdownDocument>;
   }
 > {
   const contracts = await validateContentContracts(options.contracts);
@@ -163,11 +168,14 @@ export async function createContractMarkdownProcessor(options: {
     },
     async importDocument(
       markdown: string,
-      ignoreTypes?: string[]
+      ignoreTypes?: string[],
+      importOptions?: { allowBlockMarkdown?: boolean }
     ): Promise<ContractMarkdownDocument> {
-      const native = isTauMarkdown(markdown)
-        ? decodeTauMarkdown(markdown, { processor, fragment: true })
-        : undefined;
+      const allowBlockMarkdown = importOptions?.allowBlockMarkdown === true;
+      const native =
+        isTauMarkdown(markdown) || (allowBlockMarkdown && isTauBlockMarkdown(markdown))
+          ? decodeTauMarkdown(markdown, { processor, fragment: true, allowBlockMarkdown })
+          : undefined;
       const carried = native ? await validateContentContracts(native.metadata.contracts ?? {}) : {};
       const available = { ...options.catalog.dictionary, ...contracts, ...carried };
       const collected: Record<string, ContentContractDictionary[string]> = { ...carried };

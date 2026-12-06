@@ -365,6 +365,7 @@ export function createPluginMarkdownProcessor(
     return processor;
   };
   return {
+    canContainBlockMarkdown: type => current().canContainBlockMarkdown(type),
     importFromMarkdown: (...args) => current().importFromMarkdown(...args),
     importFromMarkdownWithPositions: (...args) =>
       current().importFromMarkdownWithPositions(...args),

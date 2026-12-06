@@ -1,4 +1,5 @@
 import { PositionMapper, type TextMapping, type ElementMapping } from "../positionMapper.ts";
+import { hasTauMarkdownSyntax } from "../syntax.ts";
 import {
   TAU_MARKDOWN_HEADER,
   assertContent,
@@ -108,7 +109,7 @@ export function decodeTauMarkdown(
     positionMap.addTextMapping(mapping);
   };
   const inline = (value: ReturnType<typeof frame>, parent: number[], first: number) => {
-    if (isPlainTauInlineText(value.text)) {
+    if (value.text === "" || isPlainTauInlineText(value.text)) {
       addText(value, [...parent, first]);
       return [{ type: "formatted", text: value.text }];
     }
@@ -166,7 +167,24 @@ export function decodeTauMarkdown(
     }
     return node.children;
   };
-  const readNode = (path: number[], depth: number): unknown[] => {
+  const validateExpandedBlocks = (nodes: unknown[], baseDepth: number) => {
+    const visit = (node: unknown, nodeDepth: number) => {
+      if (++count > limits.maxNodes || nodeDepth > limits.maxDepth)
+        return fail("节点数量或层级超限");
+      if (!isRecord(node)) return fail("tau-md 展开节点无效");
+      if (node.type === "tau.contract-payload") return fail("tau-md 不能包含 Tau 无损载荷");
+      if (Object.hasOwn(node, "collabId") || Object.hasOwn(node, "tauContract"))
+        return fail("tau-md 展开节点不能包含 collabId 或 tauContract");
+      if (Array.isArray(node.children)) {
+        if (typeof node.type !== "string" || !node.type) return fail("tau-md 展开元素缺少类型");
+        for (const child of node.children) visit(child, nodeDepth + 1);
+      } else if (typeof node.text !== "string" || Object.hasOwn(node, "children")) {
+        return fail("tau-md 展开文本节点无效");
+      }
+    };
+    for (const node of nodes) visit(node, baseDepth);
+  };
+  const readNode = (path: number[], depth: number, blocksAllowed = true): unknown[] => {
     if (++count > limits.maxNodes || depth > limits.maxDepth) return fail("节点数量或层级超限");
     const line = syntax(cursor);
     if (line.startsWith(":::tau ")) {
@@ -219,10 +237,33 @@ export function decodeTauMarkdown(
           if (Object.keys(value.attributes).length) return fail("tau-inline 不接受属性头");
           children.push(...inline(value, path, children.length));
         } else {
-          children.push(...readNode([...path, children.length], depth + 1));
+          children.push(
+            ...readNode(
+              [...path, children.length],
+              depth + 1,
+              blocksAllowed && (options.processor?.canContainBlockMarkdown(node.type) ?? false)
+            )
+          );
         }
       }
       return fail("元素容器没有结束");
+    }
+    if (options.allowBlockMarkdown && /^\u0060{3,}tau-md(?: |$)/.test(line)) {
+      if (!blocksAllowed)
+        return fail(
+          "tau-md 不能放在 paragraph/header、行内或 void 节点内，请替换整个文本块或改用 tau-inline"
+        );
+      const value = frame();
+      if (Object.keys(value.attributes).length) return fail("tau-md 不接受属性头");
+      if (!options.processor) return fail("当前处理器不支持块级 Markdown 展开");
+      if (!value.text.trim()) return fail("tau-md 内容不能为空");
+      if (hasTauMarkdownSyntax(value.text)) return fail("tau-md 内不能嵌套 Tau Markdown 语法");
+      const blocks = options.processor.importFromMarkdown(value.text);
+      if (!blocks.length) return fail("tau-md 未解析出有效块节点");
+      // 扣除本次 readNode 占位计数，按实际展开节点计入预算。
+      count--;
+      validateExpandedBlocks(blocks, depth);
+      return blocks;
     }
     if (/^\u0060{3,}tau-text(?:-json)?(?: |$)/.test(line)) {
       const value = frame();
@@ -251,8 +292,10 @@ export function decodeTauMarkdown(
     skipBlank();
     if (cursor === lines.length) break;
     const start = offsets[cursor];
-    content.push(...readNode([content.length], 0));
-    blockRanges.push({ start, end: endOf(cursor - 1) });
+    const nodes = readNode([content.length], 0);
+    const end = endOf(cursor - 1);
+    content.push(...nodes);
+    for (let index = 0; index < nodes.length; index++) blockRanges.push({ start, end });
   }
   assertContent(content, limits);
   return { content, metadata, markdown, positionMap, blockRanges };

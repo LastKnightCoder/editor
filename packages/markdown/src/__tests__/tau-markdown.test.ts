@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { createMarkdownProcessor } from "../processor.ts";
 import { encodeTauMarkdown, decodeTauMarkdown, getTauMarkdownWithPositions } from "../tau/index.ts";
+import { serializeUnknownBlock, serializeUnknownInline } from "../unknownNode.ts";
 import { editorMarkdownCodecs } from "@tau/editor/markdown";
+import { headerCodec } from "@tau/editor/extensions/header/markdown";
+import { listMarkdownCodecs } from "@tau/editor/extensions/list/markdown";
+import { codeBlockV2Codec } from "@tau/editor/extensions/code-block/markdown";
+import { calloutCodec } from "@tau/editor/extensions/callout/markdown";
 import { textFormattingCodec } from "@tau/editor/extensions/text-formatting/markdown";
 import type { Descendant } from "slate";
 
@@ -9,6 +14,23 @@ const processor = createMarkdownProcessor({
   codecs: [...editorMarkdownCodecs],
   textCodecs: [textFormattingCodec],
 });
+const richProcessor = createMarkdownProcessor({
+  codecs: [
+    ...editorMarkdownCodecs,
+    headerCodec,
+    ...listMarkdownCodecs,
+    codeBlockV2Codec,
+    calloutCodec,
+  ],
+  textCodecs: [textFormattingCodec],
+});
+const contractPayload = {
+  type: "tau.contract-payload",
+  format: 1,
+  children: [],
+  node: { type: "paragraph", collabId: "forged", tauContract: "forged-contract", children: [] },
+  contracts: {},
+};
 const content = (value: unknown) => value as Descendant[];
 const cell = (text: string, extra = {}) => ({
   type: "table-cell",
@@ -224,5 +246,225 @@ describe("Tau Markdown 可逆协议", () => {
     expect(() =>
       decodeTauMarkdown(encodeTauMarkdown(nested), { limits: { maxDepth: 1 } })
     ).toThrow();
+  });
+
+  it.each([
+    { name: "默认参数", encodeOptions: undefined },
+    { name: "带处理器", encodeOptions: options },
+  ])("$name：空纯文本段落编码为 tau-inline 并保真往返", ({ encodeOptions }) => {
+    const empty = content([
+      { type: "paragraph", collabId: "p-empty", children: [{ type: "formatted", text: "" }] },
+    ]);
+    const source = encodeTauMarkdown(empty, encodeOptions);
+    expect(source).toContain("```tau-inline");
+    expect(source).not.toContain("tau-text");
+    const { positionMap } = getTauMarkdownWithPositions(empty, encodeOptions);
+    expect(positionMap.slateToMarkdown({ path: [0, 0], offset: 0 })).toMatchObject({ ch: 0 });
+    expect(decodeTauMarkdown(source, encodeOptions).content).toEqual(empty);
+
+    const marked = content([
+      {
+        type: "paragraph",
+        collabId: "p-marked",
+        children: [{ type: "formatted", text: "", bold: true }],
+      },
+    ]);
+    const markedSource = encodeTauMarkdown(marked, encodeOptions);
+    expect(markedSource).toContain('```tau-text {"type":"formatted","bold":true}');
+    expect(decodeTauMarkdown(markedSource, encodeOptions).content).toEqual(marked);
+  });
+
+  it("仅在 allowBlockMarkdown 开启时展开 tau-md，支持容器新旧混编与动态反引号", () => {
+    const mixed = [
+      "<!-- tau-markdown:1 -->",
+      "",
+      ':::tau {"type":"blockquote","collabId":"bq-1"}',
+      ':::tau {"type":"paragraph","collabId":"p-old"}',
+      "```tau-inline",
+      "保留的旧段落",
+      "```",
+      ":::",
+      "",
+      "````tau-md",
+      "## 新增标题",
+      "",
+      "- **要点**",
+      "",
+      "```ts",
+      "const x = 1;",
+      "```",
+      "",
+      ':::tip{title="注意"}',
+      "列内提示",
+      ":::",
+      "````",
+      ":::",
+    ].join("\n");
+
+    expect(() => decodeTauMarkdown(mixed, { ...options, processor: richProcessor })).toThrow();
+
+    const decoded = decodeTauMarkdown(mixed, {
+      ...options,
+      processor: richProcessor,
+      allowBlockMarkdown: true,
+    });
+    expect(decoded.content).toMatchObject([
+      {
+        type: "blockquote",
+        collabId: "bq-1",
+        children: [
+          { type: "paragraph", collabId: "p-old", children: [{ text: "保留的旧段落" }] },
+          { type: "header", level: 2, children: [{ text: "新增标题" }] },
+          {
+            type: "bulleted-list",
+            children: [
+              {
+                type: "list-item",
+                children: [{ type: "paragraph", children: [{ text: "要点", bold: true }] }],
+              },
+            ],
+          },
+          {
+            type: "code-block",
+            language: "TypeScript",
+            children: [{ type: "code-step", code: "const x = 1;" }],
+          },
+          {
+            type: "callout",
+            title: "注意",
+            children: [{ type: "paragraph", children: [{ text: "列内提示" }] }],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("tau-md 拒绝非法属性、空内容、嵌套 Tau 语法、段落内嵌套及超预算展开", () => {
+    const decodeSugar = (source: string, extra = {}) =>
+      decodeTauMarkdown(source, { ...options, allowBlockMarkdown: true, ...extra });
+
+    expect(() =>
+      decodeSugar('<!-- tau-markdown:1 -->\n```tau-md {"a":1}\n# 标题\n```\n')
+    ).toThrow();
+    expect(() => decodeSugar("<!-- tau-markdown:1 -->\n```tau-md\n   \n```\n")).toThrow();
+    expect(() =>
+      decodeSugar('<!-- tau-markdown:1 -->\n````tau-md\n:::tau {"type":"paragraph"}\n:::\n````\n')
+    ).toThrow();
+    expect(() =>
+      decodeSugar(
+        '<!-- tau-markdown:1 -->\n:::tau {"type":"paragraph"}\n```tau-md\n## 标题\n```\n:::\n'
+      )
+    ).toThrow();
+    expect(() =>
+      decodeSugar("<!-- tau-markdown:1 -->\n```tau-md\n# 一\n\n# 二\n```\n", {
+        limits: { maxNodes: 2 },
+      })
+    ).toThrow();
+  });
+
+  it.each([
+    '# 标题\n\n:::tau {"type":"paragraph"}\n:::',
+    "# 标题\n\n<!-- tau-markdown:999 -->",
+    "```tau-md\n## 内层标题\n```",
+    '# 标题\n\n```tau-text-json\n"**字面量**"\n```',
+    serializeUnknownBlock(contractPayload),
+    serializeUnknownInline(contractPayload),
+  ])("tau-md 拒绝正文任意位置的保留 Tau 语法：%s", body => {
+    const source = ["`````tau-md", body, "`````"].join("\n");
+    expect(() =>
+      decodeTauMarkdown(source, {
+        processor: richProcessor,
+        fragment: true,
+        allowBlockMarkdown: true,
+      })
+    ).toThrow(/不能嵌套 Tau/);
+  });
+
+  it.each(["paragraph", "header", "styled-text", "link", "code-block"])(
+    "tau-md 不允许穿过 %s 祖先或行内容器展开块",
+    type => {
+      const source = [
+        `:::tau {"type":"${type}"}`,
+        ':::tau {"type":"future-wrapper"}',
+        "```tau-md",
+        "## 非法标题",
+        "```",
+        ":::",
+        ":::",
+      ].join("\n");
+      const restrictedProcessor = createMarkdownProcessor({
+        codecs: [
+          ...editorMarkdownCodecs,
+          { type: "styled-text", inlineWrapperDirective: "styled-text" },
+          { type: "link", serializer: { toMarkdown: (_node, children) => children } },
+          { type: "code-block", isVoid: true },
+        ],
+      });
+      expect(() =>
+        decodeTauMarkdown(source, {
+          processor: restrictedProcessor,
+          fragment: true,
+          allowBlockMarkdown: true,
+        })
+      ).toThrow(/不能放在/);
+    }
+  );
+
+  it("tau-md 允许代码围栏和行内代码中的 Tau 示例，预算仍按实际子树与所在深度计算", () => {
+    const source = [
+      ':::tau {"type":"blockquote"}',
+      "`````tau-md",
+      "`:::tau` 示例",
+      "",
+      "````markdown",
+      ':::tau {"type":"paragraph"}',
+      "```tau-text",
+      "**示例**",
+      "```",
+      ":::",
+      "````",
+      "`````",
+      ":::",
+    ].join("\n");
+    const decode = (limits = {}) =>
+      decodeTauMarkdown(source, {
+        processor: richProcessor,
+        fragment: true,
+        allowBlockMarkdown: true,
+        limits,
+      });
+    expect(decode().content).toMatchObject([
+      {
+        type: "blockquote",
+        children: [
+          { type: "paragraph" },
+          {
+            type: "code-block",
+            children: [{ type: "code-step", code: expect.stringContaining("```tau-text") }],
+          },
+        ],
+      },
+    ]);
+    expect(() => decode({ maxDepth: 2 })).toThrow(/层级超限/);
+    expect(() => decode({ maxNodes: 3 })).toThrow(/节点数量/);
+  });
+
+  it.each(["collabId", "tauContract"])("tau-md 拒绝 codec 展开结果携带 %s", key => {
+    const importing = createMarkdownProcessor({
+      codecs: [
+        {
+          type: "injected",
+          importNode: node =>
+            node.type === "heading" ? { type: "paragraph", [key]: "forged", children: [] } : null,
+        },
+      ],
+    });
+    expect(() =>
+      decodeTauMarkdown("```tau-md\n# 标题\n```", {
+        processor: importing,
+        fragment: true,
+        allowBlockMarkdown: true,
+      })
+    ).toThrow(/不能包含 collabId 或 tauContract/);
   });
 });

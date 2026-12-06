@@ -27,6 +27,8 @@ import {
 } from "./textCodec.ts";
 
 export interface MarkdownProcessor {
+  /** 排除文本块、已知行内节点和 void 节点；未知容器沿用原生协议的保留能力。 */
+  canContainBlockMarkdown(type: string): boolean;
   importFromMarkdown(
     markdown: string,
     ignoreTypes?: string[],
@@ -181,8 +183,22 @@ export function createMarkdownProcessor(options: MarkdownProcessorOptions = {}):
       )
     ),
   };
+  const textContainers = new Set([
+    "paragraph",
+    "header",
+    ...voidTypes,
+    ...codecs
+      .filter(
+        codec =>
+          (codec.serializer && !codec.serializer.isBlock) ||
+          codec.inlineWrapperDirective ||
+          codec.inlineHtmlWrapper
+      )
+      .map(codec => codec.type),
+  ]);
 
   const processor: MarkdownProcessor = {
+    canContainBlockMarkdown: type => !textContainers.has(type),
     leafToMarkdown: leaf => textRegistry.serialize(leaf).output,
     leafToMarkdownStructured: leaf => textRegistry.serialize(leaf),
     importFromMarkdown: (markdown, ignoreTypes, importOptions) =>

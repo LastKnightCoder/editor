@@ -5,11 +5,12 @@ import type { MarkdownWithPositions } from "../markdown-helper.ts";
 export const TAU_MARKDOWN_HEADER = "<!-- tau-markdown:1 -->";
 export const TAU_MARKDOWN_HELP =
   "Tau Markdown v1: :::tau 后的 JSON 是完整节点属性，独立 ::: 结束节点。" +
-  "tau-inline 围栏内是行内 Markdown；tau-text/tau-field 围栏内是原始文字/字符串属性，" +
+  "tau-inline 围栏内是单段行内 Markdown；tau-md 围栏内是普通块级 Markdown（仅写入可用，放在顶层或容器内会自动展开为标题/列表/段落等块，不能放在 paragraph/header 内，也不能嵌套 Tau 语法）；" +
+  "tau-text/tau-field 围栏内是原始文字/字符串属性，绝不解析 Markdown，禁止把 Markdown 写进 tau-text。" +
   "反引号围栏长度必须大于正文中的反引号串；-json 后缀表示 JSON 字符串。" +
   "保留无关属性、collabId 和 tauContract；修改颜色直接修改行节点 color，清色删除 color。" +
   "完整节点用 locator:{kind:block-id,blockId:原文collabId} 定位，可先按 blockId 读取其完整源；局部替换先用读取的 snapshotId 查找，编辑使用同一快照。不要手算 Markdown 行号。" +
-  "已有块必须保持 Tau 结构，全文替换保留版本头；tau-meta 可省略或只传本次用到的契约，其余沿用原文，已有契约不可修改。不能改写成普通 GFM。";
+  "已有块必须保持 Tau 结构，全文替换保留版本头（新增或重写大段普通块可用 tau-md 围栏；完全空白的文档也支持直接提交普通 Markdown）；tau-meta 可省略或只传本次用到的契约，其余沿用原文，已有契约不可修改。不能将已有内容降级为普通 GFM。";
 
 export interface TauMarkdownLimits {
   maxChars: number;
@@ -20,6 +21,7 @@ export interface TauMarkdownOptions {
   processor?: MarkdownProcessor;
   metadata?: Record<string, unknown>;
   fragment?: boolean;
+  allowBlockMarkdown?: boolean;
   limits?: Partial<TauMarkdownLimits>;
 }
 export interface TauMarkdownDecoded extends MarkdownWithPositions {
@@ -174,4 +176,7 @@ export function parseObject(source: string): Record<string, unknown> {
 export function isTauMarkdown(source: string): boolean {
   const start = source.trimStart();
   return start.startsWith("<!-- tau-markdown:") || start.startsWith(":::tau ");
+}
+export function isTauBlockMarkdown(source: string): boolean {
+  return /^\u0060{3,}tau-md(?: |\r?\n|$)/.test(source.trimStart());
 }

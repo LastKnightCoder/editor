@@ -1,7 +1,7 @@
 import { resetAfterEach } from "../../../../src-electron/main/modules/collaboration/__tests__/manager-node-document.mocks";
 import { openContentToolHost } from "./content-edit-tool-host";
 import { afterEach, expect, it, vi } from "vitest";
-import { decodeTauMarkdown, encodeTauMarkdown } from "@tau/markdown";
+import { decodeTauMarkdown, encodeTauMarkdown, serializeUnknownBlock } from "@tau/markdown";
 import { prepareContentContract, validateContentContracts } from "@tau/db-schema/content-contracts";
 import { desktopMarkdown } from "@/utils/markdown";
 import { hashMarkdown } from "@/services/content-editing/snapshot";
@@ -208,6 +208,267 @@ it("不能通过新摘要重新声明已有节点的数据版本", async () => {
       errorCode: "INVALID_NATIVE_MARKDOWN",
     });
     expect(await lib.current()).toEqual(original);
+  } finally {
+    lib.stop();
+  }
+});
+
+// 空白文档读出不再吐出 tau-text 诱饵，且全文替换直接接受普通 Markdown 拆成真实块。
+it("空白文档读取使用 tau-inline，且 full-document 可直接提交普通 Markdown", async () => {
+  const lib = await openContentToolHost(
+    [{ type: "paragraph", children: [{ type: "formatted", text: "" }] }],
+    ipc
+  );
+  try {
+    const read = await lib.run("get_content_markdown", { contentId: 7 });
+    expect(read.markdown).toContain("```tau-inline");
+    expect(read.markdown).not.toContain("tau-text");
+
+    const markdown = [
+      "## 总结",
+      "",
+      "**加粗**与:styled-text[红字]{color=red}",
+      "",
+      "- 列表一",
+    ].join("\n");
+    const result = await lib.run("apply_content_edit_operations", {
+      target: { contentId: 7 },
+      snapshotId: read.snapshotId,
+      operations: [{ op: "replace", locator: { kind: "full-document" }, text: markdown }],
+    });
+    expect(result, JSON.stringify(result)).toMatchObject({ action: "applied" });
+    await lib.reopen();
+    expect(await lib.current()).toMatchObject([
+      { type: "header", level: 2, children: [{ text: "总结" }] },
+      {
+        type: "paragraph",
+        children: [
+          { text: "加粗", bold: true },
+          { text: "与" },
+          { type: "styled-text", color: "red", children: [{ text: "红字" }] },
+        ],
+      },
+      {
+        type: "bulleted-list",
+        children: [
+          { type: "list-item", children: [{ type: "paragraph", children: [{ text: "列表一" }] }] },
+        ],
+      },
+    ]);
+  } finally {
+    lib.stop();
+  }
+});
+
+it("非空文档全文替换支持 tau-md，拒绝裸普通 Markdown 与向 tau-text 塞 Markdown", async () => {
+  const { lib, original, replace } = await openDocument();
+  try {
+    expect(await replace("## 直接交普通 Markdown\n\n- 列表")).toMatchObject({
+      success: false,
+      errorCode: "FORMAT_REQUIRED",
+    });
+
+    const badRaw = [
+      "<!-- tau-markdown:1 -->",
+      "",
+      ':::tau {"type":"paragraph","collabId":"' + original[0].collabId + '"}',
+      '```tau-text {"type":"formatted"}',
+      "## 标题",
+      "**加粗**",
+      "```",
+      ":::",
+    ].join("\n");
+    expect(await replace(badRaw)).toMatchObject({
+      success: false,
+      errorCode: "RAW_TEXT_MARKDOWN_REJECTED",
+    });
+    expect(await lib.current()).toEqual(original);
+
+    const viaTauMd = [
+      "<!-- tau-markdown:1 -->",
+      "",
+      "```tau-md",
+      "## 新标题",
+      "",
+      "- 新列表项",
+      "```",
+    ].join("\n");
+    expect(await replace(viaTauMd)).toMatchObject({ action: "applied" });
+    await lib.reopen();
+    expect(await lib.current()).toMatchObject([
+      { type: "header", level: 2, children: [{ text: "新标题" }] },
+      {
+        type: "bulleted-list",
+        children: [
+          {
+            type: "list-item",
+            children: [{ type: "paragraph", children: [{ text: "新列表项" }] }],
+          },
+        ],
+      },
+    ]);
+  } finally {
+    lib.stop();
+  }
+});
+
+// 无版本头的 tau-md 曾提前返回，跳过后续原生段落的原始文本护栏。
+it("空白全文替换的无头 tau-md 混编仍检查 tau-text，拒绝后可以重试正常展开", async () => {
+  const lib = await openContentToolHost(
+    [{ type: "paragraph", children: [{ type: "formatted", text: "" }] }],
+    ipc
+  );
+  try {
+    const read = await lib.run("get_content_markdown", { contentId: 7 });
+    const original = await lib.current();
+    const prefix = ["```tau-md", "## 合法标题", "```"].join("\n");
+    const bad = [
+      prefix,
+      ':::tau {"type":"paragraph"}',
+      '```tau-text {"type":"formatted"}',
+      "## 原始标题",
+      "",
+      "**原始加粗**",
+      "```",
+      ":::",
+    ].join("\n");
+    const replace = (text: string) =>
+      lib.run("apply_content_edit_operations", {
+        target: { contentId: 7 },
+        snapshotId: read.snapshotId,
+        operations: [{ op: "replace", locator: { kind: "full-document" }, text }],
+      });
+    expect(await replace(bad)).toMatchObject({
+      success: false,
+      errorCode: "RAW_TEXT_MARKDOWN_REJECTED",
+    });
+    expect(await lib.current()).toEqual(original);
+    expect(await replace(prefix)).toMatchObject({ action: "applied" });
+    await lib.reopen();
+    expect(await lib.current()).toMatchObject([
+      { type: "header", level: 2, children: [{ text: "合法标题" }] },
+    ]);
+  } finally {
+    lib.stop();
+  }
+});
+
+it("空白文档拒绝损坏或混用的 Tau 语法，同时允许普通 Markdown 中的代码示例", async () => {
+  const lib = await openContentToolHost(
+    [{ type: "paragraph", children: [{ type: "formatted", text: "" }] }],
+    ipc
+  );
+  try {
+    const read = await lib.run("get_content_markdown", { contentId: 7 });
+    const original = await lib.current();
+    const replace = (text: string) =>
+      lib.run("apply_content_edit_operations", {
+        target: { contentId: 7 },
+        snapshotId: read.snapshotId,
+        operations: [{ op: "replace", locator: { kind: "full-document" }, text }],
+      });
+    for (const text of [
+      ":::tau\n## 不得吞掉的标题\n:::",
+      ":::tau{bad}\n正文\n:::",
+      "<!-- tau-markdown:999 -->",
+      "## 标题\n\n<!-- tau-markdown:999 -->",
+      '## 标题\n\n:::tau {"type":"paragraph"}\n:::',
+    ]) {
+      expect(await replace(text), text).toMatchObject({
+        success: false,
+        errorCode: "INVALID_NATIVE_MARKDOWN",
+      });
+      expect(await lib.current()).toEqual(original);
+    }
+    const example = ":::tau\n## 代码中的示例\n:::";
+    expect(await replace("```markdown\n" + example + "\n```")).toMatchObject({ action: "applied" });
+    await lib.reopen();
+    expect(await lib.current()).toMatchObject([
+      { type: "code-block", children: [{ type: "code-step", code: example }] },
+    ]);
+  } finally {
+    lib.stop();
+  }
+});
+
+it("tau-md 不能通过无损载荷复用身份，也不能穿过行内祖先向段落展开块", async () => {
+  const { lib, read, original, contracts, replace } = await openDocument();
+  try {
+    const payload = {
+      type: "tau.contract-payload",
+      format: 1,
+      children: [],
+      contracts,
+      node: { ...original[0], children: [{ type: "formatted", text: "## 原始标题\n\n**加粗**" }] },
+    };
+    const disguised = ["````tau-md", serializeUnknownBlock(payload), "````"].join("\n");
+    expect(
+      await lib.run("apply_content_edit_operations", {
+        target: { contentId: 7 },
+        snapshotId: read.snapshotId,
+        operations: [
+          {
+            op: "replace",
+            locator: { kind: "block-id", blockId: original[0].collabId },
+            text: disguised,
+          },
+        ],
+      })
+    ).toMatchObject({ success: false, errorCode: "INVALID_NATIVE_MARKDOWN" });
+    const inline = [
+      "<!-- tau-markdown:1 -->",
+      ':::tau {"type":"paragraph"}',
+      ':::tau {"type":"styled-text","color":"red"}',
+      "```tau-md",
+      "## 错位标题",
+      "```",
+      ":::",
+      ":::",
+    ].join("\n");
+    expect(await replace(inline)).toMatchObject({
+      success: false,
+      errorCode: "INVALID_NATIVE_MARKDOWN",
+    });
+    await lib.reopen();
+    expect(await lib.current()).toEqual(original);
+  } finally {
+    lib.stop();
+  }
+});
+
+it("match-id 局部写入 tau-text 不能绕过格式护栏，普通修正仍可保存", async () => {
+  const lib = await openContentToolHost(
+    [{ type: "paragraph", children: [{ type: "formatted", text: " plain " }] }],
+    ipc
+  );
+  try {
+    const read = await lib.run("get_content_markdown", { contentId: 7 });
+    const original = await lib.current();
+    expect(read.markdown).toContain("tau-text");
+    const found = await lib.run("find_content_ranges", {
+      snapshotId: read.snapshotId,
+      queryText: "plain",
+      matchMode: "exact",
+    });
+    const candidate = found.candidates[0];
+    if (!candidate) throw new Error("原始文本未找到");
+    const replace = (text: string) =>
+      lib.run("apply_content_edit_operations", {
+        target: { contentId: 7 },
+        snapshotId: read.snapshotId,
+        operations: [
+          { op: "replace", locator: { kind: "match-id", matchId: candidate.matchId }, text },
+        ],
+      });
+    for (const text of ["**foo\nbar**", "prefix:styled-text[red]{color=red}"])
+      expect(await replace(text)).toMatchObject({
+        success: false,
+        errorCode: "RAW_TEXT_MARKDOWN_REJECTED",
+      });
+    expect(await lib.current()).toEqual(original);
+    expect(await replace("corrected")).toMatchObject({ action: "applied" });
+    await lib.reopen();
+    expect(await lib.current()).toMatchObject([{ children: [{ text: " corrected " }] }]);
   } finally {
     lib.stop();
   }

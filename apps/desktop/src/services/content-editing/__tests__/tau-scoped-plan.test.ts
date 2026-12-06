@@ -10,7 +10,10 @@ import {
   type ContentNode,
 } from "@tau/collaboration";
 import { createTestDocument } from "@tau/collaboration/src/testing/node-document";
-import { validateContentContracts } from "@tau/db-schema/content-contracts";
+import {
+  validateContentContracts,
+  type ContentContractDefinition,
+} from "@tau/db-schema/content-contracts";
 import { applyEditOperations } from "../edit-engine";
 import { createContentSnapshot, offsetToMarkdownPoint } from "../snapshot";
 import { compileTauScopedPlan } from "../tau-scoped-plan";
@@ -22,10 +25,14 @@ const paragraph = (collabId: string, text: string): ContentNode => ({
   children: [{ type: "formatted", text }],
 });
 
-async function openDocument(content: ContentNode[]) {
+async function openDocument(
+  content: ContentNode[],
+  definitions?: readonly ContentContractDefinition[]
+) {
   const document = await createTestDocument(
     { title: "", bannerBg: "", bannerPosition: "center", content },
-    { documentId: "insert-document", baselineId: "base", epoch: 0 }
+    { documentId: "insert-document", baselineId: "base", epoch: 0 },
+    definitions
   );
   const tree = new NodeTree(document);
   try {
@@ -248,6 +255,157 @@ it("空正文上的非 full-document 块外落点返回 UNSUPPORTED_RANGE", asyn
       details: { reason: "empty_document" },
     });
     expect(Y.encodeStateAsUpdate(document)).toEqual(before);
+  } finally {
+    document.destroy();
+  }
+});
+
+// Agent 曾将整篇 Markdown 塞入单个 paragraph 的 tau-text，导致符号原样渲染；验证 tau-md 正门与 tau-text 护栏。
+it("使用 tau-md 替换段落或容器内混编可展开为真实块节点，并保留容器已有节点内容", async () => {
+  const { document, snapshot, original } = await openDocument(
+    [
+      {
+        type: "blockquote",
+        collabId: "bq-1",
+        children: [paragraph("p-old", "保留旧段落")],
+      },
+      paragraph("p-replace", "待替换段落"),
+    ],
+    [
+      { type: "paragraph", dataVersion: 1, kind: "block" },
+      { type: "blockquote", dataVersion: 1, kind: "block" },
+    ]
+  );
+  const bqContract = String(original[0].tauContract);
+  const pContract = String(original[1].tauContract);
+  try {
+    await applyOperation(document, snapshot, {
+      op: "replace",
+      locator: { kind: "block-id", blockId: "bq-1" },
+      text: [
+        `:::tau {"type":"blockquote","collabId":"bq-1","tauContract":"${bqContract}"}`,
+        `:::tau {"type":"paragraph","collabId":"p-old","tauContract":"${pContract}"}`,
+        "```tau-inline",
+        "保留旧段落",
+        "```",
+        ":::",
+        "```tau-md",
+        "## 容器新标题",
+        "",
+        "- **加粗项**",
+        "```",
+        ":::",
+      ].join("\n"),
+    });
+    const tree = new NodeTree(document);
+    const contracts = await validateContentContracts(tree.contracts.toJSON());
+    tree.dispose();
+    const nextSnapshot = createContentSnapshot(
+      readNodeDocument(document).content as Descendant[],
+      "database",
+      1,
+      { contracts }
+    );
+    nextSnapshot.editState = {
+      ...snapshot.editState!,
+      state: Y.encodeStateAsUpdate(document),
+    };
+    await applyOperation(document, nextSnapshot, {
+      op: "replace",
+      locator: { kind: "block-id", blockId: "p-replace" },
+      text: ["```tau-md", "### 顶层展开", "", "- 条目", "```"].join("\n"),
+    });
+    const result = readNodeDocument(document).content;
+    expect(result).toMatchObject([
+      {
+        type: "blockquote",
+        children: [
+          { type: "paragraph", children: [{ text: "保留旧段落" }] },
+          { type: "header", level: 2, children: [{ text: "容器新标题" }] },
+          {
+            type: "bulleted-list",
+            children: [
+              {
+                type: "list-item",
+                children: [{ type: "paragraph", children: [{ text: "加粗项", bold: true }] }],
+              },
+            ],
+          },
+        ],
+      },
+      { type: "header", level: 3, children: [{ text: "顶层展开" }] },
+      {
+        type: "bulleted-list",
+        children: [
+          { type: "list-item", children: [{ type: "paragraph", children: [{ text: "条目" }] }] },
+        ],
+      },
+    ]);
+  } finally {
+    document.destroy();
+  }
+});
+
+it("拦截 Agent 向 tau-text 写入 Markdown，原文未改动的字面量 tau-text 放行", async () => {
+  const { document, snapshot, original } = await openDocument([
+    paragraph("literal", "**原文保留的字面量**"),
+    paragraph("editable", "待编辑"),
+  ]);
+  const pContract = String(original[1].tauContract);
+  try {
+    const before = Y.encodeStateAsUpdate(document);
+
+    // 整篇 Markdown 塞进 tau-text：拒绝
+    await expect(
+      applyOperation(document, snapshot, {
+        op: "replace",
+        locator: { kind: "block-id", blockId: "editable" },
+        text: [
+          ':::tau {"type":"paragraph","collabId":"editable"}',
+          '```tau-text {"type":"formatted"}',
+          "## 标题",
+          "",
+          "**加粗** :styled-text[重点]{color=red}",
+          "- 列表项",
+          "```",
+          ":::",
+        ].join("\n"),
+      })
+    ).rejects.toMatchObject({ code: "RAW_TEXT_MARKDOWN_REJECTED" });
+
+    // 单行 **加粗** 塞进 tau-text（严格模式）：拒绝
+    await expect(
+      applyOperation(document, snapshot, {
+        op: "replace",
+        locator: { kind: "block-id", blockId: "editable" },
+        text: [
+          ':::tau {"type":"paragraph","collabId":"editable"}',
+          '```tau-text {"type":"formatted"}',
+          "**单行误写加粗**",
+          "```",
+          ":::",
+        ].join("\n"),
+      })
+    ).rejects.toMatchObject({ code: "RAW_TEXT_MARKDOWN_REJECTED" });
+
+    expect(Y.encodeStateAsUpdate(document)).toEqual(before);
+
+    // 仅编辑兄弟块，原文中已有的字面量 tau-text 保持不变且放行
+    await applyOperation(document, snapshot, {
+      op: "replace",
+      locator: { kind: "block-id", blockId: "editable" },
+      text: [
+        `:::tau {"type":"paragraph","collabId":"editable","tauContract":"${pContract}"}`,
+        "```tau-inline",
+        "**正常加粗**",
+        "```",
+        ":::",
+      ].join("\n"),
+    });
+    expect(readNodeDocument(document).content).toMatchObject([
+      { type: "paragraph", collabId: "literal", children: [{ text: "**原文保留的字面量**" }] },
+      { type: "paragraph", collabId: "editable", children: [{ text: "正常加粗", bold: true }] },
+    ]);
   } finally {
     document.destroy();
   }

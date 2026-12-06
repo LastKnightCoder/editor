@@ -121,8 +121,6 @@ Notebook 阅读、跨资料检索、摘录与测验导入闪卡的契约见[桌�
 
 [桌面与移动正文 Yjs 合并同步](./tasks/content-sync/README.md) 记录三种同步偏好、共同 Yjs 基线、正文状态发布、两端适配与一致性验证方案。
 
-[Tau Markdown 写入侧块级语法糖（tau-md）](./tasks/tau-markdown-block-sugar.md) 记录面向 Agent 写入容器新子树的只进不出 `tau-md` 围栏方案、安全与防降级边界及验证计划。
-
 [Notebook 回答质量与上下文工程优化](./tasks/notebook-answer-quality/README.md) 记录 Notebook 检索瘦身、零成本目录大纲、标题感知与 Contextual Chunking 分块、Prefix Cache 保护及多文档调研的分阶段方案与验证计划。
 
 [待办与日程双端对齐（P0）](./tasks/todo-schedule-alignment/README.md) 记录移动端待办与日程相对 Schema v24 及桌面端的字段补齐、遗留清理、高危 Bug 修复、全局搜索与 AI 工具对齐方案及交互设计稿位置。

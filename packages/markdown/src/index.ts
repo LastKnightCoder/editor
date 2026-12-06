@@ -50,6 +50,7 @@ export {
   decodeTauMarkdown,
   getTauMarkdownWithPositions,
   isTauMarkdown,
+  isTauBlockMarkdown,
   TAU_MARKDOWN_HEADER,
   TAU_MARKDOWN_HELP,
   type TauMarkdownOptions,
@@ -58,3 +59,4 @@ export {
 } from "./tau/index.ts";
 
 export { sameJson as tauMarkdownEquals } from "./tau/format.ts";
+export { hasMarkdownSyntax, hasTauMarkdownSyntax } from "./syntax.ts";

@@ -8,6 +8,7 @@ export {
   TAU_MARKDOWN_HEADER,
   TAU_MARKDOWN_HELP,
   isTauMarkdown,
+  isTauBlockMarkdown,
   type TauMarkdownOptions,
   type TauMarkdownLimits,
   type TauMarkdownDecoded,

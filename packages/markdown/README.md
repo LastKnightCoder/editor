@@ -24,9 +24,10 @@ Tau Markdown 是原生正文的可逆文本协议。`encodeTauMarkdown` / `decod
 
 - 文档头为 `<!-- tau-markdown:1 -->`。可选的 `tau-meta` JSON 围栏携带文档元信息，宿主使用其中的 `contracts` 保存契约字典。
 - 元素以 `:::tau {JSON 属性}` 开始，独立的 `:::` 结束。属性头包含除 children 外的持久化属性；children 由嵌套节点和文本围栏表示。没有已知 codec 的元素也使用同一种表示。
-- `tau-inline` 围栏承载行内 Markdown。只有实际编解码结果与原文本节点完全一致时才选择这种紧凑形式；不合并相邻同格式叶子，不丢弃显式 false、未知 marks 或零宽字符。
+- `tau-inline` 围栏承载行内 Markdown（含无额外属性的空 `formatted` 叶子）。只有实际编解码结果与原文本节点完全一致时才选择这种紧凑形式；不合并相邻同格式叶子，不丢弃显式 false、未知 marks 或零宽字符。
 - 无语法的非空行内字面量子集直接还原为 formatted 文本；不含 ASCII 标点/控制字符、换行、首尾空白和零宽分隔符。此子集由协议规定，不接受插件重新解释；与普通 Markdown 处理器进行 parity 验证。
 - `tau-text {JSON marks}` 围栏承载原始文本，正文不再解释 Markdown。长字符串或多行字符串属性放在 `tau-field {"key":"字段名"}` 围栏中，同一个字段只写一次。
+- `tau-md` 围栏是只进不出的写入侧块级语法糖，仅在解码显式开启 `allowBlockMarkdown: true` 时生效（`encodeTauMarkdown` 永不输出）。允许在顶层或块级容器内写普通块级 Markdown 并展开为标准 Slate 块节点；拒绝属性头、空内容、放入 `paragraph`/`header` 内、嵌套 Tau 协议语法以及展开节点携带 `collabId`/`tauContract`，展开节点计入整篇 `maxNodes`/`maxDepth` 预算。
 - 字面量包含孤立代理字符时使用 `tau-text-json` / `tau-field-json`，载荷为 JSON 字符串。反引号围栏始终长于载荷中的反引号串，正文中的容器标记不参与解析。
 - 属性键和文档元信息按有限、无循环 JSON 处理；拒绝重复 JSON 键和重复字符串字段，使用自有键赋值避免原型污染。对象中的 undefined 按 JSON 存储语义省略。
 

@@ -37,7 +37,6 @@ export function encodeTauMarkdown(
   const inline = (nodes: readonly unknown[]): string | undefined => {
     const processor = options.processor;
     if (
-      !processor ||
       !nodes.length ||
       nodes.some(
         node =>
@@ -56,9 +55,10 @@ export function encodeTauMarkdown(
       Object.entries(first).every(
         ([key, value]) => value === undefined || key === "type" || key === "text"
       ) &&
-      isPlainTauInlineText(first.text)
+      (first.text === "" || (processor && isPlainTauInlineText(first.text)))
     )
       return first.text;
+    if (!processor) return;
     try {
       const leaves: FormattedText[] = nodes.filter(
         (node): node is FormattedText =>
