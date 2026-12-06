@@ -44,6 +44,24 @@ async function openDocument() {
   return { lib, read, metadata: decoded.metadata, contracts, original, content, replace };
 }
 
+// 约三万字符的全文请求曾返回取消；验证真实编辑和重开，避免把字符数当成容量上限。
+it("约三万字符的全文替换可以保存并在重开后完整读回", async () => {
+  const { lib, content, replace } = await openDocument();
+  try {
+    const text = "正文🙂\n".repeat(6_000);
+    const nodes = [{ ...content[0], children: [{ type: "formatted", text }] }];
+    const source = encodeTauMarkdown(nodes, { processor: desktopMarkdown });
+    expect(await replace(source)).toMatchObject({ action: "applied" });
+    await lib.reopen();
+    expect(await lib.current()).toMatchObject([
+      { type: "paragraph", children: [{ type: "formatted", text }] },
+    ]);
+    expect(lib.diskContent()).toEqual(await lib.current());
+  } finally {
+    lib.stop();
+  }
+});
+
 // 全文重写曾要求回传已不再使用的全部契约，省略元信息或只传使用项都会被拒绝。
 it.each(["省略 tau-meta", "空契约字典", "仅使用的契约", "完整契约重排"])(
   "%s 时全文重写自动保留原有契约，预览、保存和重开一致",

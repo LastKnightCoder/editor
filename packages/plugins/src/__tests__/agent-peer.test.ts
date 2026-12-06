@@ -9,7 +9,7 @@ import {
   negotiateAgentProtocol,
   parseAgentProtocolMessage,
   parseAgentSessionContext,
-  type AgentProtocolError,
+  AgentProtocolError,
   type AgentProtocolMessage,
 } from "../agent-protocol";
 import type { JsonValue } from "../json";
@@ -285,6 +285,92 @@ describe("Agent 双向协议", () => {
     await aborted.promise;
     release.release();
     await expect(peers.left.request(operation("next"))).resolves.toBe("current");
+  });
+
+  // 大请求失败曾只显示取消；诊断信息必须保留，调用者才能决定是否拆分。
+  it.each(["分派前", "执行中"])("%s 中断时保留超限原因与大小信息", async phase => {
+    const peers = pair();
+    const entered = barrier();
+    const released = barrier();
+    peers.right.register(operation("replace-document"), async (_payload, context) => {
+      context.signal.addEventListener("abort", released.release, { once: true });
+      entered.release();
+      await released.promise;
+      context.signal.throwIfAborted();
+      return null;
+    });
+    const failure = new AgentProtocolError(
+      "REQUEST_TOO_LARGE",
+      "请求过大，请拆分后重试",
+      "not-started",
+      false,
+      { actualBytes: 90_000, maxBytes: 65_536 }
+    );
+    const controller = new AbortController();
+    if (phase === "分派前") controller.abort(failure);
+    const result = peers.left.request(operation("replace-document"), { signal: controller.signal });
+    const rejected = expect(result).rejects.toMatchObject({
+      code: "REQUEST_TOO_LARGE",
+      message: "请求过大，请拆分后重试",
+      executionState: "not-started",
+      retryable: false,
+      details: { actualBytes: 90_000, maxBytes: 65_536 },
+    });
+    if (phase === "执行中") {
+      await entered.promise;
+      controller.abort(failure);
+    }
+    await rejected;
+    if (phase === "分派前") expect(peers.leftSent).toEqual([]);
+    else await released.promise;
+  });
+
+  it.each(["分派前", "执行中"])("%s 的超时中断与用户取消返回不同错误码", async phase => {
+    const peers = pair();
+    const entered = barrier();
+    const released = barrier();
+    peers.right.register(operation("read"), async (_payload, context) => {
+      context.signal.addEventListener("abort", released.release, { once: true });
+      entered.release();
+      await released.promise;
+      context.signal.throwIfAborted();
+      return null;
+    });
+    const controller = new AbortController();
+    const timeout = new DOMException("deadline exceeded", "TimeoutError");
+    if (phase === "分派前") controller.abort(timeout);
+    const result = peers.left.request(operation("read"), { signal: controller.signal });
+    const rejected = expect(result).rejects.toMatchObject({
+      code: "TIMEOUT",
+      executionState: phase === "分派前" ? "not-started" : "unknown",
+    });
+    if (phase === "执行中") {
+      await entered.promise;
+      controller.abort(timeout);
+    }
+    await rejected;
+    if (phase === "执行中") await released.promise;
+  });
+
+  it("接收端换会话引发的中断保留原失效原因", async () => {
+    const peers = pair();
+    const entered = barrier();
+    const released = barrier();
+    peers.right.register(operation("read"), async (_payload, context) => {
+      context.signal.addEventListener("abort", released.release, { once: true });
+      entered.release();
+      await released.promise;
+      context.signal.throwIfAborted();
+      return null;
+    });
+    const result = peers.left.request(operation("read"));
+    const rejected = expect(result).rejects.toMatchObject({
+      code: "SESSION_REPLACED",
+      executionState: "unknown",
+    });
+    await entered.promise;
+    peers.right.replaceSession({ workspaceId: "library-b", sessionId: "other", epoch: "next" });
+    await rejected;
   });
 
   it("换库或重建前的响应不能认领当前请求", async () => {

@@ -18,6 +18,7 @@ import {
   sameAgentSessionContext,
   parseAgentProtocolError,
   parseAgentProtocolMessage,
+  type AgentExecutionState,
   type AgentProtocolMessage,
 } from "./agent-protocol";
 import type { Disposable } from "./contract";
@@ -133,6 +134,17 @@ function methodKey(operation: Pick<AgentOperation, "domain" | "method">): string
 
 function routeKey(operation: Pick<AgentOperation, "domain" | "method" | "payloadVersion">): string {
   return JSON.stringify([operation.domain, operation.method, operation.payloadVersion.major]);
+}
+
+function abortError(
+  signal: AbortSignal | undefined,
+  state: AgentExecutionState
+): AgentProtocolError {
+  const reason: unknown = signal?.reason;
+  const name = reason && typeof reason === "object" && "name" in reason ? reason.name : undefined;
+  if (name === "TimeoutError") return new AgentProtocolError("TIMEOUT", "Agent 请求超时", state);
+  if (reason !== undefined && name !== "AbortError") return agentProtocolError(reason, state);
+  return new AgentProtocolError("ABORTED", "Agent 请求已取消", state);
 }
 
 /** 两端均可在处理请求时反向请求；调度和业务互斥由对应会话层管理。 */
@@ -260,8 +272,7 @@ export class AgentProtocolPeer implements Disposable {
 
   request(operation: AgentOperation, options: AgentRequestOptions = {}): Promise<JsonValue> {
     if (this.closed) return Promise.reject(this.closedError());
-    if (options.signal?.aborted)
-      return Promise.reject(new AgentProtocolError("ABORTED", "Agent 请求已取消"));
+    if (options.signal?.aborted) return Promise.reject(abortError(options.signal, "not-started"));
     const session = parseAgentSessionContext(options.session ?? this.context);
     if (options.binding !== "runtime" && !sameAgentSessionContext(session, this.context))
       return Promise.reject(new AgentProtocolError("SESSION_REPLACED", "原会话上下文已失效"));
@@ -280,7 +291,7 @@ export class AgentProtocolPeer implements Disposable {
       const cancel = () => {
         const pending = this.takePending(execution.requestId);
         if (!pending) return;
-        pending.reject(new AgentProtocolError("ABORTED", "Agent 请求已取消", "unknown"));
+        pending.reject(abortError(options.signal, "unknown"));
         void this.post(this.message("cancel", { ...operation, payload: null }, execution)).catch(
           error => this.reportError(error)
         );
@@ -513,7 +524,7 @@ export class AgentProtocolPeer implements Disposable {
       );
     } catch (error) {
       const failure = call.controller.signal.aborted
-        ? new AgentProtocolError("ABORTED", "Agent 请求已取消", "unknown")
+        ? abortError(call.controller.signal, "unknown")
         : agentProtocolError(error);
       response = this.message(
         "error",
