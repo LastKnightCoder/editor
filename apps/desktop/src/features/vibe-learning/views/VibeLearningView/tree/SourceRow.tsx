@@ -2,19 +2,13 @@ import { useNotebookI18n } from "@/features/vibe-learning/i18n";
 /** 目录顶部一行「由「X」立项」（谱系 upgraded_to，来源可以是问题、卡片、插件内容等）；没有或已删除时不渲染 */
 
 import { Sprout } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
 import { cn } from "@tau/ui";
-import { getVibeLearningProjectSource } from "@/commands/vibe-learning-project";
+import { useVibeLearningProjectSource } from "../../../queries";
 import { openContextTarget } from "@/features/context/open";
 
 export function SourceRow({ projectId }: { projectId: number }) {
   const { t } = useNotebookI18n();
-  const { data: source } = useQuery({
-    queryKey: ["vibe-learning", "source", projectId],
-    queryFn: () => getVibeLearningProjectSource(projectId),
-    staleTime: 60_000,
-    refetchOnWindowFocus: true,
-  });
+  const { data: source } = useVibeLearningProjectSource(projectId);
   if (!source) return null;
   const open = source.open;
   const label = (

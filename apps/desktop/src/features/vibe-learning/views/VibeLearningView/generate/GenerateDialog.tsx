@@ -11,17 +11,17 @@ import { configureLlmAction } from "@/services/prerequisites";
  * 生成在后台进行，过程在阅读区看。
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { useMemoizedFn } from "ahooks";
 import { Button, Dialog, DialogBody, Input, Textarea, toast } from "@tau/ui";
 import type { JsonValue } from "@tau/plugins";
 
-import useVLResourceSelection from "@/hooks/useVLResourceSelection";
+import { getVLResourcesByProjectId } from "@/commands/vibe-learning";
 import { PPT_TEMPLATES, DEFAULT_TEMPLATE_ID } from "@/constants/ppt-templates";
 import { REPORT_TEMPLATES, DEFAULT_REPORT_TEMPLATE_ID } from "@/constants/report-templates";
 import type { VideoEbookRewriteStyle } from "@/constants/prompts/video-ebook-rewrite";
-import type { VLNote } from "@/types/vibe-learning";
+import type { VLNote, VLResource } from "@/types/vibe-learning";
 import {
   PluginNotebookSlot,
   notebookOutputIcon,
@@ -30,92 +30,14 @@ import {
 } from "@/app/plugins/notebook-outputs";
 
 import { GENERATE_APPS, NOTE_ICONS } from "../appMeta";
+import { getNotebookOutput, TASK_DIALOG_COPY } from "../../../outputs/registry";
 import { startVLTask } from "../tasks/runner";
 import type { VLTaskKind } from "../tasks/store";
 import { Field, OptionCards, ResourceChecklist, TemplatePicker } from "./fields";
 import { ARTICLE_STYLES } from "./styles";
 const t = notebookTranslator.t;
 
-const COPY: Record<VLTaskKind, { subtitle: string; placeholder: string }> = {
-  outline: {
-    get subtitle() {
-      return t("generate.outlineSubtitle");
-    },
-    get placeholder() {
-      return t("generate.outlinePlaceholder");
-    },
-  },
-  highlights: {
-    get subtitle() {
-      return t("generate.highlightsSubtitle");
-    },
-    get placeholder() {
-      return t("generate.highlightsPlaceholder");
-    },
-  },
-  article: {
-    get subtitle() {
-      return t("generate.articleSubtitle");
-    },
-    get placeholder() {
-      return t("generate.articlePlaceholder");
-    },
-  },
-  mindmap: {
-    get subtitle() {
-      return t("generate.mindmapSubtitle");
-    },
-    get placeholder() {
-      return t("generate.mindmapPlaceholder");
-    },
-  },
-  ppt: {
-    get subtitle() {
-      return t("generate.pptSubtitle");
-    },
-    get placeholder() {
-      return t("generate.pptPlaceholder");
-    },
-  },
-  report: {
-    get subtitle() {
-      return t("generate.reportSubtitle");
-    },
-    get placeholder() {
-      return t("generate.reportPlaceholder");
-    },
-  },
-  quiz: {
-    get subtitle() {
-      return t("generate.quizSubtitle");
-    },
-    get placeholder() {
-      return t("generate.quizPlaceholder");
-    },
-  },
-  plugin: {
-    subtitle: "",
-    get placeholder() {
-      return t("generate.pluginPlaceholder");
-    },
-  },
-  ppt_edit: {
-    get subtitle() {
-      return t("generate.editPptSubtitle");
-    },
-    get placeholder() {
-      return t("generate.editPptPlaceholder");
-    },
-  },
-  report_edit: {
-    get subtitle() {
-      return t("generate.editReportSubtitle");
-    },
-    get placeholder() {
-      return t("generate.editReportPlaceholder");
-    },
-  },
-};
+const COPY = TASK_DIALOG_COPY;
 
 export interface GenerateDialogProps {
   kind: VLTaskKind;
@@ -126,6 +48,10 @@ export interface GenerateDialogProps {
   /** kind 为 plugin 时：插件的 Notebook 输出 */
   output?: RegisteredPluginNotebookOutput;
   notebookTitle: string;
+  /** 已加载的项目资料（传入时直接复用，不重复请求） */
+  resources?: VLResource[];
+  /** 显式预选的资料 ID 列表（如单份资料入口或左栏范围） */
+  initialSelectedIds?: number[];
   onClose: () => void;
   /** 任务已启动（产物占位已建好） */
   onStarted: (result: {
@@ -136,6 +62,92 @@ export interface GenerateDialogProps {
   }) => void;
 }
 
+function resolveInitialIds(
+  readyResources: VLResource[],
+  initialSelectedIds: number[] | undefined,
+  defaultSelectAll: boolean
+): number[] {
+  if (initialSelectedIds && initialSelectedIds.length > 0) {
+    const allowed = new Set(initialSelectedIds);
+    const scoped = readyResources.filter(r => allowed.has(r.id)).map(r => r.id);
+    if (scoped.length > 0) return scoped;
+  }
+  return defaultSelectAll ? readyResources.map(r => r.id) : [];
+}
+
+function useDialogResourceSelection(params: {
+  projectId: number;
+  providedResources?: VLResource[];
+  initialSelectedIds?: number[];
+  defaultSelectAll: boolean;
+}) {
+  const { projectId, providedResources, initialSelectedIds, defaultSelectAll } = params;
+  const readyProvided = useMemo(
+    () => (providedResources ? providedResources.filter(r => r.markdownPath) : null),
+    [providedResources]
+  );
+  const [fetchedResources, setFetchedResources] = useState<VLResource[]>([]);
+  const [loading, setLoading] = useState(readyProvided === null);
+  const [selectedResourceIds, setSelectedResourceIds] = useState<number[]>(() =>
+    readyProvided ? resolveInitialIds(readyProvided, initialSelectedIds, defaultSelectAll) : []
+  );
+
+  useEffect(() => {
+    if (readyProvided !== null) return;
+    if (!projectId) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void getVLResourcesByProjectId(projectId)
+      .then(data => {
+        if (cancelled) return;
+        const ready = data.filter(r => r.markdownPath);
+        setFetchedResources(ready);
+        setSelectedResourceIds(resolveInitialIds(ready, initialSelectedIds, defaultSelectAll));
+      })
+      .catch(error => {
+        if (cancelled) return;
+        console.error("Failed to load resources:", error);
+        toast.error(t("resource.loadFailed"));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, readyProvided, initialSelectedIds, defaultSelectAll]);
+
+  const resources = readyProvided ?? fetchedResources;
+  const isAllSelected = useMemo(
+    () => resources.length > 0 && selectedResourceIds.length === resources.length,
+    [resources.length, selectedResourceIds.length]
+  );
+  const toggleResource = useMemoizedFn((resourceId: number) => {
+    setSelectedResourceIds(prev =>
+      prev.includes(resourceId) ? prev.filter(id => id !== resourceId) : [...prev, resourceId]
+    );
+  });
+  const toggleAll = useMemoizedFn(() => {
+    setSelectedResourceIds(isAllSelected ? [] : resources.map(r => r.id));
+  });
+  const getSelectedResources = useMemoizedFn(() =>
+    resources.filter(r => selectedResourceIds.includes(r.id))
+  );
+
+  return {
+    resources,
+    selectedResourceIds,
+    loading,
+    isAllSelected,
+    toggleResource,
+    toggleAll,
+    getSelectedResources,
+  };
+}
+
 export function GenerateDialog({
   kind,
   projectId,
@@ -143,6 +155,8 @@ export function GenerateDialog({
   note,
   output,
   notebookTitle,
+  resources: providedResources,
+  initialSelectedIds,
   onClose,
   onStarted,
 }: GenerateDialogProps) {
@@ -161,12 +175,13 @@ export function GenerateDialog({
   const grantNotebook = useGrantNotebook();
   const PluginOptions = output?.definition.options;
 
-  // AI 编辑默认不带参考资料；生成默认全选（或「基于这份资料」预选的那一份）
-  const selection = useVLResourceSelection(projectId, { defaultSelectAll: !isEdit });
-  const { loadResources } = selection;
-  useEffect(() => {
-    void loadResources();
-  }, [loadResources]);
+  // AI 编辑默认不带参考资料；生成默认继承左栏范围或单份入口，无指定时全选
+  const selection = useDialogResourceSelection({
+    projectId,
+    providedResources,
+    initialSelectedIds: isEdit ? undefined : initialSelectedIds,
+    defaultSelectAll: !isEdit,
+  });
 
   const app = GENERATE_APPS.find(a => a.key === kind);
   const Icon = isEdit
@@ -242,7 +257,7 @@ export function GenerateDialog({
       icon={<Icon className="size-4" strokeWidth={1.75} />}
       subtitle={subtitle || undefined}
       context={isEdit ? note?.title : undefined}
-      width={kind === "ppt" || kind === "report" ? 720 : output ? 640 : 560}
+      width={getNotebookOutput(kind)?.dialog.width ?? (output ? 640 : 560)}
       locked={starting}
       impact={blocker ?? t("generate.background")}
       footer={

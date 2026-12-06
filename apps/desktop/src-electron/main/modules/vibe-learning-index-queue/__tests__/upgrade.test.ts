@@ -28,7 +28,6 @@ vi.mock("electron", () => ({
   ipcMain: { handle: vi.fn() },
   BrowserWindow: { getAllWindows: () => [] },
 }));
-vi.mock("../../ppt-workspace", () => ({ registerPPTWorkspace: vi.fn() }));
 vi.mock("../../../utils/PathUtil", () => ({ default: {} }));
 vi.mock("../../../services/library-storage/host", () => ({
   libraryRegistry: { location: () => ({ root: boundary.dir }) },

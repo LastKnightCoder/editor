@@ -24,7 +24,7 @@ import { getTemplateById, getDefaultTemplate } from "@/constants/ppt-templates";
 import { getReportTemplateById, getDefaultReportTemplate } from "@/constants/report-templates";
 import type { VideoEbookRewriteStyle } from "@/constants/prompts/video-ebook-rewrite";
 import type { LLMModelSetting, LLMProviderSetting, PiThinkingLevel } from "@/types/pi-llm";
-import type { VLNote, VLNoteType } from "@/types/vibe-learning";
+import type { VLNote } from "@/types/vibe-learning";
 import { getContentLength, getMarkdown } from "@/utils";
 import { parsePartialQuizPrompts, parseQuizResponse } from "./quizParse";
 import {
@@ -41,6 +41,11 @@ import { useSettingsStore } from "@/app/settingsStore";
 import { openPage } from "@/services/page-navigation";
 import { aiNotifyText } from "@/services/notifications/ai.i18n";
 import { dismissAiNotice, isViewingPage, notifyAiTask } from "@/services/notifications/aiNotify";
+import {
+  KEEP_PARTIAL_TASK_KINDS,
+  LIVE_SAVE_TASK_KINDS,
+  NOTE_PLACEHOLDER_BY_KIND,
+} from "../../../outputs/registry";
 import {
   useVLTaskStore,
   type VLOpenTarget,
@@ -77,20 +82,9 @@ export interface VLTaskInput {
   note?: VLNote;
 }
 
-/** 笔记类产物的类型与占位标题 */
-const NOTE_KIND: Partial<Record<VLTaskKind, { type: VLNoteType; title: string }>> = {
-  outline: { type: "outline", title: "学习大纲" },
-  highlights: { type: "highlights", title: "重点提炼" },
-  article: { type: "article", title: "学习文章" },
-  mindmap: { type: "mindmap", title: "思维导图" },
-  ppt: { type: "ppt", title: "演示文稿" },
-  report: { type: "report", title: "报告" },
-};
-
-/** 正文可以边生成边落库的类型（中途关应用也留得住已写的部分） */
-const LIVE_SAVE: VLTaskKind[] = ["outline", "highlights", "article"];
-/** 停止 / 失败时半截输出仍然可用的类型（HTML、JSON、插件产物的半截不可用） */
-const KEEP_PARTIAL: VLTaskKind[] = [...LIVE_SAVE, "mindmap"];
+const NOTE_KIND = NOTE_PLACEHOLDER_BY_KIND;
+const LIVE_SAVE = LIVE_SAVE_TASK_KINDS;
+const KEEP_PARTIAL = KEEP_PARTIAL_TASK_KINDS;
 
 const EMPTY_CONTENT: Descendant[] = [
   { type: "paragraph", children: [{ type: "formatted", text: "" }] },

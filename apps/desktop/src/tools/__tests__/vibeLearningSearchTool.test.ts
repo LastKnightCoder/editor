@@ -9,14 +9,7 @@ const electronMocks = vi.hoisted(() => ({
 
 vi.mock("@/electron", () => electronMocks);
 
-import {
-  createBatchReadSearchHitsTool,
-  createGrepResourceContentTool,
-  createReadResourceLinesTool,
-  createReadResourceRangeTool,
-  createUnifiedVibeLearningTool,
-  createVibeLearningSearchTool,
-} from "@/tools/vibeLearningSearchTool";
+import { createUnifiedVibeLearningTool } from "@/tools/vibeLearningSearchTool";
 
 const parse = (content: string) => JSON.parse(content) as Record<string, unknown>;
 
@@ -25,7 +18,7 @@ describe("vibeLearningSearchTool", () => {
     electronMocks.invoke.mockReset();
   });
 
-  it("search_resource_content 应返回 chunk 坐标信息且不包含 chapter 字段", async () => {
+  it("search 应返回 chunk 坐标信息且不包含 chapter 字段", async () => {
     electronMocks.invoke.mockResolvedValueOnce([
       {
         resourceId: 1,
@@ -47,15 +40,18 @@ describe("vibeLearningSearchTool", () => {
       },
     ]);
 
-    const tool = createVibeLearningSearchTool(1, "main.db");
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
     const result = await tool.executor({
-      query: "Attention 如何计算权重",
-      limit: 5,
+      operation: "search",
+      input: {
+        query: "Attention 如何计算权重",
+        limit: 5,
+      },
     });
     const payload = parse(String((result as { content: string }).content));
     const firstResult = (payload.results as Array<Record<string, unknown>>)[0];
 
-    expect(tool.name).toBe("search_resource_content");
+    expect(tool.name).toBe("vibe_learning_query");
     expect(payload.success).toBe(true);
     expect(firstResult.resourceId).toBe(1);
     expect(firstResult.chunkIndex).toBe(2);
@@ -70,7 +66,7 @@ describe("vibeLearningSearchTool", () => {
     expect("chapterTitle" in firstResult).toBe(false);
   });
 
-  it("grep_resource_content 应调用后端 grep 并返回精确匹配坐标", async () => {
+  it("grep 应调用后端 grep 并返回精确匹配坐标", async () => {
     electronMocks.invoke.mockResolvedValueOnce({
       success: true,
       query: "Query",
@@ -87,12 +83,15 @@ describe("vibeLearningSearchTool", () => {
       ],
     });
 
-    const tool = createGrepResourceContentTool(1, "main.db");
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
     const result = await tool.executor({
-      query: "Query",
-      isRegex: false,
-      ignoreCase: true,
-      limit: 10,
+      operation: "grep",
+      input: {
+        query: "Query",
+        isRegex: false,
+        ignoreCase: true,
+        limit: 10,
+      },
     });
     const payload = parse(String((result as { content: string }).content));
     const firstResult = (payload.results as Array<Record<string, unknown>>)[0];
@@ -111,7 +110,7 @@ describe("vibeLearningSearchTool", () => {
     expect(firstResult.matchedText).toBe("Query");
   });
 
-  it("read_resource_lines 应按行范围读取资源内容", async () => {
+  it("read_lines 应按行范围读取资源内容", async () => {
     electronMocks.invoke.mockResolvedValueOnce({
       success: true,
       resourceId: 1,
@@ -122,11 +121,14 @@ describe("vibeLearningSearchTool", () => {
       content: "局部正文",
     });
 
-    const tool = createReadResourceLinesTool(1, "main.db");
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
     const result = await tool.executor({
-      resourceId: 1,
-      startLine: 21,
-      endLine: 44,
+      operation: "read_lines",
+      input: {
+        resourceId: 1,
+        startLine: 21,
+        endLine: 44,
+      },
     });
     const payload = parse(String((result as { content: string }).content));
 
@@ -141,7 +143,7 @@ describe("vibeLearningSearchTool", () => {
     expect(payload.content).toBe("局部正文");
   });
 
-  it("read_resource_range 应按字符范围读取资源内容", async () => {
+  it("read_range 应按字符范围读取资源内容", async () => {
     electronMocks.invoke.mockResolvedValueOnce({
       success: true,
       resourceId: 1,
@@ -152,11 +154,14 @@ describe("vibeLearningSearchTool", () => {
       content: "局部正文",
     });
 
-    const tool = createReadResourceRangeTool(1, "main.db");
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
     const result = await tool.executor({
-      resourceId: 1,
-      startOffset: 100,
-      endOffset: 168,
+      operation: "read_range",
+      input: {
+        resourceId: 1,
+        startOffset: 100,
+        endOffset: 168,
+      },
     });
     const payload = parse(String((result as { content: string }).content));
 
@@ -173,7 +178,7 @@ describe("vibeLearningSearchTool", () => {
     expect(payload.content).toBe("局部正文");
   });
 
-  it("batch_read_search_hits 应优先按字符范围批量补读上下文", async () => {
+  it("batch_read 应优先按字符范围批量补读上下文", async () => {
     electronMocks.invoke.mockResolvedValueOnce({
       success: true,
       resourceId: 1,
@@ -184,17 +189,20 @@ describe("vibeLearningSearchTool", () => {
       content: "字符范围正文",
     });
 
-    const tool = createBatchReadSearchHitsTool(1, "main.db");
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
     const result = await tool.executor({
-      hits: [
-        {
-          resourceId: 1,
-          resourceName: "Transformer 原理",
-          startOffset: 100,
-          endOffset: 168,
-          contextChars: 20,
-        },
-      ],
+      operation: "batch_read",
+      input: {
+        hits: [
+          {
+            resourceId: 1,
+            resourceName: "Transformer 原理",
+            startOffset: 100,
+            endOffset: 168,
+            contextChars: 20,
+          },
+        ],
+      },
     });
     const payload = parse(String((result as { content: string }).content));
 
@@ -211,7 +219,7 @@ describe("vibeLearningSearchTool", () => {
     expect((payload.contexts as Array<Record<string, unknown>>)[0]?.content).toBe("字符范围正文");
   });
 
-  it("batch_read_search_hits 应在缺少字符范围时按行范围批量补读上下文", async () => {
+  it("batch_read 应在缺少字符范围时按行范围批量补读上下文", async () => {
     electronMocks.invoke.mockResolvedValueOnce({
       success: true,
       resourceId: 1,
@@ -222,17 +230,20 @@ describe("vibeLearningSearchTool", () => {
       content: "行范围正文",
     });
 
-    const tool = createBatchReadSearchHitsTool(1, "main.db");
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
     const result = await tool.executor({
-      hits: [
-        {
-          resourceId: 1,
-          resourceName: "Transformer 原理",
-          chunkStartLine: 21,
-          chunkEndLine: 44,
-          contextLines: 2,
-        },
-      ],
+      operation: "batch_read",
+      input: {
+        hits: [
+          {
+            resourceId: 1,
+            resourceName: "Transformer 原理",
+            chunkStartLine: 21,
+            chunkEndLine: 44,
+            contextLines: 2,
+          },
+        ],
+      },
     });
     const payload = parse(String((result as { content: string }).content));
 
@@ -249,24 +260,14 @@ describe("vibeLearningSearchTool", () => {
     expect((payload.contexts as Array<Record<string, unknown>>)[0]?.content).toBe("行范围正文");
   });
 
-  it("长耗时的 Vibe Learning 检索与阅读工具应显式声明充足超时", () => {
-    const readHeavyTools = [
-      createVibeLearningSearchTool(1, "main.db"),
-      createGrepResourceContentTool(1, "main.db"),
-      createReadResourceLinesTool(1, "main.db"),
-      createReadResourceRangeTool(1, "main.db"),
-      createBatchReadSearchHitsTool(1, "main.db"),
-    ];
+  it("统一查询工具应显式声明不设超时且只导出统一入口", async () => {
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
+    expect(tool.execution?.timeoutMs).toBeNull();
 
-    for (const tool of readHeavyTools) {
-      expect(tool.execution?.timeoutMs).toBeNull();
-    }
-  });
-
-  it("不再暴露已移除后端 IPC 的 read_search_hit_context 工具", async () => {
     const toolsModule = await import("@/tools/vibeLearningSearchTool");
-
     expect("createReadSearchHitContextTool" in toolsModule).toBe(false);
+    expect("createListResourcesTool" in toolsModule).toBe(false);
+    expect("createVibeLearningSearchTool" in toolsModule).toBe(false);
   });
 
   it("vibe_learning_query 缺少必需参数时应返回明确错误且不调用后端", async () => {
@@ -400,9 +401,15 @@ describe("vibeLearningSearchTool", () => {
         endOffset: 1700,
       },
     ]);
-    const searchTool = createVibeLearningSearchTool(1, "main.db");
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
     const searchPayload = parse(
-      String(((await searchTool.executor({ query: "实验" })) as { content: string }).content)
+      String(
+        (
+          (await tool.executor({ operation: "search", input: { query: "实验" } })) as {
+            content: string;
+          }
+        ).content
+      )
     );
     const hit = (searchPayload.results as Array<Record<string, unknown>>)[0];
     expect(hit.headingPath).toBe("第 3 章 > 3.2 实验");
@@ -411,6 +418,7 @@ describe("vibeLearningSearchTool", () => {
     expect("searchContent" in hit).toBe(false);
     expect("displayContent" in hit).toBe(false);
 
+    electronMocks.invoke.mockClear();
     const bigText = "甲".repeat(12_000);
     electronMocks.invoke
       .mockResolvedValueOnce({
@@ -430,32 +438,26 @@ describe("vibeLearningSearchTool", () => {
         endLine: 100,
         totalLines: 500,
         content: bigText,
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        resourceId: 3,
-        resourceName: "C.md",
-        startLine: 1,
-        endLine: 100,
-        totalLines: 500,
-        content: bigText,
       });
-    const batchRead = createBatchReadSearchHitsTool(1, "main.db");
     const batchPayload = parse(
       String(
         (
-          (await batchRead.executor({
-            hits: [
-              { resourceId: 1, lineNumber: 10 },
-              { resourceId: 2, lineNumber: 10 },
-              { resourceId: 3, lineNumber: 10 },
-            ],
+          (await tool.executor({
+            operation: "batch_read",
+            input: {
+              hits: [
+                { resourceId: 1, lineNumber: 10 },
+                { resourceId: 2, lineNumber: 10 },
+                { resourceId: 3, lineNumber: 10 },
+              ],
+            },
           })) as { content: string }
         ).content
       )
     );
     expect(batchPayload.budgetTruncated).toBe(true);
     expect(batchPayload.omittedCount).toBe(1);
+    expect(electronMocks.invoke).toHaveBeenCalledTimes(2);
     const contexts = batchPayload.contexts as Array<{ content?: string }>;
     expect(contexts).toHaveLength(2);
     expect(

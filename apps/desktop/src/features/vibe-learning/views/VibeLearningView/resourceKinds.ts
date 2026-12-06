@@ -48,6 +48,13 @@ export const DOCUMENT_TYPES: VLResourceType[] = [
   "other",
 ];
 
+/** 可直接在阅读区原生渲染的媒体类资料 */
+export const INLINE_MEDIA_TYPES: readonly VLResourceType[] = ["video", "audio", "html", "image"];
+
+export const isInlineMediaType = (type: VLResourceType) => INLINE_MEDIA_TYPES.includes(type);
+
+export const isAudioVideoType = (type: VLResourceType) => type === "video" || type === "audio";
+
 /** 笔记与外部材料资源没有原件文件 */
 export const isDocument = (resource: VLResource) =>
   resource.sourceType !== "note" &&
@@ -58,7 +65,7 @@ export const isDocument = (resource: VLResource) =>
 export const canOpenInStage = (resource: VLResource) =>
   resource.sourceType === "note" ||
   resource.sourceType === "material" ||
-  ["video", "audio", "html", "image"].includes(resource.resourceType) ||
+  isInlineMediaType(resource.resourceType) ||
   (isDocument(resource) && !!resource.markdownPath);
 
 export async function openResourceExternally(resource: VLResource) {

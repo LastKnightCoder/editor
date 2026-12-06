@@ -27,14 +27,12 @@ import MarkdownRenderer from "@/components/ChatSidebar/MarkdownRenderer";
 import MindMapRenderer from "@/components/ChatSidebar/MindMapRenderer";
 import { ErrorBoundary } from "@tau/ui";
 import { GENERATE_APPS, NOTE_ICONS } from "../appMeta";
+import { getTaskStreamView } from "../../../outputs/registry";
 import { cancelVLTask, retryVLTask } from "../tasks/runner";
 import type { VLTask, VLTaskKind, VLTaskTurn } from "../tasks/store";
 import { StageHeader } from "@/components/StageHeader";
 import { notebookOutputIcon, useNotebookOutputFor } from "@/app/plugins/notebook-outputs";
 const t = notebookTranslator.t;
-
-const DOC_KINDS: VLTaskKind[] = ["outline", "highlights", "article"];
-const HTML_KINDS: VLTaskKind[] = ["ppt", "report", "ppt_edit", "report_edit"];
 
 const kindLabel = (task: VLTask, pluginTitle?: string) =>
   task.plugin
@@ -92,9 +90,10 @@ function OutputTitle({ running, children }: { running: boolean; children: ReactN
 function OutputView({ task }: { task: VLTask }) {
   useNotebookI18n();
   const running = task.status === "running";
+  const streamView = getTaskStreamView(task.kind);
   // 导图 / 代码尾部重绘成本高，节流到 0.6s
   const throttled = useThrottle(task.output, { wait: 600 });
-  const output = running && !DOC_KINDS.includes(task.kind) ? throttled : task.output;
+  const output = running && streamView !== "markdown" ? throttled : task.output;
 
   if (task.pptProgress) {
     const { done, total } = task.pptProgress;
@@ -104,7 +103,7 @@ function OutputView({ task }: { task: VLTask }) {
       </OutputTitle>
     );
   }
-  if (task.kind === "quiz") {
+  if (streamView === "quiz") {
     const prompts = task.quizPrompts ?? [];
     if (prompts.length === 0 && !task.output) return null;
     return (
@@ -128,11 +127,11 @@ function OutputView({ task }: { task: VLTask }) {
 
   if (!output) return null;
 
-  if (DOC_KINDS.includes(task.kind)) {
+  if (streamView === "markdown") {
     return <Markdown text={output} className="text-tau-body-lg text-ink-1 mt-4 leading-[1.85]" />;
   }
 
-  if (task.kind === "mindmap") {
+  if (streamView === "mindmap") {
     return (
       <>
         <OutputTitle running={running}>{t("stage.map")}</OutputTitle>
@@ -145,7 +144,7 @@ function OutputView({ task }: { task: VLTask }) {
     );
   }
 
-  if (HTML_KINDS.includes(task.kind)) {
+  if (streamView === "html") {
     const lines = output.split("\n");
     const tail = lines.slice(-18).join("\n");
     return (

@@ -9,48 +9,32 @@
 import { bindDatabaseCommands } from "@/services/command-context";
 import { chatIdFromSessionKey } from "@/services/piChatSession";
 import { getVLResourcesByProjectId } from "@/commands/vibe-learning";
-import { PPT_TEMPLATES } from "@/constants/ppt-templates";
-import { REPORT_TEMPLATES } from "@/constants/report-templates";
 import type { ToolDefinition, ToolExecutionResult } from "@/types";
 import type { VideoEbookRewriteStyle } from "@/constants/prompts/video-ebook-rewrite";
-import type { VLNoteType } from "@/types/vibe-learning";
 import { ASK_QUESTION_TOOL_NAME } from "@tau/shared/chat-core";
-import { GENERATE_APPS, type GenerateAppKey } from "../appMeta";
-import { ARTICLE_STYLES } from "../generate/styles";
+import {
+  CHAT_SAVE_NOTE_TYPES,
+  NOTEBOOK_OUTPUTS,
+  type GenerateAppKey,
+  type OutputStyleOption,
+} from "../../../outputs/registry";
 import { startVLTask } from "../tasks/runner";
 import { useVLTaskStore } from "../tasks/store";
 import { VL_PRODUCT_RENDERER_KEY, type VLProductPayload } from "./productPayload";
 import { saveNotebookMarkdownNote } from "./saveNotebookNote";
 
-const SAVE_TYPES: { type: VLNoteType; label: string; hint: string }[] = [
-  { type: "note", label: "笔记", hint: "普通 Markdown" },
-  { type: "outline", label: "学习大纲", hint: "Markdown 标题 / 列表分层" },
-  { type: "highlights", label: "重点提炼", hint: "Markdown" },
-  { type: "article", label: "文章", hint: "Markdown 长文" },
-  {
-    type: "mindmap",
-    label: "思维导图",
-    hint: "用 # / ## / ### 或嵌套列表表示层级，根节点只有一个",
-  },
-];
+const GENERATE_APPS = NOTEBOOK_OUTPUTS;
+const SAVE_TYPES = CHAT_SAVE_NOTE_TYPES;
 
-interface StyleOption {
-  label: string;
-  description: string;
-  value: string;
-}
+type StyleOption = OutputStyleOption;
 
-const STYLE_OPTIONS: Partial<Record<GenerateAppKey, StyleOption[]>> = {
-  article: ARTICLE_STYLES.map(s => ({
-    label: s.toolLabel,
-    description: s.toolDescription,
-    value: s.value,
-  })),
-  ppt: PPT_TEMPLATES.map(t => ({ label: t.name, description: t.description, value: t.id })),
-  report: REPORT_TEMPLATES.map(t => ({ label: t.name, description: t.description, value: t.id })),
-};
+const STYLE_OPTIONS: Partial<Record<GenerateAppKey, StyleOption[]>> = Object.fromEntries(
+  NOTEBOOK_OUTPUTS.flatMap(o => (o.style ? [[o.key, o.style.options()] as const] : []))
+);
 /** 必须由用户选定风格的类型（视觉差异大，不替用户做主）；文章缺省用杂志长文 */
-const STYLE_REQUIRED: GenerateAppKey[] = ["ppt", "report"];
+const STYLE_REQUIRED: GenerateAppKey[] = NOTEBOOK_OUTPUTS.filter(o => o.style?.required).map(
+  o => o.key
+);
 
 const paramError = (content: string): ToolExecutionResult => ({ content, isParameterError: true });
 

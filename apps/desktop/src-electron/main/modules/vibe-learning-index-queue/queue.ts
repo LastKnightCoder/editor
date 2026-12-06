@@ -1,14 +1,9 @@
 import { promises as fs } from "fs";
-import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
-import { libraryRegistry } from "../../services/library-storage/host";
-import { resourceContextForLocation } from "../../services/library-storage/resource-context";
 import log from "electron-log";
 import { ASRError } from "@tau/asr";
 import databaseModule from "../database";
-import markitdownModule from "../markitdown";
 import vibeLearningDBManager, { computeResourceContentHash } from "../vibe-learning-db";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
-import { isOnlineVideoSourceType } from "@/types/vibe-learning";
 import type { VLResourceProcessingStatus } from "@/types/vibe-learning";
 import type { VibeLearningIndexQueue } from "./index";
 import {
@@ -22,8 +17,7 @@ import {
   type RebuildQueueForEmbeddingSwitchResult,
   type TaskStatus,
 } from "./types";
-import { isRemoteUrl, isMediaFile } from "./utils";
-import { downloadRemoteFile, buildSourceStableId } from "./media-download";
+import { convertResourceToMarkdown } from "./source-registry";
 import {
   saveMarkdown,
   updateResourceMarkdownPath,
@@ -434,90 +428,17 @@ export async function processTask(
     const sourceType = resource?.sourceType;
     const sourceMetaInfo = resource?.sourceMetaInfo;
 
-    // 转换阶段
+    // 转换阶段：按 source-registry 分派对应资料源处理器
     if (type === "full" || type === "convert_only") {
-      // 检查是否是来自笔记的资源
-      if (sourceType === "note" && sourceMetaInfo) {
-        markdownContent = await manager.processNoteResource(resourceId, sourceMetaInfo, mainDbName);
-      } else if (sourceType === "material" && sourceMetaInfo) {
-        markdownContent = await manager.processMaterialResource(
-          resourceId,
-          sourceMetaInfo,
-          mainDbName
-        );
-      } else if (sourceType && isOnlineVideoSourceType(sourceType) && sourceMetaInfo) {
-        markdownContent = await manager.processOnlineVideo(
-          resourceId,
-          sourceType,
-          sourceMetaInfo,
-          resourceName,
-          mainDbName,
-          originalPath
-        );
-      } else {
-        // 普通资源处理流程
-        log.info(`[VibeLearningIndexQueue] Converting resource ${resourceId}`);
-
-        // 如果是远程 URL，先下载到本地
-        let localFilePath = originalPath;
-        let needCleanup = false;
-
-        if (isRemoteUrl(originalPath)) {
-          manager.processingStatus.set(resourceId, "downloading");
-          manager.emit("status-change", resourceId, "downloading");
-          log.info(`[VibeLearningIndexQueue] Downloading remote file: ${originalPath}`);
-          localFilePath = await downloadRemoteFile(originalPath);
-          needCleanup = true;
-          log.info(`[VibeLearningIndexQueue] Downloaded to: ${localFilePath}`);
-        } else {
-          localFilePath = resolveLibraryResourcePath(
-            localFilePath,
-            resourceContextForLocation(libraryRegistry.location(mainDbName))
-          );
-        }
-
-        try {
-          // 检查是否为媒体文件（视频/音频），走统一媒体处理管线
-          if (isMediaFile(localFilePath)) {
-            const sourceStableId = await buildSourceStableId(originalPath, localFilePath);
-            markdownContent = await manager.processMediaResource(
-              localFilePath,
-              resourceId,
-              resourceName,
-              mainDbName,
-              sourceStableId
-            );
-          } else {
-            // 非媒体文件走 MarkItDown（PDF、Word、PPT 等）
-            manager.processingStatus.set(resourceId, "converting");
-            manager.emit("status-change", resourceId, "converting");
-
-            const imageDescConfig = await manager.getImageDescriptionConfig();
-
-            const result = await markitdownModule.convertFile({
-              filePath: localFilePath,
-              fileName: originalPath.split("/").pop() || "file",
-              imageLlm: imageDescConfig,
-            });
-
-            if (!result.success || !result.textContent) {
-              throw new Error(result.error || "Conversion failed");
-            }
-
-            markdownContent = result.textContent;
-          }
-        } finally {
-          // 清理临时下载的文件
-          if (needCleanup) {
-            try {
-              await fs.unlink(localFilePath);
-              log.info(`[VibeLearningIndexQueue] Cleaned up temp file: ${localFilePath}`);
-            } catch (e) {
-              log.warn(`[VibeLearningIndexQueue] Failed to cleanup temp file: ${e}`);
-            }
-          }
-        }
-      }
+      markdownContent = await convertResourceToMarkdown({
+        manager,
+        resourceId,
+        resourceName,
+        originalPath,
+        mainDbName,
+        sourceType,
+        sourceMetaInfo,
+      });
 
       manager.throwIfTaskStale(task, "before_markdown_save");
       vibeLearningDBManager.invalidateResourceCard(

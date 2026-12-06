@@ -24,6 +24,7 @@ import {
 } from "./upgrade-batches";
 import { getAbsoluteMarkdownPath } from "./markdown-store";
 import { cancelPendingProjectTasks } from "./queue";
+import { shouldForceFullOnUpgrade } from "./source-registry";
 import {
   cancelPendingResourceCardTasks,
   getProjectCardTaskStates,
@@ -207,7 +208,7 @@ export async function upgradeProjectResources(
   };
 
   for (const resource of candidates.filter(item => indexSet.has(item.id))) {
-    const forceFull = resource.sourceType === "note" || resource.sourceType === "material";
+    const forceFull = shouldForceFullOnUpgrade(resource.sourceType);
     const queued = manager.addTask({
       ...scopeOf(resource.id),
       connectionId,

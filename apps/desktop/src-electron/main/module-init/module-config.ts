@@ -48,6 +48,7 @@ import markitdownModule from "../modules/markitdown";
 import embeddingModelManager from "../modules/embedding-model-manager";
 import vibeLearningDBManager from "../modules/vibe-learning-db";
 import vibeLearningIndexQueue from "../modules/vibe-learning-index-queue";
+import { registerPPTWorkspace } from "../modules/ppt-workspace";
 import videoNoteIndexDBManager, { audioNoteIndexDBManager } from "../modules/video-note-index-db";
 import videoNoteIndexQueue, { audioNoteIndexQueue } from "../modules/video-note-index-queue";
 import mainContentFtsIndexQueue from "../modules/main-content-fts-index-queue";
@@ -400,6 +401,14 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
   },
 
   // Vibe Learning 模块
+  {
+    name: "ppt-workspace",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger"],
+    init: async () => {
+      registerPPTWorkspace();
+    },
+  },
   {
     name: "vibe-learning-db",
     layer: InitLayer.BACKGROUND,

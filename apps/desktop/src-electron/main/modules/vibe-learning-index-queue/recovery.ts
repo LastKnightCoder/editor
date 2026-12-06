@@ -2,14 +2,11 @@ import log from "electron-log";
 import databaseModule from "../database";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
 import vibeLearningDBManager from "../vibe-learning-db";
-import { isOnlineVideoSourceType } from "@/types/vibe-learning";
-import { onlineVideoRef } from "@/types/online-video";
-import { getOnlineVideoCacheStatus } from "../online-video-cache";
 import { yieldEvery, yieldToEventLoop } from "../../utils/event-loop-yield";
 import type { VibeLearningIndexQueue } from "./index";
 import type { RecoverResourcesOptions } from "./types";
 import { checkMarkdownExists } from "./markdown-store";
-import { libraryExecution, libraryRegistry } from "../../services/library-storage/host";
+import { resolveMissingMarkdownStatus } from "./source-registry";
 
 const RECOVER_YIELD_EVERY = 10;
 
@@ -143,35 +140,10 @@ export async function computeResourceStatus(
     return queueStatus;
   }
 
-  // 在线视频没有转写结果且未缓存时，需要完整处理（下载 + 转录 + 索引）
-  if (
-    resource.sourceType &&
-    isOnlineVideoSourceType(resource.sourceType) &&
-    resource.sourceMetaInfo &&
-    !resource.markdownPath
-  ) {
-    const { sourceType, sourceMetaInfo } = resource;
-    const cached = await Promise.resolve()
-      .then(() => {
-        const location = libraryRegistry.location(mainDbName);
-        return libraryExecution.run(location.name, location.locationId, () =>
-          getOnlineVideoCacheStatus({
-            providerId: sourceType,
-            ref: onlineVideoRef(JSON.parse(sourceMetaInfo) as Record<string, unknown>),
-          })
-        );
-      })
-      .catch(error => {
-        log.warn(
-          `[VibeLearningIndexQueue] Failed to check online video cache for resource ${resource.id}: ${error}`
-        );
-        return null;
-      });
-    if (!cached) return "need_download";
-  }
-
-  // 检查是否有 markdown_path
+  // 来源特有的缺失正文状态（如未缓存的在线视频返回 need_download）
   if (!resource.markdownPath) {
+    const missingStatus = await resolveMissingMarkdownStatus(resource, mainDbName);
+    if (missingStatus) return missingStatus;
     return "pending";
   }
 

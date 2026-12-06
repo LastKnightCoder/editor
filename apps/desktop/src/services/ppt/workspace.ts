@@ -225,7 +225,7 @@ export class PPTWorkspace {
     databaseName: string,
     template = readManifest(initial["deck.json"]).template
   ) {
-    await ensureModule("vibe-learning-db");
+    await ensureModule("ppt-workspace");
     const pack =
       template === ORIGINAL_TEMPLATE
         ? { "template/layouts.md": "保留旧稿样式，新增页以同稿现有页为示例。" }

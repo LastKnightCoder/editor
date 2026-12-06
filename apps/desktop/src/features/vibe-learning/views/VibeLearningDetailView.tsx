@@ -10,6 +10,7 @@ import { usePage, usePageParams, usePageBreadcrumb } from "@/page/PageProvider";
 import { Button, IconButton, Loading, Tooltip } from "@tau/ui";
 import { useVibeLearningDetail } from "../queries";
 import { useVibeLearningPanelStore } from "../panelStore";
+import { useAppContextProvider } from "@/hooks/useAppContextProvider";
 import VibeLearningView from "./VibeLearningView";
 const t = notebookTranslator.t;
 
@@ -23,6 +24,15 @@ export function VibeLearningDetailView() {
     resourceId?: number;
   }>();
   const { project, loading } = useVibeLearningDetail(id);
+  useAppContextProvider("notebook-detail", "Notebook 详情", () =>
+    project
+      ? {
+          projectId: project.id,
+          title: project.title,
+          resourceId: resourceId ?? null,
+        }
+      : null
+  );
   const { navigator } = usePage();
   const collapsed = useVibeLearningPanelStore(s => s.collapsed);
   const toggle = useVibeLearningPanelStore(s => s.toggle);
@@ -80,7 +90,7 @@ export function VibeLearningDetailView() {
       requestedChatId={chatId}
       requestedResourceId={resourceId}
       onResourceOpened={() => navigator.push("vibe-learning-detail", { id, chatId })}
-      onChatOpened={() => navigator.push("vibe-learning-detail", { id })}
+      onChatOpened={() => navigator.push("vibe-learning-detail", { id, resourceId })}
     />
   );
 }

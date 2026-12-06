@@ -190,7 +190,7 @@ it("列表刷新尚未拿到产物时仍能查看任务，取消删除产物后�
     resourceNames: [],
   } satisfies VLTask);
   await mount();
-  expect(container.textContent).toContain("running");
+  await waitFor(() => expect(container.textContent).toContain("running"));
   await act(async () => {
     complete([]);
     useVLTaskStore.getState().patch("task", { status: "cancelled" });
