@@ -30,6 +30,7 @@ import {
 import { useSketch, useBoard } from "../../../hooks";
 import { handTextClass } from "../../../utils/sketch";
 import SketchPopover from "../SketchPopover";
+import { FontScalePopover } from "../FontScalePopover";
 
 interface RichTextSetterProps {
   element: RichTextElement;
@@ -125,7 +126,8 @@ const RichTextSetter = (props: RichTextSetterProps) => {
         element.width,
         getTextBoxPadding(current),
         element.contentId,
-        textClassName
+        textClassName,
+        element.fontScale
       )
     );
     const newElement = produce(element, draft => {
@@ -144,7 +146,8 @@ const RichTextSetter = (props: RichTextSetterProps) => {
       element.content,
       padding,
       element.contentId,
-      textClassName
+      textClassName,
+      element.fontScale
     );
     // 测量端已 Math.ceil，仅 +2 防亚像素/fit-content 收缩抖动，不设 300 下限以真正收缩
     const targetWidth = naturalWidth + 2;
@@ -156,7 +159,8 @@ const RichTextSetter = (props: RichTextSetterProps) => {
         targetWidth,
         padding,
         element.contentId,
-        textClassName
+        textClassName,
+        element.fontScale
       )
     );
 
@@ -182,6 +186,7 @@ const RichTextSetter = (props: RichTextSetterProps) => {
           </Field>
         ))}
       </AttrPopover>
+      <FontScalePopover element={element} onChange={onChange} />
       <AttrAction
         label={t("attributes.fitHeight")}
         icon={<FoldVertical strokeWidth={1.75} />}

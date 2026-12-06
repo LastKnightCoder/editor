@@ -48,6 +48,8 @@ export interface ArrowElement extends BoardElement {
   /** 正交线手动拐点（仅保存内部折点，不含首末绑定端点） */
   waypoints?: Point[];
   description?: Descendant[];
+  /** 相对全局正文字号的倍率（缺省为 1） */
+  fontScale?: number;
   // 主题颜色ID（自动适配深浅色模式）
   themeColorId?: string;
 }

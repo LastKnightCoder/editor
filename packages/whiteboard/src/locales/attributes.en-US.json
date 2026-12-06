@@ -156,5 +156,9 @@
   "attributes.mind.palette.neon": "Neon",
   "attributes.tilt": "Tilt",
   "attributes.tilt.random": "Random tilt",
-  "attributes.arrow.resetRoute": "Reset auto route"
+  "attributes.arrow.resetRoute": "Reset auto route",
+  "attributes.fontSize": "Font size",
+  "attributes.fontSize.multiple_one": "Font size · {{count}} element",
+  "attributes.fontSize.multiple_other": "Font size · {{count}} elements",
+  "attributes.fontScale.xl": "Extra large"
 }

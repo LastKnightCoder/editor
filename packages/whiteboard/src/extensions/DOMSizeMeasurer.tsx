@@ -8,6 +8,7 @@ import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
 import { Descendant } from "slate";
 import { TEXT_BOX, TextBoxPadding, toCssPadding } from "../constants/text-style";
+import { fontScaleStyle, normalizeFontScale } from "../utils/fontScale";
 
 /** 与 RichText 的 .richTextContainer 保持一致（静态 Tailwind 类），改那边要同步这里 */
 const RICH_TEXT_BLOCK_DISTANCE = "10px";
@@ -92,7 +93,8 @@ export class DOMSizeMeasurer {
     targetWidth: number | null,
     content: Descendant[],
     contentId?: number,
-    textClassName?: string
+    textClassName?: string,
+    fontScale?: number
   ): string {
     return [
       elementId,
@@ -100,6 +102,7 @@ export class DOMSizeMeasurer {
       contentId ?? 0,
       contentKeyOf(content),
       textClassName ?? "",
+      normalizeFontScale(fontScale) ?? 1,
     ].join("|");
   }
 
@@ -151,9 +154,10 @@ export class DOMSizeMeasurer {
     padding: TextBoxPadding = DEFAULT_PADDING,
     contentId?: number,
     /** 手绘字体等文字容器类名，仅离屏渲染用；克隆时直接继承在屏容器 */
-    textClassName = ""
+    textClassName = "",
+    fontScale?: number
   ): Promise<number> {
-    const key = this.cacheKey(elementId, targetWidth, content, contentId, textClassName);
+    const key = this.cacheKey(elementId, targetWidth, content, contentId, textClassName, fontScale);
     const cachedHeight = this.heightCache.get(key);
     if (cachedHeight !== undefined) return cachedHeight;
 
@@ -174,7 +178,8 @@ export class DOMSizeMeasurer {
       targetWidth,
       padding,
       contentId,
-      textClassName
+      textClassName,
+      fontScale
     );
     this.rememberHeight(key, renderedHeight);
     return renderedHeight;
@@ -196,9 +201,10 @@ export class DOMSizeMeasurer {
     content: Descendant[],
     padding: TextBoxPadding = DEFAULT_PADDING,
     contentId?: number,
-    textClassName = ""
+    textClassName = "",
+    fontScale?: number
   ): Promise<number> {
-    const key = this.cacheKey(elementId, null, content, contentId, textClassName);
+    const key = this.cacheKey(elementId, null, content, contentId, textClassName, fontScale);
     const cachedWidth = this.widthCache.get(key);
     if (cachedWidth !== undefined) return cachedWidth;
 
@@ -217,7 +223,8 @@ export class DOMSizeMeasurer {
       content,
       padding,
       contentId,
-      textClassName
+      textClassName,
+      fontScale
     );
     this.rememberWidth(key, renderedWidth);
     return renderedWidth;
@@ -346,7 +353,8 @@ export class DOMSizeMeasurer {
     targetWidth: number,
     padding: TextBoxPadding,
     contentId: number | undefined,
-    textClassName: string
+    textClassName: string,
+    fontScale?: number
   ): Promise<number> {
     const container = this.getContainer();
     const measureId = `measure-${++DOMSizeMeasurer.measurementId}`;
@@ -401,6 +409,7 @@ export class DOMSizeMeasurer {
               // 真实渲染容器（RichText 的 .richTextContainer）设了 10px；
               // 离屏 wrapper 挂在 body 下会继承全局的 1.25em，块间距偏大会把高度测多
               ["--block-distance" as string]: RICH_TEXT_BLOCK_DISTANCE,
+              ...(fontScale !== undefined ? fontScaleStyle(fontScale) : undefined),
             }}
           >
             <Editor kit={this.kit(contentId)} initValue={content} readonly={true} />
@@ -478,7 +487,8 @@ export class DOMSizeMeasurer {
     content: Descendant[],
     padding: TextBoxPadding,
     contentId: number | undefined,
-    textClassName: string
+    textClassName: string,
+    fontScale?: number
   ): Promise<number> {
     const container = this.getContainer();
     const measureId = `measure-width-${++DOMSizeMeasurer.measurementId}`;
@@ -526,6 +536,7 @@ export class DOMSizeMeasurer {
               // 真实渲染容器（RichText 的 .richTextContainer）设了 10px；
               // 离屏 wrapper 挂在 body 下会继承全局的 1.25em，块间距偏大会把高度测多
               ["--block-distance" as string]: RICH_TEXT_BLOCK_DISTANCE,
+              ...(fontScale !== undefined ? fontScaleStyle(fontScale) : undefined),
             }}
           >
             <Editor kit={this.kit(contentId)} initValue={content} readonly={true} />

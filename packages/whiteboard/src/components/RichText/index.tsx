@@ -26,6 +26,7 @@ import { Board, EHandlerPosition, Point } from "../../types";
 import { RICHTEXT_TOOL_ID, allowsElementInteraction } from "../../constants/tools";
 import { RichTextElement } from "../../plugins";
 import { PointUtil, deleteEmptyRichText, isRichTextContentEmpty } from "../../utils";
+import { fontScaleStyle, resolveFontScale } from "../../utils/fontScale";
 import { builtinRotation } from "../../utils/tilt";
 import {
   TEXT_BOX,
@@ -333,14 +334,16 @@ const Richtext = (props: RichTextProps) => {
     }
   );
 
+  const fontScale = resolveFontScale(element);
   const containerStyle = useMemo(() => {
     return {
       background: "transparent",
       color: TEXT_COLORS.ink,
       cursor: textMode ? "text" : isSelected ? "move" : "auto",
       width: !useSimplifiedRender && !resized && !autoHeight ? "fit-content" : undefined,
+      ...fontScaleStyle(fontScale),
     } as React.CSSProperties;
-  }, [isSelected, textMode, resized, autoHeight, useSimplifiedRender]);
+  }, [isSelected, textMode, resized, autoHeight, useSimplifiedRender, fontScale]);
 
   // 编辑器 DOM 的挂载时机不确定：contentId 对应的协作会话就绪前 ContentEditor 只渲染占位，
   // 简化渲染切回时又会重建。用 MutationObserver 跟住它，聚焦与渐隐都挂在这个时机上

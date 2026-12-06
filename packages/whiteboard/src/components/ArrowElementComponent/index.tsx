@@ -19,6 +19,7 @@ import { getArrowDisplayColor } from "../../utils/color";
 import useTheme from "../../hooks/useTheme";
 import { getLabelAnchorByPath, offsetAnchorAlongNormal } from "./labelGeometry";
 import { handTextClass } from "../../utils/sketch";
+import { fontScaleStyle, resolveFontScale } from "../../utils/fontScale";
 import { mindRelationOpacity } from "../../utils/mindRelation";
 import { sanitizeOrthogonalWaypoints } from "../../utils/orthogonalWaypoints";
 const styles = {
@@ -289,6 +290,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
       return measured;
     });
   });
+  const fontScale = resolveFontScale(element);
   const descriptionEditorStyle = useMemo(() => {
     const base: React.CSSProperties = {
       color: isDark ? "#f3f4f6" : "#111827",
@@ -300,6 +302,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
       boxSizing: "border-box",
       overflow: "visible",
       padding: `${ARROW_LABEL_EDITOR_PADDING_Y}px 8px`,
+      ...fontScaleStyle(fontScale),
     };
     if (isEditingDescription) {
       return {
@@ -315,7 +318,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
         ? "0 1px 2px rgba(2, 6, 23, 0.9), 0 0 4px rgba(2, 6, 23, 0.7)"
         : "0 1px 2px rgba(255, 255, 255, 0.95), 0 0 4px rgba(255, 255, 255, 0.85)",
     } as React.CSSProperties;
-  }, [labelBoxSize.width, isDark, isEditingDescription]);
+  }, [labelBoxSize.width, isDark, isEditingDescription, fontScale]);
   const labelRenderBoxSize = useMemo(() => {
     return {
       width: labelBoxSize.width + ARROW_LABEL_WIDTH_BUFFER + ARROW_LABEL_RENDER_PADDING * 2,
@@ -563,8 +566,8 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
     return () => {
       cancelAnimationFrame(frameId);
     };
-    // 画风切换会换字体，标签尺寸要重新测量
-  }, [draftDescription, measureDescriptionBox, renderLabel, sketch.enabled]);
+    // 画风或字号切换会改变文字尺寸，标签气泡要重新测量
+  }, [draftDescription, measureDescriptionBox, renderLabel, sketch.enabled, fontScale]);
 
   useEffect(() => {
     if (!isEditingDescription) return;

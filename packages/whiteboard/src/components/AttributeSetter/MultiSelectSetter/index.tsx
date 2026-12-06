@@ -29,6 +29,7 @@ import {
 } from "../../../utils";
 import { AttrAction, AttrPopover, ChromeGap, Field } from "../../../chrome";
 import { MultiSketchPopover } from "../SketchPopover";
+import { MultiFontScalePopover } from "../FontScalePopover";
 import { LockButton } from "../EditActions";
 
 interface MultiSelectSetterProps {
@@ -163,6 +164,7 @@ const MultiSelectSetter = memo((props: MultiSelectSetterProps) => {
       )}
       <LockButton />
       <ChromeGap />
+      <MultiFontScalePopover elements={sketchTargets} />
       <MultiSketchPopover elements={sketchTargets} />
     </>
   );

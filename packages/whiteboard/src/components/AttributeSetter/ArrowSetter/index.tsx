@@ -24,6 +24,7 @@ import {
 } from "../../../chrome";
 import { MarkerEndIcon } from "../../../chrome/icons";
 import SketchPopover from "../SketchPopover";
+import { FontScalePopover } from "../FontScalePopover";
 
 interface ArrowSetterProps {
   element: ArrowElement;
@@ -275,6 +276,7 @@ const ArrowSetter = ({ element, onChange }: ArrowSetterProps) => {
           />
         </Field>
       </AttrPopover>
+      <FontScalePopover element={element} onChange={onChange} />
       {element.animated ? (
         <AttrPopover
           label={t("attributes.flow")}

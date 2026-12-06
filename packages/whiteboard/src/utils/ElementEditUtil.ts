@@ -37,8 +37,9 @@ const STYLE_KEYS: Readonly<Record<string, readonly string[]>> = {
     "strokeWidth",
     "strokeOpacity",
     "fillStyle",
+    "fontScale",
   ],
-  richtext: ["variant", "tone"],
+  richtext: ["variant", "tone", "fontScale"],
   arrow: [
     "lineType",
     "lineWidth",
@@ -46,6 +47,7 @@ const STYLE_KEYS: Readonly<Record<string, readonly string[]>> = {
     "dashArray",
     "animated",
     "animationSpeed",
+    "fontScale",
     "themeColorId",
   ],
   frame: [
@@ -63,7 +65,7 @@ const STYLE_KEYS: Readonly<Record<string, readonly string[]>> = {
   excerpt: ["color"],
 };
 const styleKeysOf = (type: string) => [...(STYLE_KEYS[type] ?? []), "sketch"];
-const CROSS_TYPE_STYLE_KEYS = new Set(["sketch"]);
+const CROSS_TYPE_STYLE_KEYS = new Set(["sketch", "fontScale"]);
 
 export type AlignKind = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
 export type GroupUnavailableReason = "count" | "type" | "parent" | "locked";

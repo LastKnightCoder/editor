@@ -43,6 +43,8 @@ export interface RichTextElement extends CommonElement {
   autoFocus?: boolean;
   variant?: TextVariant;
   tone?: TextTone;
+  /** 相对全局正文字号的倍率（缺省为 1） */
+  fontScale?: number;
 }
 
 export class RichTextPlugin extends CommonPlugin {
@@ -92,7 +94,8 @@ export class RichTextPlugin extends CommonPlugin {
             targetWidth,
             getTextBoxPadding(resolveTextStyle(richText)),
             richText.contentId,
-            handTextClass(resolveSketch(board.sketch, richText))
+            handTextClass(resolveSketch(board.sketch, richText)),
+            richText.fontScale
           );
         },
       },

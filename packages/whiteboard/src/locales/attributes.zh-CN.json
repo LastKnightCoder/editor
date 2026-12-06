@@ -155,5 +155,8 @@
   "attributes.mind.palette.neon": "霓虹",
   "attributes.tilt": "倾斜",
   "attributes.tilt.random": "随手一点",
-  "attributes.arrow.resetRoute": "重置自动路由"
+  "attributes.arrow.resetRoute": "重置自动路由",
+  "attributes.fontSize": "字号",
+  "attributes.fontSize.multiple": "字号 · {{count}} 个",
+  "attributes.fontScale.xl": "特大"
 }
