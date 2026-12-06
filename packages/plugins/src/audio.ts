@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import type { Disposable, JsonValue, PluginContext } from "./contract";
 import type { PluginIcon } from "./icons";
+import type { VideoCaptions } from "./video";
 
 /**
  * 插件私有的音频引用，宿主原样写入文档与数据库；必须可长期保存，不放会过期的直链。
@@ -55,21 +56,28 @@ export interface AudioPickerProps {
   onCancel(): void;
 }
 
-/** 播放源：支持普通直链，也支持附带请求头或签名过期时间的流式代理播放。 */
+/** 播放源：支持普通直链、附带请求头或签名过期时间的流式代理，以及交给宿主解析下载的 extract 源。 */
 export interface AudioPlayback {
+  kind?: "stream" | "extract";
   url: string;
-  /** 宿主下载缓存或流式代理时附带的请求头（如 Referer、Cookie），不写入文档或缓存索引。 */
+  /** stream 源的请求头，不写入文档或缓存索引。 */
   headers?: Record<string, string>;
-  /** 可选 MIME 类型提示，如 "audio/mpeg"、"audio/mp4"。 */
+  /** stream 源的 MIME 类型提示，如 "audio/mpeg"、"audio/mp4"。 */
   mimeType?: string;
-  /** 可选签名过期时间戳（Unix 毫秒）；到期或上游鉴权失败时宿主静默刷新。 */
+  /** stream 源的签名过期时间（Unix 毫秒），到期或鉴权失败时宿主刷新。 */
   expiresAt?: number;
+  /** extract 源的单个音频格式 ID，不接受格式选择表达式。 */
+  audioFormat?: string;
+  /** extract 源的 HTTP(S) 或 SOCKS5 代理地址。 */
+  proxy?: string;
 }
 
-/** 播放实例（纯数据，跨窗口共享）。 */
+/** 播放与字幕实例（纯数据，跨窗口共享）。 */
 export interface AudioInstance {
-  /** 每次播放或缓存前调用，可返回临时直链及可选请求头/过期时间。 */
+  /** 每次播放或缓存前调用，可返回临时直链/代理流或 extract 描述。 */
   getPlayback(ref: AudioRef, signal: AbortSignal): Promise<AudioPlayback>;
+  /** 读取平台字幕；无字幕返回 null。不提供此能力时可省略，用户仍可手动转录。 */
+  getCaptions?(ref: AudioRef, signal: AbortSignal): Promise<VideoCaptions | null>;
   /** 可选：供无界面场景同步识别网页链接是否属于本提供方，不发网络请求。 */
   matches?(url: string): boolean;
   /** 可选：供无界面场景按链接解析单条音频。 */
