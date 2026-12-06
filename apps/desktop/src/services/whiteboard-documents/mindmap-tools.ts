@@ -40,7 +40,6 @@ interface MindmapToolHost {
   selected: () => string[];
   revision: () => number;
   flush: () => Promise<unknown>;
-  show: (ctx: ToolExecutionContext | undefined, ids: string[]) => void;
   write: (
     args: Record<string, unknown>,
     ctx?: ToolExecutionContext
@@ -436,10 +435,6 @@ export function mindmapAgentTools(host: MindmapToolHost): ToolDefinition[] {
               .map(node => node.id),
           ]);
         if (openNote && nodeId) await host.openNote?.(nodeId, ctx);
-        host.show(
-          ctx,
-          shown.slice(0, 8).map(node => node.id)
-        );
         return { content };
       }),
     },

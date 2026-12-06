@@ -89,7 +89,6 @@ it("使用本机对话模型编辑隔离导图，并根据真实错误修正操�
     selected: () => [initial.ids.root],
     revision: () => sessions.snapshot(lease.leaseId, 1).revision,
     flush: async () => undefined,
-    show: () => undefined,
     write: async args => ({
       content: JSON.stringify(
         await write(

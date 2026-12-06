@@ -92,7 +92,6 @@ async function fixture() {
     selected: () => [],
     revision: () => sessions.snapshot(view.leaseId, 1).revision,
     flush: async () => undefined,
-    show: () => undefined,
     write: async args => {
       try {
         const receipt = await apply({

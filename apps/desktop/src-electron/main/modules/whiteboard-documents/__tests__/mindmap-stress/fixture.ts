@@ -355,7 +355,6 @@ export class StressDocument {
         selected: () => [],
         revision: () => actor.revision,
         flush: async () => undefined,
-        show: () => undefined,
         write: async args => {
           const receipt = await this.sessions.applyAgent(actor.lease.leaseId, owner, {
             domain: "mindmap",

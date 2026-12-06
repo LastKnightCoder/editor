@@ -143,6 +143,7 @@ export function whiteboardAgentTools(
     const board = binding.board;
     if (!board || lifetime.aborted) return;
     const selection = ids.slice(0, 64).map(id => ({ id, minX: 0, minY: 0, maxX: 0, maxY: 0 }));
+    if (!selection.length) return;
     remote?.reportAgent({
       owner: ctx?.conversationKey ?? scope,
       name: agentIdentity(ctx?.toolContext?.agentTitle).name,
@@ -150,9 +151,7 @@ export function whiteboardAgentTools(
         pageId,
         selection,
         moving: false,
-        cursor: selection.length
-          ? null
-          : { x: board.viewPort.minX + 24, y: board.viewPort.minY + 32 },
+        cursor: null,
       },
     });
   };
@@ -166,7 +165,6 @@ export function whiteboardAgentTools(
         if (!owner) throw new Error("白板工具缺少对话身份");
         const handle = targets.get(owner) ?? crypto.randomUUID();
         targets.set(owner, handle);
-        show(ctx, selected);
         return {
           content: JSON.stringify({
             target: handle,
@@ -228,10 +226,6 @@ export function whiteboardAgentTools(
               }
             : {}),
         }));
-        show(
-          ctx,
-          elements.slice(0, 8).map(e => e.id)
-        );
         return {
           content: JSON.stringify({
             revision: client.getSnapshot().revision,
@@ -469,7 +463,6 @@ export function whiteboardAgentTools(
         }
       },
       flush: () => client.flush(),
-      show,
       write: async (args, ctx) => {
         const result = await write.executor({ ...args, domain: "mindmap" }, ctx);
         if (!result || typeof result === "string") throw new Error("白板写入没有返回结构化回执");
