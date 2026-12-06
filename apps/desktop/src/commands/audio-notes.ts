@@ -1,3 +1,4 @@
+import type { VideoCaptions } from "@tau/plugins";
 import { invoke } from "@/electron";
 import type { AudioMetaInfo, AudioNote, AudioNoteItem, TranscriptSegment } from "@/types";
 import type { VideoSourceRef } from "@/types/video-source";
@@ -21,6 +22,13 @@ export const updateAudioNoteTranscript = (payload: {
   transcriptSegments?: TranscriptSegment[];
   transcriptWordSegments?: TranscriptSegment[];
 }): Promise<AudioNote> => invoke("update-audio-note-transcript", payload);
+
+export const importAudioNoteCaptions = (
+  id: number,
+  expectedUpdateTime: number,
+  captions: VideoCaptions
+): Promise<AudioNote | null> =>
+  invoke("import-audio-note-captions", { id, expectedUpdateTime, captions });
 
 export const updateAudioNoteInsights = (
   id: number,

@@ -12,7 +12,9 @@ import { HttpsProxyAgent } from "https-proxy-agent";
 import log from "electron-log";
 import type { VideoCaptions, VideoFormat, VideoProbeResult } from "@tau/plugins";
 import { parseCaptions, selectCaptionTrack, type SubtitleInfo } from "./video-captions";
-import { waitForCompiler } from "../services/compiler-process";
+import { runMediaProcess, waitForCompiler } from "../services/compiler-process";
+import { createMediaExtractProxy } from "../services/media-extract-proxy";
+import { validateAudioExtractSource } from "../../../shared/audio-extract";
 import PathUtil from "./PathUtil";
 import FfmpegService from "./FfmpegService";
 
@@ -76,9 +78,24 @@ export interface YtDlpDownloadOptions {
   onProgress?: (progress: YtDlpDownloadProgress) => void;
 }
 
+export interface YtDlpAudioDownloadOptions {
+  url: string;
+  audioFormatId?: string;
+  outputDir: string;
+  basename: string;
+  proxy?: string;
+  signal?: AbortSignal;
+  onProgress?: (progress: YtDlpDownloadProgress) => void;
+}
+
 interface ExecResult {
   stdout: string;
   stderr: string;
+}
+
+interface DownloadedAudioFile {
+  path: string;
+  codec?: string;
 }
 
 const RUNTIME_ERROR_RE =
@@ -102,6 +119,8 @@ export default class YtDlpService {
   private static binaryPath: string | null = null;
   private static inFlight: Promise<string> | undefined;
   private static readonly BEST_FALLBACK_FORMAT = "bestvideo+bestaudio/best";
+  private static readonly BEST_AUDIO_FALLBACK_FORMAT =
+    "bestaudio[protocol=https]/best[protocol=https]";
 
   static async ensureBinary(proxy?: string): Promise<string> {
     if (this.binaryPath) return this.binaryPath;
@@ -267,21 +286,214 @@ export default class YtDlpService {
     return { outputPath: finalOutput, fileSize: stat.size };
   }
 
+  static async downloadAudio(
+    options: YtDlpAudioDownloadOptions
+  ): Promise<{ outputPath: string; fileSize: number }> {
+    const basename = options.basename;
+    const source = validateAudioExtractSource({
+      url: options.url,
+      audioFormat: options.audioFormatId,
+      proxy: options.proxy,
+    });
+    if (!/^[a-z\d][a-z\d._-]{0,200}$/i.test(basename) || !path.isAbsolute(options.outputDir)) {
+      throw new VideoCacheFailure("download");
+    }
+    const signal = options.signal ?? new AbortController().signal;
+    signal.throwIfAborted();
+    const outputTemplate = path.join(options.outputDir, `${basename}.download.%(ext)s`);
+    const cleanup = async (keep?: string) => {
+      const files = await fs.readdir(options.outputDir).catch(() => [] as string[]);
+      await Promise.all(
+        files
+          .filter(
+            name => name.startsWith(`${basename}.`) && path.join(options.outputDir, name) !== keep
+          )
+          .map(name =>
+            fs.rm(path.join(options.outputDir, name), { force: true }).catch(() => undefined)
+          )
+      );
+    };
+
+    try {
+      // 二进制准备可被其他调用复用，取消当前等待不关闭其网络代理。
+      const [bin, ffmpegPath] = await waitForCompiler(async () => {
+        const preparation = await createMediaExtractProxy(
+          source.proxy,
+          new AbortController().signal
+        );
+        try {
+          const [binary, ffmpeg] = await Promise.allSettled([
+            this.ensureBinary(preparation.url),
+            FfmpegService.ensureBinary(preparation.url),
+          ]);
+          if (binary.status === "rejected") throw binary.reason;
+          if (ffmpeg.status === "rejected") throw ffmpeg.reason;
+          return [binary.value, ffmpeg.value];
+        } finally {
+          await preparation.close();
+        }
+      }, signal);
+      signal.throwIfAborted();
+      await cleanup();
+      const proxy = await createMediaExtractProxy(source.proxy, signal);
+      let produced: DownloadedAudioFile | undefined;
+      try {
+        const scoped = { ...options, url: source.url, proxy: proxy.url, signal, audioOnly: true };
+        const format = source.audioFormat
+          ? `best*[format_id=${source.audioFormat}][protocol=https]`
+          : this.BEST_AUDIO_FALLBACK_FORMAT;
+        log.info("[YtDlp] Audio download started");
+        try {
+          produced = await this.runDownloadCommand(
+            bin,
+            this.buildAudioDownloadArgs(scoped, ffmpegPath, outputTemplate, format),
+            scoped
+          );
+        } catch (error) {
+          if (
+            signal.aborted ||
+            !source.audioFormat ||
+            !this.isFormatUnavailableError(
+              error instanceof Error ? error : new Error(String(error))
+            )
+          )
+            throw error;
+          log.warn("[YtDlp] Audio format unavailable, retrying the best available audio");
+          await cleanup();
+          produced = await this.runDownloadCommand(
+            bin,
+            this.buildAudioDownloadArgs(
+              scoped,
+              ffmpegPath,
+              outputTemplate,
+              this.BEST_AUDIO_FALLBACK_FORMAT
+            ),
+            scoped
+          );
+        }
+      } finally {
+        await proxy.close();
+      }
+      signal.throwIfAborted();
+      if (!produced) throw new Error("音频下载完成但未找到输出文件");
+      const downloadedPath = path.resolve(produced.path);
+      if (
+        path.dirname(downloadedPath) !== path.resolve(options.outputDir) ||
+        !path.basename(downloadedPath).startsWith(`${basename}.download.`)
+      )
+        throw new VideoCacheFailure("format");
+      const codec = produced.codec ?? "";
+      const extension = /^mp4a|^(?:aac|alac)$/.test(codec)
+        ? "m4a"
+        : codec === "opus"
+          ? "opus"
+          : codec === "vorbis"
+            ? "ogg"
+            : codec === "mp3"
+              ? "mp3"
+              : codec === "flac"
+                ? "flac"
+                : codec.startsWith("pcm_")
+                  ? "wav"
+                  : null;
+      const outputPath = path.join(options.outputDir, `${basename}.${extension ?? "m4a"}`);
+      await runMediaProcess(
+        ffmpegPath,
+        [
+          "-nostdin",
+          "-hide_banner",
+          "-y",
+          "-protocol_whitelist",
+          "file,pipe",
+          "-i",
+          downloadedPath,
+          "-map",
+          "0:a:0",
+          "-vn",
+          "-c:a",
+          extension ? "copy" : "aac",
+          ...(extension ? [] : ["-b:a", "192k"]),
+          outputPath,
+        ],
+        options.outputDir,
+        signal
+      );
+      signal.throwIfAborted();
+      const stat = await fs.stat(outputPath);
+      if (!stat.size) throw new VideoCacheFailure("format");
+      await cleanup(outputPath);
+      return { outputPath, fileSize: stat.size };
+    } catch (error) {
+      await cleanup();
+      signal.throwIfAborted();
+      const diagnostic = error instanceof Error ? error.message : String(error);
+      const failure =
+        error instanceof VideoCacheFailure
+          ? error
+          : createYtDlpDownloadFailure(
+              diagnostic,
+              new Error(
+                diagnostic.replace(/(?:https?|socks5h?):\/\/[^\s"'<>]+/gi, "[redacted URL]")
+              )
+            );
+      log.error(`[YtDlp] Audio download failed: ${failure.code}`);
+      throw failure;
+    }
+  }
+
   private static async runDownloadCommand(
     bin: string,
     args: string[],
-    options: YtDlpDownloadOptions
+    options: Pick<YtDlpDownloadOptions, "signal" | "onProgress"> & {
+      videoFormatId?: string;
+      audioFormatId?: string;
+      audioOnly?: boolean;
+      proxy?: string;
+    }
   ) {
-    await new Promise<void>((resolve, reject) => {
+    options.signal?.throwIfAborted();
+    const env = this.getYtDlpSpawnEnv();
+    if (options.audioOnly) {
+      if (!options.proxy) throw new VideoCacheFailure("download");
+      for (const key of Object.keys(env)) {
+        if (/^(?:https?|all|no)_proxy$/i.test(key)) delete env[key];
+      }
+      for (const key of ["http_proxy", "https_proxy", "all_proxy"]) {
+        env[key] = options.proxy;
+        env[key.toUpperCase()] = options.proxy;
+      }
+      env.no_proxy = "";
+      env.NO_PROXY = "";
+    }
+    return new Promise<DownloadedAudioFile | undefined>((resolve, reject) => {
       const child = spawn(bin, args, {
         stdio: ["ignore", "pipe", "pipe"],
-        env: this.getYtDlpSpawnEnv(),
+        env,
         windowsHide: true,
+        detached: options.audioOnly && process.platform !== "win32",
       });
 
       let stderrBuf = "";
+      let stdoutBuf = "";
+      let outputFile: DownloadedAudioFile | undefined;
       let currentType: "video" | "audio" | undefined;
-      const abort = () => child.kill();
+      const abort = () => {
+        if (!options.audioOnly) return child.kill();
+        if (!child.pid) return child.kill("SIGKILL");
+        if (process.platform === "win32") {
+          const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          killer.once("error", () => child.kill("SIGKILL"));
+        } else {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch {
+            child.kill("SIGKILL");
+          }
+        }
+      };
       if (options.signal?.aborted) abort();
       options.signal?.addEventListener("abort", abort, { once: true });
 
@@ -305,13 +517,19 @@ export default class YtDlpService {
       };
 
       const parseProgress = (text: string) => {
-        log.info(`[YtDlp] Download output: ${text}`);
+        if (!options.audioOnly) log.info(`[YtDlp] Download output: ${text}`);
 
         // 检测下载类型
         if (text.includes("[download] Destination:")) {
-          if (text.includes("f" + options.videoFormatId) || text.match(/\d{3,4}x\d{3,4}/)) {
+          if (
+            (options.videoFormatId && text.includes("f" + options.videoFormatId)) ||
+            text.match(/\d{3,4}x\d{3,4}/)
+          ) {
             currentType = "video";
-          } else if (text.includes("f" + options.audioFormatId) || text.includes("audio")) {
+          } else if (
+            (options.audioFormatId && text.includes("f" + options.audioFormatId)) ||
+            text.includes("audio")
+          ) {
             currentType = "audio";
           }
         }
@@ -382,9 +600,31 @@ export default class YtDlpService {
 
       // yt-dlp 的进度信息输出到 stdout
       child.stdout.on("data", chunk => {
-        const text: string = chunk.toString();
-        const lines = text.split("\n");
+        stdoutBuf += chunk.toString();
+        const lines = stdoutBuf.split(/\r?\n/);
+        stdoutBuf = lines.pop() ?? "";
         lines.forEach((line: string) => {
+          if (line.startsWith("__TAU_AUDIO_PATH__")) {
+            try {
+              const value: unknown = JSON.parse(line.slice("__TAU_AUDIO_PATH__".length));
+              if (
+                value &&
+                typeof value === "object" &&
+                "path" in value &&
+                typeof value.path === "string"
+              ) {
+                outputFile = {
+                  path: value.path,
+                  ...("codec" in value && typeof value.codec === "string"
+                    ? { codec: value.codec }
+                    : {}),
+                };
+              }
+            } catch {
+              /* 缺少有效产物路径时由下载调用方报错。 */
+            }
+            return;
+          }
           if (line.trim()) parseProgress(line);
         });
       });
@@ -392,8 +632,8 @@ export default class YtDlpService {
       // 收集错误信息
       child.stderr.on("data", chunk => {
         const text = chunk.toString();
-        stderrBuf += text;
-        log.info(`[YtDlp] Download stderr: ${text}`);
+        stderrBuf = (stderrBuf + text).slice(-65536);
+        if (!options.audioOnly) log.info(`[YtDlp] Download stderr: ${text}`);
         // yt-dlp 有时也会在 stderr 输出进度信息
         const lines = text.split("\n");
         lines.forEach((line: string) => {
@@ -401,13 +641,16 @@ export default class YtDlpService {
         });
       });
 
-      child.once("error", reject);
+      child.once("error", error => {
+        options.signal?.removeEventListener("abort", abort);
+        reject(error);
+      });
       child.once("close", code => {
         options.signal?.removeEventListener("abort", abort);
         if (options.signal?.aborted) {
           reject(new DOMException("视频下载已取消", "AbortError"));
         } else if (code === 0) {
-          resolve();
+          resolve(outputFile);
         } else {
           reject(new Error(`yt-dlp exited with code ${code}: ${stderrBuf || "unknown error"}`));
         }
@@ -575,6 +818,39 @@ export default class YtDlpService {
       args.push("--proxy", options.proxy);
     }
     args.push(options.url);
+    return args;
+  }
+
+  private static buildAudioDownloadArgs(
+    options: YtDlpAudioDownloadOptions,
+    ffmpegPath: string,
+    outputTemplate: string,
+    formatSelector: string
+  ): string[] {
+    const args: string[] = [
+      ...this.buildJsRuntimeArgs(),
+      "--ignore-config",
+      "--no-playlist",
+      "--downloader",
+      "native",
+      "--fixup",
+      "never",
+      "--progress",
+      "--newline",
+      "--print",
+      'after_move:__TAU_AUDIO_PATH__{"path":%(filepath)j,"codec":%(acodec)j}',
+      "--no-simulate",
+      "-f",
+      formatSelector,
+      "--ffmpeg-location",
+      ffmpegPath,
+      "-o",
+      outputTemplate,
+    ];
+    if (options.proxy !== undefined) {
+      args.push("--proxy", options.proxy);
+    }
+    args.push("--", options.url);
     return args;
   }
 

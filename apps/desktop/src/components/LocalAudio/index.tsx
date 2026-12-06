@@ -1,5 +1,4 @@
-import { useState, useRef, memo, forwardRef, useCallback } from "react";
-import { useAsyncEffect } from "ahooks";
+import { useState, useRef, memo, forwardRef, useCallback, useEffect } from "react";
 import { readBinaryFile } from "@/commands";
 import useSettingStore from "@/stores/useSettingStore";
 import { toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
@@ -28,51 +27,76 @@ const LocalAudio = memo(
     const [streamFailed, setStreamFailed] = useState(false);
     const [reloadNonce, setReloadNonce] = useState(0);
     const innerRef = useRef<HTMLAudioElement>(null);
-    const resolveIdRef = useRef(0);
     const autoCacheSetting = useSettingStore(state => state.setting.misc.audio.autoCacheRemote);
     const autoCacheRemoteAudio = autoCacheRemote ?? autoCacheSetting;
     const missing = useMissingSyncedResource(src, {
       onDownloaded: () => setReloadNonce(n => n + 1),
     });
 
-    const applyLocalFile = useCallback(async (path: string) => {
-      const { url } = await toLocalMediaPreviewUrl(path);
-      setLocalFilePath(path);
-      setPreviewUrl(url);
-    }, []);
-
-    useAsyncEffect(async () => {
-      const resolveId = ++resolveIdRef.current;
-      const isStale = () => resolveId !== resolveIdRef.current;
+    useEffect(() => {
+      let active = true;
+      let ownedUrl: string | undefined;
       setLoading(true);
       setLocalFilePath(null);
       setStreaming(false);
       setStreamFailed(false);
-      try {
-        const resolved = await resolveMediaSource(src, {
-          kind: "audio",
-          autoCacheRemote: autoCacheRemoteAudio,
+      void resolveMediaSource(src, {
+        kind: "audio",
+        autoCacheRemote: autoCacheRemoteAudio,
+      })
+        .then(resolved => {
+          if (resolved?.method === "blob") {
+            if (!active) URL.revokeObjectURL(resolved.url);
+            else ownedUrl = resolved.url;
+          }
+          if (!active) return;
+          setPreviewUrl(resolved?.url ?? "");
+          if (resolved?.localPath) setLocalFilePath(resolved.localPath);
+          if (resolved?.pendingLocalPath) {
+            setStreaming(true);
+            void resolved.pendingLocalPath.then(localPath => {
+              if (localPath && active) setLocalFilePath(localPath);
+            });
+          }
+        })
+        .catch(error => {
+          if (active) {
+            console.warn("音频播放源读取失败", error);
+            setPreviewUrl("");
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
         });
-        if (isStale()) return;
-        setPreviewUrl(resolved?.url ?? "");
-        if (resolved?.localPath) setLocalFilePath(resolved.localPath);
-        if (resolved?.pendingLocalPath) {
-          setStreaming(true);
-          void resolved.pendingLocalPath.then(localPath => {
-            if (localPath && !isStale()) setLocalFilePath(localPath);
-          });
-        }
-      } finally {
-        if (!isStale()) setLoading(false);
-      }
+      return () => {
+        active = false;
+        if (ownedUrl) URL.revokeObjectURL(ownedUrl);
+      };
     }, [src, autoCacheRemoteAudio, reloadNonce]);
 
     // 远程地址播不了（跨域、鉴权等）时，等后台缓存就绪后改播本地文件
-    useAsyncEffect(async () => {
-      if (!streaming || !streamFailed || !localFilePath) return;
-      setStreaming(false);
-      await applyLocalFile(localFilePath);
-    }, [streaming, streamFailed, localFilePath]);
+    useEffect(() => {
+      if (!streamFailed || !localFilePath) return;
+      let active = true;
+      let ownedUrl: string | undefined;
+      void toLocalMediaPreviewUrl(localFilePath)
+        .then(preview => {
+          if (preview.method === "blob") {
+            if (!active) URL.revokeObjectURL(preview.url);
+            else ownedUrl = preview.url;
+          }
+          if (!active) return;
+          setStreaming(false);
+          setPreviewUrl(preview.url);
+        })
+        .catch(error => {
+          if (active) console.warn("音频缓存预览读取失败", error);
+        });
+      return () => {
+        active = false;
+        if (ownedUrl) URL.revokeObjectURL(ownedUrl);
+      };
+    }, [streamFailed, localFilePath]);
 
     const handleError = useCallback<NonNullable<AudioPlayerProps["onError"]>>(
       event => {

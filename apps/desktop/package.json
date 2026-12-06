@@ -234,6 +234,7 @@
     "slate-dom": "^0.123.0",
     "slate-history": "^0.113.1",
     "slate-react": "^0.123.0",
+    "socks": "2.8.7",
     "tailwind-merge": "^3.7.0",
     "typescript": "7.0.2",
     "unified": "^11.0.5",

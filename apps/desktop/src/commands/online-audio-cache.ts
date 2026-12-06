@@ -1,7 +1,10 @@
 import type { AudioRef } from "@tau/plugins";
 import { invoke, off, on } from "@/electron";
 import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
-import { unwrapVideoHostResponse, type VideoHostResponse } from "../../shared/video-host-failure";
+import {
+  unwrapVideoCacheResponse,
+  type VideoCacheResponse,
+} from "../../shared/video-cache-failure";
 
 export interface OnlineAudioTarget {
   providerId: string;
@@ -18,6 +21,7 @@ export interface OnlineAudioCacheResult {
 export interface OnlineAudioStreamResult {
   url: string;
   sessionId?: string;
+  localPath?: string;
 }
 
 export interface OnlineAudioCacheEntry {
@@ -69,22 +73,23 @@ export const deleteOnlineAudioCache = (id: string): Promise<boolean> =>
 
 export const clearOnlineAudioCache = (): Promise<void> => invoke("online-audio-cache:clear");
 
-/** 打开在线音频播放流：无鉴权头与过期时间时返回原直链；否则经本机代理转发并支持后台静默刷新。 */
+/** 打开在线音频播放流：无鉴权头与过期时间时返回原直链；带鉴权头走本机代理；extract 源则缓存到本机返回本地路径。 */
 export async function openOnlineAudioStream(
   target: OnlineAudioTarget,
   signal?: AbortSignal
 ): Promise<OnlineAudioStreamResult> {
   signal?.throwIfAborted();
+  const command = bindDatabaseCommands({ invoke }, currentCommandScope());
   const requestId = crypto.randomUUID();
   const abort = () => void invoke("online-audio-cache:cancel", requestId).catch(() => undefined);
   signal?.addEventListener("abort", abort, { once: true });
   try {
-    const response = await invoke<VideoHostResponse<OnlineAudioStreamResult>>(
+    const response = (await command.invoke(
       "online-audio-cache:open-stream",
       requestId,
       target
-    );
-    const opened = unwrapVideoHostResponse(response);
+    )) as VideoCacheResponse<OnlineAudioStreamResult>;
+    const opened = unwrapVideoCacheResponse(response);
     if (signal?.aborted) {
       if (opened.sessionId) await closeOnlineAudioStream(opened.sessionId);
       signal.throwIfAborted();

@@ -14,5 +14,6 @@
   "failure.callerClosed": "發起請求的視窗已關閉",
   "failure.requestDuplicate": "請求已存在",
   "failure.requestCancelled": "請求已取消",
-  "failure.audioResolved": "外掛傳回的音訊資訊無效"
+  "failure.audioResolved": "外掛傳回的音訊資訊無效",
+  "failure.audioLibraryRequired": "請在資料庫的筆記或白板中開啟此音訊，以便下載後播放"
 }

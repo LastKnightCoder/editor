@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import log from "electron-log";
 
 const spawnMock = vi.fn();
 const rmMock = vi.fn();
@@ -72,9 +73,11 @@ describe("YtDlpService", () => {
     vi.spyOn(FfmpegService, "ensureBinary").mockResolvedValue("/tmp/ffmpeg");
     rmMock.mockResolvedValue(undefined);
     statMock.mockResolvedValue({ size: 2048 } as any);
+    readdirMock.mockResolvedValue([]);
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     spawnMock.mockReset();
     rmMock.mockReset();
@@ -263,6 +266,113 @@ describe("YtDlpService", () => {
     ).rejects.toThrow("network timeout");
 
     expect(spawnMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("音频格式失效时提取合流中的音频，采用后处理产物且不记录来源或代理凭据", async () => {
+    vi.stubEnv("NO_PROXY", "*");
+    const info = vi.spyOn(log, "info").mockImplementation(() => undefined);
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+    const proxy = "http://synthetic-user:synthetic-password@127.0.0.1:7890";
+    spawnPlans.push(
+      { code: 1, stderr: `Requested format is not available: ${proxy}` },
+      {
+        code: 0,
+        stdout: '__TAU_AUDIO_PATH__{"path":"/tmp/audio-cache.download.webm","codec":"opus"}\n',
+      },
+      { code: 0 }
+    );
+    const result = await YtDlpService.downloadAudio({
+      url: "https://www.youtube.com/watch?v=example&token=synthetic-token",
+      audioFormatId: "140",
+      outputDir: "/tmp",
+      basename: "audio-cache",
+      proxy,
+    });
+    expect(result.outputPath).toBe("/tmp/audio-cache.opus");
+    const args = spawnMock.mock.calls
+      .filter(call => call[0] === "/tmp/yt-dlp")
+      .map(call => call[1] as string[]);
+    for (const command of args) {
+      expect(command[command.indexOf("--proxy") + 1]).not.toBe(proxy);
+      expect(command.at(-2)).toBe("--");
+    }
+    const environment = spawnMock.mock.calls[0][2].env;
+    expect(environment.NO_PROXY).toBe("");
+    expect(environment.no_proxy).toBe("");
+    expect(environment.https_proxy).toBe(args[0][args[0].indexOf("--proxy") + 1]);
+    expect(args[0][args[0].indexOf("-f") + 1]).toContain("format_id=140");
+    expect(args[1][args[1].indexOf("-f") + 1]).toContain("bestaudio");
+    expect(args[1][args[1].indexOf("-f") + 1]).toContain("/best[");
+    const audio = spawnMock.mock.calls.find(call => call[0] === "/tmp/ffmpeg")?.[1];
+    expect(audio).toEqual(
+      expect.arrayContaining([
+        "-protocol_whitelist",
+        "file,pipe",
+        "-map",
+        "0:a:0",
+        "-vn",
+        "-c:a",
+        "copy",
+      ])
+    );
+    expect(JSON.stringify([info.mock.calls, warn.mock.calls])).not.toMatch(
+      /synthetic-password|synthetic-token/
+    );
+  });
+
+  it.each([
+    { url: "https://127.0.0.1/private" },
+    { url: "file:///private/audio" },
+    { audioFormatId: "140+137" },
+    { proxy: "file:///tmp/proxy" },
+    { basename: "../outside" },
+  ])("无效音频提取输入不会启动子进程：%j", async invalid => {
+    await expect(
+      YtDlpService.downloadAudio({
+        url: "https://www.youtube.com/watch?v=example",
+        outputDir: "/tmp",
+        basename: "audio-cache",
+        ...invalid,
+      })
+    ).rejects.toThrow();
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(FfmpegService.ensureBinary).not.toHaveBeenCalled();
+  });
+
+  it("拒绝下载器返回的越界或非本次下载的产物", async () => {
+    for (const output of ["/outside/audio-cache.m4a", "/tmp/audio-cache.mp4"]) {
+      spawnPlans.push({
+        code: 0,
+        stdout: `__TAU_AUDIO_PATH__${JSON.stringify({ path: output, codec: "aac" })}\n`,
+      });
+      await expect(
+        YtDlpService.downloadAudio({
+          url: "https://www.youtube.com/watch?v=example",
+          outputDir: "/tmp",
+          basename: "audio-cache",
+        })
+      ).rejects.toMatchObject({ code: "format" });
+    }
+  });
+
+  it("失败诊断保留错误类别，错误 cause 和日志不保留 URL 中的凭据或签名", async () => {
+    const logged = vi.spyOn(log, "error").mockImplementation(() => undefined);
+    spawnPlans.push({
+      code: 1,
+      stderr:
+        "Requested format is not available: https://user:synthetic-password@cdn.test/audio?token=synthetic-token",
+    });
+    const failure = await YtDlpService.downloadAudio({
+      url: "https://www.youtube.com/watch?v=example",
+      outputDir: "/tmp",
+      basename: "audio-cache",
+    }).catch(error => error);
+    expect(failure).toMatchObject({
+      code: "format",
+      cause: { message: expect.stringContaining("Requested format is not available") },
+    });
+    expect(String(failure.cause)).not.toMatch(/synthetic-password|synthetic-token/);
+    expect(JSON.stringify(logged.mock.calls)).not.toMatch(/synthetic-password|synthetic-token/);
   });
 });
 

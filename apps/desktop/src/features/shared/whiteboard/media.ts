@@ -1,5 +1,5 @@
 import { getWhiteboardDocument } from "@tau/whiteboard/collaboration";
-import { resolveLocalMediaPath } from "@/utils/localMediaPath";
+import { resolveLocalMediaPath, toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
 import { readBinaryFile, getFileBaseName } from "@/commands/file";
 import { createElement, type ComponentProps } from "react";
 import { useBoard } from "@tau/whiteboard";
@@ -8,7 +8,11 @@ import type { Board } from "@tau/whiteboard";
 import type { MediaCapabilities, VideoSourceEntry } from "@tau/whiteboard/extensions";
 import { getVideoProviders } from "@/commands/plugin-video";
 import { getAudioProviders } from "@/commands/plugin-audio";
-import { closeOnlineAudioStream, openOnlineAudioStream } from "@/commands/online-audio-cache";
+import {
+  closeOnlineAudioStream,
+  getOnlineAudioCacheStatus,
+  openOnlineAudioStream,
+} from "@/commands/online-audio-cache";
 import { onlineAudioRef } from "@/types/online-audio";
 import type { OnlineAudioMeta } from "@tau/whiteboard";
 import { uploadResource } from "@/hooks/useUploadResource";
@@ -51,12 +55,27 @@ export const desktopAudioSources = (): VideoSourceEntry[] =>
     label: definition.name,
   }));
 
-/** 插件音频的播放地址每次经提供方获取（带请求头或过期时间时经本机代理） */
+/** 插件音频的播放地址每次经提供方获取（已缓存或 extract 源播本地文件，带请求头时经本机代理） */
 export async function resolveDesktopOnlineAudio(meta: OnlineAudioMeta, signal: AbortSignal) {
-  const opened = await openOnlineAudioStream(
-    { providerId: meta.type, ref: onlineAudioRef(meta) },
-    signal
-  );
+  const target = { providerId: meta.type, ref: onlineAudioRef(meta) };
+  const previewLocal = async (localPath: string) => {
+    const preview = await toLocalMediaPreviewUrl(localPath);
+    if (signal.aborted) {
+      if (preview.method === "blob") URL.revokeObjectURL(preview.url);
+      signal.throwIfAborted();
+    }
+    return {
+      url: preview.url,
+      release: () => {
+        if (preview.method === "blob") URL.revokeObjectURL(preview.url);
+      },
+    };
+  };
+  const cached = await getOnlineAudioCacheStatus(target).catch(() => null);
+  signal.throwIfAborted();
+  if (cached) return previewLocal(cached.localPath);
+  const opened = await openOnlineAudioStream(target, signal);
+  if (opened.localPath) return previewLocal(opened.localPath);
   return {
     url: opened.url,
     release: () => {

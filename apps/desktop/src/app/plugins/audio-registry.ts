@@ -10,6 +10,8 @@ import type {
 } from "@tau/plugins";
 import { copyJson } from "@tau/plugins/host";
 import { MediaProviderRegistry } from "./media-provider-registry";
+import { validateCaptions } from "./video-registry";
+import { validateAudioExtractSource } from "../../../shared/audio-extract";
 import type { AudioRendererRequest, AudioRendererResults } from "../../../shared/audio-renderer";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -60,6 +62,10 @@ function validatePlayback(value: AudioPlayback): AudioPlayback {
   } catch {
     throw new VideoHostFailure("playback");
   }
+  if (value.kind === "extract") {
+    return validateAudioExtractSource(value);
+  }
+  if (value.kind !== undefined && value.kind !== "stream") throw new VideoHostFailure("playback");
   const headers = isRecord(value.headers)
     ? Object.fromEntries(
         Object.entries(value.headers).filter(
@@ -70,6 +76,7 @@ function validatePlayback(value: AudioPlayback): AudioPlayback {
   const mimeType = optionalText(value.mimeType);
   const expiresAt = optionalExpiresAt(value.expiresAt);
   return {
+    ...(value.kind === "stream" ? { kind: "stream" as const } : {}),
     url: value.url,
     ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
     ...(mimeType ? { mimeType } : {}),
@@ -87,7 +94,7 @@ export class RendererAudioRegistry extends MediaProviderRegistry<
   }
 
   protected create(pluginId: string, definition: AudioProviderDefinition) {
-    return definition.create(this.readConfig(pluginId));
+    return definition.create(copyJson(this.readConfig(pluginId) ?? {}));
   }
 
   async execute<K extends AudioRendererRequest["kind"]>(
@@ -109,6 +116,15 @@ export class RendererAudioRegistry extends MediaProviderRegistry<
         return validatePlayback(
           await this.run(request.pluginId, signal, (instance, scoped) =>
             instance.getPlayback(copyJson(request.ref) as AudioRef, scoped)
+          )
+        );
+      case "captions":
+        return validateCaptions(
+          await this.run(
+            request.pluginId,
+            signal,
+            (instance, scoped) =>
+              instance.getCaptions?.(copyJson(request.ref) as AudioRef, scoped) ?? null
           )
         );
     }

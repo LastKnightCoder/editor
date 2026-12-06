@@ -14,5 +14,6 @@
   "callerClosed": "发起请求的窗口已关闭",
   "requestDuplicate": "请求已存在",
   "requestCancelled": "请求已取消",
-  "audioResolved": "插件返回的音频信息无效"
+  "audioResolved": "插件返回的音频信息无效",
+  "audioLibraryRequired": "请在资料库的笔记或白板中打开此音频，以便下载后播放"
 }

@@ -55,7 +55,12 @@ export function useOnlineAudio(meta: OnlineAudioMetaInfo) {
           return;
         }
         sessionId = opened.sessionId;
-        setState({ url: opened.url, loading: false, error: null });
+        setState({
+          url: opened.localPath ?? opened.url,
+          ...(opened.localPath ? { cached: true } : {}),
+          loading: false,
+          error: null,
+        });
       })
       .catch(error => {
         if (!controller.signal.aborted) setState({ url: null, loading: false, error });
