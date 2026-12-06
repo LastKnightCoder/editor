@@ -23,7 +23,7 @@ vi.mock("electron", () => ({
   ipcMain: { handle: vi.fn() },
   BrowserWindow: { getAllWindows: () => [] },
 }));
-vi.mock("../../../utils/PathUtil", () => ({ default: {} }));
+vi.mock("../../../utils/PathUtil", () => ({ default: { getAppDir: () => boundary.dir } }));
 vi.mock("../../utils/index-db-storage", () => ({
   ensureIndexDbDir: () => undefined,
   getIndexDbDir: () => boundary.dir,
@@ -55,7 +55,7 @@ vi.mock("../../embedding-service", () => ({ default: { embedTexts: boundary.embe
 
 import manager, { computeResourceContentHash } from "../../vibe-learning-db";
 import { createEmbeddingOnly, createIndex } from "../indexing";
-import { reinitAllVecTables } from "../recovery";
+import { computeResourceStatus, reinitAllVecTables } from "../recovery";
 import { buildFTSQuery } from "../../search-core/vibe-learning-adapter";
 import {
   getResourceCards,
@@ -524,6 +524,145 @@ describe("Notebook 索引与读取契约", () => {
     }
   });
 
+  // 回归：配置指纹已记录新维度，但旧向量表未重建，启动后补向量会持续失败。
+  it.each([false, true])(
+    "维度冲突自动重建向量并保留原资料、全文索引与阅读数据（重开连接：%s）",
+    async reopen => {
+      const prevDim = manager.getVecDimensions();
+      const source = "# Topic\nhello original";
+      const path = await resource(1, source);
+      try {
+        manager.setVecDimensions(4);
+        expect(
+          manager.createIndex(
+            "main.db",
+            1,
+            1,
+            source,
+            [{ text: "hello original", displayText: source, embedding: [1, 0, 0, 0] }],
+            0,
+            extractMarkdownOutline(source)
+          )
+        ).toBe(true);
+        expect(
+          manager.upsertResourceCard("main.db", 1, 1, {
+            summary: "资料摘要",
+            keywords: ["Topic"],
+            model: "test",
+            contentHash: computeResourceContentHash(source),
+          })
+        ).toBe(true);
+        expect(
+          manager.addEmbeddingsOnly("other.db", 1, 2, [
+            { chunkIndex: 0, text: "另一资料库", embedding: [1, 0, 0, 0] },
+          ])
+        ).toBe(true);
+        const readPreserved = () => ({
+          hits: manager.searchFTS("main.db", 1, "hello"),
+          chunks: manager.getIndexedChunks("main.db", 1, 1),
+          outlines: manager.getResourceOutlines("main.db", 1, [1]),
+          cards: manager.getResourceCards("main.db", 1, [1]),
+          versions: manager.getResourceIndexVersions("main.db", 1, [1]),
+        });
+        const preserved = readPreserved();
+        expect(preserved.hits).toMatchObject([{ resourceId: 1 }]);
+        expect(manager.checkVecIndexExists("main.db", 1, 1)).toBe(true);
+        if (reopen) manager.closeDatabase("main.db", 1);
+
+        manager.setVecDimensions(2);
+
+        const recoveryHost = {
+          getResourceStatus: () => null,
+          getEmbeddingConfig: indexingHost.getEmbeddingConfig,
+        };
+        expect(await computeResourceStatus(recoveryHost, boundary.resources[0], "main.db")).toBe(
+          "need_embedding"
+        );
+        expect(manager.checkVecIndexExists("main.db", 1, 1)).toBe(false);
+        expect(readPreserved()).toEqual(preserved);
+        expect(await readFile(path, "utf8")).toBe(source);
+        await createEmbeddingOnly(indexingHost, "main.db", 1, 1);
+        expect(manager.searchVec("main.db", 1, [1, 0], 5, 0.9)).toMatchObject([{ resourceId: 1 }]);
+        expect(readPreserved()).toEqual(preserved);
+        expect(await computeResourceStatus(recoveryHost, boundary.resources[0], "main.db")).toBe(
+          "completed"
+        );
+        expect(manager.searchVec("other.db", 1, [1, 0, 0, 0], 5, 0.9)).toMatchObject([
+          { resourceId: 2 },
+        ]);
+        manager.closeDatabase("main.db", 1);
+        expect(manager.checkVecIndexExists("main.db", 1, 1)).toBe(true);
+      } finally {
+        manager.closeDatabase("main.db", 1);
+        manager.closeDatabase("other.db", 1);
+        manager.setVecDimensions(prevDim);
+      }
+    }
+  );
+
+  it("未启用向量模型时打开旧库保留原向量维度与检索数据", async () => {
+    const prevDim = manager.getVecDimensions();
+    try {
+      manager.reinitVecTable("main.db", 1, 2);
+      expect(
+        manager.addEmbeddingsOnly("main.db", 1, 1, [
+          { chunkIndex: 7, text: "原向量正文", embedding: [1, 0] },
+        ])
+      ).toBe(true);
+      manager.closeDatabase("main.db", 1);
+      await writeFile(
+        join(boundary.dir, "setting.json"),
+        JSON.stringify({ embedding: { active: null } })
+      );
+      await manager.init();
+
+      expect(manager.searchVec("main.db", 1, [1, 0], 5, 0.9)).toMatchObject([
+        { resourceId: 1, chunkIndex: 7 },
+      ]);
+    } finally {
+      manager.closeDatabase("main.db", 1);
+      manager.setVecDimensions(prevDim);
+    }
+  });
+
+  it("向量表重建失败时回滚旧向量，保留已有检索能力", () => {
+    manager.reinitVecTable("main.db", 1, 2);
+    expect(
+      manager.addEmbeddingsOnly("main.db", 1, 1, [
+        { chunkIndex: 7, text: "原向量正文", embedding: [1, 0] },
+      ])
+    ).toBe(true);
+
+    expect(manager.reinitVecTable("main.db", 1, 0)).toBe(false);
+    expect(manager.searchVec("main.db", 1, [1, 0], 5, 0.9)).toMatchObject([
+      { resourceId: 1, chunkIndex: 7 },
+    ]);
+  });
+
+  it("项目向量表重建失败时返回失败，不把跳过写入当作重建成功", async () => {
+    const prevDim = manager.getVecDimensions();
+    const mainDb = new Database(":memory:");
+    const db = manager.getDatabase("main.db", 1);
+    try {
+      mainDb.exec("CREATE TABLE vibe_learning_project (id INTEGER PRIMARY KEY)");
+      mainDb.prepare("INSERT INTO vibe_learning_project (id) VALUES (1)").run();
+      boundary.mainDb = mainDb;
+      db.pragma("query_only = ON");
+
+      const ok = await reinitAllVecTables(
+        { clearEmbeddingConfigCache: vi.fn() },
+        prevDim,
+        "main.db"
+      );
+      expect(ok).toBe(false);
+    } finally {
+      db.pragma("query_only = OFF");
+      boundary.mainDb = null;
+      mainDb.close();
+      manager.setVecDimensions(prevDim);
+    }
+  });
+
   // 回归：reinitAllVecTables 曾误查复数表 vibe_learning_projects，导致切换维度永远跳过重建。
   it("切换 Embedding 维度时应识别单数表 vibe_learning_project 并重建向量表", async () => {
     const prevDim = manager.getVecDimensions();
@@ -538,13 +677,7 @@ describe("Notebook 索引与读取契约", () => {
       mainDb.prepare("INSERT INTO vibe_learning_project (id) VALUES (1)").run();
       boundary.mainDb = mainDb;
 
-      const ok = await reinitAllVecTables(
-        { clearEmbeddingConfigCache: vi.fn() } as unknown as Parameters<
-          typeof reinitAllVecTables
-        >[0],
-        4,
-        "main.db"
-      );
+      const ok = await reinitAllVecTables({ clearEmbeddingConfigCache: vi.fn() }, 4, "main.db");
       expect(ok).toBe(true);
       expect(manager.getVecDimensions()).toBe(4);
       expect(

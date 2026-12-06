@@ -44,7 +44,7 @@ class VibeLearningDBManager implements Module {
   name: string;
   private databases: Map<string, Database.Database> = new Map();
   private invalidationListeners = new Set<(scope: VLIndexInvalidation) => void>();
-  private currentVecDimensions = 3072; // 默认维度，会在初始化时从配置读取
+  private currentVecDimensions: number | null = null;
 
   constructor() {
     this.name = "vibe-learning-db";
@@ -146,13 +146,14 @@ class VibeLearningDBManager implements Module {
     log.info(`[VibeLearningDBManager] Opening database: ${dbPath}`);
 
     const db = new Database(dbPath, { fileMustExist: !create });
-    loadSqliteVecExtension(db);
-
-    // 设置 WAL 模式
-    db.pragma("journal_mode = WAL");
-
-    // 初始化表结构
-    this.initTables(db);
+    try {
+      loadSqliteVecExtension(db);
+      db.pragma("journal_mode = WAL");
+      this.initTables(db);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
 
     this.databases.set(key, db);
     return db;
@@ -257,37 +258,27 @@ class VibeLearningDBManager implements Module {
    * 初始化向量索引表（支持动态维度）
    */
   private initVecTable(db: Database.Database, dimensions?: number) {
-    const vecDimensions = dimensions || this.currentVecDimensions;
+    const table = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='vl_vec_documents'")
+      .get() as { sql: string } | undefined;
+    const matched = table?.sql.match(/\bvec_embedding\s+FLOAT\s*\[\s*(\d+)\s*\]/i);
+    const currentDimensions = matched ? Number(matched[1]) : null;
+    const vecDimensions = dimensions ?? this.currentVecDimensions ?? currentDimensions ?? 3072;
+    if (currentDimensions === vecDimensions) return;
 
-    // 检查表是否已存在
-    const tableExists = db
-      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='vl_vec_documents'")
-      .get();
-
-    if (!tableExists) {
-      db.exec(`
-        CREATE VIRTUAL TABLE vl_vec_documents USING vec0(
-          resource_id INTEGER,
-          chunk_index INTEGER,
-          content TEXT,
-          vec_embedding FLOAT[${vecDimensions}] distance_metric=cosine
-        )
-      `);
+    this.replaceVecTable(db, vecDimensions);
+    if (table) {
+      log.warn(
+        `[VibeLearningDBManager] Rebuilt vec table after dimension mismatch: db=${db.name}, old=${currentDimensions ?? "unknown"}, new=${vecDimensions}`
+      );
+    } else {
       log.info(`[VibeLearningDBManager] Created vec table with ${vecDimensions} dimensions`);
     }
   }
 
-  /**
-   * 重建向量索引表（维度变化时调用）
-   */
-  reinitVecTable(mainDbName: string, projectId: number, dimensions: number): boolean {
-    try {
-      const db = this.getDatabase(mainDbName, projectId);
-
-      // 删除旧表
+  private replaceVecTable(db: Database.Database, dimensions: number): void {
+    db.transaction(() => {
       db.exec("DROP TABLE IF EXISTS vl_vec_documents");
-
-      // 创建新表
       db.exec(`
         CREATE VIRTUAL TABLE vl_vec_documents USING vec0(
           resource_id INTEGER,
@@ -296,6 +287,16 @@ class VibeLearningDBManager implements Module {
           vec_embedding FLOAT[${dimensions}] distance_metric=cosine
         )
       `);
+    })();
+  }
+
+  /**
+   * 重建向量索引表（维度变化时调用）
+   */
+  reinitVecTable(mainDbName: string, projectId: number, dimensions: number): boolean {
+    try {
+      const db = this.getDatabase(mainDbName, projectId);
+      this.replaceVecTable(db, dimensions);
 
       log.info(
         `[VibeLearningDBManager] Reinit vec table for project ${projectId} with ${dimensions} dimensions`
@@ -319,10 +320,11 @@ class VibeLearningDBManager implements Module {
    * 从配置文件读取 embedding 维度
    */
   private loadDimensionsFromConfig(): void {
+    this.currentVecDimensions = null;
     try {
       const settingPath = join(PathUtil.getAppDir(), "setting.json");
       if (!existsSync(settingPath)) {
-        log.info("[VibeLearningDBManager] No setting.json found, using default dimensions");
+        log.info("[VibeLearningDBManager] No setting.json found, no configured dimensions");
         return;
       }
 
@@ -345,7 +347,7 @@ class VibeLearningDBManager implements Module {
    * 获取当前向量维度
    */
   getVecDimensions(): number {
-    return this.currentVecDimensions;
+    return this.currentVecDimensions ?? 3072;
   }
 
   /**
@@ -437,9 +439,15 @@ class VibeLearningDBManager implements Module {
   /**
    * 检查资源向量索引是否存在
    */
-  checkVecIndexExists(mainDbName: string, projectId: number, resourceId: number): boolean {
+  checkVecIndexExists(
+    mainDbName: string,
+    projectId: number,
+    resourceId: number,
+    dimensions?: number
+  ): boolean {
     try {
       const db = this.getDatabase(mainDbName, projectId);
+      if (dimensions !== undefined) this.initVecTable(db, dimensions);
 
       // 检查向量表是否存在
       const tableExists = db

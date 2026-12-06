@@ -122,7 +122,7 @@ export async function checkAndRecoverResources(
  * 计算资源状态
  */
 export async function computeResourceStatus(
-  manager: VibeLearningIndexQueue,
+  manager: Pick<VibeLearningIndexQueue, "getResourceStatus" | "getEmbeddingConfig">,
   resource: {
     id: number;
     projectId: number;
@@ -173,7 +173,8 @@ export async function computeResourceStatus(
     const vecIndexExists = vibeLearningDBManager.checkVecIndexExists(
       mainDbName,
       resource.projectId,
-      resource.id
+      resource.id,
+      embeddingConfig.dimensions
     );
     if (!vecIndexExists) {
       return "need_embedding";
@@ -184,7 +185,7 @@ export async function computeResourceStatus(
 }
 
 export async function reinitAllVecTables(
-  manager: VibeLearningIndexQueue,
+  manager: Pick<VibeLearningIndexQueue, "clearEmbeddingConfigCache">,
   dimensions: number,
   mainDbName?: string
 ): Promise<boolean> {
@@ -223,7 +224,9 @@ export async function reinitAllVecTables(
     // 为每个项目重建向量表
     let processed = 0;
     for (const project of projects) {
-      vibeLearningDBManager.reinitVecTable(targetDbName, project.id, dimensions);
+      if (!vibeLearningDBManager.reinitVecTable(targetDbName, project.id, dimensions)) {
+        return false;
+      }
       processed += 1;
       await yieldEvery(processed, RECOVER_YIELD_EVERY);
     }
