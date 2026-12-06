@@ -6,7 +6,8 @@
 
 import { useProjectAudioI18n } from "./i18n";
 import { projectAudioT } from "./binding";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { on, off } from "@/electron";
 import { useLocalStorageState, useSize } from "ahooks";
 import {
   AudioLines,
@@ -69,6 +70,8 @@ import { WaveformStrip, type WaveformMarker } from "@/components/MediaNote/Wavef
 import { MarkerTip } from "@/components/MediaNote/MarkerTip";
 import { quotedSegmentIndexes, type NoteMarker } from "@/components/MediaNote/noteMarkers";
 import { useProjectContext } from "../ProjectContext";
+import { useMediaNoteEntry } from "@/components/MediaNote/libraryQueries";
+import { useMediaPlaybackTracking } from "@/components/MediaNote/useMediaPlaybackTracking";
 import { AudioNotesStage, type AudioNotesStageHandle } from "./AudioNotesStage";
 import type { TranscriptExcerpt } from "@/components/MediaNote/transcriptSelection";
 import { RecordingStrip } from "./RecordingStrip";
@@ -80,7 +83,7 @@ import {
   recoverRecording,
   useRecordingSession,
   type PendingRecording,
-} from "./recordingSession";
+} from "@/components/MediaNote/recordingSession";
 
 const LISTEN_MIN = 400;
 const NOTES_MIN = 360;
@@ -300,6 +303,8 @@ interface AudioNoteViewProps {
   /** 嵌入时要打开的那篇笔记 */
   initialNoteItemId?: number;
   pageKey?: string;
+  /** 顶栏右侧附加轻入口（如独立详情页的状态/标签/信息胶囊） */
+  headerExtra?: ReactNode;
 }
 
 const AudioNoteView = ({
@@ -309,12 +314,15 @@ const AudioNoteView = ({
   embeddedTitle,
   initialNoteItemId,
   pageKey = "project-detail",
+  headerExtra,
 }: AudioNoteViewProps) => {
   const { t } = useProjectAudioI18n();
   const params = usePageParams<{
     id: number;
     itemId?: number;
     chatId?: string;
+    resumeMs?: number;
+    resumeRequest?: number;
     audioNoteItemId?: number;
   }>();
   const { navigator } = usePage();
@@ -325,6 +333,9 @@ const AudioNoteView = ({
   const [note, setNote] = useState<AudioNote | null>(null);
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState("");
+  const { data: libraryEntry } = useMediaNoteEntry(
+    embedded ? null : { kind: "audio", id: audioNoteId }
+  );
   const [listenWidth, setListenWidth] = useLocalStorageState<number | undefined>(
     "audio-note-listen-width"
   );
@@ -359,12 +370,39 @@ const AudioNoteView = ({
   }, [audioNoteId]);
 
   useEffect(() => {
-    if (embedded || pageKey !== "project-detail") return setTitle(embeddedTitle ?? "");
+    let cancelled = false;
+    if (embedded || pageKey !== "project-detail") {
+      setTitle(embeddedTitle ?? "");
+      return;
+    }
     if (!activeProjectItemId) return setTitle(embeddedTitle ?? "");
     getProjectItemById(activeProjectItemId)
-      .then(item => setTitle(item?.title || ""))
-      .catch(() => setTitle(""));
-  }, [activeProjectItemId, embedded, embeddedTitle, pageKey]);
+      .then(item => {
+        if (!cancelled) setTitle(item?.title || "");
+      })
+      .catch(() => {
+        if (!cancelled) setTitle("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProjectItemId, embedded, embeddedTitle, pageKey, audioNoteId]);
+
+  const sourceDatabase = useSettingStore(state => state.setting.database.active);
+  useEffect(() => {
+    const changed = (
+      _event: unknown,
+      payload: { databaseName: string; audioNoteId: number; metaInfo: AudioNote["metaInfo"] }
+    ) => {
+      if (
+        payload.databaseName.replace(/\.db$/, "") === sourceDatabase.replace(/\.db$/, "") &&
+        payload.audioNoteId === audioNoteId
+      )
+        setNote(current => (current ? { ...current, metaInfo: payload.metaInfo } : current));
+    };
+    on("audio-source:updated", changed);
+    return () => off("audio-source:updated", changed);
+  }, [sourceDatabase, audioNoteId]);
 
   const { source: playback, problem } = usePlaybackSource(note);
   const providerName = useAudioProviderName(
@@ -391,6 +429,14 @@ const AudioNoteView = ({
   const [audio, setAudio] = useState<HTMLAudioElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   audioRef.current = audio;
+  useMediaPlaybackTracking({
+    kind: "audio",
+    id: audioNoteId,
+    mediaElement: audio,
+    enabled: !embedded && libraryEntry !== null,
+    resumeMs: params.resumeMs,
+    resumeRequest: params.resumeRequest,
+  });
   const stripRef = useRef<HTMLDivElement | null>(null);
   const controller = useMemo<MediaController>(
     () => ({
@@ -432,7 +478,7 @@ const AudioNoteView = ({
       cancelled = true;
     };
   }, [audioNoteId]);
-  const displayTitle = title || t("audio.untitled");
+  const displayTitle = (!embedded && libraryEntry?.title) || title || t("audio.untitled");
   const latest = useRef({ reference, displayTitle });
   latest.current = { reference, displayTitle };
   const stamp = useCallback((): VideoRefStamp => {
@@ -657,7 +703,7 @@ const AudioNoteView = ({
   );
 
   if (loading) return <Loading minHeight={0} />;
-  if (!note) {
+  if (!note || (!embedded && libraryEntry === null)) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-8 text-center">
         <AudioLines className="text-ink-3 size-6" strokeWidth={1.5} />
@@ -741,6 +787,7 @@ const AudioNoteView = ({
           meta={meta}
           actions={
             <>
+              {headerExtra}
               <Tooltip
                 content={chatOpen ? t("chat.collapseShortcut") : t("chat.expandShortcut")}
                 placement="bottom"

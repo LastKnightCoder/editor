@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>桌面端音视频笔记管理 — 交互设计稿</title>
+  <link rel="stylesheet" href="./mockup/base.css">
+  <link rel="stylesheet" href="./mockup/library.css">
+  <link rel="stylesheet" href="./mockup/detail.css">
+  <link rel="stylesheet" href="./mockup/overlay.css">
+</head>
+<body data-theme="light">
+  <header class="doc-head">
+    <div class="doc-title-row">
+      <div>
+        <h1>桌面端音视频笔记管理 · 交互设计稿</h1>
+        <p class="doc-sub">
+          暖纸主题 · 一整张纸 + 侧栏层级标签 · 复用项目内视频/音频详情舞台 · 点击任意按钮、卡片、波形、时间轴或菜单均可真实交互
+        </p>
+      </div>
+      <div class="doc-actions">
+        <button class="btn sm" id="btn-theme" type="button" title="切换暖纸浅色 / 深色模式">深色模式</button>
+        <button class="btn sm" id="btn-reset" type="button" title="重置示例数据">重置演示</button>
+      </div>
+    </div>
+    <nav class="scene-bar" id="scene-bar" aria-label="演示场景切换">
+      <button class="scene-pill on" data-scene="browse" type="button">1. 浏览视图</button>
+      <button class="scene-pill" data-scene="list" type="button">2. 列表视图</button>
+      <button class="scene-pill" data-scene="batch" type="button">3. 批量整理</button>
+      <button class="scene-pill" data-scene="video-detail" type="button">4. 视频详情</button>
+      <button class="scene-pill" data-scene="audio-detail" type="button">5. 音频详情</button>
+      <button class="scene-pill" data-scene="recording" type="button">6. 实时录音</button>
+      <button class="scene-pill" data-scene="add-import" type="button">7. 添加与导入</button>
+      <button class="scene-pill" data-scene="info-dialog" type="button">8. 信息弹窗</button>
+      <button class="scene-pill" data-scene="edge-states" type="button">9. 异常与空态</button>
+    </nav>
+  </header>
+
+  <main class="stage">
+    <div class="win" id="win">
+      <div class="app" id="app"></div>
+      <div class="layer" id="layer">
+        <div class="dlg-mask" id="dlg-mask" hidden></div>
+        <div class="pop-wrap" id="pop-wrap" hidden></div>
+        <div class="toast-wrap" id="toast-wrap" aria-live="polite"></div>
+      </div>
+    </div>
+  </main>
+
+  <section class="notes-grid" aria-label="设计说明">
+    <article class="note-card">
+      <h3>一整张纸 + 侧栏层级标签</h3>
+      <p>遵循 PDF 管理同一家族结构：层级标签（如 <code>技术/前端</code>）挂在全局侧栏「音视频」下方，不做双层侧栏和常驻检查器，浏览卡片不堆标签，高密度整理切列表视图。</p>
+    </article>
+    <article class="note-card">
+      <h3>与项目内完全一致的详情舞台</h3>
+      <p>点击任意条目进入独立 <code>video-note-detail</code> / <code>audio-note-detail</code>：视频采用 16:9 画面 + 下方独立纸面控制条；音频采用真实峰值波形轨道；右侧多笔记 Tab 与按需停靠 AI 助手完全复用项目组件。</p>
+    </article>
+    <article class="note-card">
+      <h3>半自动状态流转与可撤回反馈</h3>
+      <p>打开播放自动进入「在看/在听」，进度 ≥ 92% 自动标记「已看/已听」并弹 Toast 一键撤回；重看已完成条目不会回退。视频详情页提供「跳至 95%」快捷按钮可直接体验。</p>
+    </article>
+    <article class="note-card">
+      <h3>项目解绑 vs 库内彻底删除</h3>
+      <p>从项目移除仅解除引用、保留音视频资产与笔记；库内删除前汇总关联项目、共享笔记与跨文档时间戳引用数量并二次确认，避免误删跨文档知识脉络。</p>
+    </article>
+  </section>
+
+  <script src="./mockup/icons.js"></script>
+  <script src="./mockup/data.js"></script>
+  <script src="./mockup/overlay.js"></script>
+  <script src="./mockup/library.js"></script>
+  <script src="./mockup/detail.js"></script>
+  <script src="./mockup/dialogs.js"></script>
+  <script src="./mockup/actions.js"></script>
+  <script src="./mockup/main.js"></script>
+</body>
+</html>

@@ -77,7 +77,7 @@ describe("VideoNoteTable.deleteVideoNote", () => {
     expect(VideoNoteTable.getVideoNoteById(db, note.id).transcript).toBe("自行转录");
   });
 
-  it("删除视频笔记时应清理卡片内容、聊天记录与索引清理调用", () => {
+  it("删除视频笔记释放正文持有并清理专属聊天与索引", () => {
     const videoNote = VideoNoteTable.createEmptyVideoNote(db, {
       type: "local",
       filePath: "/tmp/video.mp4",
@@ -133,16 +133,18 @@ describe("VideoNoteTable.deleteVideoNote", () => {
         .get(videoNote.id) as { count: number }
     ).count;
     const chatIds = ChatSessionTable.list(db, { scope: "video-note-chat" }).map(row => row.id);
-    const contentCount = (
-      db
-        .prepare("SELECT COUNT(*) as count FROM contents WHERE id IN (?, ?)")
-        .get(contentId1, contentId2) as { count: number }
-    ).count;
 
     expect(noteCount).toBe(0);
     expect(itemCount).toBe(0);
     expect(chatIds).toEqual(["chat-other"]);
-    expect(contentCount).toBe(0);
+    for (const id of [contentId1, contentId2]) {
+      expect(db.prepare("SELECT ref_count FROM contents WHERE id=?").get(id)).toEqual({
+        ref_count: 0,
+      });
+      expect(
+        db.prepare("SELECT content_id FROM content_pending_releases WHERE content_id=?").get(id)
+      ).toEqual({ content_id: id });
+    }
     expect(mockFns.cleanupVideoNoteArtifacts).toHaveBeenCalledWith(basename(db.name), videoNote.id);
   });
 });

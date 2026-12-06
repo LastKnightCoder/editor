@@ -38,6 +38,7 @@ import VideoNoteTable from "./tables/video-note";
 import VideoSourceTable from "./tables/video-source";
 import VideoNoteItemTable from "./tables/video-note-item";
 import AudioNoteTable from "./tables/audio-note";
+import MediaNoteLibraryTable from "./tables/media-note-library";
 import AudioNoteItemTable from "./tables/audio-note-item";
 import ContentTable, { CONTENT_RELEASE_GRACE_MS } from "./tables/content";
 import ContentLinkTable from "./tables/content-link";
@@ -257,7 +258,12 @@ class DatabaseModule implements Module {
     if (dbName) this.notifyDatabaseWrite(dbName, eventName);
   }
 
-  private notifyDatabaseWrite(dbName: string, eventName: string): void {
+  private notifyDatabaseWrite(
+    dbName: string,
+    eventName: string,
+    result?: unknown,
+    connectionId?: string
+  ): void {
     if (isScheduleWrite(eventName)) broadcastScheduleChange(dbName);
     if (/^vl-quiz:(create|update|delete)(-|$)/.test(eventName)) {
       broadcastDatabaseChange("vl-quiz:changed", dbName);
@@ -269,6 +275,22 @@ class DatabaseModule implements Module {
       )
     ) {
       broadcastDatabaseChange("pdf:changed", dbName);
+    }
+    if (
+      /^(create-empty-video-note|update-video-note|delete-video-note|update-video-note-.*|import-video-note-captions|video-note-item:(create|update|delete)|create-audio-note|delete-audio-note|update-audio-note-.*|audio-note-item:(create|update|delete)|video-source:relink-local|create-project|update-project|delete-project|add-root-project-item|add-child-project-item|add-ref-root-project-item|add-ref-child-project-item|remove-root-project-item|remove-child-project-item|delete-project-item|delete-project-items-not-in-any-project|project:mutate-document|move-project-tree-item|update-project-item|project-item:update-metadata|audio-note:find-or-create|media-note:(patch-meta|batch-update|record-open|rename-tag|delete-tag|delete-batch|link-to-project|relink-local|create-item|import-folder-items))$/.test(
+        eventName
+      )
+    ) {
+      broadcastDatabaseChange("media-note:changed", dbName, {
+        projectsChanged:
+          eventName === "media-note:delete-batch" || eventName === "media-note:link-to-project",
+      });
+    }
+    if (eventName === "media-note:record-progress" && connectionId) {
+      broadcastDatabaseChange("media-note:progress", dbName, {
+        progress: result,
+        connectionId,
+      });
     }
     for (const cb of this.databaseWriteCallbacks) {
       try {
@@ -399,6 +421,7 @@ class DatabaseModule implements Module {
       VideoSourceTable,
       AudioNoteItemTable,
       AudioNoteTable,
+      MediaNoteLibraryTable,
       ContentLinkTable,
       ComposeBoardTable,
       EntitySearchTable,
@@ -1031,6 +1054,7 @@ class DatabaseModule implements Module {
         const db = this.getDatabase(dbName);
         if (!db) throw new Error("No database found");
 
+        const commandConnectionId = this.commandConnection(dbName).connectionId;
         const call = trackDatabaseCall("调用", dbName, eventName);
         try {
           const res = await withPerfTrace(
@@ -1065,7 +1089,7 @@ class DatabaseModule implements Module {
           );
           // database 事件是主要 IPC 流量，计入速率统计供洪水检测（聚焦刷新风暴等）
           recordIpcCall(eventName, elapsedMs, true);
-          this.notifyDatabaseWrite(dbName, eventName);
+          this.notifyDatabaseWrite(dbName, eventName, res, commandConnectionId);
           return res;
         } catch (e) {
           const elapsedMs = call.failed();

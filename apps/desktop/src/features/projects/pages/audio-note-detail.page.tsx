@@ -12,6 +12,8 @@ const schema = createPageSchema({
   id: paramNumber(),
   audioNoteItemId: paramOptional(paramNumber()),
   title: paramOptional(paramString()),
+  resumeMs: paramOptional(paramNumber()),
+  resumeRequest: paramOptional(paramNumber()),
   chatId: paramOptional(paramString()),
 });
 

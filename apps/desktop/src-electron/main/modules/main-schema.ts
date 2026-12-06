@@ -32,6 +32,73 @@ const PDF_READING_STATUS_BACKFILL = `UPDATE pdfs SET reading_status = CASE
   WHEN page_count > 1 AND last_page >= page_count THEN 'done'
   ELSE 'reading' END`;
 
+const VIDEO_NOTE_META_COLUMNS = [
+  ["speakers", "TEXT DEFAULT ''"],
+  ["title", "TEXT NOT NULL DEFAULT ''"],
+  ["tags", "TEXT NOT NULL DEFAULT '[]'"],
+  [
+    "watch_status",
+    "TEXT NOT NULL DEFAULT 'unwatched' CHECK(watch_status IN ('unwatched','watching','done','archived'))",
+  ],
+  [
+    "prev_watch_status",
+    "TEXT NOT NULL DEFAULT 'watching' CHECK(prev_watch_status IN ('unwatched','watching','done'))",
+  ],
+  [
+    "auto_complete_suppressed",
+    "INTEGER NOT NULL DEFAULT 0 CHECK(auto_complete_suppressed IN (0,1))",
+  ],
+  ["author", "TEXT NOT NULL DEFAULT ''"],
+  ["venue", "TEXT NOT NULL DEFAULT ''"],
+  ["memo", "TEXT NOT NULL DEFAULT ''"],
+  ["duration_ms", "INTEGER"],
+  ["last_position_ms", "INTEGER NOT NULL DEFAULT 0"],
+  ["last_open_time", "INTEGER"],
+  ["cover_path", "TEXT NOT NULL DEFAULT ''"],
+  ["content_hash", "TEXT NOT NULL DEFAULT ''"],
+] as const;
+
+const AUDIO_NOTE_META_COLUMNS = [
+  ["title", "TEXT NOT NULL DEFAULT ''"],
+  ["tags", "TEXT NOT NULL DEFAULT '[]'"],
+  [
+    "watch_status",
+    "TEXT NOT NULL DEFAULT 'unwatched' CHECK(watch_status IN ('unwatched','watching','done','archived'))",
+  ],
+  [
+    "prev_watch_status",
+    "TEXT NOT NULL DEFAULT 'watching' CHECK(prev_watch_status IN ('unwatched','watching','done'))",
+  ],
+  [
+    "auto_complete_suppressed",
+    "INTEGER NOT NULL DEFAULT 0 CHECK(auto_complete_suppressed IN (0,1))",
+  ],
+  ["author", "TEXT NOT NULL DEFAULT ''"],
+  ["venue", "TEXT NOT NULL DEFAULT ''"],
+  ["memo", "TEXT NOT NULL DEFAULT ''"],
+  ["last_position_ms", "INTEGER NOT NULL DEFAULT 0"],
+  ["last_open_time", "INTEGER"],
+  ["content_hash", "TEXT NOT NULL DEFAULT ''"],
+] as const;
+
+const mediaTitleBackfillSql = (
+  table: "video_notes" | "audio_note_sources",
+  refType: "video-note" | "audio-note",
+  hasProjectItem: boolean
+) => {
+  const fromProject = hasProjectItem
+    ? `(SELECT NULLIF(TRIM(pi.title), '') FROM project_item pi WHERE pi.ref_id = ${table}.id AND (pi.ref_type = '${refType}' OR pi.project_item_type = '${refType}') ORDER BY pi.update_time DESC LIMIT 1),`
+    : "";
+  return `UPDATE ${table} SET title = COALESCE(
+    ${fromProject}
+    CASE WHEN json_valid(meta_info) THEN COALESCE(
+      NULLIF(TRIM(json_extract(meta_info, '$.title')), ''),
+      NULLIF(TRIM(json_extract(meta_info, '$.fileName')), '')
+    ) END,
+    ''
+  ) WHERE title = ''`;
+};
+
 const schemaHash = createHash("sha1").update(MAIN_SCHEMA_SQL).digest("hex");
 const independentRowIdTables = rowIdTables(MAIN_SCHEMA_SQL);
 
@@ -139,15 +206,41 @@ export function ensureMainSchema(db: Database.Database): void {
             ["cycle_round", "INTEGER"],
           ],
         ],
-        ["video_notes", [["speakers", "TEXT DEFAULT ''"]]],
+        ["video_notes", VIDEO_NOTE_META_COLUMNS],
+        ["audio_note_sources", AUDIO_NOTE_META_COLUMNS],
         ["pdfs", PDF_META_COLUMNS],
       ] as const) {
         if (!tables.some(entry => entry.name === table)) continue;
         const existing = db.pragma(`table_info(${table})`) as { name: string }[];
+        const hasProjectItem = tables.some(entry => entry.name === "project_item");
         for (const [name, definition] of columns) {
           if (existing.some(column => column.name === name)) continue;
           db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
           if (table === "pdfs" && name === "reading_status") db.exec(PDF_READING_STATUS_BACKFILL);
+          if (table === "video_notes" && name === "title") {
+            db.exec(mediaTitleBackfillSql("video_notes", "video-note", hasProjectItem));
+          }
+          if (table === "audio_note_sources" && name === "title") {
+            db.exec(mediaTitleBackfillSql("audio_note_sources", "audio-note", hasProjectItem));
+          }
+          if (
+            table === "video_notes" &&
+            name === "watch_status" &&
+            tables.some(entry => entry.name === "video_note_item")
+          ) {
+            db.exec(
+              "UPDATE video_notes SET watch_status = 'watching' WHERE EXISTS (SELECT 1 FROM video_note_item vni WHERE vni.video_note_id = video_notes.id)"
+            );
+          }
+          if (
+            table === "audio_note_sources" &&
+            name === "watch_status" &&
+            tables.some(entry => entry.name === "audio_note_entries")
+          ) {
+            db.exec(
+              "UPDATE audio_note_sources SET watch_status = 'watching' WHERE EXISTS (SELECT 1 FROM audio_note_entries ane WHERE ane.source_id = audio_note_sources.id)"
+            );
+          }
         }
       }
       const logExists = db

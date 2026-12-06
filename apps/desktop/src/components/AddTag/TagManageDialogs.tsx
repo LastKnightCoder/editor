@@ -13,7 +13,7 @@ export interface TagManageTarget {
 }
 
 interface CommonProps {
-  entity: "card" | "article" | "todo" | "pdf";
+  entity: "card" | "article" | "todo" | "pdf" | "media-note";
   hierarchical: boolean;
 }
 

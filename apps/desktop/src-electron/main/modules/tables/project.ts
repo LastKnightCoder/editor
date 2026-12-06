@@ -36,8 +36,6 @@ import {
 } from "../collaboration/content-sessions";
 import CardTable from "./card";
 import ArticleTable from "./article";
-import VideoNoteTable from "./video-note";
-import AudioNoteTable from "./audio-note";
 import WhiteboardContentTable from "./white-board-content";
 import {
   collectProjectItemSubtreeIds,
@@ -445,7 +443,11 @@ export default class ProjectTable {
     };
   }
 
-  static updateProjectItemDirectory(db: Database.Database, item: ProjectItem): ProjectItem | null {
+  static updateProjectItemDirectory(
+    db: Database.Database,
+    item: ProjectItem,
+    ctx: CommandContext = fallbackCommandContext
+  ): ProjectItem | null {
     const now = Date.now();
     db.prepare(
       "UPDATE project_item SET update_time = ?, children = ?, parents = ?, projects = ? WHERE id = ?"
@@ -457,7 +459,7 @@ export default class ProjectTable {
       item.id
     );
     Operation.insertOperation(db, "project-item", "update", item.id, now);
-    this.broadcastProjectItemUpdated(db, item, fallbackCommandContext);
+    this.broadcastProjectItemUpdated(db, item, ctx);
     return this.getProjectItem(db, item.id);
   }
 
@@ -492,6 +494,47 @@ export default class ProjectTable {
     return this.itemOwnership(db).deleteItem(id, options.deferContent ? "deferred" : "immediate");
   }
 
+  /** 删除库内媒体的项目入口，子文档提升到原挂载位置，保留其正文与其他挂载。 */
+  static removeMediaNoteItem(
+    db: Database.Database,
+    id: number,
+    ctx: CommandContext = fallbackCommandContext
+  ): void {
+    db.transaction(() => {
+      const item = this.getProjectItem(db, id);
+      if (!item) return;
+      const children = item.children.filter(
+        child => child !== id && this.getProjectItem(db, child)
+      );
+      const replace = (ids: number[]) => [
+        ...new Set(ids.flatMap(child => (child === id ? children : [child]))),
+      ];
+      const parentIds: number[] = [];
+      for (const project of this.getAllProjects(db)) {
+        if (!project.children.includes(id)) continue;
+        this.updateProject(db, { ...project, children: replace(project.children) });
+      }
+      for (const parent of this.getAllProjectItems(db)) {
+        if (parent.id === id || !parent.children.includes(id)) continue;
+        parentIds.push(parent.id);
+        this.updateProjectItemDirectory(db, { ...parent, children: replace(parent.children) }, ctx);
+      }
+      for (const childId of children) {
+        const child = this.getProjectItem(db, childId);
+        if (!child) continue;
+        this.updateProjectItemDirectory(
+          db,
+          {
+            ...child,
+            parents: [...new Set([...child.parents.filter(parent => parent !== id), ...parentIds])],
+          },
+          ctx
+        );
+      }
+      this.deleteProjectItem(db, id);
+    })();
+  }
+
   private static removeProjectItemRow(db: Database.Database, id: number): boolean {
     const deleted = db.prepare("DELETE FROM project_item WHERE id = ?").run(id).changes > 0;
     if (deleted) ContentIdentityTable.retire(db, "project-item", id);
@@ -499,12 +542,7 @@ export default class ProjectTable {
   }
 
   private static cleanupDeletedItem(db: Database.Database, item: ProjectItem): void {
-    if (item.projectItemType === EProjectItemType.VideoNote) {
-      VideoNoteTable.deleteVideoNote(db, item.refId);
-    }
-    if (item.projectItemType === EProjectItemType.AudioNote) {
-      AudioNoteTable.remove(db, item.refId);
-    }
+    // 音视频已独立为一级库，项目内删除只解绑 project_item 引用，不级联删除底层音视频与笔记
     if (item.projectItemType === EProjectItemType.Whiteboard && item.whiteboardContentId) {
       WhiteboardContentTable.deleteWhiteboard(db, item.whiteboardContentId);
     }

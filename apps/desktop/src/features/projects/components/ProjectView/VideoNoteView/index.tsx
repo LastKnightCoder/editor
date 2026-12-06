@@ -34,6 +34,8 @@ import {
   getVideoNoteById,
   updateVideoNoteSpeakerAssignments,
 } from "@/commands";
+import { useMediaNoteEntry } from "@/components/MediaNote/libraryQueries";
+import { useMediaPlaybackTracking } from "@/components/MediaNote/useMediaPlaybackTracking";
 import type { TranscriptSegment, VideoNote } from "@/types";
 import { useVideoProviderName } from "@/hooks/useVideoProviders";
 import { useShellStore } from "@/app/shellStore";
@@ -130,6 +132,10 @@ interface VideoNoteViewProps {
   initialNoteItemId?: number;
   /** 嵌入时画布上正在播放的视频元素 */
   externalVideoElement?: HTMLVideoElement | null;
+  /** 独立页面传入 "video-note-detail" 以跳过项目树联动；默认 "project-detail" */
+  pageKey?: string;
+  /** 顶栏右侧附加轻入口（如独立详情页的状态/标签/信息胶囊） */
+  headerExtra?: ReactNode;
 }
 
 const VideoNoteView = ({
@@ -139,6 +145,8 @@ const VideoNoteView = ({
   embeddedTitle,
   initialNoteItemId,
   externalVideoElement = null,
+  pageKey = "project-detail",
+  headerExtra,
 }: VideoNoteViewProps) => {
   const { t } = useProjectVideoI18n();
   const mainDbName = useSettingStore(state => state.setting.database.active);
@@ -146,6 +154,8 @@ const VideoNoteView = ({
     id: number;
     itemId?: number;
     chatId?: string;
+    resumeMs?: number;
+    resumeRequest?: number;
     videoNoteItemId?: number;
   }>();
   const { navigator } = usePage();
@@ -159,6 +169,13 @@ const VideoNoteView = ({
   const [videoNote, setVideoNote] = useState<VideoNote | null>(null);
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState("");
+  const { data: libraryEntry } = useMediaNoteEntry(
+    embedded ? null : { kind: "video", id: videoNoteId }
+  );
+  const displayTitle =
+    (embedded ? embeddedTitle : libraryEntry?.title || title || embeddedTitle) ||
+    videoNote?.description ||
+    t("video.untitled");
   const [ebookOpen, setEbookOpen] = useState(false);
   const providerName = useVideoProviderName(videoNote?.metaInfo.type);
 
@@ -167,10 +184,15 @@ const VideoNoteView = ({
   );
   const chatOpen = useShellStore(s => s.assistView === "chat");
   useEffect(() => {
-    if (embedded || !params.chatId || params.itemId !== activeProjectItemId) return;
+    if (
+      embedded ||
+      !params.chatId ||
+      (pageKey === "project-detail" && params.itemId !== activeProjectItemId)
+    )
+      return;
     openChatSessionInDock(params.chatId, mainDbName);
-    navigator.push("project-detail", { ...params, chatId: undefined });
-  }, [embedded, params, activeProjectItemId, navigator, mainDbName]);
+    navigator.push(pageKey, { ...params, chatId: undefined });
+  }, [embedded, params, pageKey, activeProjectItemId, navigator, mainDbName]);
   const [subtitleMounted, setSubtitleMounted] = useLocalStorageState<boolean>(
     `video_note_subtitle_mounted_${videoNoteId}`,
     { defaultValue: false }
@@ -188,13 +210,13 @@ const VideoNoteView = ({
   // 条目区放不下两栏：临时收起项目文档树（按「收起后能否放下」判断，避免来回切换）
   const setTreeAutoCollapse = useProjectTreeStore(s => s.setAutoCollapse);
   useEffect(() => {
-    if (!containerWidth || embedded) return;
+    if (!containerWidth || embedded || pageKey !== "project-detail") return;
     setTreeAutoCollapse(containerWidth - readTreeWidth() < TWO_COLUMNS_MIN);
-  }, [containerWidth, setTreeAutoCollapse, embedded]);
+  }, [containerWidth, setTreeAutoCollapse, embedded, pageKey]);
   useEffect(() => {
-    if (embedded) return;
+    if (embedded || pageKey !== "project-detail") return;
     return () => setTreeAutoCollapse(false);
-  }, [embedded, setTreeAutoCollapse]);
+  }, [embedded, pageKey, setTreeAutoCollapse]);
 
   useEffect(() => {
     let cancelled = false;
@@ -216,15 +238,26 @@ const VideoNoteView = ({
   }, [videoNoteId]);
 
   useEffect(() => {
-    if (embedded) return setTitle(embeddedTitle ?? "");
+    let cancelled = false;
+    if (embedded || pageKey !== "project-detail") {
+      setTitle(embeddedTitle ?? "");
+      return;
+    }
     if (!activeProjectItemId) {
       setTitle("");
       return;
     }
     getProjectItemById(activeProjectItemId)
-      .then(item => setTitle(item?.title || ""))
-      .catch(() => setTitle(""));
-  }, [activeProjectItemId, embedded, embeddedTitle]);
+      .then(item => {
+        if (!cancelled) setTitle(item?.title || "");
+      })
+      .catch(() => {
+        if (!cancelled) setTitle("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProjectItemId, embedded, embeddedTitle, pageKey, videoNoteId]);
 
   // 嵌入时画面在画布上，不解析、不缓存播放源
   const source = useVideoNoteSource(embedded ? undefined : videoNote?.metaInfo);
@@ -276,9 +309,19 @@ const VideoNoteView = ({
     onSubtitleImported: () => setSubtitleMounted(true),
     refineSegments: speakerState.refineSegments,
   });
+  const [trackedVideoEl, setTrackedVideoEl] = useState<HTMLVideoElement | null>(null);
   const handleVideoElement = useCallback((element: HTMLVideoElement | null) => {
     videoElementRef.current = element;
+    setTrackedVideoEl(element);
   }, []);
+  useMediaPlaybackTracking({
+    kind: "video",
+    id: videoNoteId,
+    mediaElement: embedded ? externalVideoElement : trackedVideoEl,
+    enabled: !embedded && libraryEntry !== null,
+    resumeMs: params.resumeMs,
+    resumeRequest: params.resumeRequest,
+  });
   const videoController = useMemo(
     () =>
       new VideoController(
@@ -289,7 +332,7 @@ const VideoNoteView = ({
   );
   const { stamp } = useVideoPageSource({
     videoNoteId,
-    videoTitle: title || videoNote?.description || "",
+    videoTitle: displayTitle,
     metaInfo: videoNote?.metaInfo,
     controller: videoController,
     getVideoElement: () => videoElementRef.current,
@@ -319,9 +362,7 @@ const VideoNoteView = ({
     return videoNote.transcriptSegments?.map(item => item.text).join(" ") ?? "";
   }, [videoNote]);
 
-  const contextPageKey = embedded
-    ? (navigator.current()?.key ?? "whiteboard-detail")
-    : "project-detail";
+  const contextPageKey = embedded ? (navigator.current()?.key ?? "whiteboard-detail") : pageKey;
   const pageChatContext = useMemo<ActivePageChatContext>(
     () => ({
       pageKey: contextPageKey,
@@ -330,12 +371,12 @@ const VideoNoteView = ({
       lineageNode: { kind: "video-note", id: videoNoteId },
       kind: "video",
       entityId: videoNoteId,
-      title: title || projectVideoT("video.untitled"),
-      badgeLabel: title || projectVideoT("video.untitled"),
+      title: displayTitle,
+      badgeLabel: displayTitle,
       buildTurnContext: () =>
-        `<active_media media="video" noteId="${videoNoteId}" title="${title || ""}" transcriptLength="${transcriptText.length}" />\n用户当前正在查看这段视频笔记（media="video", noteId=${videoNoteId}）。需要搜索或读取转录原文时请调用 search_media_transcript / read_media_transcript_range 并传入 media="video", noteId=${videoNoteId}，回答尽量给出对应时间段。`,
+        `<active_media media="video" noteId="${videoNoteId}" title="${displayTitle}" transcriptLength="${transcriptText.length}" />\n用户当前正在查看这段视频笔记（media="video", noteId=${videoNoteId}）。需要搜索或读取转录原文时请调用 search_media_transcript / read_media_transcript_range 并传入 media="video", noteId=${videoNoteId}，回答尽量给出对应时间段。`,
     }),
-    [contextPageKey, mainDbName, videoNoteId, title, transcriptText.length]
+    [contextPageKey, mainDbName, videoNoteId, displayTitle, transcriptText.length]
   );
   useActivePageChatContext(pageChatContext, chatContextActive, embedded ? 1 : 0);
 
@@ -394,7 +435,7 @@ const VideoNoteView = ({
 
   if (loading) return <Loading minHeight={0} />;
 
-  if (!videoNote) {
+  if (!videoNote || (!embedded && libraryEntry === null)) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-8 text-center">
         <Video className="text-ink-3 size-6" strokeWidth={1.5} />
@@ -405,8 +446,6 @@ const VideoNoteView = ({
   }
 
   const hasSegments = !!videoNote.transcriptSegments?.length;
-  const displayTitle = title || videoNote.description || t("video.untitled");
-  const exportTitle = title || videoNote.description || "未命名视频";
 
   const moreMenuItems: MenuEntryList = [
     { key: "options", label: t("menu.options"), disabled: transcription.isTranscribing },
@@ -500,6 +539,7 @@ const VideoNoteView = ({
           meta={meta}
           actions={
             <>
+              {headerExtra}
               <Tooltip
                 content={chatOpen ? t("chat.collapseShortcut") : t("chat.expandShortcut")}
                 placement="bottom"
@@ -620,7 +660,7 @@ const VideoNoteView = ({
         onClose={() => setEbookOpen(false)}
         videoNoteId={videoNoteId}
         transcript={transcriptText}
-        videoTitle={exportTitle}
+        videoTitle={displayTitle}
         videoDescription={videoNote.description || ""}
         provider={ebookLLM.provider}
         model={ebookLLM.model}

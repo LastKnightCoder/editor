@@ -42,5 +42,9 @@
   "amount.pdf_other": "{{amount}} PDFs",
   "delete.pdf": "This tag will be removed from all PDFs. The files will remain.",
   "delete.pdfTree": "This tag and its child tags will be removed from all PDFs. The files will remain.",
+  "amount.media-note_one": "{{amount}} media note",
+  "amount.media-note_other": "{{amount}} media notes",
+  "delete.media-note": "This tag will be removed from all media notes. The files and notes will remain.",
+  "delete.media-noteTree": "This tag and its child tags will be removed from all media notes. The files and notes will remain.",
   "child.menu": "New child tag…"
 }

@@ -132,3 +132,7 @@ CREATE INDEX IF NOT EXISTS idx_reminder_delivery_owner ON reminder_delivery(owne
 CREATE INDEX IF NOT EXISTS idx_reminder_delivery_snooze ON reminder_delivery(status, snooze_until);
 CREATE INDEX IF NOT EXISTS idx_document_reminder_delivery_owner ON document_reminder_delivery(owner_id);
 CREATE INDEX IF NOT EXISTS idx_document_reminder_delivery_snooze ON document_reminder_delivery(status, snooze_until);
+CREATE INDEX IF NOT EXISTS idx_video_notes_status_open ON video_notes(watch_status, last_open_time);
+CREATE INDEX IF NOT EXISTS idx_video_notes_content_hash ON video_notes(content_hash) WHERE content_hash != '';
+CREATE INDEX IF NOT EXISTS idx_audio_note_sources_status_open ON audio_note_sources(watch_status, last_open_time);
+CREATE INDEX IF NOT EXISTS idx_audio_note_sources_content_hash ON audio_note_sources(content_hash) WHERE content_hash != '';

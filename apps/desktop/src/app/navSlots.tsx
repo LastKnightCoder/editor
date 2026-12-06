@@ -26,6 +26,8 @@ import { WhiteboardNavTags } from "@/features/whiteboards/components/WhiteboardN
 import { useWhiteboardNavHasContent } from "@/features/whiteboards/queries";
 import { PdfsNavTags } from "@/features/pdfs/components/PdfsNav";
 import { usePdfTagTree } from "@/features/pdfs/queries";
+import { MediaNotesNavTags } from "@/features/media-notes/components/MediaNotesNav";
+import { useMediaNoteTagTree } from "@/features/media-notes/queries";
 import { ChatNavSessions, useChatNavHasContent } from "@/features/chat/components/ChatNav";
 import useCollaborationStore from "@/stores/useCollaborationStore";
 import type { NavItemBadge, NavItemChildren } from "./navigation";
@@ -100,6 +102,12 @@ export const NAV_CHILDREN_SLOTS: Record<NavItemChildren, NavChildrenSlot> = {
     selected: params => Boolean(params.id),
     parentResets: true,
   },
+  // 音视频：层级标签树，结构与 PDF 一致
+  "media-note-tags": {
+    Component: MediaNotesNavTags,
+    selected: params => Boolean(params.id),
+    parentResets: true,
+  },
   // AI 对话：id 为空 = 新对话空态；已在对话页再点父项回到新对话
   "chat-sessions": {
     Component: ChatNavSessions,
@@ -119,6 +127,8 @@ export function useNavChildrenContent(): Record<NavItemChildren, boolean> {
   const hasArticleTags = useArticleTagCounts().tags.length > 0;
   const pdfTags = usePdfTagTree();
   const hasPdfTags = pdfTags.hasFiles || pdfTags.tree.length > 0;
+  const mediaTags = useMediaNoteTagTree();
+  const hasMediaTags = mediaTags.hasItems || mediaTags.tree.length > 0;
   return {
     "collaboration-sessions": hasSessions,
     "todo-groups": hasTodoGroups,
@@ -127,6 +137,7 @@ export function useNavChildrenContent(): Record<NavItemChildren, boolean> {
     "diary-tags": hasDiary,
     "whiteboard-tags": hasWhiteboardTags,
     "pdf-tags": hasPdfTags,
+    "media-note-tags": hasMediaTags,
     "chat-sessions": hasChats,
   };
 }

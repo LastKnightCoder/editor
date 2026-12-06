@@ -1,4 +1,6 @@
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
+import log from "electron-log";
+import { asynchronousDatabaseCommand } from "../database-command";
 import Database from "better-sqlite3";
 import { basename } from "node:path";
 import type { AudioNote, TranscriptSegment } from "@/types";
@@ -50,7 +52,9 @@ export default class AudioNoteTable {
       "update-audio-note-insights": this.updateInsights.bind(this),
       "update-audio-note-speaker-assignments": this.updateSpeakerAssignments.bind(this),
       "edit-audio-note-transcript-segment": this.editTranscriptSegment.bind(this),
-      "delete-audio-note": this.remove.bind(this),
+      "delete-audio-note": asynchronousDatabaseCommand(
+        async (db: Database.Database, id: number, ctx: CommandContext) => this.remove(db, id, ctx)
+      ),
       "audio-note:reference": this.reference.bind(this),
       "audio-note:find-or-create": this.findOrCreate.bind(this),
     };
@@ -203,16 +207,29 @@ export default class AudioNoteTable {
   static remove(
     db: Database.Database,
     id: number,
-    ctx: CommandContext = fallbackCommandContext
+    ctx: CommandContext = fallbackCommandContext,
+    afterCommit: (effect: () => void) => void = effect => effect()
   ): number {
-    AudioNoteItemTable.removeByAudioNoteId(db, id);
-    ChatSessionTable.removeByDomain(db, "audio-note-chat", String(id));
-    EntityLineageTable.removeFromSrc(db, { kind: "audio-note", id }, "discussed_in");
-    audioNoteIndexQueue.cleanupVideoNoteArtifacts(basename(db.name), id);
-    const result = db.prepare(`DELETE FROM audio_note_sources WHERE id = ?`).run(id);
-    Operation.insertOperation(db, "audio-note", "delete", id, Date.now());
-    if (result.changes > 0)
-      ctx.broadcastAll("audio-note:deleted", { databaseName: basename(db.name), audioNoteId: id });
-    return result.changes;
+    const deleted = db.transaction(() => {
+      AudioNoteItemTable.removeByAudioNoteId(db, id);
+      ChatSessionTable.removeByDomain(db, "audio-note-chat", String(id));
+      EntityLineageTable.removeFromSrc(db, { kind: "audio-note", id }, "discussed_in");
+      const result = db.prepare("DELETE FROM audio_note_sources WHERE id = ?").run(id);
+      if (result.changes > 0) Operation.insertOperation(db, "audio-note", "delete", id, Date.now());
+      return result.changes;
+    })();
+    if (deleted > 0)
+      afterCommit(() => {
+        try {
+          audioNoteIndexQueue.cleanupVideoNoteArtifacts(basename(db.name), id);
+        } catch (error) {
+          log.warn("[audio-note] committed deletion index cleanup failed", error);
+        }
+        ctx.broadcastAll("audio-note:deleted", {
+          databaseName: basename(db.name),
+          audioNoteId: id,
+        });
+      });
+    return deleted;
   }
 }

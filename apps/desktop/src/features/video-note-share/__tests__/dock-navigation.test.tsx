@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { VideoSourceStatus } from "@/types/video-source";
 import { useShellStore } from "@/app/shellStore";
 import { openVideoDock } from "../videoDock";
+import { rememberDatabaseConnection } from "@/services/command-context";
 import { openVideoPage } from "@/editor-extensions/video-ref/openVideoPage";
 import { VideoDock } from "../components/VideoDock";
 import { videoNoteShareTranslator } from "../i18n";
@@ -101,6 +102,7 @@ class Channel {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  rememberDatabaseConnection({ databaseName: "library", connectionId: "original" });
   wire.main = true;
   wire.posted = [];
   wire.resolved = {
@@ -359,4 +361,21 @@ it("无项目挂载的音频仍打开笔记页并在播放器登记后定位", a
   );
   expect(seekTo.mock.calls[0][0]).toBe(12);
   expect(selectNote).toHaveBeenCalledWith(23);
+});
+
+it("同名资料库连接替换后丢弃尚未返回的来源查询，不导航旧本地编号", async () => {
+  let release!: (status: VideoSourceStatus[]) => void;
+  wire.status.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        release = resolve;
+      })
+  );
+  const pending = openVideoPage(source, 37);
+  rememberDatabaseConnection({ databaseName: "library", connectionId: "replacement" });
+  const status = wire.resolved.status;
+  if (!status || status.state !== "available") throw new Error("来源状态夹具缺失");
+  release([{ ...status, place: null }]);
+  await pending;
+  expect(wire.opened).not.toHaveBeenCalled();
 });

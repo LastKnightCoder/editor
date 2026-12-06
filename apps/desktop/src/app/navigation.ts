@@ -16,6 +16,7 @@ import {
   Layers,
   FileText,
   BookMarked,
+  Clapperboard,
   Footprints,
   Presentation,
   PenLine,
@@ -59,6 +60,7 @@ export type NavItemChildren =
   | "diary-tags"
   | "whiteboard-tags"
   | "pdf-tags"
+  | "media-note-tags"
   | "chat-sessions";
 
 export interface NavItem<Icon = PluginSidebarIcon> {
@@ -206,6 +208,14 @@ export const NAV_SECTIONS: NavSection<LucideIcon>[] = [
         icon: BookMarked,
         children: "pdf-tags",
       }, // features/pdfs（文档墙 + 列表排布）
+      {
+        key: "media-notes",
+        get label() {
+          return appTranslator.t("nav.media-notes");
+        },
+        icon: Clapperboard,
+        children: "media-note-tags",
+      }, // features/media-notes（独立音视频笔记库）
       {
         key: "walk",
         get label() {

@@ -238,8 +238,27 @@ CREATE TABLE IF NOT EXISTS video_notes (
         update_time INTEGER NOT NULL,
         meta_info TEXT NOT NULL,
         description TEXT DEFAULT '',
-        transcript TEXT DEFAULT ''
-      , transcript_segments TEXT DEFAULT '', transcript_word_segments TEXT DEFAULT '', summary TEXT DEFAULT '', highlights TEXT DEFAULT '[]', insights TEXT DEFAULT '', speakers TEXT DEFAULT '');
+        transcript TEXT DEFAULT '',
+        transcript_segments TEXT DEFAULT '',
+        transcript_word_segments TEXT DEFAULT '',
+        summary TEXT DEFAULT '',
+        highlights TEXT DEFAULT '[]',
+        insights TEXT DEFAULT '',
+        speakers TEXT DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        tags TEXT NOT NULL DEFAULT '[]',
+        watch_status TEXT NOT NULL DEFAULT 'unwatched' CHECK(watch_status IN ('unwatched','watching','done','archived')),
+        prev_watch_status TEXT NOT NULL DEFAULT 'watching' CHECK(prev_watch_status IN ('unwatched','watching','done')),
+        auto_complete_suppressed INTEGER NOT NULL DEFAULT 0 CHECK(auto_complete_suppressed IN (0,1)),
+        author TEXT NOT NULL DEFAULT '',
+        venue TEXT NOT NULL DEFAULT '',
+        memo TEXT NOT NULL DEFAULT '',
+        duration_ms INTEGER,
+        last_position_ms INTEGER NOT NULL DEFAULT 0,
+        last_open_time INTEGER,
+        cover_path TEXT NOT NULL DEFAULT '',
+        content_hash TEXT NOT NULL DEFAULT ''
+      );
 CREATE TABLE IF NOT EXISTS audio_note_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         create_time INTEGER NOT NULL,
@@ -258,7 +277,18 @@ CREATE TABLE IF NOT EXISTS audio_note_sources (
         transcript_segments TEXT DEFAULT '',
         transcript_word_segments TEXT DEFAULT '',
         speakers TEXT DEFAULT '',
-        insights TEXT DEFAULT ''
+        insights TEXT DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        tags TEXT NOT NULL DEFAULT '[]',
+        watch_status TEXT NOT NULL DEFAULT 'unwatched' CHECK(watch_status IN ('unwatched','watching','done','archived')),
+        prev_watch_status TEXT NOT NULL DEFAULT 'watching' CHECK(prev_watch_status IN ('unwatched','watching','done')),
+        auto_complete_suppressed INTEGER NOT NULL DEFAULT 0 CHECK(auto_complete_suppressed IN (0,1)),
+        author TEXT NOT NULL DEFAULT '',
+        venue TEXT NOT NULL DEFAULT '',
+        memo TEXT NOT NULL DEFAULT '',
+        last_position_ms INTEGER NOT NULL DEFAULT 0,
+        last_open_time INTEGER,
+        content_hash TEXT NOT NULL DEFAULT ''
       );
 
 CREATE TABLE IF NOT EXISTS content_contract_definitions (
@@ -2123,6 +2153,10 @@ CREATE INDEX IF NOT EXISTS idx_reminder_delivery_owner ON reminder_delivery(owne
 CREATE INDEX IF NOT EXISTS idx_reminder_delivery_snooze ON reminder_delivery(status, snooze_until);
 CREATE INDEX IF NOT EXISTS idx_document_reminder_delivery_owner ON document_reminder_delivery(owner_id);
 CREATE INDEX IF NOT EXISTS idx_document_reminder_delivery_snooze ON document_reminder_delivery(status, snooze_until);
+CREATE INDEX IF NOT EXISTS idx_video_notes_status_open ON video_notes(watch_status, last_open_time);
+CREATE INDEX IF NOT EXISTS idx_video_notes_content_hash ON video_notes(content_hash) WHERE content_hash != '';
+CREATE INDEX IF NOT EXISTS idx_audio_note_sources_status_open ON audio_note_sources(watch_status, last_open_time);
+CREATE INDEX IF NOT EXISTS idx_audio_note_sources_content_hash ON audio_note_sources(content_hash) WHERE content_hash != '';
 
 -- 物理删除即退役稳定身份，数值主键和创建时间同时复用也不能误读新实体。
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_white_board_contents_delete

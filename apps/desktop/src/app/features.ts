@@ -29,7 +29,7 @@ export const FEATURE_PRESETS: readonly FeaturePreset[] = [
   {
     id: "learning",
     labelKey: "preset.learning",
-    features: ["cards", "pdfs", "vibe-learning", "review", "walk"],
+    features: ["cards", "pdfs", "media-notes", "vibe-learning", "review", "walk"],
   },
   {
     id: "planning",

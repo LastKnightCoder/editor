@@ -3,6 +3,8 @@ import { useState, useEffect } from "react";
 import EditProject from "../EditProjectItem";
 
 import { getProjectItemById } from "@/commands";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import useSettingStore from "@/stores/useSettingStore";
 import { EProjectItemType, ProjectItem } from "@/types";
 import { useProjectContext } from "../ProjectContext";
 import VideoNoteView from "../VideoNoteView";
@@ -13,17 +15,25 @@ import TableProjectItemView from "../TableProjectItemView";
 import PdfProjectItemView from "../PdfProjectItemView";
 import { toast } from "@tau/ui";
 
+const itemCommands = { getProjectItemById };
+
 const EditProjectView = () => {
   const { itemId: activeProjectItemId } = useProjectContext();
 
-  const [projectItem, setProjectItem] = useState<ProjectItem | null>(null);
+  const database = useSettingStore(state => state.setting.database.active);
+  const { commands, connectionId } = useDatabaseCommands(itemCommands, database);
+  const [loaded, setLoaded] = useState<{ item: ProjectItem | null; connectionId?: string }>({
+    item: null,
+  });
+  const projectItem = loaded.connectionId === connectionId ? loaded.item : null;
 
   useEffect(() => {
     let active = true;
     if (activeProjectItemId) {
-      getProjectItemById(activeProjectItemId)
+      commands
+        .getProjectItemById(activeProjectItemId)
         .then(item => {
-          if (active) setProjectItem(item);
+          if (active) setLoaded({ item, connectionId });
         })
         .catch(e => {
           if (!active) return;
@@ -34,16 +44,16 @@ const EditProjectView = () => {
 
     return () => {
       active = false;
-      setProjectItem(null);
+      setLoaded({ item: null });
     };
-  }, [activeProjectItemId]);
+  }, [activeProjectItemId, commands, connectionId]);
 
   if (!projectItem || projectItem.id !== activeProjectItemId) return null;
 
   if (projectItem.projectItemType === EProjectItemType.VideoNote) {
     return (
       <div className="h-full w-full">
-        <VideoNoteView key={projectItem.id} videoNoteId={projectItem.refId} />
+        <VideoNoteView key={`${projectItem.id}:${connectionId}`} videoNoteId={projectItem.refId} />
       </div>
     );
   }
@@ -51,7 +61,7 @@ const EditProjectView = () => {
   if (projectItem.projectItemType === EProjectItemType.AudioNote) {
     return (
       <div className="h-full w-full">
-        <AudioNoteView key={projectItem.id} audioNoteId={projectItem.refId} />
+        <AudioNoteView key={`${projectItem.id}:${connectionId}`} audioNoteId={projectItem.refId} />
       </div>
     );
   }

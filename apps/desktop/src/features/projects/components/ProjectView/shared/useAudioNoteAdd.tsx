@@ -8,7 +8,7 @@ import { audioProjectItem, pickLocalAudioProjectItem } from "./audioNoteItem";
 import { desktopI18n } from "@/app/i18n/runtime";
 import { projectAudioT } from "../AudioNoteView/binding";
 import useSettingStore from "@/stores/useSettingStore";
-import { recordingKey, useRecordingSession } from "../AudioNoteView/recordingSession";
+import { recordingKey, useRecordingSession } from "@/components/MediaNote/recordingSession";
 
 type AddItem = (item: CreateProjectItem) => unknown;
 

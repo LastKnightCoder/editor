@@ -38,5 +38,8 @@
   "amount.pdf": "{{amount}} 份 PDF",
   "delete.pdf": "標籤將從所有 PDF 移除，檔案本身不受影響。",
   "delete.pdfTree": "標籤及子標籤將從所有 PDF 移除，檔案本身不受影響。",
+  "amount.media-note": "{{amount}} 則音訊與影片",
+  "delete.media-note": "標籤將從所有音訊與影片移除，檔案與筆記不受影響。",
+  "delete.media-noteTree": "標籤及子標籤將從所有音訊與影片移除，檔案與筆記不受影響。",
   "child.menu": "新增子標籤…"
 }

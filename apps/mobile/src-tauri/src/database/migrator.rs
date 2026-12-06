@@ -239,6 +239,55 @@ const PDF_READING_STATUS_BACKFILL: &str = "UPDATE pdfs SET reading_status = CASE
     WHEN page_count > 1 AND last_page >= page_count THEN 'done' \
     ELSE 'reading' END";
 
+const VIDEO_NOTE_META_COLUMNS: &[(&str, &str)] = &[
+    ("speakers", "TEXT DEFAULT ''"),
+    ("title", "TEXT NOT NULL DEFAULT ''"),
+    ("tags", "TEXT NOT NULL DEFAULT '[]'"),
+    (
+        "watch_status",
+        "TEXT NOT NULL DEFAULT 'unwatched' CHECK(watch_status IN ('unwatched','watching','done','archived'))",
+    ),
+    (
+        "prev_watch_status",
+        "TEXT NOT NULL DEFAULT 'watching' CHECK(prev_watch_status IN ('unwatched','watching','done'))",
+    ),
+    (
+        "auto_complete_suppressed",
+        "INTEGER NOT NULL DEFAULT 0 CHECK(auto_complete_suppressed IN (0,1))",
+    ),
+    ("author", "TEXT NOT NULL DEFAULT ''"),
+    ("venue", "TEXT NOT NULL DEFAULT ''"),
+    ("memo", "TEXT NOT NULL DEFAULT ''"),
+    ("duration_ms", "INTEGER"),
+    ("last_position_ms", "INTEGER NOT NULL DEFAULT 0"),
+    ("last_open_time", "INTEGER"),
+    ("cover_path", "TEXT NOT NULL DEFAULT ''"),
+    ("content_hash", "TEXT NOT NULL DEFAULT ''"),
+];
+
+const AUDIO_NOTE_META_COLUMNS: &[(&str, &str)] = &[
+    ("title", "TEXT NOT NULL DEFAULT ''"),
+    ("tags", "TEXT NOT NULL DEFAULT '[]'"),
+    (
+        "watch_status",
+        "TEXT NOT NULL DEFAULT 'unwatched' CHECK(watch_status IN ('unwatched','watching','done','archived'))",
+    ),
+    (
+        "prev_watch_status",
+        "TEXT NOT NULL DEFAULT 'watching' CHECK(prev_watch_status IN ('unwatched','watching','done'))",
+    ),
+    (
+        "auto_complete_suppressed",
+        "INTEGER NOT NULL DEFAULT 0 CHECK(auto_complete_suppressed IN (0,1))",
+    ),
+    ("author", "TEXT NOT NULL DEFAULT ''"),
+    ("venue", "TEXT NOT NULL DEFAULT ''"),
+    ("memo", "TEXT NOT NULL DEFAULT ''"),
+    ("last_position_ms", "INTEGER NOT NULL DEFAULT 0"),
+    ("last_open_time", "INTEGER"),
+    ("content_hash", "TEXT NOT NULL DEFAULT ''"),
+];
+
 pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "
@@ -323,7 +372,8 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                 "pomodoro_sessions",
                 &[("cycle_id", "INTEGER"), ("cycle_round", "INTEGER")][..],
             ),
-            ("video_notes", &[("speakers", "TEXT DEFAULT ''")][..]),
+            ("video_notes", VIDEO_NOTE_META_COLUMNS),
+            ("audio_note_sources", AUDIO_NOTE_META_COLUMNS),
             ("pdfs", PDF_META_COLUMNS),
         ] {
             let existing: Vec<String> = tx
@@ -345,6 +395,62 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                     if table == "pdfs" && *name == "reading_status" {
                         tx.execute_batch(PDF_READING_STATUS_BACKFILL)
                             .map_err(|e| e.to_string())?;
+                    }
+                    if (table == "video_notes" || table == "audio_note_sources") && *name == "title"
+                    {
+                        let ref_type = if table == "video_notes" {
+                            "video-note"
+                        } else {
+                            "audio-note"
+                        };
+                        let has_pi: bool = tx
+                            .query_row(
+                                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_item')",
+                                [],
+                                |r| r.get(0),
+                            )
+                            .map_err(|e| e.to_string())?;
+                        let from_proj = if has_pi {
+                            format!(
+                                "(SELECT NULLIF(TRIM(pi.title), '') FROM project_item pi WHERE pi.ref_id = {table}.id AND (pi.ref_type = '{ref_type}' OR pi.project_item_type = '{ref_type}') ORDER BY pi.update_time DESC LIMIT 1),"
+                            )
+                        } else {
+                            String::new()
+                        };
+                        tx.execute_batch(&format!(
+                            "UPDATE {table} SET title = COALESCE({from_proj} CASE WHEN json_valid(meta_info) THEN COALESCE(NULLIF(TRIM(json_extract(meta_info, '$.title')), ''), NULLIF(TRIM(json_extract(meta_info, '$.fileName')), '')) END, '') WHERE title = ''"
+                        ))
+                        .map_err(|e| e.to_string())?;
+                    }
+                    if table == "video_notes" && *name == "watch_status" {
+                        let has_vni: bool = tx
+                            .query_row(
+                                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='video_note_item')",
+                                [],
+                                |r| r.get(0),
+                            )
+                            .map_err(|e| e.to_string())?;
+                        if has_vni {
+                            tx.execute_batch(
+                                "UPDATE video_notes SET watch_status = 'watching' WHERE EXISTS (SELECT 1 FROM video_note_item vni WHERE vni.video_note_id = video_notes.id)",
+                            )
+                            .map_err(|e| e.to_string())?;
+                        }
+                    }
+                    if table == "audio_note_sources" && *name == "watch_status" {
+                        let has_ane: bool = tx
+                            .query_row(
+                                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='audio_note_entries')",
+                                [],
+                                |r| r.get(0),
+                            )
+                            .map_err(|e| e.to_string())?;
+                        if has_ane {
+                            tx.execute_batch(
+                                "UPDATE audio_note_sources SET watch_status = 'watching' WHERE EXISTS (SELECT 1 FROM audio_note_entries ane WHERE ane.source_id = audio_note_sources.id)",
+                            )
+                            .map_err(|e| e.to_string())?;
+                        }
                     }
                 }
             }

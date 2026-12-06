@@ -39,6 +39,9 @@ on("audio-note:deleted", (_event, payload: { databaseName: string }) =>
 on("video-source:updated", (_event, payload: { databaseName: string }) =>
   invalidateVideoSources(payload.databaseName)
 );
+on("audio-source:updated", (_event, payload: { databaseName: string }) =>
+  invalidateVideoSources(payload.databaseName)
+);
 on("entity-context:changed", (_event, payload: { databaseName: string }) => {
   void queryClient.invalidateQueries({
     queryKey: [...videoSourceKeys.root(payload.databaseName), "infer"],

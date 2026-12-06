@@ -736,20 +736,33 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `video_notes`
 
-| 字段                       | SQLite 定义           |
-| -------------------------- | --------------------- |
-| `id`                       | `INTEGER PRIMARY KEY` |
-| `create_time`              | `INTEGER NOT NULL`    |
-| `update_time`              | `INTEGER NOT NULL`    |
-| `meta_info`                | `TEXT NOT NULL`       |
-| `description`              | `TEXT DEFAULT ''`     |
-| `transcript`               | `TEXT DEFAULT ''`     |
-| `transcript_segments`      | `TEXT DEFAULT ''`     |
-| `transcript_word_segments` | `TEXT DEFAULT ''`     |
-| `summary`                  | `TEXT DEFAULT ''`     |
-| `highlights`               | `TEXT DEFAULT '[]'`   |
-| `insights`                 | `TEXT DEFAULT ''`     |
-| `speakers`                 | `TEXT DEFAULT ''`     |
+| 字段                       | SQLite 定义                                                                                           |
+| -------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `id`                       | `INTEGER PRIMARY KEY`                                                                                 |
+| `create_time`              | `INTEGER NOT NULL`                                                                                    |
+| `update_time`              | `INTEGER NOT NULL`                                                                                    |
+| `meta_info`                | `TEXT NOT NULL`                                                                                       |
+| `description`              | `TEXT DEFAULT ''`                                                                                     |
+| `transcript`               | `TEXT DEFAULT ''`                                                                                     |
+| `transcript_segments`      | `TEXT DEFAULT ''`                                                                                     |
+| `transcript_word_segments` | `TEXT DEFAULT ''`                                                                                     |
+| `summary`                  | `TEXT DEFAULT ''`                                                                                     |
+| `highlights`               | `TEXT DEFAULT '[]'`                                                                                   |
+| `insights`                 | `TEXT DEFAULT ''`                                                                                     |
+| `speakers`                 | `TEXT DEFAULT ''`                                                                                     |
+| `title`                    | `TEXT NOT NULL DEFAULT ''`                                                                            |
+| `tags`                     | `TEXT NOT NULL DEFAULT '[]'`                                                                          |
+| `watch_status`             | `TEXT NOT NULL DEFAULT 'unwatched' CHECK(watch_status IN ('unwatched','watching','done','archived'))` |
+| `prev_watch_status`        | `TEXT NOT NULL DEFAULT 'watching' CHECK(prev_watch_status IN ('unwatched','watching','done'))`        |
+| `auto_complete_suppressed` | `INTEGER NOT NULL DEFAULT 0 CHECK(auto_complete_suppressed IN (0,1))`                                 |
+| `author`                   | `TEXT NOT NULL DEFAULT ''`                                                                            |
+| `venue`                    | `TEXT NOT NULL DEFAULT ''`                                                                            |
+| `memo`                     | `TEXT NOT NULL DEFAULT ''`                                                                            |
+| `duration_ms`              | `INTEGER`                                                                                             |
+| `last_position_ms`         | `INTEGER NOT NULL DEFAULT 0`                                                                          |
+| `last_open_time`           | `INTEGER`                                                                                             |
+| `cover_path`               | `TEXT NOT NULL DEFAULT ''`                                                                            |
+| `content_hash`             | `TEXT NOT NULL DEFAULT ''`                                                                            |
 
 ### `audio_note_entries`
 
@@ -764,18 +777,29 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `audio_note_sources`
 
-| 字段                       | SQLite 定义           |
-| -------------------------- | --------------------- |
-| `id`                       | `INTEGER PRIMARY KEY` |
-| `create_time`              | `INTEGER NOT NULL`    |
-| `update_time`              | `INTEGER NOT NULL`    |
-| `meta_info`                | `TEXT NOT NULL`       |
-| `duration_ms`              | `INTEGER`             |
-| `transcript`               | `TEXT DEFAULT ''`     |
-| `transcript_segments`      | `TEXT DEFAULT ''`     |
-| `transcript_word_segments` | `TEXT DEFAULT ''`     |
-| `speakers`                 | `TEXT DEFAULT ''`     |
-| `insights`                 | `TEXT DEFAULT ''`     |
+| 字段                       | SQLite 定义                                                                                           |
+| -------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `id`                       | `INTEGER PRIMARY KEY`                                                                                 |
+| `create_time`              | `INTEGER NOT NULL`                                                                                    |
+| `update_time`              | `INTEGER NOT NULL`                                                                                    |
+| `meta_info`                | `TEXT NOT NULL`                                                                                       |
+| `duration_ms`              | `INTEGER`                                                                                             |
+| `transcript`               | `TEXT DEFAULT ''`                                                                                     |
+| `transcript_segments`      | `TEXT DEFAULT ''`                                                                                     |
+| `transcript_word_segments` | `TEXT DEFAULT ''`                                                                                     |
+| `speakers`                 | `TEXT DEFAULT ''`                                                                                     |
+| `insights`                 | `TEXT DEFAULT ''`                                                                                     |
+| `title`                    | `TEXT NOT NULL DEFAULT ''`                                                                            |
+| `tags`                     | `TEXT NOT NULL DEFAULT '[]'`                                                                          |
+| `watch_status`             | `TEXT NOT NULL DEFAULT 'unwatched' CHECK(watch_status IN ('unwatched','watching','done','archived'))` |
+| `prev_watch_status`        | `TEXT NOT NULL DEFAULT 'watching' CHECK(prev_watch_status IN ('unwatched','watching','done'))`        |
+| `auto_complete_suppressed` | `INTEGER NOT NULL DEFAULT 0 CHECK(auto_complete_suppressed IN (0,1))`                                 |
+| `author`                   | `TEXT NOT NULL DEFAULT ''`                                                                            |
+| `venue`                    | `TEXT NOT NULL DEFAULT ''`                                                                            |
+| `memo`                     | `TEXT NOT NULL DEFAULT ''`                                                                            |
+| `last_position_ms`         | `INTEGER NOT NULL DEFAULT 0`                                                                          |
+| `last_open_time`           | `INTEGER`                                                                                             |
+| `content_hash`             | `TEXT NOT NULL DEFAULT ''`                                                                            |
 
 ### `chat_group`
 

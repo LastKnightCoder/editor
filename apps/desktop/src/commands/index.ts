@@ -23,6 +23,7 @@ export * from "./video-notes";
 export * from "./video-note-item";
 export * from "./video-note-index";
 export * from "./audio-notes";
+export * from "./media-note";
 export * from "./audio-peaks";
 export * from "./entity";
 export * from "./content";

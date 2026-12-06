@@ -824,3 +824,47 @@ fn task_validation_view_upgrade_preserves_body_and_rejects_duplicate_ids() {
         .unwrap();
     assert_eq!(errors, 1);
 }
+
+#[test]
+fn media_completion_undo_upgrade_preserves_state_and_rolls_back_before_retry() {
+    let column = "        auto_complete_suppressed INTEGER NOT NULL DEFAULT 0 CHECK(auto_complete_suppressed IN (0,1)),\n";
+    let previous = MAIN_SCHEMA_SQL.replace(column, "");
+    assert_ne!(previous, MAIN_SCHEMA_SQL);
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(&previous).unwrap();
+    conn.execute_batch("INSERT INTO video_notes(id,create_time,update_time,meta_info,title,watch_status) VALUES(1,1,123,'broken json','保留视频','watching');
+        INSERT INTO audio_note_sources(id,create_time,update_time,meta_info,title,watch_status) VALUES(1,1,456,'{}','保留音频','done');
+        INSERT INTO schema_meta(key,value,updated_at) VALUES('main_schema_version','26',1);
+        CREATE TEMP TRIGGER interrupt_media_upgrade BEFORE UPDATE ON schema_meta WHEN NEW.key='main_schema_version' BEGIN SELECT RAISE(ABORT,'media upgrade interrupted'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("media upgrade interrupted"));
+    assert!(conn
+        .prepare("SELECT auto_complete_suppressed FROM video_notes")
+        .is_err());
+    conn.execute_batch("DROP TRIGGER interrupt_media_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    for (table, title, status, time) in [
+        ("video_notes", "保留视频", "watching", 123),
+        ("audio_note_sources", "保留音频", "done", 456),
+    ] {
+        let row: (String, String, i64, i64) = conn.query_row(
+            &format!("SELECT title,watch_status,update_time,auto_complete_suppressed FROM {table} WHERE id=1"), [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        ).unwrap();
+        assert_eq!(row, (title.into(), status.into(), time, 0));
+        conn.execute_batch(&format!(
+            "UPDATE {table} SET auto_complete_suppressed=1 WHERE id=1"
+        ))
+        .unwrap();
+        assert!(conn
+            .execute_batch(&format!(
+                "UPDATE {table} SET auto_complete_suppressed=2 WHERE id=1"
+            ))
+            .is_err());
+    }
+    ensure_main_schema(&conn).unwrap();
+    let flags: (i64, i64) = conn.query_row("SELECT (SELECT auto_complete_suppressed FROM video_notes WHERE id=1),(SELECT auto_complete_suppressed FROM audio_note_sources WHERE id=1)", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(flags, (1, 1));
+}

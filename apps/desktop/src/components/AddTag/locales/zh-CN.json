@@ -38,5 +38,8 @@
   "amount.pdf": "{{amount}} 份 PDF",
   "delete.pdf": "标签会从所有 PDF 上移除，文件本身不受影响。",
   "delete.pdfTree": "标签会从所有 PDF 上移除（子标签一起移除），文件本身不受影响。",
+  "amount.media-note": "{{amount}} 条音视频",
+  "delete.media-note": "标签会从所有音视频上移除，音视频与笔记本身不受影响。",
+  "delete.media-noteTree": "标签会从所有音视频上移除（子标签一起移除），音视频与笔记本身不受影响。",
   "child.menu": "新建子标签…"
 }

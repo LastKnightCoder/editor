@@ -38,6 +38,16 @@ describe("视频来源", () => {
       .run(videoNoteId, contentId);
   const contentExists = (contentId: number) =>
     db.prepare("SELECT id FROM contents WHERE id=?").get(contentId) !== undefined;
+  const expectReleased = (contentId: number) => {
+    expect(db.prepare("SELECT ref_count FROM contents WHERE id=?").get(contentId)).toEqual({
+      ref_count: 0,
+    });
+    expect(
+      db
+        .prepare("SELECT content_id FROM content_pending_releases WHERE content_id=?")
+        .get(contentId)
+    ).toEqual({ content_id: contentId });
+  };
 
   beforeEach(() => {
     db = new Database(":memory:");
@@ -177,11 +187,11 @@ describe("视频来源", () => {
     });
     VideoNoteTable.deleteVideoNote(db, first);
     expect(contentExists(own)).toBe(true);
-    expect(contentExists(only)).toBe(false);
+    expectReleased(only);
     expect(VideoSourceTable.status(db, [source])).toEqual([{ state: "deleted" }]);
     expect(ContentDocumentTable.read(db, referenced)?.content).toEqual(body);
     ArticleTable.deleteArticleById(db, article.id);
-    expect(contentExists(own)).toBe(false);
+    expectReleased(own);
   });
 
   it.skipIf(process.env.TAU_VIDEO_NOTE_STRESS !== "1")(
@@ -206,7 +216,7 @@ describe("视频来源", () => {
       for (const [index, row] of rows.entries()) {
         if (index % 2) VideoNoteItemTable.remove(db, row.item.id);
         else ArticleTable.deleteArticleById(db, row.article.id);
-        expect(contentExists(row.contentId)).toBe(false);
+        expectReleased(row.contentId);
       }
       expect(db.prepare("SELECT id FROM contents WHERE ref_count<0").all()).toEqual([]);
       expect(VideoNoteItemTable.listByVideoNoteId(db, videoNoteId)).toEqual([]);
@@ -215,7 +225,7 @@ describe("视频来源", () => {
     60_000
   );
 
-  it("视频侧删除笔记条目只释放一份持有，正文仍被文章持有时保留，最后一份持有释放后正文删除", () => {
+  it("视频侧删除笔记条目只释放一份持有，正文仍被文章持有时保留，最后一份持有释放后保留正文并登记待释放", () => {
     const videoNoteId = video();
     const contentId = content();
     const item = VideoNoteItemTable.create(db, { videoNoteId, contentId, title: "笔记" });
@@ -233,6 +243,6 @@ describe("视频来源", () => {
 
     ArticleTable.deleteArticleById(db, article.id);
 
-    expect(contentExists(contentId)).toBe(false);
+    expectReleased(contentId);
   });
 });

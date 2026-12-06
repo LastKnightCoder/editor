@@ -8,7 +8,11 @@ import { useEffect, useState } from "react";
 import { Pause, Play, Square } from "lucide-react";
 import { IconButton, cn } from "@tau/ui";
 import { formatTime } from "@tau/shared";
-import { recordedMs, recordingStream, useRecordingSession } from "./recordingSession";
+import {
+  recordedMs,
+  recordingStream,
+  useRecordingSession,
+} from "@/components/MediaNote/recordingSession";
 
 const SAMPLE_MS = 250;
 const MAX_BARS = 160;

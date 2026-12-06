@@ -9,7 +9,7 @@ import { toast } from "@tau/ui";
 import { invoke } from "@/electron";
 import { bindDatabaseCommands, getDatabaseConnection } from "@/services/command-context";
 import type { AudioNote } from "@/types";
-import { projectAudioT } from "./binding";
+import { mediaNoteT } from "./binding";
 
 export const recordingKey = (database: string, id: number) =>
   `${database.replace(/\.db$/, "")}:${id}`;
@@ -65,7 +65,7 @@ export const useRecordingSession = create<RecordingState>((set, get) => ({
 
   async start(audioNoteId, database) {
     if (get().active || get().starting) {
-      toast.info(projectAudioT("record.busy"));
+      toast.info(mediaNoteT("recording.busy"));
       return;
     }
     set({ starting: true });
@@ -82,7 +82,7 @@ export const useRecordingSession = create<RecordingState>((set, get) => ({
     try {
       const allowed = await invoke<boolean>("audio-recording:request-permission");
       if (!allowed) {
-        toast.error(projectAudioT("record.denied"));
+        toast.error(mediaNoteT("recording.denied"));
         return;
       }
       opened = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -105,14 +105,14 @@ export const useRecordingSession = create<RecordingState>((set, get) => ({
           .catch(error => {
             console.error("Failed to write recording chunk:", error);
             get().pause();
-            toast.error(projectAudioT("record.writeFailed"));
+            toast.error(mediaNoteT("recording.writeFailed"));
           });
       };
       opened.getTracks().forEach(track => {
         track.onended = () => {
           if (get().active?.sessionId === id && !get().active?.paused) {
             get().pause();
-            toast.warning(projectAudioT("record.deviceLost"));
+            toast.warning(mediaNoteT("recording.deviceLost"));
           }
         };
       });
@@ -134,7 +134,7 @@ export const useRecordingSession = create<RecordingState>((set, get) => ({
       if (sessionId)
         await command.invoke("audio-recording:discard", sessionId).catch(() => undefined);
       console.error("Failed to start recording:", error);
-      toast.error(projectAudioT(opened ? "record.writeFailed" : "record.denied"));
+      toast.error(mediaNoteT(opened ? "recording.writeFailed" : "recording.denied"));
     } finally {
       set({ starting: false });
     }
@@ -180,7 +180,7 @@ export const useRecordingSession = create<RecordingState>((set, get) => ({
       );
     } catch (error) {
       console.error("Failed to finish recording:", error);
-      toast.error(projectAudioT("record.finishFailed"));
+      toast.error(mediaNoteT("recording.finishFailed"));
       return null;
     } finally {
       release();

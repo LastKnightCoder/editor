@@ -443,6 +443,8 @@ const PAGE_SCOPE_MAP: Record<string, ShortcutScopeId> = {
   chat: "ai-video",
   "vibe-learning": "ai-video",
   "vibe-learning-detail": "ai-video",
+  "media-notes": "ai-video",
+  "video-note-detail": "ai-video",
   "audio-note-detail": "ai-video",
   todos: "daily",
   schedule: "daily",

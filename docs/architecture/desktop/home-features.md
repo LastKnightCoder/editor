@@ -128,11 +128,15 @@ Notebook 对话通过助手动作扩展位保存回答，只提取正文块并�
 
 音频笔记的来源 `meta_info` 为本地文件（只存路径）、远程地址、资料库内录音（`recording` + `resourcePath`）或音频插件引用。播放与转录要本地文件：远程地址走 `remote-audio-cache`，插件音频走主进程 `online-audio-cache`（身份 = 插件 ID + 规范化引用，索引与文件同在资料库下 `online-audio-cache/`，索引只存文件名）；未缓存时先用插件直链在线播放并后台缓存。波形峰值由主进程 `audio-peaks` 用 ffmpeg 解码为 8 kHz 单声道、每 0.25 秒一个峰值，按路径 + 大小 + 修改时间缓存在应用目录；取不到时退成普通进度条。表名避开已退役旧音频笔记的 `audio_notes` / `audio_note_item`；实体 kind 与项目条目类型为 `audio-note`，编号高水位计入旧记录。
 
-录音会话为渲染端应用级单例（`AudioNoteView/recordingSession.ts`），MediaRecorder 每秒一段 Opus/WebM 经主进程 `audio-recording` 追加到资料库 `recordings/<会话>.webm.part`，旁写 JSON 记所属笔记；结束时 ffmpeg `-c copy` 重新封装补时长与索引后移入 `resources/`（失败保留原文件）并写回 `meta_info`，页面随后自动转录；启动后存在的会话可恢复或丢弃。
+录音会话为渲染端应用级单例（`components/MediaNote/recordingSession.ts`），MediaRecorder 每秒一段 Opus/WebM 经主进程 `audio-recording` 追加到资料库 `recordings/<会话>.webm.part`，旁写 JSON 记所属笔记；结束时 ffmpeg `-c copy` 重新封装补时长与索引后移入 `resources/`（失败保留原文件）并写回 `meta_info`，页面随后自动转录；启动后存在的会话可恢复或丢弃。
 
 说话人区分为音视频笔记共用的可选能力：运行包（sherpa-onnx 分离程序 + 切分与声纹模型）按平台固定清单 `services/speaker-diarization/bundle-<平台>.json` 下载校验，装进模型存放位置的运行时目录，主进程以子进程调用（先用 ffmpeg 从音频或视频文件抽出 16 kHz 单声道）；`assignSpeakers` 把每句归给时间重叠最长的说话轮次，编号按出现顺序为 S1、S2，写回转录段 `speakerId`，改过的名字存条目的 `speakers`（`audio_note_sources.speakers` / `video_notes.speakers`）。界面流程在 `components/MediaNote/useMediaNoteSpeakers`：本机转录时经 `refineSegments` 在保存前自动区分（设置 `transcription.diarizeSpeakers` 或本次转录设置），失败只提示、照常保存；平台字幕与导入字幕没有本机音频，只在 ⋯「区分说话人」手动触发，先经宿主的取本地文件缓存媒体。手动区分任务按媒体类型、资料库连接与条目共享，离开页面后继续，重开接回进度；替换字幕、重新转录或断句会作废旧任务。归属与名字在同一事务核对原字幕和原归属后写入，只补 `speakerId`，迟到结果不能覆盖新字幕或人工修正；只分出 1 位时不写 `speakerId`。改名、合并、改归由 `SpeakerDialog` 完成，视频页另给这位说话人最长几段发言的截帧（隐藏 video 元素截取，跨域截不出时不显示）。运行包发布见 [说话人分离运行包](/docs/guides/ops-client-build-install.md#说话人分离运行包发布到-r2)。
 
-删除项目条目时级联删除音频笔记、笔记正文、对话与检索索引，音频文件不直接删（失去引用后由资源清理处理）。白板音频元素「打开音频笔记」按来源 `audio-note:find-or-create`，同一段音频共用一份笔记，不建白板实体引用；没有项目挂载的音频笔记通过 `audio-note-detail` 独立页承接跨文档时间戳和脉络定位。
+音视频库聚合全部 `video_notes` 与 `audio_note_sources`，项目条目只是挂载引用；从项目移除或删除项目不删除媒体源及笔记。库内彻底删除先汇总项目、共享正文和跨文档引用，再清理所有项目挂载与媒体源；媒体项目项下的子文档提升到原挂载位置，正文按持有计数释放。白板音频元素「打开音频笔记」按来源 `audio-note:find-or-create`，同一段音频共用一份笔记，不建白板实体引用；没有项目挂载的音频笔记通过 `audio-note-detail` 独立页承接跨文档时间戳和脉络定位。
+
+管理字段、标签、观看状态和进度写入不改变 `update_time`，该字段保留为字幕导入的并发哨兵。共享的 `components/MediaNote/libraryQueries`、`useMediaPlaybackTracking` 与 `recordingSession` 分别负责按库连接隔离的实体查询、位置恢复和播放上报、跨页面录音；项目页与独立详情复用这些能力。进度通过 `media-note:progress` 按库和连接更新单条缓存，管理变更通过 `media-note:changed` 失效对应库。手动撤回完播通过媒体行的 `auto_complete_suppressed` 持久保存，重连后继续生效；只有实际播放离开完成区间后才解除，元数据上报不解除。媒体删除的索引清理与删除通知在主库事务提交后执行。
+
+本地目录按异步目录流分批扫描，续扫游标只属于发起资料库连接；单批限制发现文件数与遍历条目数，关闭导入时释放扫描。导入重新读取完整文件哈希，在最终写入事务中查重；旧采样指纹不作为内容相同的证据。
 
 ### 卡片库
 
