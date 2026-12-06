@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>白板 · 路线 A 专业绘制与编辑体验</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <h1>白板 · 路线 A</h1>
+    <nav class="scenes" id="scenes" aria-label="交互场景"></nav>
+    <span class="sp"></span>
+    <button class="ghost" id="undoBtn" type="button" title="撤销 (⌘Z)">撤销</button>
+    <button class="ghost" id="resetBtn" type="button">重置场景</button>
+    <button class="ghost" id="themeToggle" type="button">深色</button>
+  </header>
+
+  <p class="brief" id="brief"></p>
+
+  <main class="sheet" id="sheet">
+    <div class="stage" id="stage">
+      <svg class="canvas-svg" id="canvasSvg" aria-label="白板画布"></svg>
+      <div class="world" id="world"></div>
+      <svg class="overlay-svg" id="overlaySvg"></svg>
+      <div class="overlay-dom" id="overlayDom"></div>
+    </div>
+
+    <!-- 顶部主工具条 -->
+    <div class="chrome bar" id="bar" role="toolbar" aria-label="白板工具"></div>
+
+    <!-- 选中对象上方的浮动属性条（控件只属于选中态） -->
+    <div class="chrome attr gone" id="attr" role="toolbar" aria-label="属性栏"></div>
+
+    <!-- 弹出面板（批量色板 / 排列 / 橡皮擦设置 / 裁剪比例） -->
+    <div class="chrome pop gone" id="pop"></div>
+
+    <!-- 底部轻提示与缩放/操作状态 -->
+    <div class="chrome status" id="status"></div>
+
+    <!-- 右上角轻提示 Toast -->
+    <div class="chrome toast gone" id="toast" role="status" aria-live="polite"></div>
+
+    <!-- 应用内弹窗（导出 / 导入 Mermaid & JSON Canvas） -->
+    <div class="modal-backdrop gone" id="modalBackdrop">
+      <div class="chrome modal" id="modal" role="dialog" aria-modal="true"></div>
+    </div>
+  </main>
+
+  <script src="data.js"></script>
+  <script src="canvas-render.js"></script>
+  <script src="interactions.js"></script>
+  <script src="io-modal.js"></script>
+</body>
+</html>
