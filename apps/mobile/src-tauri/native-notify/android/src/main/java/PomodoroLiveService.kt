@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
@@ -38,14 +39,14 @@ class PomodoroLiveService : Service() {
     private const val ACTION_SKIP_BREAK = "app.tauri.local_notify.POMO_SKIP_BREAK"
     private const val ACTION_ADVANCE = "app.tauri.local_notify.POMO_ADVANCE"
     private const val ACTION_STOP = "app.tauri.local_notify.POMO_STOP"
-    private const val ACTION_SETTLE_DUE = "app.tauri.local_notify.POMO_SETTLE_DUE"
     private const val EXTRA_SNAPSHOT = "snapshot"
 
     @Volatile
-    private var running = false
+    private var instance: PomodoroLiveService? = null
 
     fun sync(context: Context, snapshot: PomodoroLiveSnapshot?) {
       if (snapshot == null) {
+        ReminderStore.replacePomodoroAlarms(context, emptyList(), ReminderStore.loadPomodoroLiveUi(context))
         stop(context)
         return
       }
@@ -57,7 +58,7 @@ class PomodoroLiveService : Service() {
         .setAction(ACTION_SYNC)
         .putExtra(EXTRA_SNAPSHOT, snapshot.toJson().toString())
       try {
-        if (running) {
+        if (instance != null) {
           context.startService(intent)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           context.startForegroundService(intent)
@@ -74,8 +75,8 @@ class PomodoroLiveService : Service() {
     }
 
     fun stop(context: Context) {
-      if (!running) return
-      running = false
+      if (instance == null) return
+      instance = null
       try {
         context.stopService(Intent(context, PomodoroLiveService::class.java))
       } catch (_: Exception) {
@@ -83,12 +84,15 @@ class PomodoroLiveService : Service() {
     }
 
     /** 番茄到点闹钟在后台触发时调用：更新循环横幅翻页或收起已完成的单次倒计时横幅 */
-    fun onAlarmFired(context: Context) {
-      if (!running) return
-      try {
-        context.startService(Intent(context, PomodoroLiveService::class.java).setAction(ACTION_SETTLE_DUE))
-      } catch (_: Exception) {
+    fun onAlarmFired(context: Context, onComplete: () -> Unit) {
+      val service = instance
+      if (service == null) {
+        NotifyDiagnostics.record(context, "pomodoro-live-settle-skipped reason=no-service")
+        onComplete()
+        return
       }
+      service.freezeExpiredCountdown()
+      service.dispatchNative("settle_due", onComplete = onComplete)
     }
   }
 
@@ -101,7 +105,7 @@ class PomodoroLiveService : Service() {
 
   override fun onCreate() {
     super.onCreate()
-    running = true
+    instance = this
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -116,6 +120,8 @@ class PomodoroLiveService : Service() {
           stopForegroundAndSelf()
         } else {
           render(snapshot)
+          // 立即从 Rust 重排，避免锁屏后 WebView 的延迟排期任务不再执行。
+          dispatchNative("sync", notifyChanged = false)
         }
       }
       ACTION_PAUSE -> dispatchNative("pause")
@@ -123,34 +129,58 @@ class PomodoroLiveService : Service() {
       ACTION_SKIP_BREAK -> dispatchNative("skip_break")
       ACTION_ADVANCE -> dispatchNative("advance")
       ACTION_STOP -> dispatchNative("stop")
-      ACTION_SETTLE_DUE -> dispatchNative("settle_due")
     }
     return START_NOT_STICKY
   }
 
-  private fun dispatchNative(nativeAction: String) {
-    worker.execute {
-      val response = PomodoroLiveBridge.dispatch(nativeAction)
-      NotifyDiagnostics.record(
-        this,
-        "pomodoro-live-action action=$nativeAction ok=${response?.ok} active=${response?.live != null} alarms=${response?.alarms?.size ?: 0}",
-        if (response?.ok == false && response.error != null) "warn" else "info",
-      )
-      if (response == null) {
-        main.post { stopForegroundAndSelf() }
-        return@execute
+  private fun dispatchNative(
+    nativeAction: String,
+    notifyChanged: Boolean = true,
+    onComplete: () -> Unit = {},
+  ) {
+    val wakeLock = getSystemService(PowerManager::class.java)
+      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:pomodoro-settle")
+    // AlarmReceiver 返回后仍需完成 SQLite 结算和横幅刷新，不长期阻止设备休眠。
+    wakeLock.acquire(10_000L)
+    val finish = {
+      try {
+        onComplete()
+      } finally {
+        if (wakeLock.isHeld) wakeLock.release()
       }
-      val ui = ReminderStore.loadPomodoroLiveUi(this)
-      ReminderStore.replacePomodoroAlarms(this, response.alarms, ui)
-      LocalNotifyPlugin.notifyPomodoroChanged()
-      main.post {
-        val live = response.live
-        if (live == null) {
-          stopForegroundAndSelf()
-        } else {
-          render(live)
+    }
+    try {
+      worker.execute {
+        try {
+          val response = PomodoroLiveBridge.dispatch(nativeAction)
+          NotifyDiagnostics.record(
+            this,
+            "pomodoro-live-action action=$nativeAction ok=${response?.ok} active=${response?.live != null} alarms=${response?.alarms?.size ?: 0}",
+            if (response?.ok != true) "warn" else "info",
+          )
+          if (response != null) {
+            val ui = ReminderStore.loadPomodoroLiveUi(this)
+            ReminderStore.replacePomodoroAlarms(this, response.alarms, ui)
+          }
+          main.post {
+            try {
+              if (instance === this) {
+                val live = response?.live
+                if (live == null) stopForegroundAndSelf() else render(live)
+                if (notifyChanged) LocalNotifyPlugin.notifyPomodoroChanged()
+              }
+            } finally {
+              finish()
+            }
+          }
+        } catch (error: Exception) {
+          NotifyDiagnostics.record(this, "pomodoro-live-action-failed action=$nativeAction error=${error.javaClass.simpleName}", "warn")
+          finish()
         }
       }
+    } catch (error: Exception) {
+      NotifyDiagnostics.record(this, "pomodoro-live-dispatch-failed action=$nativeAction error=${error.javaClass.simpleName}", "warn")
+      finish()
     }
   }
 
@@ -167,37 +197,34 @@ class PomodoroLiveService : Service() {
     scheduleExpiryGuard(snapshot)
   }
 
-  /**
-   * 兜底准点结算：未授「准点闹钟」权限时 AlarmManager 可能延后，前台服务活着时在到点后
-   * 主动触发到期提示与状态结算，防止倒计时跨过 00:00 进入负数。
-   */
+  private fun freezeExpiredCountdown() {
+    val snapshot = current ?: return
+    val targetAt = snapshot.targetAt ?: return
+    if (!snapshot.isRunning || !snapshot.isCountdown || targetAt > System.currentTimeMillis()) return
+    render(snapshot.copy(remainMs = 0L, targetAt = null))
+  }
+
+  /** CPU 唤醒时的兜底；锁屏准点唤醒由 AlarmManager 的用户闹钟负责。 */
   private fun scheduleExpiryGuard(snapshot: PomodoroLiveSnapshot) {
     expiryGuard?.let { main.removeCallbacks(it) }
     expiryGuard = null
     if (!snapshot.isRunning || !snapshot.isCountdown) return
     val targetAt = snapshot.targetAt ?: return
-    val delayMs = (targetAt - System.currentTimeMillis() + 600L).coerceAtLeast(300L)
+    val delayMs = (targetAt - System.currentTimeMillis()).coerceAtLeast(0L)
     val guard = Runnable {
+      freezeExpiredCountdown()
       worker.execute {
         val now = System.currentTimeMillis()
-        val overdue = ReminderStore.takeDuePomodoroEntries(this, now + 1000L)
+        val overdue = ReminderStore.takeDuePomodoroEntries(this, now)
         val plugin = LocalNotifyPlugin.instance
         for (entry in overdue) {
           val inApp = plugin != null && plugin.deliverInForeground(entry)
           if (!inApp) ReminderStore.show(this, entry)
         }
-        // 前台由前端控制器自行收尾，仅后台或已触发到期时由原生结算
+        NotifyDiagnostics.record(this, "pomodoro-live-expiry at=$targetAt delay_ms=${now - targetAt} entries=${overdue.size} foreground=${plugin?.isInForeground() == true}")
+        // 前台由前端控制器自行收尾，后台不依赖 WebView 结算。
         if (plugin == null || !plugin.isInForeground()) {
-          val response = PomodoroLiveBridge.dispatch("settle_due")
-          if (response != null) {
-            val ui = ReminderStore.loadPomodoroLiveUi(this)
-            ReminderStore.replacePomodoroAlarms(this, response.alarms, ui)
-            LocalNotifyPlugin.notifyPomodoroChanged()
-            main.post {
-              val live = response.live
-              if (live == null) stopForegroundAndSelf() else render(live)
-            }
-          }
+          dispatchNative("settle_due")
         }
       }
     }
@@ -269,7 +296,7 @@ class PomodoroLiveService : Service() {
     if (tapIntent != null) builder.setContentIntent(tapIntent)
 
     val targetAt = snapshot.targetAt
-    if (snapshot.isRunning && targetAt != null) {
+    if (snapshot.usesChronometer(System.currentTimeMillis()) && targetAt != null) {
       builder
         .setContentTitle(subtitle)
         .setContentText(if (snapshot.presetName.isNotBlank() && snapshot.presetName != subtitle) snapshot.presetName else ui.kindLabel)
@@ -278,7 +305,7 @@ class PomodoroLiveService : Service() {
         .setUsesChronometer(true)
         .setChronometerCountDown(snapshot.isCountdown)
     } else {
-      val clock = formatLiveClock(snapshot.remainMs ?: snapshot.elapsedMs)
+      val clock = formatLiveClock(snapshot.clockMs(System.currentTimeMillis()))
       builder
         .setContentTitle("$clock · $subtitle")
         .setContentText(snapshot.presetName.ifBlank { ui.kindLabel })
@@ -305,7 +332,7 @@ class PomodoroLiveService : Service() {
     views.setTextViewText(R.id.pomo_subtitle, subtitle)
 
     val targetAt = snapshot.targetAt
-    if (snapshot.isRunning && targetAt != null) {
+    if (snapshot.usesChronometer(System.currentTimeMillis()) && targetAt != null) {
       val nowWall = System.currentTimeMillis()
       val nowElapsed = SystemClock.elapsedRealtime()
       val delta = targetAt - nowWall
@@ -319,7 +346,7 @@ class PomodoroLiveService : Service() {
       views.setChronometerCountDown(R.id.pomo_chronometer, snapshot.isCountdown)
       views.setChronometer(R.id.pomo_chronometer, base, null, true)
     } else {
-      val clock = formatLiveClock(snapshot.remainMs ?: snapshot.elapsedMs)
+      val clock = formatLiveClock(snapshot.clockMs(System.currentTimeMillis()))
       views.setViewVisibility(R.id.pomo_chronometer, View.GONE)
       views.setViewVisibility(R.id.pomo_static_time, View.VISIBLE)
       views.setTextViewText(R.id.pomo_static_time, clock)
@@ -337,7 +364,7 @@ class PomodoroLiveService : Service() {
     views.setContentDescription(R.id.pomo_btn_stop, ui.stopAction)
     views.setOnClickPendingIntent(R.id.pomo_btn_stop, stopIntent)
 
-    val fallbackClock = formatLiveClock(snapshot.remainMs ?: snapshot.elapsedMs)
+    val fallbackClock = formatLiveClock(snapshot.clockMs(System.currentTimeMillis()))
     val builder = NotificationCompat.Builder(this, ReminderStore.CHANNEL_POMODORO_LIVE)
       .setSmallIcon(R.drawable.ic_stat_tau)
       .setContentTitle("$fallbackClock · $subtitle")
@@ -360,7 +387,7 @@ class PomodoroLiveService : Service() {
     expiryGuard?.let { main.removeCallbacks(it) }
     expiryGuard = null
     current = null
-    running = false
+    if (instance === this) instance = null
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     stopSelf()
   }
@@ -368,8 +395,8 @@ class PomodoroLiveService : Service() {
   override fun onDestroy() {
     expiryGuard?.let { main.removeCallbacks(it) }
     expiryGuard = null
-    running = false
-    worker.shutdownNow()
+    if (instance === this) instance = null
+    worker.shutdown()
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     super.onDestroy()
   }

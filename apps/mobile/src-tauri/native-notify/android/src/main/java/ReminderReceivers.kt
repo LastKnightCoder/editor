@@ -19,7 +19,8 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
     if (inApp) return
     ReminderStore.show(context, entry)
     if (entry.kind == "pomodoro") {
-      PomodoroLiveService.onAlarmFired(context)
+      val pending = goAsync()
+      PomodoroLiveService.onAlarmFired(context) { pending?.finish() }
     }
   }
 }

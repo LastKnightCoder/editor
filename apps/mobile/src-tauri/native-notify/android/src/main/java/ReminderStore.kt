@@ -219,15 +219,20 @@ object ReminderStore {
     return context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
   }
 
-  /** 有准点权限用 setExactAndAllowWhileIdle，否则退回系统可延后的 setAndAllowWhileIdle */
+  /** 番茄用用户可见闹钟唤醒设备，其余准点提醒允许空闲触发；无权限时仍由系统决定延后。 */
   fun arm(context: Context, entry: ReminderEntry) {
     val manager = context.getSystemService(AlarmManager::class.java)
     val pending = alarmIntent(context, entry.key)
     val exact = canExact(context)
     if (entry.kind == "pomodoro") NotifyDiagnostics.record(context,
       "alarm-arm key=${entry.key} at=${entry.at} in_ms=${entry.at - System.currentTimeMillis()} exact=$exact")
-    if (exact) manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, entry.at, pending)
-    else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, entry.at, pending)
+    when {
+      exact && entry.kind == "pomodoro" -> manager.setAlarmClock(
+        AlarmManager.AlarmClockInfo(entry.at, launchIntent(context, entry, ACTION_TAP)), pending,
+      )
+      exact -> manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, entry.at, pending)
+      else -> manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, entry.at, pending)
+    }
   }
 
   fun disarm(context: Context, key: String) {
@@ -235,6 +240,7 @@ object ReminderStore {
     context.getSystemService(AlarmManager::class.java).cancel(alarmIntent(context, key))
   }
 
+  @Synchronized
   fun rearmAll(context: Context) {
     val now = System.currentTimeMillis()
     val entries = entries(context)
@@ -302,11 +308,13 @@ object ReminderStore {
     }
     val manager = context.getSystemService(NotificationManager::class.java)
     val channelState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) manager.getNotificationChannel(channel) else null
+    val channelImportance = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) channelState?.importance else null
+    val channelSound = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) channelState?.let { it.sound != null } else null
     val enabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
     val power = context.getSystemService(PowerManager::class.java)
     NotifyDiagnostics.record(context,
-      "notification-post key=${entry.key} at=${entry.at} delay_ms=${System.currentTimeMillis() - entry.at} enabled=$enabled channel=$channel importance=${channelState?.importance} sound=${channelState?.let { it.sound != null }} interruption_filter=${manager.currentInterruptionFilter} idle=${power.isDeviceIdleMode} battery_exempt=${power.isIgnoringBatteryOptimizations(context.packageName)}",
-      if (!enabled || channelState?.importance == NotificationManager.IMPORTANCE_NONE) "warn" else "info")
+      "notification-post key=${entry.key} at=${entry.at} delay_ms=${System.currentTimeMillis() - entry.at} enabled=$enabled channel=$channel importance=$channelImportance sound=$channelSound interruption_filter=${manager.currentInterruptionFilter} idle=${power.isDeviceIdleMode} battery_exempt=${power.isIgnoringBatteryOptimizations(context.packageName)}",
+      if (!enabled || channelImportance == NotificationManager.IMPORTANCE_NONE) "warn" else "info")
     val builder = NotificationCompat.Builder(context, channel)
       .setSmallIcon(R.drawable.ic_stat_tau)
       .setContentTitle(entry.title)

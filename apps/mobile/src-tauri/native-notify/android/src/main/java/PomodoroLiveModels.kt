@@ -24,6 +24,15 @@ data class PomodoroLiveSnapshot(
   val isResting: Boolean
     get() = if (isWaiting) waitingNext != null && waitingNext != "focus" else phase != "focus"
 
+  fun clockMs(now: Long): Long = if (isRunning && targetAt != null) {
+    (if (isCountdown) targetAt - now else now - targetAt).coerceAtLeast(0L)
+  } else {
+    remainMs ?: elapsedMs
+  }
+
+  fun usesChronometer(now: Long): Boolean =
+    isRunning && targetAt != null && (!isCountdown || targetAt > now)
+
   fun toJson(): JSONObject = JSONObject()
     .put("sessionId", sessionId)
     .put("owner", owner)

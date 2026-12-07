@@ -8,8 +8,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.Permission
@@ -23,9 +26,11 @@ import android.webkit.WebView
 import org.json.JSONObject
 
 @TauriPlugin(permissions = [Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")])
-class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
+class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity), DefaultLifecycleObserver {
   private val main = Handler(Looper.getMainLooper())
+  @Volatile
   private var foreground = false
+  @Volatile
   private var foregroundBanner = false
 
   companion object {
@@ -57,16 +62,19 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
         body = source.ui?.snoozedBody ?: if (source.detail.isNotEmpty()) "稍后提醒 · ${source.detail}" else "稍后提醒",
         at = System.currentTimeMillis() + ReminderStore.snoozeMinutes(context) * 60_000L
       )
-      val entries = ReminderStore.entries(context)
-      entries[entry.key] = entry
-      ReminderStore.save(context, entries)
-      ReminderStore.arm(context, entry)
+      synchronized(ReminderStore) {
+        val entries = ReminderStore.entries(context)
+        entries[entry.key] = entry
+        ReminderStore.save(context, entries)
+        ReminderStore.arm(context, entry)
+      }
     }
   }
 
   override fun load(webView: WebView) {
     instance = this
-    foreground = true
+    // 直接观察 Activity，避免依赖 Tauri 对插件生命周期的转发。
+    (activity as LifecycleOwner).lifecycle.addObserver(this)
     ReminderStore.ensureChannels(activity)
     consumeIntent(activity.intent)
   }
@@ -75,14 +83,20 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
     consumeIntent(intent)
   }
 
-  override fun onResume() {
+  override fun onResume(owner: LifecycleOwner) {
     foreground = true
     NotifyDiagnostics.record(activity, "lifecycle foreground=true pending=${ReminderStore.entries(activity).size}")
   }
 
-  override fun onPause() {
+  override fun onPause(owner: LifecycleOwner) {
     foreground = false
     NotifyDiagnostics.record(activity, "lifecycle foreground=false pending=${ReminderStore.entries(activity).size}")
+  }
+
+  override fun onDestroy(owner: LifecycleOwner) {
+    foreground = false
+    owner.lifecycle.removeObserver(this)
+    if (instance === this) instance = null
   }
 
   /** 点通知本体或「完成」拉起的 Activity：取出 key 与动作，排队交给前端 */
@@ -100,11 +114,12 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
     queueAction(activity, payload)
   }
 
-  fun isInForeground(): Boolean = foreground
+  fun isInForeground(): Boolean =
+    foreground && activity.getSystemService(PowerManager::class.java).isInteractive
 
   /** 到点时 App 在前台且前端开启了应用内横幅：交给前端展示，不发系统通知 */
   fun deliverInForeground(entry: ReminderEntry): Boolean {
-    if (!foreground || !foregroundBanner || !hasListener("delivered")) return false
+    if (!isInForeground() || !foregroundBanner || !hasListener("delivered")) return false
     ReminderStore.remember(activity, entry)
     main.post { trigger("delivered", JSObject(entry.toJson().toString())) }
     return true
@@ -169,8 +184,7 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   /**
-   * 整体替换排期：items 之外的旧提醒撤销；「稍后提醒」只在其归属仍在 owners 里时保留，
-   * 已完成或删除的事项不会再响。
+   * 替换待办与日程排期，番茄由原生实时服务持有；「稍后提醒」仅在其归属仍存在时保留。
    */
   @Command
   fun schedule(invoke: Invoke) {
@@ -185,18 +199,20 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
       val next = LinkedHashMap<String, ReminderEntry>()
       for (i in 0 until items.length()) {
         val entry = ReminderEntry.fromJson(items.getJSONObject(i))
-        next[entry.key] = entry
+        if (entry.kind != "pomodoro") next[entry.key] = entry
       }
-      val current = ReminderStore.entries(activity)
-      NotifyDiagnostics.record(activity,
-        "schedule requested=${next.size} pomodoro=${next.values.count { it.kind == "pomodoro" }} previous=${current.size} notifications=${notificationState()} exact_alarm=${ReminderStore.canExact(activity)}")
-      for ((key, entry) in current) {
-        val keepSnooze = key.endsWith(":snooze") && activeOwners.contains(entry.owner)
-        if (keepSnooze) next[key] = entry
-        else if (!next.containsKey(key)) ReminderStore.disarm(activity, key)
+      synchronized(ReminderStore) {
+        val current = ReminderStore.entries(activity)
+        NotifyDiagnostics.record(activity,
+          "schedule requested=${items.length()} pomodoro=${current.values.count { it.kind == "pomodoro" }} previous=${current.size} notifications=${notificationState()} exact_alarm=${ReminderStore.canExact(activity)}")
+        for ((key, entry) in current) {
+          val keepSnooze = key.endsWith(":snooze") && activeOwners.contains(entry.owner)
+          if (entry.kind == "pomodoro" || keepSnooze) next[key] = entry
+          else if (!next.containsKey(key)) ReminderStore.disarm(activity, key)
+        }
+        ReminderStore.save(activity, next)
+        next.values.filter { it.kind != "pomodoro" }.forEach { ReminderStore.arm(activity, it) }
       }
-      ReminderStore.save(activity, next)
-      next.values.forEach { ReminderStore.arm(activity, it) }
       NotifyDiagnostics.record(activity, "schedule-complete pending=${next.size}")
       invoke.resolve(stateObject())
     } catch (error: Exception) {
@@ -220,14 +236,16 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun cancelOwner(invoke: Invoke) {
     val owner = invoke.getArgs().getString("owner", "")
-    val entries = ReminderStore.entries(activity)
-    val removed = entries.values.filter { it.owner == owner }.map { it.key }
-    removed.forEach {
-      entries.remove(it)
-      ReminderStore.disarm(activity, it)
-      NotificationManagerCompat.from(activity).cancel(ReminderStore.notificationId(it))
+    synchronized(ReminderStore) {
+      val entries = ReminderStore.entries(activity)
+      val removed = entries.values.filter { it.owner == owner }.map { it.key }
+      removed.forEach {
+        entries.remove(it)
+        ReminderStore.disarm(activity, it)
+        NotificationManagerCompat.from(activity).cancel(ReminderStore.notificationId(it))
+      }
+      ReminderStore.save(activity, entries)
     }
-    ReminderStore.save(activity, entries)
     invoke.resolve()
   }
 
