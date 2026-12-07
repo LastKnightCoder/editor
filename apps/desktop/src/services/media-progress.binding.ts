@@ -32,6 +32,8 @@ export function mediaProgressText(
   switch (progress.code) {
     case "transcription.audio.prepare":
       return t("asr.prepare");
+    case "transcription.retry":
+      return t("asr.retry");
     case "transcription.recognizing":
       if (percent !== undefined) return t("asr.recognizing", { percent: number(percent) });
       break;

@@ -22,6 +22,7 @@ vi.mock("../../utils/FfmpegService", () => ({
 }));
 import { TranscriptionService } from "../whisper-engine";
 import { ASRProcessExitError } from "../asr-process";
+import type { runASRProcess } from "../asr-process";
 import { must } from "../../test-support";
 import { libraryExecution, libraryRegistry } from "../library-storage/host";
 
@@ -73,6 +74,173 @@ beforeEach(async () => {
       );
     }
     return { language: { language: "zh", probability: 0.98 } };
+  });
+});
+
+describe("Windows CUDA 兼容模式重试", () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  const unsupported = "RuntimeError: cuBLAS failed with status CUBLAS_STATUS_NOT_SUPPORTED";
+  beforeEach(async () => {
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    const directory = path.join(state.root, "bin/Faster-Whisper-XXL");
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, "faster-whisper-xxl.exe"), "fixture");
+    await writeFile(path.join(state.root, "source.wav"), "audio");
+  });
+  afterEach(() => {
+    if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform);
+  });
+
+  function failedAttempt(
+    [binary, , , options]: Parameters<typeof runASRProcess>,
+    summary = unsupported,
+    exitCode = 1
+  ) {
+    return new ASRProcessExitError(exitCode, null, {
+      ...options.context,
+      id: `attempt-${options.context.attempt}`,
+      timestamp: new Date().toISOString(),
+      program: path.basename(binary),
+      platform: "win32",
+      arch: "x64",
+      exitCode,
+      signal: null,
+      elapsedMs: 0,
+      summary: [summary],
+    });
+  }
+  const recognizeCalls = () =>
+    state.run.mock.calls.filter(([binary]) => binary !== "ffmpeg-fixture");
+
+  it("默认 CUDA 模式失败后使用同一设备与模型重试，交付新字幕并清理临时文件", async () => {
+    // XXL 的默认量化路径在部分显卡上触发 cuBLAS NOT_SUPPORTED。
+    const original = must(state.run.getMockImplementation(), "process fixture");
+    state.run.mockImplementation(async (...args: Parameters<typeof runASRProcess>) => {
+      const result = await original(...args);
+      if (args[0] !== "ffmpeg-fixture" && args[3].context.attempt === 1) {
+        await writeFile(must(args[1].at(-1), "input").replace(/\.wav$/, ".srt"), "残缺的旧字幕");
+        throw failedAttempt(args);
+      }
+      return result;
+    });
+    const result = await scopedEngine().transcribe(path.join(state.root, "source.wav"));
+    expect(result.text).toBe("1234 尾句");
+    const calls = recognizeCalls();
+    expect(calls).toHaveLength(2);
+    for (const [, args] of calls) {
+      expect(args[args.indexOf("-d") + 1]).toBe("cuda");
+      expect(args[args.indexOf("-m") + 1]).toBe("base");
+    }
+    expect(calls[1][1]).toContain("float16");
+    for (const directory of workingDirectories)
+      await expect(readdir(directory)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("兼容模式仍失败时立即结束，不无限重试或切换 CPU", async () => {
+    const original = must(state.run.getMockImplementation(), "process fixture");
+    state.run.mockImplementation(async (...args: Parameters<typeof runASRProcess>) => {
+      if (args[0] === "ffmpeg-fixture") return original(...args);
+      throw failedAttempt(args);
+    });
+    await expect(
+      scopedEngine().transcribe(path.join(state.root, "source.wav"))
+    ).rejects.toMatchObject({
+      code: "internal",
+      diagnostics: { attempt: 2, computeType: "float16", retryOf: "attempt-1" },
+    });
+    expect(recognizeCalls().map(([, args]) => args[args.indexOf("-d") + 1])).toEqual([
+      "cuda",
+      "cuda",
+    ]);
+  });
+
+  it("重试没有生成字幕时不能交付首次失败留下的文件", async () => {
+    const original = must(state.run.getMockImplementation(), "process fixture");
+    state.run.mockImplementation(async (...args: Parameters<typeof runASRProcess>) => {
+      if (args[0] === "ffmpeg-fixture") return original(...args);
+      if (args[3].context.attempt === 1) {
+        await original(...args);
+        throw failedAttempt(args);
+      }
+      return { language: null };
+    });
+    await expect(
+      scopedEngine().transcribe(path.join(state.root, "source.wav"))
+    ).rejects.toMatchObject({ code: "ENOENT" });
+    expect(recognizeCalls()).toHaveLength(2);
+  });
+
+  it.each(["failure", "retry-progress"])("在 %s 时取消后不再启动重试", async point => {
+    const original = must(state.run.getMockImplementation(), "process fixture");
+    const controller = new AbortController();
+    state.run.mockImplementation(async (...args: Parameters<typeof runASRProcess>) => {
+      if (args[0] === "ffmpeg-fixture") return original(...args);
+      if (point === "failure") controller.abort();
+      throw failedAttempt(args);
+    });
+    await expect(
+      scopedEngine().transcribe(
+        path.join(state.root, "source.wav"),
+        {},
+        progress => {
+          if (point === "retry-progress" && progress.code === "transcription.retry")
+            controller.abort();
+        },
+        controller.signal
+      )
+    ).rejects.toMatchObject({ code: "cancelled" });
+    expect(recognizeCalls()).toHaveLength(1);
+    for (const directory of workingDirectories)
+      await expect(readdir(directory)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each([
+    { device: "cpu" as const, computeType: undefined, summary: unsupported },
+    { device: "cuda" as const, computeType: "float16" as const, summary: unsupported },
+    { device: "cuda" as const, computeType: "float32" as const, summary: unsupported },
+    { device: "cuda" as const, computeType: "int8" as const, summary: unsupported },
+    {
+      device: "cuda" as const,
+      computeType: undefined,
+      summary: "RuntimeError: CUDA out of memory",
+    },
+  ])(
+    "设备 $device 显式精度 $computeType 的其他失败不自动重试",
+    async ({ summary, ...settings }) => {
+      const original = must(state.run.getMockImplementation(), "process fixture");
+      state.run.mockImplementation(async (...args: Parameters<typeof runASRProcess>) => {
+        if (args[0] === "ffmpeg-fixture") return original(...args);
+        throw failedAttempt(args, summary);
+      });
+      await expect(
+        scopedEngine().transcribe(path.join(state.root, "source.wav"), settings)
+      ).rejects.toMatchObject({ code: "internal" });
+      const calls = recognizeCalls();
+      expect(calls).toHaveLength(1);
+      const args = calls[0][1];
+      expect(args[args.indexOf("-d") + 1]).toBe(settings.device);
+      if (settings.computeType)
+        expect(args[args.indexOf("--compute_type") + 1]).toBe(settings.computeType);
+    }
+  );
+
+  it("重试不能继承首次失败的完成标记来恢复退出故障", async () => {
+    const original = must(state.run.getMockImplementation(), "process fixture");
+    state.run.mockImplementation(async (...args: Parameters<typeof runASRProcess>) => {
+      if (args[0] === "ffmpeg-fixture") return original(...args);
+      await original(...args);
+      if (args[3].context.attempt === 1) {
+        const directory = path.dirname(must(args[1].at(-1), "input"));
+        args[3].onOutputLine?.(`Subtitles are written to '${directory}' directory.`);
+        args[3].onOutputLine?.("Operation finished in:  0:00:04.464");
+        throw failedAttempt(args);
+      }
+      throw failedAttempt(args, "", 0xc0000409);
+    });
+    await expect(
+      scopedEngine().transcribe(path.join(state.root, "source.wav"))
+    ).rejects.toMatchObject({ code: "internal", exitCode: 0xc0000409 });
+    expect(recognizeCalls()).toHaveLength(2);
   });
 });
 afterEach(async () => {

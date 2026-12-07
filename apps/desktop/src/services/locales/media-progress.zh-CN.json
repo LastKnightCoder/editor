@@ -1,5 +1,6 @@
 {
   "asr.prepare": "正在准备识别音频...",
+  "asr.retry": "正在使用兼容模式重新转录…",
   "asr.recognizing": "正在转录 ... {{percent}}%",
   "asr.device": "正在使用 {{device}} 转录…",
   "asr.qwen": "正在使用 Qwen 在本机转录…",

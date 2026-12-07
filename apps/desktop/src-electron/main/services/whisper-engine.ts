@@ -286,6 +286,7 @@ export class TranscriptionService {
     if (language) {
       args.push("-l", language);
     }
+    if (options.computeType) args.push("--compute_type", options.computeType);
 
     // 句子级别断句参数（参考 VideoCaptioner）
     if (sentenceLevel) {
@@ -482,47 +483,85 @@ export class TranscriptionService {
           context: { engine: "whisper", stage: "prepare-audio", model: size },
         }
       );
-      const args =
-        process.platform === "darwin"
-          ? this.buildWhisperCliArgs(modelPath, input, temporary, settings)
-          : this.buildPrecompiledArgs(input, {
-              ...settings,
-              device: settings.device ?? program.device,
-            });
-      let subtitlesWritten = false;
-      let operationFinished = false;
+      const device = settings.device ?? program.device;
       let recoveredExit: ASRProcessExitError | undefined;
-      const { language: detected } = await runASRProcess(program.path, args, signal, {
-        context: {
-          engine: "whisper",
-          stage: "recognize",
-          model: size,
-          device: settings.device ?? program.device,
-        },
-        onProgress,
-        onOutputLine: line => {
-          if (line.trim() === `Subtitles are written to '${temporary}' directory.`)
-            subtitlesWritten = true;
+      const recognize = (
+        computeType = settings.computeType,
+        previousAttempt?: ASRProcessExitError
+      ) => {
+        const args =
+          process.platform === "darwin"
+            ? this.buildWhisperCliArgs(modelPath, input, temporary, settings)
+            : this.buildPrecompiledArgs(input, { ...settings, device, computeType });
+        let subtitlesWritten = false;
+        let operationFinished = false;
+        return runASRProcess(program.path, args, signal, {
+          context: {
+            engine: "whisper",
+            stage: "recognize",
+            model: size,
+            device,
+            computeType:
+              process.platform === "win32" ? (computeType ?? "runtime-default") : undefined,
+            attempt: previousAttempt ? 2 : 1,
+            retryOf: previousAttempt?.diagnostics.id,
+          },
+          previousAttempt: previousAttempt?.diagnostics,
+          onProgress,
+          onOutputLine: line => {
+            if (line.trim() === `Subtitles are written to '${temporary}' directory.`)
+              subtitlesWritten = true;
+            if (
+              subtitlesWritten &&
+              /^Operation finished in:\s+\d+:\d{2}:\d{2}\.\d+\s*$/.test(line.trim())
+            )
+              operationFinished = true;
+          },
+        }).catch(error => {
+          throwIfASRAborted(signal);
+          // XXL 的退出阶段故障只在本次字幕写出与完成标记都到达后恢复。
           if (
-            subtitlesWritten &&
-            /^Operation finished in:\s+\d+:\d{2}:\d{2}\.\d+\s*$/.test(line.trim())
+            process.platform !== "win32" ||
+            path.basename(program.path).toLowerCase() !== "faster-whisper-xxl.exe" ||
+            !(error instanceof ASRProcessExitError) ||
+            error.exitCode === null ||
+            error.exitCode >>> 0 !== 0xc0000409 ||
+            !operationFinished
           )
-            operationFinished = true;
-        },
-      }).catch(error => {
+            throw error;
+          recoveredExit = error;
+          return { language: error.language };
+        });
+      };
+      const { language: detected } = await recognize().catch(async error => {
         throwIfASRAborted(signal);
-        // XXL 的退出阶段故障只在本次字幕写出与完成标记都到达后恢复。
         if (
           process.platform !== "win32" ||
           path.basename(program.path).toLowerCase() !== "faster-whisper-xxl.exe" ||
+          device !== "cuda" ||
+          settings.computeType !== undefined ||
           !(error instanceof ASRProcessExitError) ||
-          error.exitCode === null ||
-          error.exitCode >>> 0 !== 0xc0000409 ||
-          !operationFinished
+          error.diagnostics.processErrorCode ||
+          !error.diagnostics.summary.some(line => line.includes("CUBLAS_STATUS_NOT_SUPPORTED"))
         )
           throw error;
-        recoveredExit = error;
-        return { language: error.language };
+        console.warn("[Transcription] Retrying CUDA with float16:", {
+          retryOf: error.diagnostics.id,
+          model: size,
+          device,
+          computeType: "float16",
+        });
+        // 失败进程可能留下部分字幕，重试只接受本次新写出的结果。
+        await fs.rm(path.join(temporary, "input.srt"), { force: true });
+        throwIfASRAborted(signal);
+        onProgress?.({
+          message: "正在使用兼容模式重新转录…",
+          code: "transcription.retry",
+          stage: "recognizing",
+          fraction: 0,
+        });
+        throwIfASRAborted(signal);
+        return recognize("float16", error);
       });
       throwIfASRAborted(signal);
       const srt = await fs.readFile(path.join(temporary, "input.srt"), "utf8");

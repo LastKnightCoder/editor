@@ -1,5 +1,6 @@
 {
   "asr.prepare": "Preparing recognition audio...",
+  "asr.retry": "Retrying transcription in compatibility mode…",
   "asr.recognizing": "Transcribing... {{percent}}%",
   "asr.device": "Transcribing with {{device}}…",
   "asr.qwen": "Transcribing locally with Qwen…",
