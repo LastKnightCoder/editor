@@ -28,6 +28,19 @@ import { useChatContainerI18n } from "./container.i18n";
 
 const ITEM_GAP = 16;
 
+function measureMessageElement(
+  element: Element,
+  _entry: ResizeObserverEntry | undefined,
+  virtualizer: Virtualizer<HTMLDivElement, Element>
+): number {
+  const rect = element.getBoundingClientRect();
+  if (rect.width > 0 || rect.height > 0) return rect.height;
+
+  // 隐藏会话没有可用尺寸，不能把历史消息的高度清零并不断扩大渲染范围。
+  const index = virtualizer.indexFromElement(element);
+  return virtualizer.measurementsCache[index]?.size ?? virtualizer.options.estimateSize(index);
+}
+
 interface VirtualMessageItemProps {
   virtualItem: VirtualItem;
   virtualizer: Virtualizer<HTMLDivElement, Element>;
@@ -231,6 +244,8 @@ export const ChatContainerCore = React.forwardRef<ChatContainerCoreHandle, ChatC
     const [scrollPadding, setScrollPadding] = useState({ top: 0, bottom: 0 });
     const internalChatInputRef = useRef<ChatInputAreaHandle>(null);
     const stickToBottomUntilRef = useRef(0);
+    const scrollToBottomFrameRef = useRef<number | null>(null);
+    const scrollBehaviorRef = useRef<ScrollBehavior>("auto");
     const lastScrollTopRef = useRef(0);
     const lastForceScrollToBottomKeyRef = useRef<string | number | undefined>(undefined);
     const resolvedChatInputRef = inputRef || internalChatInputRef;
@@ -266,7 +281,7 @@ export const ChatContainerCore = React.forwardRef<ChatContainerCoreHandle, ChatC
       estimateSize: useCallback(() => 160, []),
       overscan: 5,
       getItemKey: useCallback((index: number) => messages[index]?.id ?? index, [messages]),
-      measureElement: useCallback((element: Element) => element.getBoundingClientRect().height, []),
+      measureElement: measureMessageElement,
       scrollPaddingStart: scrollPadding.top,
       scrollPaddingEnd: scrollPadding.bottom,
     });
@@ -284,42 +299,63 @@ export const ChatContainerCore = React.forwardRef<ChatContainerCoreHandle, ChatC
     const virtualItems = virtualizer.getVirtualItems();
     const totalSize = virtualizer.getTotalSize();
 
-    const scrollToBottom = useCallback(
+    const scheduleScrollToBottom = useCallback(
       (options?: { behavior?: "auto" | "smooth" }) => {
-        const lastIndex = messages.length - 1;
-        if (lastIndex < 0) return;
+        scrollBehaviorRef.current = options?.behavior ?? "auto";
+        if (scrollToBottomFrameRef.current !== null) return;
 
-        const behavior = options?.behavior ?? "auto";
-        stickToBottomUntilRef.current = Date.now() + 2000;
-        const scroll = () => {
-          const viewportHeight = scrollElement?.clientHeight || virtualizer.scrollRect?.height || 0;
-          const verticalScrollPadding = scrollPadding.top + scrollPadding.bottom;
+        // 测量与布局回调只提交一次下一帧滚动，避免在 React 更新过程中再次触发更新。
+        scrollToBottomFrameRef.current = requestAnimationFrame(() => {
+          scrollToBottomFrameRef.current = null;
+          const element = virtualizer.scrollElement;
+          if (
+            Date.now() >= stickToBottomUntilRef.current ||
+            !element?.isConnected ||
+            !element.clientHeight ||
+            !virtualizer.options.count
+          ) {
+            return;
+          }
+
+          const verticalScrollPadding =
+            virtualizer.options.scrollPaddingStart + virtualizer.options.scrollPaddingEnd;
           const bottomOffset = Math.max(
             0,
-            virtualizer.getTotalSize() + verticalScrollPadding - viewportHeight
+            virtualizer.getTotalSize() + verticalScrollPadding - element.clientHeight
           );
-          virtualizer.scrollToOffset(bottomOffset, { behavior });
-        };
+          if (Math.abs(element.scrollTop - bottomOffset) <= 1) return;
 
-        scroll();
-        requestAnimationFrame(() => {
-          scroll();
-          requestAnimationFrame(scroll);
+          virtualizer.scrollToOffset(bottomOffset, { behavior: scrollBehaviorRef.current });
         });
       },
-      [messages.length, scrollElement, scrollPadding, virtualizer]
+      [virtualizer]
+    );
+
+    const scrollToBottom = useCallback(
+      (options?: { behavior?: "auto" | "smooth" }) => {
+        if (!virtualizer.options.count) return;
+        stickToBottomUntilRef.current = Date.now() + 2000;
+        scheduleScrollToBottom(options);
+      },
+      [scheduleScrollToBottom, virtualizer]
     );
 
     const scrollToBottomIfSticky = useCallback(() => {
       if (Date.now() >= stickToBottomUntilRef.current) {
         return;
       }
-      scrollToBottom();
-    }, [scrollToBottom]);
+      scheduleScrollToBottom();
+    }, [scheduleScrollToBottom]);
 
     const cancelStickToBottom = useCallback(() => {
       stickToBottomUntilRef.current = 0;
+      if (scrollToBottomFrameRef.current !== null) {
+        cancelAnimationFrame(scrollToBottomFrameRef.current);
+        scrollToBottomFrameRef.current = null;
+      }
     }, []);
+
+    useEffect(() => cancelStickToBottom, [cancelStickToBottom]);
 
     useEffect(() => {
       const element = scrollElement;
@@ -386,11 +422,13 @@ export const ChatContainerCore = React.forwardRef<ChatContainerCoreHandle, ChatC
       () => ({
         scrollToBottom,
         scrollToOffset: (offset, options) => {
+          cancelStickToBottom();
           virtualizer.scrollToOffset(offset, {
             behavior: options?.behavior ?? "auto",
           });
         },
         scrollToItemOffset: (index, offset, options) => {
+          cancelStickToBottom();
           const target = virtualizer.getOffsetForIndex(index, "start");
           if (!target) {
             return;
@@ -400,13 +438,14 @@ export const ChatContainerCore = React.forwardRef<ChatContainerCoreHandle, ChatC
           });
         },
         scrollToIndex: (index, options) => {
+          cancelStickToBottom();
           virtualizer.scrollToIndex(index, {
             align: options?.align ?? "start",
             behavior: options?.behavior ?? "auto",
           });
         },
       }),
-      [scrollToBottom, virtualizer]
+      [cancelStickToBottom, scrollToBottom, virtualizer]
     );
 
     useEffect(() => {

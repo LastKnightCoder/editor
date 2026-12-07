@@ -373,6 +373,7 @@ const seedSessionRow = (chat: ChatMessage) => {
 };
 
 interface MountOptions {
+  followPublishedChat?: boolean;
   composerAccessory?: ReactNode;
   chat: ChatMessage;
   chatScope?: string;
@@ -396,37 +397,42 @@ const mountChat = (options: MountOptions) => {
     chatSessionKey(options.chatScope ?? "main-chat", options.chat.id, options.chat.databaseName)
   );
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const Harness = () => (
-    <QueryClientProvider client={queryClient}>
-      <PageProvider initialKey="pdf-detail">
-        <DndProvider backend={HTML5Backend}>
-          <ChatContainer
-            ref={handle}
-            composerAccessory={options.composerAccessory}
-            prepareUserContent={options.prepareUserContent}
-            beforeSubmitUserMessage={options.beforeSubmitUserMessage}
-            queueBlocked={options.queueBlocked}
-            onUserContentSubmitted={options.onUserContentSubmitted}
-            getTurnContext={options.getTurnContext}
-            currentChat={options.chat}
-            isDark={false}
-            markdownComponents={{}}
-            isVisible
-            sendLoading={false}
-            setSendLoading={value => sendLoadingValues.push(value)}
-            titleRef={{ current: null }}
-            onCreateNewMessage={() => {}}
-            createMessageLoading={false}
-            {...(options.chatScope ? { chatScope: options.chatScope } : {})}
-            onChatCreated={onChatCreated}
-            {...(options.beforeSendUserMessage
-              ? { beforeSendUserMessage: options.beforeSendUserMessage }
-              : {})}
-          />
-        </DndProvider>
-      </PageProvider>
-    </QueryClientProvider>
-  );
+  const Harness = () => {
+    const chat = useChatSessionStore(state =>
+      options.followPublishedChat ? (state.opened[options.chat.id] ?? options.chat) : options.chat
+    );
+    return (
+      <QueryClientProvider client={queryClient}>
+        <PageProvider initialKey="pdf-detail">
+          <DndProvider backend={HTML5Backend}>
+            <ChatContainer
+              ref={handle}
+              composerAccessory={options.composerAccessory}
+              prepareUserContent={options.prepareUserContent}
+              beforeSubmitUserMessage={options.beforeSubmitUserMessage}
+              queueBlocked={options.queueBlocked}
+              onUserContentSubmitted={options.onUserContentSubmitted}
+              getTurnContext={options.getTurnContext}
+              currentChat={chat}
+              isDark={false}
+              markdownComponents={{}}
+              isVisible
+              sendLoading={false}
+              setSendLoading={value => sendLoadingValues.push(value)}
+              titleRef={{ current: null }}
+              onCreateNewMessage={() => {}}
+              createMessageLoading={false}
+              {...(options.chatScope ? { chatScope: options.chatScope } : {})}
+              onChatCreated={onChatCreated}
+              {...(options.beforeSendUserMessage
+                ? { beforeSendUserMessage: options.beforeSendUserMessage }
+                : {})}
+            />
+          </DndProvider>
+        </PageProvider>
+      </QueryClientProvider>
+    );
+  };
   return { handle, sendLoadingValues, onChatCreated, Harness };
 };
 
@@ -755,6 +761,60 @@ describe("运行中排队与停止", () => {
     expect(promptPayloads().map(payload => payload.text)).toEqual(["第一条", "排队的"]);
     expect(promptPayloads()[1].sessionId).toBe(sessionId);
     expect(piChatRuntime.queueSize(key)).toBe(0);
+  });
+
+  it("同一会话在两处打开时，恢复的视图显示新回复且两处都解除发送占用", async () => {
+    // 停靠栏与对话页都保活时，结束回调可能属于另一处视图，发送方也必须恢复空闲。
+    const chat = savedChat("shared-chat-pending", []);
+    const first = mountChat({ chat, followPublishedChat: true });
+    const secondOptions = { chat };
+    const second = mountChat(secondOptions);
+    await act(async () => {
+      root.render(
+        <>
+          <first.Harness />
+          <second.Harness />
+        </>
+      );
+    });
+    await act(flushMicrotasks);
+    await send(first.handle, "第一轮");
+    const sessionId = createdSessionId();
+    emitPiEvent(sessionId, { type: "agent_start" });
+    expect(first.sendLoadingValues.at(-1)).toBe(true);
+    expect(second.sendLoadingValues.at(-1)).toBe(true);
+
+    const response = {
+      role: "assistant",
+      content: [{ type: "text", text: "第一轮输出" }],
+      stopReason: "stop",
+    };
+    emitPiEvent(sessionId, { type: "message_start", message: response });
+    emitPiEvent(sessionId, { type: "message_end", message: response });
+    await act(flushMicrotasks);
+
+    const latest = useChatSessionStore.getState().opened[chat.id];
+    if (!latest) throw new Error("missing shared chat snapshot");
+    // 模拟保活视图恢复时收到快照，此时另一处已经同步过共享运行时引用。
+    secondOptions.chat = latest;
+    await act(async () => {
+      root.render(
+        <>
+          <first.Harness />
+          <second.Harness />
+        </>
+      );
+    });
+    expect(coreShell.props.messages.at(-1)?.content).toBe("第一轮输出");
+
+    emitPiEvent(sessionId, { type: "agent_settled" });
+    await act(flushMicrotasks);
+    expect(first.sendLoadingValues.at(-1)).toBe(false);
+    expect(second.sendLoadingValues.at(-1)).toBe(false);
+
+    await send(first.handle, "下一轮");
+    expect(promptPayloads().map(payload => payload.text)).toEqual(["第一轮", "下一轮"]);
+    expect(piChatRuntime.queueSize(chatSessionKey("main-chat", chat.id))).toBe(0);
   });
 
   it("停止立即中止宿主会话并解除发送占用；排队消息只暂停不丢，手动发送后接着排空", async () => {

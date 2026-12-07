@@ -31,7 +31,7 @@ interface ChatRuntimeOptions {
 }
 
 /**
- * 会话运行时：会话键、pending/streaming 双源运行态、模块级 runtime 容器的接入
+ * 会话运行时：会话键、pending/streaming 运行态、模块级 runtime 容器的接入
  * （deps 每次渲染重建）与「切换聊天 / 外部快照」时的视图同步对账。
  */
 export function useChatRuntime({
@@ -47,21 +47,12 @@ export function useChatRuntime({
 
   // 草稿也有真 id，会话键从头到尾不变（不再有 id 0→N 的迁移）
   const sessionKey = chatSessionKey(chatScope, currentChat.id, currentChat.databaseName);
-  const [pendingSessionKeys, setPendingSessionKeys] = useState<Set<string>>(() => new Set());
   const setSessionPending = useMemoizedFn((key: string, pending: boolean) => {
     piChatRuntime.setPending(key, pending);
-    setPendingSessionKeys(current => {
-      const next = new Set(current);
-      if (pending) next.add(key);
-      else next.delete(key);
-      return next;
-    });
   });
-  // 运行态双源：pending = 本轮提交中（含停止后排队等待提交）；streaming = pi 会话运行中
-  // （模块级 runtime 维护，组件卸载/切页后依然准确）。中断恢复由 pi 会话 JSONL 事实源承接（M4）
+  // 提交与运行状态统一由 runtime 维护，结束回调不一定属于发起提交的视图。
   const streamingNow = piChatRuntime.isStreaming(sessionKey);
-  const sendLoading =
-    piChatRuntime.isPending(sessionKey) || pendingSessionKeys.has(sessionKey) || streamingNow;
+  const sendLoading = piChatRuntime.isPending(sessionKey) || streamingNow;
   // runtime streaming 位变化不触发渲染：订阅一个轻量 tick 保持响应（后台事件到达时刷新）
   const [runtimeTick, setRuntimeTick] = useState(0);
   useEffect(() => {
@@ -194,6 +185,7 @@ export function useChatRuntime({
   // 上次同步到视图的 runtime 容器：容器按 sessionKey 分条目，切换会话时 ensureConversation
   // 返回的是另一个已用 currentChat 初始化的容器，只比对 id/快照会漏判——必须比对容器身份。
   const syncedConversationRef = useRef(actualChatRef);
+  const syncedChatRef = useRef(currentChat);
 
   // 当切换聊天或收到同一聊天的外部最新快照时同步 ref
   useEffect(() => {
@@ -202,7 +194,9 @@ export function useChatRuntime({
     syncedConversationRef.current = actualChatRef;
     const actualChat = actualChatRef.current;
     const isDifferentChat = isDifferentConversation || currentChat.id !== actualChat.id;
-    const hasExternalSnapshot = currentChat !== actualChat;
+    // 另一处视图可能已更新共享引用，本视图仍须刷新自己的消息派生缓存。
+    const hasExternalSnapshot = currentChat !== actualChat || syncedChatRef.current !== currentChat;
+    syncedChatRef.current = currentChat;
 
     if (isDifferentChat || hasExternalSnapshot) {
       actualChatRef.current = currentChat;
