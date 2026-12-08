@@ -5,7 +5,11 @@
  */
 
 import { useCallback } from "react";
-import { editVideoNoteTranscriptSegment, updateVideoNoteTranscript } from "@/commands";
+import {
+  editVideoNoteTranscriptSegment,
+  updateVideoNoteTranscript,
+  getVideoNoteById,
+} from "@/commands";
 import {
   ensureOnlineVideoMedia,
   extractRemoteVideoAudio,
@@ -155,6 +159,7 @@ export function useVideoNoteTranscription({
   return useMediaNoteTranscription({
     media: "video",
     record: videoNote,
+    getRecord: getVideoNoteById,
     getLocalPath,
     saveTranscript: updateVideoNoteTranscript,
     saveSegment: editVideoNoteTranscriptSegment,

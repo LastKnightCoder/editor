@@ -128,7 +128,9 @@ Notebook 对话通过助手动作扩展位保存回答，只提取正文块并�
 
 ### 音视频笔记
 
-视频笔记（`video_notes` / `video_note_item`）与音频笔记（`audio_note_sources` / `audio_note_entries`）数据独立，界面共用 `components/MediaNote/`：`TranscriptColumn`（播放器插槽 + 跟随转录、划选摘录、字幕拖入、说话人行）、`MediaNotesStage`（多篇笔记，条目读写由 `MediaNoteItemsApi` 注入，工具按钮与编辑器扩展由宿主给出）、`useMediaNoteTranscription`（取本地文件、写库、平台字幕与保存前再加工由宿主传入）、`noteMarkers`（扫描正文时间点生成刻度）。视频页的 `MaterialColumn` / `NotesStage` 与音频页 `AudioNoteView` 都是这些部件的薄包装；两页都有 `embedded` 模式供白板抽屉使用（上半转录、下半笔记，对话盖在上面，不接管项目文档树与 ⌘J），视频嵌入时不放播放器，转录跟随、时间戳与截帧都作用于画布上的视频元素（`externalVideoElement`），⋯ 里不出「挂载字幕」；对话面板与转录工具按 `media` 切换会话 scope（`video-note-chat` / `audio-note-chat`）、提示词与文案。
+视频笔记（`video_notes` / `video_note_item`）与音频笔记（`audio_note_sources` / `audio_note_entries`）数据独立，界面共用 `components/MediaNote/`：`TranscriptColumn`（播放器插槽 + 跟随转录、划选摘录、字幕拖入、说话人行）、`MediaNotesStage`（多篇笔记，条目读写由 `MediaNoteItemsApi` 注入，工具按钮与编辑器扩展由宿主给出）、`useMediaNoteTranscription`（订阅任务与结果、平台字幕、字幕导入与撤销；取文件、写库与保存前再加工由宿主传入）、`noteMarkers`（扫描正文时间点生成刻度）。视频页的 `MaterialColumn` / `NotesStage` 与音频页 `AudioNoteView` 都是这些部件的薄包装；两页都有 `embedded` 模式供白板抽屉使用（上半转录、下半笔记，对话盖在上面，不接管项目文档树与 ⌘J），视频嵌入时不放播放器，转录跟随、时间戳与截帧都作用于画布上的视频元素（`externalVideoElement`），⋯ 里不出「挂载字幕」；对话面板与转录工具按 `media` 切换会话 scope（`video-note-chat` / `audio-note-chat`）、提示词与文案。
+
+单条转录与 AI 断句由 `components/MediaNote/transcription.ts` 执行，`transcriptionTasks.ts` 按媒体类型、资料库连接与条目持有任务、取消信号和进度；列表批量转录共用同一执行权与结果广播。同条目跨页面不重复启动，页面隐藏或卸载不取消任务，重开订阅已有进度；完成即写入原库并通知，离页期间的已保存结果在重新订阅时从原库读取，任务表不长期保留转录正文。字幕替换取消同条目的在途转录与断句，迟到结果不能覆盖替换内容；切库或连接换代清理旧任务与快照。任务只在当前应用运行期间保留。
 
 音频笔记的来源 `meta_info` 为本地文件（只存路径）、远程地址、资料库内录音（`recording` + `resourcePath`）或音频插件引用。播放与转录要本地文件：远程地址走 `remote-audio-cache`，插件音频走主进程 `online-audio-cache`（身份 = 插件 ID + 规范化引用，索引与文件同在资料库下 `online-audio-cache/`，索引只存文件名）；未缓存时先用插件直链在线播放并后台缓存。波形峰值由主进程 `audio-peaks` 用 ffmpeg 解码为 8 kHz 单声道、每 0.25 秒一个峰值，按路径 + 大小 + 修改时间缓存在应用目录；取不到时退成普通进度条。表名避开已退役旧音频笔记的 `audio_notes` / `audio_note_item`；实体 kind 与项目条目类型为 `audio-note`，编号高水位计入旧记录。
 

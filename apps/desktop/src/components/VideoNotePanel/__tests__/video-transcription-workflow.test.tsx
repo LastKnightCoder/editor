@@ -10,6 +10,7 @@ import { updateDatabaseConnection } from "@/services/command-context";
 import type { LocalTranscriptionSelection } from "../../../../shared/local-transcription";
 import type { TranscriptionResponse } from "@/commands/transcription";
 import type { PiChatResult } from "@/services/piLLM";
+import { useMediaNoteTranscription } from "@/components/MediaNote/useMediaNoteTranscription";
 import { useVideoNoteTranscription } from "../useVideoNoteTranscription";
 import { runSpeakerTask, speakerTaskKey } from "@/components/MediaNote/speakerTasks";
 import * as notificationTransport from "@/services/notifications/notify";
@@ -30,6 +31,8 @@ const wire = vi.hoisted(() => ({
   extractRemoteAudio: vi.fn(),
   releaseMedia: vi.fn(async () => undefined),
   save: vi.fn(),
+  getRecord: vi.fn(),
+  releaseAudio: vi.fn(async () => undefined),
   edit: vi.fn(),
   stream: vi.fn(),
   cancel: vi.fn(),
@@ -40,9 +43,11 @@ vi.mock("@/commands/transcription", () => ({
   extractAudioFromVideo: wire.extract,
   shouldSegmentAudio: wire.segment,
   transcribeAudioSegmented: wire.segmented,
+  releaseExtractedAudio: wire.releaseAudio,
 }));
 vi.mock("@/commands", () => ({
   updateVideoNoteTranscript: wire.save,
+  getVideoNoteById: wire.getRecord,
   editVideoNoteTranscriptSegment: wire.edit,
 }));
 vi.mock("@/commands/remote-video-cache", () => ({
@@ -78,6 +83,7 @@ const result: TranscriptionResponse = {
     wordSegments: [{ text: "source transcript", start: 0, end: 2000 }],
   },
 };
+let connectionSequence = 0;
 let host: HTMLDivElement;
 let root: Root;
 let client: QueryClient;
@@ -156,6 +162,7 @@ beforeEach(() => {
   wire.segment.mockResolvedValue({ success: true, shouldSegment: false });
   wire.transcribe.mockResolvedValue(result);
   wire.segmented.mockResolvedValue(result);
+  wire.getRecord.mockResolvedValue(note);
   wire.save.mockImplementation(
     async (id, transcript, transcriptSegments, transcriptWordSegments) => ({
       ...note,
@@ -167,7 +174,7 @@ beforeEach(() => {
   );
   updateDatabaseConnection({
     databaseName: useSettingStore.getState().setting.database.active,
-    connectionId: "subtitle-test",
+    connectionId: `subtitle-test-${++connectionSequence}`,
   });
   useSettingStore.setState(state => ({
     setting: {
@@ -329,7 +336,9 @@ it("下载与分段识别中换语保持同一任务和原语言参数，原服�
 
 it("配置确认跨语言保持同一对象与确认目标，不重新校验或启动任务", async () => {
   await render();
-  await act(async () => workflow.transcribe({ ...selection, optimize: true }));
+  await act(async () => {
+    void workflow.transcribe({ ...selection, optimize: true });
+  });
   const request = workflow.llmConfirm;
   if (!request) throw new Error("missing config confirmation");
   const title = request.title;
@@ -417,7 +426,9 @@ it.each([
     );
     desktopLocaleSource.setLocale(outputLocale);
     await render();
-    await act(async () => workflow.transcribe({ ...selection, optimize: true }));
+    await act(async () => {
+      void workflow.transcribe({ ...selection, optimize: true });
+    });
     const prompt = wire.stream.mock.calls[0][0];
     const instruction = translateToInterfaceLanguage
       ? `（${outputLocale}）`
@@ -469,6 +480,8 @@ it.each([
       expect(saved).not.toHaveBeenCalled();
     }
     await act(async () => finishSave());
+    expect(saved).not.toHaveBeenCalled();
+    await render();
     expect(saved).toHaveBeenCalledTimes(1);
   }
 );
@@ -500,7 +513,7 @@ it("字幕导入作废同一条目的后台说话人任务", async () => {
   const key = speakerTaskKey(
     "video",
     useSettingStore.getState().setting.database.active,
-    "subtitle-test",
+    `subtitle-test-${connectionSequence}`,
     note.id
   );
   const task = runSpeakerTask(key, "preparing", async current => {
@@ -935,7 +948,9 @@ it("字幕导入取消 AI 断句，旧模型结果不再保存或重新进入优
   const completion = deferred<PiChatResult>();
   wire.stream.mockReturnValue({ result: completion.promise, cancel: wire.cancel });
   await render();
-  await act(async () => workflow.transcribe({ ...selection, optimize: true }));
+  await act(async () => {
+    void workflow.transcribe({ ...selection, optimize: true });
+  });
   expect(workflow.isOptimizing).toBe(true);
   await act(async () =>
     workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "replacement.srt"))
@@ -1028,7 +1043,9 @@ it("流式音频在后台优化和异步说话人处理结束前保留，结束�
       </QueryClientProvider>
     )
   );
-  await act(async () => workflow.transcribe({ ...selection, optimize: true }));
+  await act(async () => {
+    void workflow.transcribe({ ...selection, optimize: true });
+  });
   expect(wire.extract).not.toHaveBeenCalled();
   expect(wire.transcribe).toHaveBeenCalledWith(
     media.localPath,
@@ -1078,4 +1095,199 @@ it("流式 ASR 失败也释放临时音频且不写入转录", async () => {
   await act(async () => workflow.transcribe(selection));
   expect(wire.releaseMedia).toHaveBeenCalledExactlyOnceWith(media);
   expect(wire.save).not.toHaveBeenCalled();
+});
+
+function AudioView() {
+  const [record, setRecord] = useState(note);
+  workflow = useMediaNoteTranscription({
+    media: "audio",
+    record,
+    getRecord: wire.getRecord,
+    getLocalPath: async () => ({
+      localPath: "/raw/audio.wav",
+      mediaKind: "audio",
+      release: async () => undefined,
+    }),
+    saveTranscript: wire.save,
+    onTranscriptSaved: patch => {
+      saved(patch);
+      setRecord(previous => ({ ...previous, ...patch }));
+    },
+  });
+  return null;
+}
+const closeView = () =>
+  act(async () => root.render(<QueryClientProvider client={client}>{null}</QueryClientProvider>));
+const renderAudio = () =>
+  act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <AudioView />
+      </QueryClientProvider>
+    )
+  );
+
+// 用户返回后再进入时曾丢失忙态，重复启动的旧任务还会覆盖新转录。
+it.each(["audio", "video"])("%s 识别中返回再进入接回进度，同一条目不会重复转录", async media => {
+  const completion = deferred<TranscriptionResponse>();
+  wire.transcribe.mockReturnValueOnce(completion.promise);
+  const show = media === "audio" ? renderAudio : render;
+  await show();
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = workflow.transcribe(selection);
+  });
+  const run = wire.transcribe.mock.calls[0][2];
+  await act(async () => run.onProgress({ message: "识别服务进度 45%", fraction: 0.45 }));
+  const progress = workflow.progress;
+  try {
+    await closeView();
+    expect(run.signal.aborted).toBe(false);
+    await show();
+    expect(workflow.isTranscribing).toBe(true);
+    expect(workflow.progress).toBe(progress);
+    await act(async () => workflow.transcribe(selection));
+    expect(wire.transcribe).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      completion.resolve(result);
+      await pending;
+    });
+    expect(wire.save).toHaveBeenCalledTimes(1);
+    expect(saved).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ transcript: result.data?.text })
+    );
+    expect(workflow.isTranscribing).toBe(false);
+  } finally {
+    await act(async () => {
+      completion.resolve(result);
+      await pending;
+    });
+  }
+});
+
+it("AI断句中重开笔记接回流式结果并可从新页面取消", async () => {
+  configureOptimization();
+  const completion = deferred<PiChatResult>();
+  wire.stream.mockReturnValueOnce({ result: completion.promise, cancel: wire.cancel });
+  await render();
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = workflow.transcribe({ ...selection, optimize: true });
+  });
+  await act(async () =>
+    wire.stream.mock.calls[0][1]({ text: "00:00.000:第一句\n00:01.000:第二句\n" })
+  );
+  const segments = workflow.streamingSegments;
+  try {
+    await closeView();
+    await render();
+    expect(workflow.isTranscribing).toBe(true);
+    expect(workflow.isOptimizing).toBe(true);
+    expect(workflow.streamingSegments).toEqual(segments);
+    expect(segments.map(segment => segment.text)).toEqual(["第一句", "第二句"]);
+    await act(async () => workflow.cancelOptimization());
+    expect(wire.cancel).toHaveBeenCalledTimes(1);
+    expect(workflow.isTranscribing).toBe(false);
+    await act(async () => {
+      completion.resolve({
+        ok: true,
+        aborted: false,
+        text: "00:00.000:已取消结果\n",
+        reasoning: "",
+        message: null,
+      });
+      await pending;
+    });
+    expect(wire.save).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => {
+      completion.resolve({ ok: false, aborted: true, text: "", reasoning: "", message: null });
+      await pending;
+    });
+  }
+});
+
+it("重开笔记后导入字幕会取消原识别，迟到结果不能覆盖新字幕", async () => {
+  const completion = deferred<TranscriptionResponse>();
+  wire.transcribe.mockReturnValueOnce(completion.promise);
+  await render();
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = workflow.transcribe(selection);
+  });
+  const signal = wire.transcribe.mock.calls[0][2].signal;
+  try {
+    await closeView();
+    await render();
+    await act(async () =>
+      workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "replacement.srt"))
+    );
+    expect(workflow.pendingSubtitleImport?.mode).toBe("interrupt");
+    await act(async () => workflow.confirmSubtitleImport());
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      completion.resolve(result);
+      await pending;
+    });
+    expect(wire.save).toHaveBeenCalledTimes(1);
+    expect(wire.save.mock.calls[0][1]).toBe("导入第一句 导入第二句");
+  } finally {
+    await act(async () => {
+      completion.resolve(result);
+      await pending;
+    });
+  }
+});
+
+it("离页期间完成的转录在重开时读取已保存结果", async () => {
+  const completion = deferred<TranscriptionResponse>();
+  wire.transcribe.mockReturnValueOnce(completion.promise);
+  await render();
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = workflow.transcribe(selection);
+  });
+  await closeView();
+  await act(async () => {
+    completion.resolve(result);
+    await pending;
+  });
+  expect(wire.save).toHaveBeenCalledTimes(1);
+  expect(saved).not.toHaveBeenCalled();
+  wire.getRecord.mockResolvedValueOnce({
+    ...note,
+    transcript: result.data?.text,
+    transcriptSegments: result.data?.segments,
+  });
+  await render();
+  expect(workflow.isTranscribing).toBe(false);
+  expect(saved).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ transcript: result.data?.text })
+  );
+});
+
+it("同库连接换代后旧转录不能保存，新连接可以独立转录", async () => {
+  const completion = deferred<TranscriptionResponse>();
+  wire.transcribe.mockReturnValueOnce(completion.promise);
+  await render();
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = workflow.transcribe(selection);
+  });
+  const signal = wire.transcribe.mock.calls[0][2].signal;
+  await act(async () =>
+    updateDatabaseConnection({
+      databaseName: useSettingStore.getState().setting.database.active,
+      connectionId: "replacement-generation",
+    })
+  );
+  expect(signal.aborted).toBe(true);
+  await act(async () => workflow.transcribe(selection));
+  expect(wire.save).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    completion.resolve(result);
+    await pending;
+  });
+  expect(wire.save).toHaveBeenCalledTimes(1);
+  expect(workflow.isTranscribing).toBe(false);
 });

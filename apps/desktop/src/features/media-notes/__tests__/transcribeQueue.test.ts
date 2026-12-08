@@ -27,6 +27,12 @@ vi.mock("@/stores/useSettingStore", async () => {
   };
 });
 import settings from "@/stores/useSettingStore";
+import {
+  mediaTranscriptionSnapshot,
+  runMediaTranscription,
+  subscribeMediaTranscriptSaved,
+  transcriptionTaskKey,
+} from "@/components/MediaNote/transcriptionTasks";
 import { rememberDatabaseConnection, updateDatabaseConnection } from "@/services/command-context";
 
 function deferred<T>() {
@@ -302,4 +308,47 @@ it("提交已经开始时取消并重入，迟到成功不发旧通知，也不�
   await vi.waitFor(() => expect(queue.getState().tasks).toEqual({}));
   expect(runs).toHaveLength(1);
   expect(io.success).not.toHaveBeenCalled();
+});
+
+it("单条转录已在运行时批量入口跳过同一笔记并继续处理其他条目", async () => {
+  const completion = deferred<void>();
+  const running = runMediaTranscription(
+    { media: "audio", databaseName: "A", connectionId: "A-1", recordId: entry.id },
+    { kind: "transcribing" },
+    async () => completion.promise
+  );
+  try {
+    expect(
+      queue.getState().enqueue([entry, { ...entry, id: 2, key: "audio:2" }], { language: "auto" })
+    ).toBe(1);
+    await waitForRun(1);
+    finish(0, "second note");
+    await vi.waitFor(() => expect(queue.getState().tasks).toEqual({}));
+    expect(writes.map(write => [write.id, write.transcript])).toEqual([[2, "second note"]]);
+  } finally {
+    completion.resolve();
+    await running;
+  }
+});
+
+it("批量转录向笔记详情共享忙态、进度与保存结果", async () => {
+  const key = transcriptionTaskKey("audio", "A", "A-1", entry.id);
+  const saved: string[] = [];
+  const unsubscribe = subscribeMediaTranscriptSaved(key, patch => saved.push(patch.transcript));
+  try {
+    queue.getState().enqueue([entry], { language: "auto" });
+    await waitForRun(1);
+    expect(mediaTranscriptionSnapshot(key).running).toBe(true);
+    for (const listener of io.listeners) listener({}, { taskId: runs[0].taskId, fraction: 0.45 });
+    expect(mediaTranscriptionSnapshot(key).progress).toMatchObject({
+      kind: "service",
+      progress: { fraction: 0.45 },
+    });
+    finish(0, "shared result");
+    await vi.waitFor(() => expect(queue.getState().tasks).toEqual({}));
+    expect(saved).toEqual(["shared result"]);
+    expect(mediaTranscriptionSnapshot(key).running).toBe(false);
+  } finally {
+    unsubscribe();
+  }
 });

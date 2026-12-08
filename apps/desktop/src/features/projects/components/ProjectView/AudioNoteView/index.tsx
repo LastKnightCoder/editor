@@ -578,6 +578,7 @@ const AudioNoteView = ({
   const transcription = useMediaNoteTranscription({
     media: "audio",
     record: note,
+    getRecord: getAudioNoteById,
     getLocalPath,
     saveTranscript,
     saveSegment: editAudioNoteTranscriptSegment,

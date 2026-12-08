@@ -1,14 +1,11 @@
-import { localMediaPath, releaseLocalMedia, type LocalMediaSource } from "./localMedia";
-import type { TranscriptionProgress } from "../../../shared/media-progress";
+import type { LocalMediaSource } from "./localMedia";
 import { useVideoTranscriptionI18n } from "@/components/VideoNotePanel/video-transcription.i18n";
 import {
   createVideoLlmConfirm,
   videoTranscriptionProgressText,
   videoTranscriptionT,
-  videoTranscriptionFailureText,
   type VideoTranscriptionProgress,
 } from "@/components/VideoNotePanel/video-transcription.binding";
-import { VideoTranscriptionFailure } from "@/components/VideoNotePanel/video-transcription-error";
 /**
  * 音视频笔记转录流程：取本地文件 → 提取音频 → （长音频分段）转录 → 可选 AI 断句优化 → 落库；
  * 另含字幕文件导入（替换确认、撤销）。取本地文件、写库与平台字幕由各媒体传入，
@@ -19,56 +16,41 @@ import {
   localTranscriptionOptions,
   type LocalTranscriptionSelection,
 } from "../../../shared/local-transcription";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMemoizedFn } from "ahooks";
 import { isEqual } from "lodash";
 import { toast } from "@tau/ui";
 import { desktopI18n } from "@/app/i18n/runtime";
-import { useSettingsStore } from "@/app/settingsStore";
-import { useTranscriptionFailureStore } from "@/app/transcriptionFailureStore";
-import type { TranscriptionProcessDiagnostics } from "../../../shared/transcription-diagnostics";
 import {
   MAX_SUBTITLE_FILE_BYTES,
   SubtitleParseError,
   parseSubtitleBytes,
   type ParsedSubtitle,
 } from "@/utils/subtitle-parser";
-import { aiNotifyText } from "@/services/notifications/ai.i18n";
-import { openMediaNoteTarget } from "@/services/notifications/aiTaskTargets";
-import {
-  isCurrentDatabase,
-  isSurfaceActive,
-  notifyAiTask,
-  registerActiveSurface,
-} from "@/services/notifications/aiNotify";
+import { isCurrentDatabase, registerActiveSurface } from "@/services/notifications/aiNotify";
 import { bindDatabaseCommands, getDatabaseConnection } from "@/services/command-context";
 import { useDatabaseConnectionId } from "@/hooks/useDatabaseCommands";
 import useSettingStore from "@/stores/useSettingStore";
-import { getModels } from "@/commands/model-downloader";
-import { requiredModels } from "../../../shared/local-transcription";
-import {
-  transcribeAudio,
-  extractAudioFromVideo,
-  shouldSegmentAudio,
-  transcribeAudioSegmented,
-} from "@/commands/transcription";
 import { checkLLMOptimizationConfig, defaultTranscriptionSelection } from "@/utils/transcription";
-import { missingAsrAssets, openAsrAssets } from "@/services/prerequisites";
 import { useLLMConfig } from "@/hooks/useLLMConfig";
 import type { TranscriptSegment } from "@/types";
 import type { MediaNoteKind } from "./types";
 import type { MediaTranscriptionSelection } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
-import { useTranscriptionOptimization } from "@/hooks/useTranscriptionOptimization";
-import { preserveSpeakerAssignments } from "./speakers";
 import type { TranscriptSegmentUpdate } from "@/types/media-note";
 import { cancelSpeakerTask, speakerTaskKey } from "./speakerTasks";
 import { mediaNoteT } from "./binding";
 
-export interface TranscriptPatch {
-  transcript: string;
-  transcriptSegments: TranscriptSegment[];
-  transcriptWordSegments?: TranscriptSegment[];
-}
+import { transcribeMediaNote, optimizeMediaNoteTranscript } from "./transcription";
+import {
+  cancelMediaTranscription,
+  mediaTranscriptionSnapshot,
+  runMediaTranscription,
+  subscribeMediaTranscription,
+  subscribeMediaTranscriptSaved,
+  transcriptionTaskKey,
+  type TranscriptPatch,
+} from "./transcriptionTasks";
+export type { TranscriptPatch } from "./transcriptionTasks";
 
 export interface LLMConfirmRequest {
   title: string;
@@ -114,6 +96,7 @@ const transcriptSnapshot = (note: TranscriptRecord): TranscriptPatch => ({
 export interface UseMediaNoteTranscriptionOptions {
   media: MediaNoteKind;
   record: TranscriptRecord | null;
+  getRecord: (id: number) => Promise<TranscriptRecord | null>;
   /** 取可转录的本地文件路径（可能先下载）；取不到返回 null */
   getLocalPath: (
     signal: AbortSignal,
@@ -148,6 +131,7 @@ const noCaptions = () => false;
 export function useMediaNoteTranscription({
   media,
   record,
+  getRecord,
   getLocalPath,
   saveTranscript: saveCommand,
   onTranscriptSaved,
@@ -157,21 +141,10 @@ export function useMediaNoteTranscription({
   saveSegment,
 }: UseMediaNoteTranscriptionOptions) {
   useVideoTranscriptionI18n();
-  const {
-    provider,
-    model,
-    thinkingLevel: transcriptionThinkingLevel,
-  } = useLLMConfig("transcriptionOptimization");
-  const { isOptimizing, streamingSegments, startOptimization, stopOptimization } =
-    useTranscriptionOptimization(provider, model, transcriptionThinkingLevel);
-
-  const [isTranscribing, setIsTranscribing] = useState(false);
-  const isLoadingCaptions = useCaptions(isTranscribing);
-  const [progress, setProgress] = useState<VideoTranscriptionProgress | null>(null);
+  const optimization = useLLMConfig("transcriptionOptimization");
   const [optionsRequest, setOptionsRequest] = useState<{
     initialSelection: LocalTranscriptionSelection;
   } | null>(null);
-  const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
   /** LLM 配置缺失时请宿主弹确认框（打开设置） */
   const [llmConfirm, setLlmConfirm] = useState<LLMConfirmRequest | null>(null);
   const [pendingSubtitleImport, setPendingSubtitleImport] = useState<PendingSubtitleImport | null>(
@@ -193,19 +166,80 @@ export function useMediaNoteTranscription({
   const [subtitleSaveTarget, setSubtitleSaveTarget] = useState<SubtitleTarget | null>(null);
   const isSavingSubtitle = subtitleSaveTarget === subtitleTarget;
   const visibleRecord = useRef(recordId);
-  const transcriptionTask = useRef<AbortController | null>(null);
-  const optimizationTask = useRef<AbortController | null>(null);
   const lastSubtitleUndo = useRef<SubtitleUndo | null>(null);
   visibleRecord.current = recordId;
-  const transcriptCommands = bindDatabaseCommands(
-    { save: saveCommand, getLocalPath, edit: saveSegment },
-    { databaseName, connectionId }
+  const transcriptCommands = useMemo(
+    () => bindDatabaseCommands({ getRecord, edit: saveSegment }, { databaseName, connectionId }),
+    [getRecord, saveSegment, databaseName, connectionId]
   );
+  const key = transcriptionTaskKey(media, databaseName, connectionId, recordId);
+  const target = recordId === undefined ? null : { media, databaseName, connectionId, recordId };
+  const subscribeTask = useCallback(
+    (listener: () => void) => subscribeMediaTranscription(key, listener),
+    [key]
+  );
+  const taskState = useSyncExternalStore(subscribeTask, () => mediaTranscriptionSnapshot(key));
+  const {
+    running: isTranscribing,
+    progress,
+    isOptimizing,
+    streamingSegments,
+    detectedLanguage,
+  } = taskState;
+  const isLoadingCaptions = useCaptions(isTranscribing);
+  const applyTranscript = useMemoizedFn(onTranscriptSaved);
+  const appliedSave = useRef({ key, revision: 0 });
+  if (appliedSave.current.key !== key) appliedSave.current = { key, revision: 0 };
+
+  useEffect(() => {
+    if (recordId === undefined) return;
+    let active = true;
+    const apply = (patch: TranscriptPatch, revision: number) => {
+      if (
+        !active ||
+        visibleRecord.current !== recordId ||
+        appliedSave.current.key !== key ||
+        !isCurrentDatabase(databaseName) ||
+        getDatabaseConnection(databaseName)?.connectionId !== connectionId
+      )
+        return;
+      appliedSave.current = { key, revision };
+      applyTranscript(patch);
+    };
+    const unsubscribe = subscribeMediaTranscriptSaved(key, apply);
+    const revision = mediaTranscriptionSnapshot(key).savedRevision;
+    // 离页期间保存的结果从原库重读，不在任务表长期保留转录正文。
+    if (revision > appliedSave.current.revision) {
+      void transcriptCommands
+        .getRecord(recordId)
+        .then(saved => {
+          if (
+            saved &&
+            mediaTranscriptionSnapshot(key).savedRevision === revision &&
+            appliedSave.current.revision < revision
+          )
+            apply(transcriptSnapshot(saved), revision);
+        })
+        .catch(error => console.error("Failed to refresh transcript:", error));
+    }
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [
+    key,
+    taskState.savedRevision,
+    recordId,
+    databaseName,
+    connectionId,
+    transcriptCommands,
+    applyTranscript,
+  ]);
+
   const cancelSpeakers = () =>
     cancelSpeakerTask(speakerTaskKey(media, databaseName, connectionId, recordId));
 
   useEffect(() => {
-    setDetectedLanguage(null);
     setPendingSubtitleImport(null);
     lastSubtitleUndo.current = null;
   }, [subtitleTarget]);
@@ -231,370 +265,108 @@ export function useMediaNoteTranscription({
     return registerActiveSurface(`${media}-note:${recordId}`);
   }, [media, recordId]);
 
-  const isOnRecordSurface = () =>
-    Boolean(recordId) &&
-    !useSettingsStore.getState().open &&
-    isSurfaceActive(`${media}-note:${recordId}`);
-
-  const notificationId = `${media}-transcription:${databaseName}:${recordId ?? "current"}`;
-  const transcriptionText = (
-    key: "doneTitle" | "optimizedDoneTitle" | "partialDoneTitle" | "failedTitle" | "bodyUntitled"
-  ) => aiNotifyText(`${media === "audio" ? "audioTranscription" : "transcription"}.${key}`);
-  const notificationSource = aiNotifyText(
-    media === "audio" ? "source.audioTranscription" : "source.transcription"
-  );
-  const viewAction =
-    recordId === undefined
-      ? undefined
-      : {
-          label: aiNotifyText("action.view"),
-          primary: true,
-          reveal: true,
-          onClick: () => openMediaNoteTarget(media, recordId, databaseName),
-        };
-
-  const finish = () => {
-    setIsTranscribing(false);
-    setProgress(null);
-  };
-
-  const failureAction = (message: string, diagnostics?: TranscriptionProcessDiagnostics) => ({
-    label: videoTranscriptionT("action.details"),
-    primary: true,
-    reveal: true,
-    onClick: () =>
-      useTranscriptionFailureStore.getState().open({ databaseName, message, diagnostics }),
-  });
-
-  const saveTranscript = async (patch: TranscriptPatch, canApply = () => true) => {
-    if (recordId == null) throw new Error(videoTranscriptionT("notice.saveFailed"));
-    const saved = await transcriptCommands.save(
-      recordId,
-      patch.transcript,
-      patch.transcriptSegments,
-      // 同时保存词级时间戳，以便后续重新 AI 优化
-      patch.transcriptWordSegments
-    );
-    if (!saved) throw new Error(videoTranscriptionT("notice.saveFailed"));
-    if (
-      canApply() &&
-      visibleRecord.current === recordId &&
-      isCurrentDatabase(databaseName) &&
-      getDatabaseConnection(databaseName)?.connectionId === connectionId
-    )
-      onTranscriptSaved(patch);
-  };
-
-  const optimizeAndSave = async (
-    wordSegments: TranscriptSegment[],
-    language: string,
-    keepWords = true,
-    refine?: (segments: TranscriptSegment[], signal: AbortSignal) => Promise<TranscriptSegment[]>
+  const saveTranscript = async (
+    patch: TranscriptPatch,
+    canApply = () => true,
+    language = detectedLanguage
   ) => {
-    const controller = new AbortController();
-    optimizationTask.current?.abort();
-    optimizationTask.current = controller;
-    try {
-      const result = await startOptimization(wordSegments, language);
-      if (!result || controller.signal.aborted) {
-        return;
-      }
-      const segments = refine ? await refine(result.segments, controller.signal) : result.segments;
-      if (controller.signal.aborted) return;
-      setProgress({ kind: "saving" });
-      await saveTranscript(
-        {
-          transcript: segments.map(segment => segment.text).join(" "),
-          transcriptSegments: segments,
-          transcriptWordSegments: keepWords ? wordSegments : undefined,
-        },
-        () => !controller.signal.aborted
+    if (!target) throw new Error(videoTranscriptionT("notice.saveFailed"));
+    const execution = runMediaTranscription(target, { kind: "saving" }, async task => {
+      const commands = bindDatabaseCommands(
+        { save: saveCommand },
+        { databaseName, connectionId, signal: task.signal }
       );
-      if (controller.signal.aborted) {
-        return;
-      }
-      const notified = notifyAiTask({
-        id: notificationId,
-        title: transcriptionText(result.error ? "partialDoneTitle" : "optimizedDoneTitle"),
-        body: transcriptionText("bodyUntitled"),
-        source: notificationSource,
-        icon: "audioLines",
-        tone: result.error ? "neutral" : "ok",
-        databaseName,
-        isOnSurface: isOnRecordSurface,
-        actions: viewAction ? [viewAction] : undefined,
-      });
-      if (!notified && isCurrentDatabase(databaseName)) {
-        if (result.error) toast.warning(videoTranscriptionT("notice.partialOptimization"));
-        else toast.success(videoTranscriptionT("notice.optimizedComplete"));
-      }
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      console.error("Failed to save optimized transcript:", error);
-      const message = videoTranscriptionT("notice.saveFailed");
-      const notified = notifyAiTask({
-        id: notificationId,
-        title: transcriptionText("failedTitle"),
-        body: message,
-        source: notificationSource,
-        icon: "audioLines",
-        tone: "danger",
-        sticky: true,
-        databaseName,
-        isOnSurface: isOnRecordSurface,
-        actions: [failureAction(message)],
-      });
-      if (!notified && isCurrentDatabase(databaseName)) toast.error(message);
-    } finally {
-      if (optimizationTask.current === controller) {
-        optimizationTask.current = null;
-        finish();
-      }
-    }
+      const saved = await commands.save(
+        target.recordId,
+        patch.transcript,
+        patch.transcriptSegments,
+        patch.transcriptWordSegments
+      );
+      if (!saved) throw new Error(videoTranscriptionT("notice.saveFailed"));
+      if (
+        canApply() &&
+        visibleRecord.current === recordId &&
+        isCurrentDatabase(databaseName) &&
+        getDatabaseConnection(databaseName)?.connectionId === connectionId
+      )
+        task.saved(patch, language);
+    });
+    if (!execution) throw new Error(videoTranscriptionT("progress.saving"));
+    await execution;
   };
+
+  const taskOptions = () =>
+    target && {
+      target,
+      getLocalPath,
+      saveTranscript: saveCommand,
+      optimization,
+      refineSegments,
+      onMissingModels: (selection: MediaTranscriptionSelection) => {
+        if (isCurrentSubtitleTarget(subtitleTarget))
+          setOptionsRequest({ initialSelection: selection });
+      },
+    };
 
   const transcribe = useMemoizedFn(
     async (selection: MediaTranscriptionSelection = defaultTranscriptionSelection()) => {
       if (
         !record ||
-        isTranscribing ||
+        mediaTranscriptionSnapshot(key).running ||
         isSavingSubtitle ||
         subtitleMutation.current?.target === subtitleTarget
       )
         return;
-      const options = localTranscriptionOptions(selection);
-      const llmRequirement = checkLLMOptimizationConfig();
-      if (options.useLLMOptimization && !llmRequirement.isConfigured) {
-        setLlmConfirm(createVideoLlmConfirm(llmRequirement));
+      const requirement = checkLLMOptimizationConfig();
+      if (localTranscriptionOptions(selection).useLLMOptimization && !requirement.isConfigured) {
+        setLlmConfirm(createVideoLlmConfirm(requirement));
         return;
       }
-
-      cancelSpeakers();
-      const controller = new AbortController();
+      const options = taskOptions();
+      if (!options) return;
       lastSubtitleUndo.current = null;
-      transcriptionTask.current?.abort();
-      transcriptionTask.current = controller;
-      setIsTranscribing(true);
-      setProgress({ kind: "preparing" });
-      let assetsMissing = false;
-      let diagnostics: TranscriptionProcessDiagnostics | undefined;
-      let localSource: LocalMediaSource | null = null;
-
-      try {
-        const catalog = await getModels();
-        if (controller.signal.aborted) return;
-        if (!catalog.success || !catalog.data)
-          throw catalog.error ? new Error(catalog.error) : new VideoTranscriptionFailure("models");
-        const models = catalog.data;
-        if (
-          requiredModels(selection, models).some(
-            id => !models.some(m => m.name === id && m.downloaded)
-          )
-        ) {
-          setOptionsRequest({ initialSelection: selection });
-          if (transcriptionTask.current === controller) transcriptionTask.current = null;
-          finish();
-          return;
-        }
-        localSource = await transcriptCommands.getLocalPath(controller.signal, value => {
-          if (!controller.signal.aborted) setProgress(value);
-        });
-        if (controller.signal.aborted) return;
-        if (!localSource) {
-          toast.warning(videoTranscriptionT("notice.notCached"));
-          if (transcriptionTask.current === controller) transcriptionTask.current = null;
-          finish();
-          return;
-        }
-
-        setProgress({ kind: "extracting" });
-        const extractResult =
-          typeof localSource !== "string" && localSource.mediaKind === "audio"
-            ? { success: true, audioPath: localSource.localPath }
-            : await extractAudioFromVideo(localMediaPath(localSource));
-        if (controller.signal.aborted) return;
-        if (!extractResult.success || !extractResult.audioPath) {
-          throw extractResult.error
-            ? new Error(extractResult.error)
-            : new VideoTranscriptionFailure("extract");
-        }
-        const audioPath = extractResult.audioPath;
-
-        // 长视频分段转录
-        const enableLongVideoSegmentation =
-          useSettingStore.getState().setting.misc?.transcription?.enableLongVideoSegmentation ??
-          true;
-        let segmented = false;
-        if (enableLongVideoSegmentation) {
-          setProgress({ kind: "checking" });
-          const segmentCheck = await shouldSegmentAudio(audioPath);
-          if (controller.signal.aborted) return;
-          if (segmentCheck.success && segmentCheck.shouldSegment) {
-            const durationMinutes = Math.round((segmentCheck.duration || 0) / 60);
-            setProgress({ kind: "segmented", minutes: durationMinutes });
-            segmented = true;
-          }
-        }
-        if (!segmented) setProgress({ kind: "transcribing" });
-
-        const run = {
-          signal: controller.signal,
-          onProgress: (data: TranscriptionProgress) => {
-            if (!controller.signal.aborted) setProgress({ kind: "service", progress: data });
-          },
-        };
-        const result = await (segmented
-          ? transcribeAudioSegmented(audioPath, options, run)
-          : transcribeAudio(audioPath, options, run));
-        if (controller.signal.aborted) return;
-
-        if (!result.success || !result.data) {
-          diagnostics = result.diagnostics;
-          if (result.errorCode === "needs-assets") assetsMissing = true;
-          throw result.error
-            ? new Error(result.error)
-            : new VideoTranscriptionFailure("transcribe");
-        }
-
-        const detected = result.data.language || null;
-        setDetectedLanguage(detected);
-        const wordSegments = result.data.wordSegments;
-
-        if (options.useLLMOptimization && result.data.text.trim() && !wordSegments?.length)
-          throw new VideoTranscriptionFailure("words");
-        if (options.useLLMOptimization && wordSegments?.length) {
-          if (transcriptionTask.current === controller) transcriptionTask.current = null;
-          setProgress({ kind: "optimizing" });
-          const retainedSource = localSource;
-          localSource = null;
-          void optimizeAndSave(
-            wordSegments,
-            detected || "auto",
-            selection.keepWords,
-            refineSegments &&
-              ((segments, signal) => refineSegments(audioPath, segments, selection, signal))
-          ).finally(() => releaseLocalMedia(retainedSource));
-          return;
-        }
-
-        const segments = refineSegments
-          ? await refineSegments(audioPath, result.data.segments, selection, controller.signal)
-          : result.data.segments;
-        if (controller.signal.aborted) return;
-        setProgress({ kind: "saving" });
-        await saveTranscript(
-          {
-            transcript: result.data.text,
-            transcriptSegments: segments,
-            transcriptWordSegments: selection.keepWords ? wordSegments : undefined,
-          },
-          () => !controller.signal.aborted
-        );
-        if (controller.signal.aborted) return;
-        if (transcriptionTask.current === controller) transcriptionTask.current = null;
-        finish();
-        const notified = notifyAiTask({
-          id: notificationId,
-          title: transcriptionText("doneTitle"),
-          body: transcriptionText("bodyUntitled"),
-          source: notificationSource,
-          icon: "audioLines",
-          tone: "ok",
-          databaseName,
-          isOnSurface: isOnRecordSurface,
-          actions: viewAction ? [viewAction] : undefined,
-        });
-        if (!notified && isCurrentDatabase(databaseName))
-          toast.success(videoTranscriptionT("notice.complete"));
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        console.error("Transcription error:", error);
-        const message = assetsMissing
-          ? videoTranscriptionT("error.assetsMissing")
-          : videoTranscriptionT("error.transcribe", {
-              error: videoTranscriptionFailureText(error),
-            });
-        const download = assetsMissing
-          ? {
-              label: videoTranscriptionT("action.download"),
-              onClick: async () =>
-                openAsrAssets(await missingAsrAssets(selection), {
-                  reason: videoTranscriptionT("arrival.reason"),
-                  readyText: videoTranscriptionT("arrival.ready"),
-                  resumeLabel: videoTranscriptionT("arrival.resume"),
-                  resume: () => void transcribe(selection),
-                }),
-            }
-          : undefined;
-        const notified = notifyAiTask({
-          id: notificationId,
-          title: transcriptionText("failedTitle"),
-          body: message,
-          source: notificationSource,
-          icon: "audioLines",
-          tone: "danger",
-          sticky: true,
-          databaseName,
-          isOnSurface: isOnRecordSurface,
-          actions: [failureAction(message, diagnostics), ...(download ? [download] : [])],
-        });
-        if (!notified && isCurrentDatabase(databaseName))
-          toast.error(
-            message,
-            download && { action: { ...download, onClick: () => void download.onClick() } }
-          );
-        if (transcriptionTask.current === controller) transcriptionTask.current = null;
-        finish();
-      } finally {
-        await releaseLocalMedia(localSource);
-      }
+      await transcribeMediaNote(options, selection);
     }
   );
 
   const cancelOptimization = useMemoizedFn(() => {
-    optimizationTask.current?.abort();
-    optimizationTask.current = null;
-    stopOptimization();
-    finish();
+    cancelMediaTranscription(key);
     toast.info(videoTranscriptionT("notice.cancelled"));
   });
 
-  /** 对已有转录单独重跑 AI 断句（需要词级时间戳） */
   const optimize = useMemoizedFn(() => {
-    if (isTranscribing || isSavingSubtitle || subtitleMutation.current?.target === subtitleTarget)
+    if (
+      mediaTranscriptionSnapshot(key).running ||
+      isSavingSubtitle ||
+      subtitleMutation.current?.target === subtitleTarget
+    )
       return;
-    const wordSegments = record?.transcriptWordSegments;
-    if (!wordSegments?.length) {
+    const words = record?.transcriptWordSegments;
+    if (!words?.length) {
       toast.warning(videoTranscriptionT("notice.noWords"));
       return;
     }
-    const llmRequirement = checkLLMOptimizationConfig();
-    if (!llmRequirement.isConfigured) {
-      setLlmConfirm(createVideoLlmConfirm(llmRequirement));
+    const requirement = checkLLMOptimizationConfig();
+    if (!requirement.isConfigured) {
+      setLlmConfirm(createVideoLlmConfirm(requirement));
       return;
     }
+    const options = taskOptions();
+    if (!options) return;
     lastSubtitleUndo.current = null;
-    setIsTranscribing(true);
-    cancelSpeakers();
-    setProgress({ kind: "optimizing" });
-    // 已保存的旧转录可能没有检测语言，由模型根据原始文本判断。
-    const previous = record?.transcriptSegments ?? [];
-    void optimizeAndSave(wordSegments, detectedLanguage || "auto", true, async segments =>
-      preserveSpeakerAssignments(segments, previous)
+    void optimizeMediaNoteTranscript(
+      options,
+      words,
+      record?.transcriptSegments ?? [],
+      detectedLanguage
     );
   });
 
-  const abortOngoingWork = () => {
-    transcriptionTask.current?.abort();
-    transcriptionTask.current = null;
-    optimizationTask.current?.abort();
-    optimizationTask.current = null;
-    stopOptimization();
-    finish();
-  };
+  const abortOngoingWork = () => cancelMediaTranscription(key);
 
   const restoreSubtitleSnapshot = useMemoizedFn(async (entry: SubtitleUndo) => {
     if (
+      mediaTranscriptionSnapshot(key).running ||
       lastSubtitleUndo.current !== entry ||
       !isCurrentSubtitleTarget(entry.target) ||
       subtitleMutation.current?.target === entry.target ||
@@ -611,9 +383,8 @@ export function useMediaNoteTranscription({
     setSubtitleSaveTarget(entry.target);
     cancelSpeakers();
     try {
-      await saveTranscript(entry.snapshot, canApply);
+      await saveTranscript(entry.snapshot, canApply, entry.detectedLanguage);
       if (!canApply()) return;
-      setDetectedLanguage(entry.detectedLanguage);
       toast.info(videoTranscriptionT("subtitle.undone"));
     } catch (error) {
       console.error("Failed to undo subtitle import:", error);
@@ -657,10 +428,9 @@ export function useMediaNoteTranscription({
     abortOngoingWork();
     cancelSpeakers();
     try {
-      await saveTranscript(imported, canApply);
+      await saveTranscript(imported, canApply, null);
       if (!canApply()) return;
       lastSubtitleUndo.current = undoEntry;
-      setDetectedLanguage(null);
       setPendingSubtitleImport(current => (current === request ? null : current));
       onSubtitleImported?.();
       const count = parsed.segments.length;
@@ -686,7 +456,7 @@ export function useMediaNoteTranscription({
         return;
       const existingCount = record.transcriptSegments?.length ?? 0;
       const hasTranscript = existingCount > 0 || Boolean(record.transcript?.trim());
-      const busy = isTranscribing || !!transcriptionTask.current || !!optimizationTask.current;
+      const busy = mediaTranscriptionSnapshot(key).running;
       const request: PendingSubtitleImport = {
         target,
         requestId,

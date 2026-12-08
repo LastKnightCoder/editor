@@ -31,7 +31,7 @@ import TranscriptPanel, {
   type TranscriptChapter,
 } from "@/components/MediaTranscript/TranscriptPanel";
 import { formatTime, useTranscriptSync } from "@/components/MediaTranscript/useTranscriptSync";
-import type { StreamingTranscriptSegment } from "@/hooks/useTranscriptionOptimization";
+import type { StreamingTranscriptSegment } from "@/services/transcription-optimization";
 import type { TranscriptSegment } from "@/types";
 import type { MediaNoteKind } from "./types";
 import {
