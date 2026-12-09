@@ -124,6 +124,7 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
   const titleChangedRef = useRef(false);
   const contentDirtyRef = useRef(false);
   const currentNoteRef = useRef<VLNote | null>(note);
+  const loadedNoteIdRef = useRef<number | null>(null);
   const latestTitleRef = useRef(note?.title || "");
   const latestContentRef = useRef<Descendant[]>(DEFAULT_CONTENT);
   const saveInFlightRef = useRef<Promise<VLNote | null> | null>(null);
@@ -158,13 +159,14 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
   }, []);
 
   useEffect(() => {
-    // 新建笔记首次落库后由父组件回传同一实体：跳过重新拉取与 Loading 闪烁，保持编辑上下文连续
-    if (note && currentNoteRef.current?.id === note.id) {
+    // 只有正文已加载或在本地新建的笔记才能跳过重读，保留编辑上下文。
+    if (note && loadedNoteIdRef.current === note.id) {
       setLoading(false);
       return;
     }
     let cancelled = false;
     const loadContent = async () => {
+      loadedNoteIdRef.current = null;
       setLoading(true);
       try {
         if (note) {
@@ -180,6 +182,7 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
           if (contentData) {
             setContent(contentData.content);
             latestContentRef.current = contentData.content;
+            loadedNoteIdRef.current = note.id;
           }
         } else {
           setTitle("");
@@ -258,6 +261,7 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
           title: autoTitle,
         });
         currentNoteRef.current = newNote;
+        loadedNoteIdRef.current = newNote.id;
         setCurrentNote(newNote);
         latestTitleRef.current = newNote.title;
         setTitle(newNote.title);
