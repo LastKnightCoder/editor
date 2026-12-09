@@ -131,7 +131,7 @@ const InlineImageComponent: React.FC<InlineImageProps> = memo(props => {
   return (
     <span
       {...attributes}
-      className="relative inline-block"
+      className="relative inline-block max-w-full"
       contentEditable={false}
       ref={mergeRefs(attributes.ref, containerRef)}
     >
@@ -145,7 +145,13 @@ const InlineImageComponent: React.FC<InlineImageProps> = memo(props => {
           )}
           style={{
             width: resize.size.width ? `${resize.size.width / 16}em` : "auto",
-            height: resize.size.height ? `${resize.size.height / 16}em` : "auto",
+            maxWidth: "calc(100% - 4px)",
+            aspectRatio:
+              resize.size.width && resize.size.height
+                ? `${resize.size.width} / ${resize.size.height}`
+                : naturalSize.width && naturalSize.height
+                  ? `${naturalSize.width} / ${naturalSize.height}`
+                  : undefined,
           }}
           onClick={handleClick}
           onDoubleClick={event => {
@@ -166,7 +172,7 @@ const InlineImageComponent: React.FC<InlineImageProps> = memo(props => {
               ref={imageRef}
               alt={alt}
               draggable={false}
-              className="h-full w-full rounded-[4px] object-contain align-bottom"
+              className="block h-auto w-full max-w-full rounded-[4px] object-contain align-bottom"
               onLoad={handleImageLoad}
               onLoadError={() => setFailed(true)}
             />
