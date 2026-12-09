@@ -9,7 +9,12 @@ import { useMediaController } from "./useMediaController";
 import { useFramePreview } from "./useFramePreview";
 import { isHlsSource, isStreamingMediaUrl, useHlsSource } from "./useHlsSource";
 import { usePlaybackResume } from "./usePlaybackResume";
-import { useMediaKeyDown, useOsd, useToggleMute } from "./useMediaKeyboard";
+import {
+  shouldFocusMediaContainer,
+  useMediaKeyDown,
+  useOsd,
+  useToggleMute,
+} from "./useMediaKeyboard";
 import { useCoarsePointer } from "./useCoarsePointer";
 import {
   FullscreenToggle,
@@ -201,6 +206,19 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
       return () => document.removeEventListener("fullscreenchange", onChange);
     }, []);
 
+    const focusContainer = useCallback(() => {
+      containerRef.current?.focus({ preventScroll: true });
+    }, []);
+
+    const handleContainerClick = useCallback(
+      (event: React.MouseEvent<HTMLDivElement>) => {
+        if (event.detail > 0 && shouldFocusMediaContainer(event.target)) {
+          focusContainer();
+        }
+      },
+      [focusContainer]
+    );
+
     const toggleFullscreen = useCallback(() => {
       const container = containerRef.current;
       if (!container) {
@@ -209,9 +227,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
       if (document.fullscreenElement) {
         void document.exitFullscreen().catch(noop);
       } else {
+        focusContainer();
         void container.requestFullscreen?.().catch(noop);
       }
-    }, []);
+    }, [focusContainer]);
 
     const pipSupported = useMemo(
       () => typeof document !== "undefined" && !!document.pictureInPictureEnabled,
@@ -558,6 +577,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
           fullscreen && playing && !floatVisible && "cursor-none"
         )}
         style={style}
+        onClick={handleContainerClick}
         onKeyDown={handleKeyDown}
         onPointerMove={poke}
         onPointerDown={coarse ? poke : undefined}
@@ -606,7 +626,11 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
                 title={t("play.shortcut")}
                 aria-label={t("play")}
                 className="absolute inset-0 grid place-items-center outline-none"
-                onClick={togglePlay}
+                onClick={() => {
+                  // 播放后覆盖按钮会卸载，先归位焦点避免落回 body 导致空格 / K 失效
+                  focusContainer();
+                  togglePlay();
+                }}
               >
                 {waiting ? (
                   <LoaderCircle size={32} className="animate-spin text-white/90" />

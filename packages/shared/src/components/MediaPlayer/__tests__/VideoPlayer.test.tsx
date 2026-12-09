@@ -151,4 +151,56 @@ describe("VideoPlayer", () => {
     expect(video.currentTime).toBe(29);
     expect(el.textContent).toContain("核心方法");
   });
+
+  it("点击画面中央播放按钮后焦点留在播放器，紧接着按空格可立即暂停", async () => {
+    // 回归：中央播放覆盖按钮点击后随 playing=true 卸载，若未先归位焦点到容器，焦点掉回 body 导致空格/K 失效
+    const el = await mount(<VideoPlayer src="a.mp4" />);
+    const player = el.firstElementChild as HTMLElement;
+    const video = el.querySelector("video");
+    if (!video) throw new Error("未渲染 video 元素");
+    let paused = true;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    const play = vi.spyOn(video, "play").mockImplementation(() => {
+      paused = false;
+      video.dispatchEvent(new Event("play"));
+      return Promise.resolve();
+    });
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => {
+      paused = true;
+      video.dispatchEvent(new Event("pause"));
+    });
+
+    const overlayPlay = el.querySelector<HTMLButtonElement>('button.absolute[aria-label="播放"]');
+    if (!overlayPlay) throw new Error("未找到中央播放按钮");
+    await act(async () => {
+      overlayPlay.focus();
+      overlayPlay.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(player);
+
+    const spaceEvent = await press(document.activeElement as HTMLElement, " ");
+    expect(spaceEvent.defaultPrevented).toBe(true);
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  it("鼠标点击静音等控件后焦点归位播放器，按空格切换播放而非重复点击原按钮", async () => {
+    const el = await mount(<VideoPlayer src="a.mp4" />);
+    const player = el.firstElementChild as HTMLElement;
+    const video = el.querySelector("video");
+    if (!video) throw new Error("未渲染 video 元素");
+    const play = vi.spyOn(video, "play").mockResolvedValue(undefined);
+    const muteBtn = el.querySelector<HTMLButtonElement>('button[aria-label="静音"]');
+    if (!muteBtn) throw new Error("未找到静音按钮");
+
+    await act(async () => {
+      muteBtn.focus();
+      muteBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    expect(document.activeElement).toBe(player);
+
+    const spaceEvent = await press(document.activeElement as HTMLElement, " ");
+    expect(spaceEvent.defaultPrevented).toBe(true);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
 });

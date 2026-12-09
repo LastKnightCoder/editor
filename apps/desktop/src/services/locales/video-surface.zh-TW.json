@@ -11,6 +11,7 @@
   "command.screenshot": "擷取目前畫面",
   "command.play": "播放影片",
   "command.pause": "暫停影片",
+  "command.togglePlay": "播放 / 暫停影片",
   "source.providerMissing": "請在外掛中心安裝並啟用「{{provider}}」外掛",
   "tools.transcript": "影片筆記轉錄",
   "tools.audioTranscript": "音訊筆記轉錄",

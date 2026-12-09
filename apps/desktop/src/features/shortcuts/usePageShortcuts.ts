@@ -5,7 +5,7 @@ import { usePage } from "@/page/PageProvider";
 const BLOCKING_OVERLAY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
 
-function hasBlockingOverlay(): boolean {
+export function hasBlockingOverlay(): boolean {
   return [...document.querySelectorAll<HTMLElement>(BLOCKING_OVERLAY_SELECTOR)].some(
     element => !element.closest('[inert], [hidden], [aria-hidden="true"], [data-open="false"]')
   );

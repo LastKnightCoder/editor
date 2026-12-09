@@ -11,6 +11,7 @@
   "command.screenshot": "Capture current frame",
   "command.play": "Play video",
   "command.pause": "Pause video",
+  "command.togglePlay": "Play / pause video",
   "source.providerMissing": "Install and enable the “{{provider}}” plugin in Plugin Center",
   "tools.transcript": "Video note transcript",
   "tools.audioTranscript": "Audio note transcript",

@@ -92,6 +92,15 @@ const videoControlCommands = (
       videoController.pause();
     },
   },
+  {
+    id: "host.video-note.toggle-play",
+    get title() {
+      return videoSurfaceT("command.togglePlay");
+    },
+    run: () => {
+      videoController.togglePlay();
+    },
+  },
 ];
 
 /** 视频页专属：截帧与播放控制（渲染与定位由正文 kit 的 video-ref 扩展负责） */
@@ -105,6 +114,6 @@ export const createVideoScreenshotExtension = (
     hotkeys: [
       { key: "mod+shift+s", command: "host.video-note.screenshot" },
       { key: "mod+shift+l", command: "host.video-note.play" },
-      { key: "mod+shift+p", command: "host.video-note.pause" },
+      { key: "mod+shift+p", command: "host.video-note.toggle-play" },
     ] as EditorHotkey[],
   });

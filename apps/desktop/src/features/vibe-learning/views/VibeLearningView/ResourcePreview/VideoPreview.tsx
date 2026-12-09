@@ -9,6 +9,7 @@ import { useOnlineVideo } from "@/hooks/useOnlineVideo";
 import { useVideoNoteSource } from "@/components/VideoNotePanel/useVideoNoteSource";
 import { isOnlineVideoSourceType, type VLResource } from "@/types/vibe-learning";
 import { isDirectMediaUrl } from "@/utils/localMediaPath";
+import { useMediaPageShortcuts } from "@/features/shortcuts/useMediaPageShortcuts";
 import type { CitationJumpRequest } from "../stage/MarkdownReader";
 
 interface VideoPreviewProps {
@@ -53,6 +54,9 @@ const VideoPreview: React.FC<VideoPreviewProps> = ({ resource, jumpTarget }) => 
     jumpTarget,
     setMediaRef: setSyncMediaRef,
     segmentRefsMap,
+  });
+  useMediaPageShortcuts({
+    getMedia: () => videoRef.current,
   });
 
   const renderPlayer = () => {

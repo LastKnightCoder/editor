@@ -10,6 +10,21 @@ const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const isTextInput = (element: HTMLElement) =>
   element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName);
 
+/** 点击播放器内的画面或控件后把焦点归位到根容器，输入框与文本划选除外 */
+export const shouldFocusMediaContainer = (target: EventTarget | null): boolean => {
+  if (
+    target instanceof HTMLElement &&
+    (isTextInput(target) ||
+      target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
+  ) {
+    return false;
+  }
+  if (typeof window !== "undefined" && window.getSelection?.()?.toString()) {
+    return false;
+  }
+  return true;
+};
+
 /** 反馈保留消息与参数，语言变化只更新展示，不重放动作或延长显示。 */
 export function useOsd() {
   const [osd, setOsd] = useState<{ message: MediaOsdMessage; id: number } | null>(null);
@@ -105,7 +120,9 @@ export function useMediaKeyDown(options: MediaKeyDownOptions) {
 
     switch (action.type) {
       case "togglePlay":
-        o.togglePlay();
+        if (!event.repeat) {
+          o.togglePlay();
+        }
         break;
       case "seekBy":
         o.seek(media.currentTime + action.seconds);

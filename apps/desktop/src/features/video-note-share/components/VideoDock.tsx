@@ -39,6 +39,7 @@ import {
 import { formatTimestamp } from "@/editor-extensions/video-ref/types";
 import { useVideoProviderName } from "@/hooks/useVideoProviders";
 import { useOverlayDismiss } from "@/page/PageProvider";
+import { useMediaPageShortcuts } from "@/features/shortcuts/useMediaPageShortcuts";
 import { openPage } from "@/services/page-navigation";
 import { isOnlineVideoType } from "@/types/online-video";
 import { isLocalVideoMeta, isRemoteVideoMeta } from "@/types";
@@ -111,6 +112,11 @@ export function VideoDock({ open, onClose, back, entry, update }: AssistViewProp
   useEffect(() => {
     if (keyboard && videoElement) videoElement.closest<HTMLElement>('[tabindex="0"]')?.focus();
   }, [keyboard, videoElement, entry.revision]);
+  useMediaPageShortcuts({
+    getMedia: () => videoRef.current,
+    singleKey: false,
+    enabled: open,
+  });
   useEffect(
     () =>
       registerVideoPlayer(source, {

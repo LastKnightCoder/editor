@@ -67,6 +67,7 @@ import { SpeakerFrames } from "./SpeakerFrames";
 import type { TranscriptExcerpt } from "@/components/MediaNote/transcriptSelection";
 import { NotesStage, type NotesStageHandle } from "./NotesStage";
 import { useVideoPageSource } from "@/features/video-note-share/useVideoPageSource";
+import { useMediaPageShortcuts } from "@/features/shortcuts/useMediaPageShortcuts";
 import { quotedSegmentIndexes, type NoteMarker } from "@/components/MediaNote/noteMarkers";
 
 /** 左栏（看）与右栏（记）的最小宽度 */
@@ -338,6 +339,10 @@ const VideoNoteView = ({
     getVideoElement: () => videoElementRef.current,
     selectNote: id => notesRef.current?.selectNote(id),
     onMetaInfoChange: metaInfo => setVideoNote(note => (note ? { ...note, metaInfo } : note)),
+  });
+  useMediaPageShortcuts({
+    getMedia: () => videoElementRef.current,
+    scopeRef: embedded ? rootRef : undefined,
   });
 
   // 挂载字幕：转录生成 WebVTT，挂为 <track>

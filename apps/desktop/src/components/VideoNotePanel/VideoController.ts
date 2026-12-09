@@ -4,6 +4,7 @@ export interface VideoController {
   seekTo: (time: number) => void;
   pause: () => void;
   play: () => void;
+  togglePlay: () => void;
 }
 
 /** 时间戳类扩展只需要的播放能力；音频没有画面，截帧返回 null */
@@ -79,7 +80,17 @@ export class VideoController implements VideoController {
   play = () => {
     const video = this.getVideoElement();
     if (video) {
-      video.play();
+      void video.play().catch(() => undefined);
+    }
+  };
+
+  togglePlay = () => {
+    const video = this.getVideoElement();
+    if (!video) return;
+    if (video.paused) {
+      void video.play().catch(() => undefined);
+    } else {
+      video.pause();
     }
   };
 }

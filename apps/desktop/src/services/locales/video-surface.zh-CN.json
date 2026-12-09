@@ -11,6 +11,7 @@
   "command.screenshot": "截取当前帧",
   "command.play": "播放视频",
   "command.pause": "暂停视频",
+  "command.togglePlay": "播放 / 暂停视频",
   "source.providerMissing": "需要在插件中心安装并启用「{{provider}}」插件",
   "tools.transcript": "视频笔记转录",
   "tools.audioTranscript": "音频笔记转录",

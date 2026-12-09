@@ -9,7 +9,12 @@ import { formatTime } from "./formatTime";
 import { useMediaController } from "./useMediaController";
 import { useAudioPeaks } from "./useAudioPeaks";
 import { AUDIO_POSITION_PREFIX, usePlaybackResume } from "./usePlaybackResume";
-import { useMediaKeyDown, useOsd, useToggleMute } from "./useMediaKeyboard";
+import {
+  shouldFocusMediaContainer,
+  useMediaKeyDown,
+  useOsd,
+  useToggleMute,
+} from "./useMediaKeyboard";
 import { useCoarsePointer } from "./useCoarsePointer";
 import {
   MediaOsd,
@@ -121,6 +126,7 @@ const AudioPlayer = forwardRef<HTMLAudioElement, AudioPlayerProps>(
     ref
   ) => {
     const { t } = useMediaPlayerI18n();
+    const containerRef = useRef<HTMLDivElement>(null);
     const audioRef = useRef<HTMLAudioElement | null>(null);
     const coarse = useCoarsePointer();
     const setAudioRefs = useCallback(
@@ -279,14 +285,22 @@ const AudioPlayer = forwardRef<HTMLAudioElement, AudioPlayerProps>(
       </span>
     );
 
+    const handleContainerClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+      if (event.detail > 0 && shouldFocusMediaContainer(event.target)) {
+        containerRef.current?.focus({ preventScroll: true });
+      }
+    }, []);
+
     return (
       <div
+        ref={containerRef}
         tabIndex={0}
         className={cn(
           "rounded-tau-md bg-surface shadow-card focus-visible:outline-accent relative select-none px-4 pb-3 pt-3.5 outline-none focus-visible:outline-2 focus-visible:outline-offset-[3px]",
           className
         )}
         style={style}
+        onClick={handleContainerClick}
         onKeyDown={handleKeyDown}
       >
         {/* 标题行：播放钮 / 标题与信息 / 音量与倍速 */}

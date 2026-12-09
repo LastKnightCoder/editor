@@ -330,10 +330,32 @@ export const SHORTCUT_SCOPES: readonly ShortcutScopeDef[] = [
         titleKey: "subgroup.aiVideo.video",
         items: [
           {
+            id: "video.playerPlayPause",
+            actionKey: "action.video.playerPlayPause",
+            keys: "Space",
+            alt: "K",
+            hintKey: "hint.video.playerPlayPause",
+          },
+          {
+            id: "video.playerSeek",
+            actionKey: "action.video.playerSeek",
+            keys: "←",
+            alt: "→",
+            hintKey: "hint.video.playerSeek",
+          },
+          {
+            id: "video.playerControls",
+            actionKey: "action.video.playerControls",
+            keys: "M",
+            alt: "F",
+            hintKey: "hint.video.playerControls",
+          },
+          {
             id: "video.playPause",
             actionKey: "action.video.playPause",
-            keys: "Mod+Shift+L",
-            alt: "Mod+Shift+P",
+            keys: "Mod+Shift+P",
+            alt: "Mod+Shift+L",
+            hintKey: "hint.video.playPause",
           },
           { id: "video.timestamp", actionKey: "action.video.timestamp", keys: "Mod+Shift+T" },
           {

@@ -176,16 +176,21 @@ Windows 上把 <kbd>⌘</kbd> 换成 <kbd>Ctrl</kbd>，<kbd>⌥</kbd> 换成 <kb
 
 ## 视频笔记
 
-边看边记时，手不用离开键盘去点播放器。这些快捷键在视频笔记的笔记区里生效。
+未在输入框打字时，在播放器或视频页里可以直接按单键控制播放；边看边记时，手不用离开键盘也能用组合键控制播放和记笔记。
 
-| 操作                 | macOS                           | Windows                                           |
-| -------------------- | ------------------------------- | ------------------------------------------------- |
-| 播放 / 暂停          | <kbd>⌘⇧L</kbd> / <kbd>⌘⇧P</kbd> | <kbd>Ctrl+Shift+L</kbd> / <kbd>Ctrl+Shift+P</kbd> |
-| 插入当前时间点       | <kbd>⌘⇧T</kbd>                  | <kbd>Ctrl+Shift+T</kbd>                           |
-| 截取当前画面插入笔记 | <kbd>⌘⇧S</kbd>                  | <kbd>Ctrl+Shift+S</kbd>                           |
-| 打开或收起 AI 对话   | <kbd>⌘J</kbd>                   | <kbd>Ctrl+J</kbd>                                 |
+| 操作                  | macOS                                                       | Windows                                                     |
+| --------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
+| 播放 / 暂停（非编辑） | <kbd>空格</kbd> 或 <kbd>K</kbd>                             | <kbd>空格</kbd> 或 <kbd>K</kbd>                             |
+| 快退 / 快进 5 秒      | <kbd>←</kbd> / <kbd>→</kbd>                                 | <kbd>←</kbd> / <kbd>→</kbd>                                 |
+| 快退 / 快进 10 秒     | <kbd>J</kbd> / <kbd>L</kbd>                                 | <kbd>J</kbd> / <kbd>L</kbd>                                 |
+| 静音 / 全屏 / 画中画  | <kbd>M</kbd> / <kbd>F</kbd> / <kbd>P</kbd>                  | <kbd>M</kbd> / <kbd>F</kbd> / <kbd>P</kbd>                  |
+| 调节倍速 / 逐帧       | <kbd>&lt;</kbd> <kbd>&gt;</kbd> / <kbd>,</kbd> <kbd>.</kbd> | <kbd>&lt;</kbd> <kbd>&gt;</kbd> / <kbd>,</kbd> <kbd>.</kbd> |
+| 边记边控：播放 / 暂停 | <kbd>⌘⇧P</kbd>（<kbd>⌘⇧L</kbd> 直接播放）                   | <kbd>Ctrl+Shift+P</kbd>（<kbd>Ctrl+Shift+L</kbd> 直接播放） |
+| 插入当前时间点        | <kbd>⌘⇧T</kbd>                                              | <kbd>Ctrl+Shift+T</kbd>                                     |
+| 截取当前画面插入笔记  | <kbd>⌘⇧S</kbd>                                              | <kbd>Ctrl+Shift+S</kbd>                                     |
+| 打开或收起 AI 对话    | <kbd>⌘J</kbd>                                               | <kbd>Ctrl+J</kbd>                                           |
 
-在视频笔记里，<kbd>⌘⇧S</kbd> 用来截图，不再是删除线。更多用法见 [视频笔记](/docs/video-notes/)。
+<kbd>←</kbd>/<kbd>→</kbd>、<kbd>J</kbd>/<kbd>L</kbd>、<kbd>M</kbd>、<kbd>F</kbd>、<kbd>P</kbd>、调速和逐帧在播放器聚焦时生效。在视频笔记里，<kbd>⌘⇧S</kbd> 用来截图，不再是删除线。更多用法见 [视频笔记](/docs/video-notes/)。
 
 ## 待办、日记与番茄
 

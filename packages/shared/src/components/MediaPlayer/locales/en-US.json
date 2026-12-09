@@ -1,8 +1,8 @@
 {
   "play": "Play",
   "pause": "Pause",
-  "play.shortcut": "Play (K)",
-  "pause.shortcut": "Pause (K)",
+  "play.shortcut": "Play (Space / K)",
+  "pause.shortcut": "Pause (Space / K)",
   "volume": "Volume",
   "mute": "Mute",
   "unmute": "Unmute",
