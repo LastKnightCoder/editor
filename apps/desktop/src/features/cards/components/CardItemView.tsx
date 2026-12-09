@@ -13,6 +13,8 @@ import { ContentPreview } from "@/components/ContentPreview";
 import { FadeWhenOverflow } from "./FadeWhenOverflow";
 import { IconButton, cn, Tag } from "@tau/ui";
 import { CardActionMenu } from "./CardActionMenu";
+import { HighlightedText } from "./HighlightedText";
+import { parseSearchTerms } from "../searchModel";
 import type { CardItemActions } from "../types";
 import { formatListDate } from "@/features/shared/list/format";
 import { cardMorphKey } from "../morph";
@@ -22,10 +24,24 @@ export interface CardItemViewProps {
   actions: CardItemActions;
   /** 正文预览限高（px），由墙的列数分档决定（列少放宽、列多收紧） */
   previewMaxHeight?: number;
+  highlight?: string;
+  matchSnippet?: string;
 }
 
-export function CardItemView({ card, actions, previewMaxHeight = 150 }: CardItemViewProps) {
+export function CardItemView({
+  card,
+  actions,
+  previewMaxHeight = 150,
+  highlight,
+  matchSnippet,
+}: CardItemViewProps) {
   const { t, locale } = useCardsI18n();
+  const terms = highlight ? parseSearchTerms(highlight) : [];
+  const isTagMatched = (tag: string) => {
+    if (terms.length === 0) return false;
+    const lower = tag.toLowerCase();
+    return terms.some(term => lower.includes(term));
+  };
   return (
     <article
       tabIndex={0}
@@ -74,18 +90,29 @@ export function CardItemView({ card, actions, previewMaxHeight = 150 }: CardItem
       {/* 正文预览保留格式，限高避免长内容撑开卡片；溢出时底部一行渐隐替代硬切 */}
       <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
         <FadeWhenOverflow style={{ maxHeight: previewMaxHeight }}>
-          <ContentPreview content={card.content} />
+          <ContentPreview content={card.content} highlight={highlight} />
         </FadeWhenOverflow>
       </div>
+
+      {matchSnippet && (
+        <div className="border-accent/65 bg-accent-soft/45 text-ink-2 line-clamp-2 rounded-r-[6px] border-l-2 py-0.5 pr-1.5 pl-2 text-[11.5px] leading-[1.45]">
+          <HighlightedText text={matchSnippet} query={highlight} />
+        </div>
+      )}
 
       <div className="flex min-w-0 items-center gap-1.5">
         <div
           className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
           title={card.tags.join("、")}
         >
-          {card.tags.slice(0, 2).map(tag => (
-            <Tag key={tag}>{tag}</Tag>
-          ))}
+          {card.tags.slice(0, 2).map(tag => {
+            const matched = isTagMatched(tag);
+            return (
+              <Tag key={tag} color={matched ? "orange" : "gray"} showDot={false}>
+                <HighlightedText text={tag} query={highlight} />
+              </Tag>
+            );
+          })}
           {card.tags.length > 2 && <Tag title={card.tags.join("、")}>+{card.tags.length - 2}</Tag>}
         </div>
         <span className="text-ink-3 flex shrink-0 items-center gap-2 text-[10.5px] tabular-nums">

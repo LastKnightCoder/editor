@@ -21,9 +21,16 @@ export interface CardTagNode {
   children: CardTagNode[];
 }
 
-/** 列表筛选条件：标签前缀；本页不含搜索维度（语义检索走全局命令面板） */
+/** 列表筛选条件：标签前缀与可选页内搜索词 */
 export interface CardFilter {
   tag: string;
+  query?: string;
+}
+
+/** 主进程混合召回命中的卡片条目（供 searchModel 与本地即时匹配合并排序） */
+export interface CardSearchHit {
+  id: number;
+  snippet?: string;
 }
 
 /** 卡面条目操作契约：卡面与预览共用同一组操作（视图层组装注入，菜单实现见 CardActionMenu） */

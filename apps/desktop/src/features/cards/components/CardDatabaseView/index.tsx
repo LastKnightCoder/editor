@@ -46,6 +46,8 @@ interface CardDatabaseViewProps {
   databaseName: string;
   cards: ICard[];
   tag?: string;
+  /** 顶栏数据源搜索命中的卡片 ID 序列（null 表示未启用顶栏搜索）；表内自带搜索仍在其上叠加筛选 */
+  searchCardIds?: readonly number[] | null;
   onCardClick: (card: ICard) => void;
   onOpenCreateCard: () => void;
   onDeleteCard: (cardId: number) => Promise<void>;
@@ -60,6 +62,7 @@ function CardDatabaseViewInstance(props: CardDatabaseViewProps) {
     databaseName,
     cards,
     tag = "",
+    searchCardIds = null,
     onCardClick,
     onOpenCreateCard,
     onDeleteCard,
@@ -283,8 +286,9 @@ function CardDatabaseViewInstance(props: CardDatabaseViewProps) {
       });
     databaseRef.current?.setQuery({
       filters,
+      searchResults: searchCardIds === null ? null : searchCardIds.map(String),
     });
-  }, [tag, allTags, currentView?.id]);
+  }, [tag, allTags, searchCardIds, currentView?.id]);
 
   useEffect(() => {
     for (const column of columns) {

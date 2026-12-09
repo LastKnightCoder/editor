@@ -22,21 +22,36 @@ import {
   removeScopedCardTag,
   renameScopedCardTag,
 } from "@/commands/card";
+import { searchHybridContent } from "@/commands/fts";
 import { getContentAiTitles } from "@/commands/content-ai";
 import { on } from "@/electron";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { queryClient as appQueryClient } from "@/queryClient";
+import { databaseQueryKey } from "@/services/command-context";
 import { type ICard } from "@/types";
 import type { CardMetadataPatch, ICreateCard } from "@/types/card";
 import useSettingStore from "@/stores/useSettingStore";
 import useGlobalStateStore from "@/stores/useGlobalStateStore";
+import { resolveEmbeddingModelInfoFromSetting } from "@/utils/embedding-model-info";
 import { defaultCardEventBus } from "@/utils/event-bus/card-event-bus";
 import { defaultContentEventBus } from "@/utils/event-bus/content-event-bus";
 import { startOfWeek } from "@/utils/time";
 import { toast } from "@tau/ui";
 import { cardDetailKey, cardsKey, mergeCardIntoCache } from "./cache";
-import type { CardFilter, CardTagNode, CardTimeGroup, CardTimeGroupKey } from "./types";
+import type {
+  CardFilter,
+  CardSearchHit,
+  CardTagNode,
+  CardTimeGroup,
+  CardTimeGroupKey,
+} from "./types";
 
 export { cardDetailKey, cardsKey } from "./cache";
+
+const CARD_SEARCH_COMMANDS = { searchHybridContent };
+const CARD_SEARCH_DEBOUNCE_MS = 250;
+const CARD_SEARCH_LIMIT = 100;
 
 const sameDatabase = (a: unknown, b: string) =>
   typeof a === "string" && a.replace(/\.db$/, "") === b.replace(/\.db$/, "");
@@ -102,6 +117,7 @@ export function useCardsFeed(): {
           card,
           event === "card:deleted" ? "deleted" : "upsert"
         );
+        void queryClient.invalidateQueries({ queryKey: ["cards-search", databaseName] });
       })
     );
     unsubscribe.push(
@@ -123,6 +139,7 @@ export function useCardsFeed(): {
             { queryKey: ["cards", databaseName, "detail"] },
             card => card && update(card)
           );
+          void queryClient.invalidateQueries({ queryKey: ["cards-search", databaseName] });
         })
     );
     return () => unsubscribe.forEach(stop => stop());
@@ -151,6 +168,50 @@ export function useCardTagTree(): CardTagNode[] {
   return useMemo(() => buildTagTree(query.data ?? []), [query.data]);
 }
 
+/**
+ * 卡片库混合召回（FTS + 向量）：按资料库与连接代次隔离，去抖 250ms；
+ * 仅返回远程命中列表，由调用方与本地即时匹配做并集排序，避免索引滞后或单路失败导致无结果。
+ */
+export function useCardSearch(query: string): {
+  hits: CardSearchHit[] | null;
+  searching: boolean;
+} {
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const ready = useGlobalStateStore(state => state.databaseStatus[databaseName] === "ready");
+  const { commands, connectionId } = useDatabaseCommands(CARD_SEARCH_COMMANDS, databaseName);
+  const trimmed = query.trim();
+  const debounced = useDebouncedValue(trimmed, CARD_SEARCH_DEBOUNCE_MS);
+  const settled = Boolean(trimmed && debounced === trimmed);
+
+  const search = useQuery({
+    queryKey: databaseQueryKey(["cards-search", databaseName, debounced], connectionId),
+    queryFn: async (): Promise<CardSearchHit[]> => {
+      const modelInfo = resolveEmbeddingModelInfoFromSetting(useSettingStore.getState().setting);
+      const results = await commands.searchHybridContent({
+        query: debounced,
+        types: ["card"],
+        limit: CARD_SEARCH_LIMIT,
+        ...(modelInfo ? { modelInfo } : {}),
+      });
+      return results
+        .filter(item => item.type === "card")
+        .map(item => ({
+          id: item.id,
+          snippet: item.section?.text || item.snippet,
+        }));
+    },
+    enabled: Boolean(databaseName) && ready && settled,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+
+  return {
+    hits: ready && settled && !search.isError ? (search.data ?? null) : null,
+    searching: Boolean(trimmed && ready && (!settled || search.isFetching)),
+  };
+}
+
 /** 单卡全量（含全文与播客）：预览弹窗与导出/演示按需取 */
 export function useCardDetail(id: number | null) {
   const databaseName = useSettingStore(state => state.setting.database.active);
@@ -176,6 +237,7 @@ export function useCardsMutations() {
   };
   const changed = (card: ICard, event: "card:created" | "card:updated") => {
     mergeCardIntoCache(queryClient, databaseName, card, "upsert");
+    void queryClient.invalidateQueries({ queryKey: ["cards-search", databaseName] });
     if (useSettingStore.getState().setting.database.active === databaseName) {
       defaultCardEventBus.createEditor().publishCardEvent(event, card);
     }
@@ -210,6 +272,7 @@ export function useCardsMutations() {
         .getQueryData<ICard[]>(cardsKey(databaseName))
         ?.find(card => card.id === id);
       if (card) mergeCardIntoCache(queryClient, databaseName, card, "deleted");
+      void queryClient.invalidateQueries({ queryKey: ["cards-search", databaseName] });
       if (card && useSettingStore.getState().setting.database.active === databaseName) {
         defaultCardEventBus.createEditor().publishCardEvent("card:deleted", card);
       }

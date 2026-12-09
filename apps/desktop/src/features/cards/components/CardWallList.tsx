@@ -32,6 +32,7 @@ const FEATURED_ESTIMATE = 150;
 const CARD_ESTIMATE = 170;
 
 type WallRow =
+  | { kind: "search-head"; count: number }
   | { kind: "pin-head"; count: number }
   | { kind: "featured"; cards: ICard[] }
   | { kind: "group-head"; group: CardTimeGroupKey; count: number }
@@ -41,9 +42,20 @@ export interface CardWallListProps {
   cards: ICard[];
   actions: CardItemActions;
   resetScrollKey?: string;
+  /** 搜索态：按相关性平铺展示，不拆置顶与时间分组 */
+  flat?: boolean;
+  searchQuery?: string;
+  matchSnippets?: ReadonlyMap<number, string>;
 }
 
-export function CardWallList({ cards, actions, resetScrollKey }: CardWallListProps) {
+export function CardWallList({
+  cards,
+  actions,
+  resetScrollKey,
+  flat = false,
+  searchQuery,
+  matchSnippets,
+}: CardWallListProps) {
   const { t } = useCardsI18n();
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const [cols, setCols] = useState(3);
@@ -86,6 +98,15 @@ export function CardWallList({ cards, actions, resetScrollKey }: CardWallListPro
 
   const rows = useMemo<WallRow[]>(() => {
     const list: WallRow[] = [];
+    if (flat) {
+      if (cards.length > 0) {
+        list.push({ kind: "search-head", count: cards.length });
+        for (let i = 0; i < cards.length; i += cols) {
+          list.push({ kind: "cards", cards: cards.slice(i, i + cols) });
+        }
+      }
+      return list;
+    }
     const tops = cards.filter(card => card.isTop);
     if (tops.length > 0) {
       list.push({ kind: "pin-head", count: tops.length });
@@ -100,7 +121,7 @@ export function CardWallList({ cards, actions, resetScrollKey }: CardWallListPro
       }
     }
     return list;
-  }, [cards, cols, featuredCols]);
+  }, [cards, cols, featuredCols, flat]);
 
   /** 预览限高分档：列少卡宽时放宽（减少宽扁卡下部留白），列多卡窄时收紧（防挤压） */
   const previewMaxH = cols <= 2 ? 200 : cols >= 4 ? 120 : 150;
@@ -111,13 +132,15 @@ export function CardWallList({ cards, actions, resetScrollKey }: CardWallListPro
     getScrollElement: () => scrollEl,
     estimateSize: index => {
       const row = rows[index];
-      if (row.kind === "pin-head" || row.kind === "group-head") return HEAD_HEIGHT;
+      if (row.kind === "search-head" || row.kind === "pin-head" || row.kind === "group-head")
+        return HEAD_HEIGHT;
       if (row.kind === "featured") return FEATURED_ESTIMATE;
       return CARD_ESTIMATE;
     },
     overscan: 6,
     getItemKey: index => {
       const row = rows[index];
+      if (row.kind === "search-head") return "search-head";
       if (row.kind === "pin-head") return "pin-head";
       if (row.kind === "group-head") return `head-${row.group}`;
       const first = row.cards[0];
@@ -149,6 +172,13 @@ export function CardWallList({ cards, actions, resetScrollKey }: CardWallListPro
                     transform: `translateY(${item.start}px)`,
                   }}
                 >
+                  {row.kind === "search-head" && (
+                    <SectionHead
+                      first={item.index === 0}
+                      label={t("group.searchResults")}
+                      count={row.count}
+                    />
+                  )}
                   {row.kind === "pin-head" && (
                     <SectionHead
                       first={item.index === 0}
@@ -191,6 +221,8 @@ export function CardWallList({ cards, actions, resetScrollKey }: CardWallListPro
                           card={card}
                           actions={actions}
                           previewMaxHeight={previewMaxH}
+                          highlight={searchQuery}
+                          matchSnippet={matchSnippets?.get(card.id)}
                         />
                       ))}
                     </div>

@@ -7,7 +7,7 @@
  */
 
 import { useCardsI18n } from "../i18n";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link2, Maximize2, MoreHorizontal, Star } from "lucide-react";
 import type { ICard } from "@/types";
@@ -15,7 +15,9 @@ import { IconButton, cn, useEdgeFade } from "@tau/ui";
 import { ListTags, SortHeader } from "@/features/shared/list/ListControls";
 import { formatRelativeTime, formatListDate } from "@/features/shared/list/format";
 import { cardListText, sortCardList, type CardListSort } from "../listModel";
+import { parseSearchTerms } from "../searchModel";
 import { CardActionMenu } from "./CardActionMenu";
+import { HighlightedText } from "./HighlightedText";
 import { useScrollTopOnChange } from "@/hooks/useScrollTopOnChange";
 import type { CardItemActions } from "../types";
 import { cardMorphKey } from "../morph";
@@ -33,8 +35,10 @@ export interface CardListViewProps {
   sort: CardListSort;
   onSortChange(sort: CardListSort): void;
   actions: CardItemActions;
-  /** 变化时滚回顶部（标签筛选切换） */
+  /** 变化时滚回顶部（标签或搜索词切换） */
   resetScrollKey?: string;
+  searchQuery?: string;
+  matchSnippets?: ReadonlyMap<number, string>;
 }
 
 export function CardListView({
@@ -43,13 +47,28 @@ export function CardListView({
   onSortChange,
   actions,
   resetScrollKey,
+  searchQuery,
+  matchSnippets,
 }: CardListViewProps) {
   const { t } = useCardsI18n();
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const [sortOverridden, setSortOverridden] = useState(false);
   useEdgeFade(scrollEl, { top: false });
-  const rows = useMemo(() => sortCardList(cards, sort), [cards, sort]);
 
-  useScrollTopOnChange(scrollEl, `${resetScrollKey ?? ""}\n${sort}`);
+  useEffect(() => {
+    setSortOverridden(false);
+  }, [searchQuery]);
+
+  const useRelevanceOrder = Boolean(searchQuery?.trim()) && !sortOverridden;
+  const rows = useMemo(
+    () => (useRelevanceOrder ? cards : sortCardList(cards, sort)),
+    [cards, sort, useRelevanceOrder]
+  );
+
+  useScrollTopOnChange(
+    scrollEl,
+    `${resetScrollKey ?? ""}\n${useRelevanceOrder ? "relevance" : sort}`
+  );
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -63,8 +82,11 @@ export function CardListView({
   const head = (key: CardListSort, label: string, className?: string) => (
     <SortHeader
       label={label}
-      active={sort === key}
-      onSort={() => onSortChange(key)}
+      active={!useRelevanceOrder && sort === key}
+      onSort={() => {
+        setSortOverridden(true);
+        onSortChange(key);
+      }}
       className={className}
     />
   );
@@ -98,6 +120,8 @@ export function CardListView({
             card={rows[item.index]}
             actions={actions}
             offset={item.start - ROWS_TOP}
+            searchQuery={searchQuery}
+            matchSnippet={matchSnippets?.get(rows[item.index].id)}
           />
         ))}
       </div>
@@ -109,13 +133,22 @@ function CardListRow({
   card,
   actions,
   offset,
+  searchQuery,
+  matchSnippet,
 }: {
   card: ICard;
   actions: CardItemActions;
   offset: number;
+  searchQuery?: string;
+  matchSnippet?: string;
 }) {
   const { t, locale } = useCardsI18n();
   const { title, excerpt } = cardListText(card);
+  const terms = searchQuery ? parseSearchTerms(searchQuery) : [];
+  const headlineMatches =
+    terms.length > 0 && terms.some(term => `${title} ${excerpt}`.toLowerCase().includes(term));
+  const subtitleText =
+    matchSnippet && !headlineMatches ? matchSnippet : excerpt || (title ? "" : t("card.empty"));
   const cell = "text-tau-sm text-ink-2 truncate tabular-nums";
   return (
     <div
@@ -141,10 +174,15 @@ function CardListRow({
               aria-label={t("pinned")}
             />
           )}
-          <span className="truncate">{title || t("card.fallback", { id: card.id })}</span>
+          <span className="truncate">
+            <HighlightedText
+              text={title || t("card.fallback", { id: card.id })}
+              query={searchQuery}
+            />
+          </span>
         </p>
         <p className="text-ink-3 truncate text-[11.5px]">
-          {excerpt || (title ? "" : t("card.empty"))}
+          <HighlightedText text={subtitleText} query={searchQuery} />
         </p>
       </div>
       <ListTags tags={card.tags} />

@@ -1,6 +1,7 @@
 import { Fragment, memo, useMemo, type ReactNode } from "react";
 import type { Descendant } from "slate";
 import { cn } from "@tau/ui";
+import { splitHighlightSegments } from "@/utils/highlight";
 
 const MAX_PREVIEW_NODES = 120;
 const MAX_PREVIEW_CHARACTERS = 1_200;
@@ -29,7 +30,30 @@ function previewText(text: string, budget: PreviewBudget): string {
   return result;
 }
 
-function renderNodes(nodes: readonly unknown[], budget: PreviewBudget, depth: number): ReactNode[] {
+function renderTextContent(text: string, highlight?: string): ReactNode {
+  if (!highlight) return text;
+  const segments = splitHighlightSegments(text, highlight);
+  if (segments.length === 1 && !segments[0].matched) return text;
+  return segments.map((segment, index) =>
+    segment.matched ? (
+      <mark
+        key={index}
+        className="bg-accent-soft text-accent-text rounded-[3px] px-0.5 font-medium"
+      >
+        {segment.text}
+      </mark>
+    ) : (
+      <Fragment key={index}>{segment.text}</Fragment>
+    )
+  );
+}
+
+function renderNodes(
+  nodes: readonly unknown[],
+  budget: PreviewBudget,
+  depth: number,
+  highlight?: string
+): ReactNode[] {
   const result: ReactNode[] = [];
   for (let index = 0; index < nodes.length; index++) {
     if (budget.nodes <= 0 || budget.characters <= 0 || depth >= MAX_PREVIEW_DEPTH) {
@@ -39,13 +63,18 @@ function renderNodes(nodes: readonly unknown[], budget: PreviewBudget, depth: nu
     budget.nodes--;
     const node = nodes[index];
     if (!node || typeof node !== "object") continue;
-    const rendered = renderNode(node, budget, depth);
+    const rendered = renderNode(node, budget, depth, highlight);
     if (rendered !== null) result.push(<Fragment key={index}>{rendered}</Fragment>);
   }
   return result;
 }
 
-function renderNode(value: object, budget: PreviewBudget, depth: number): ReactNode {
+function renderNode(
+  value: object,
+  budget: PreviewBudget,
+  depth: number,
+  highlight?: string
+): ReactNode {
   const node = value as Record<string, unknown>;
   if (typeof node.text === "string") {
     if (!node.text) return null;
@@ -59,7 +88,7 @@ function renderNode(value: object, budget: PreviewBudget, depth: number): ReactN
           Boolean(node.code) && "bg-hover font-tau-mono rounded-tau-sm px-0.5"
         )}
       >
-        {previewText(node.text, budget)}
+        {renderTextContent(previewText(node.text, budget), highlight)}
       </span>
     );
   }
@@ -88,7 +117,7 @@ function renderNode(value: object, budget: PreviewBudget, depth: number): ReactN
   }
 
   const children = Array.isArray(node.children)
-    ? renderNodes(node.children, budget, depth + 1)
+    ? renderNodes(node.children, budget, depth + 1, highlight)
     : [];
   switch (type) {
     case "paragraph":
@@ -138,10 +167,12 @@ function renderNode(value: object, budget: PreviewBudget, depth: number): ReactN
 export const ContentPreview = memo(function ContentPreview({
   content,
   blocks = 3,
+  highlight,
   className,
 }: {
   content: Descendant[];
   blocks?: number;
+  highlight?: string;
   className?: string;
 }) {
   const preview = useMemo(() => {
@@ -150,14 +181,14 @@ export const ContentPreview = memo(function ContentPreview({
       characters: MAX_PREVIEW_CHARACTERS,
       truncated: false,
     };
-    const nodes = renderNodes(content.slice(0, blocks), budget, 0);
+    const nodes = renderNodes(content.slice(0, blocks), budget, 0, highlight);
     return (
       <>
         {nodes}
         {budget.truncated && "…"}
       </>
     );
-  }, [content, blocks]);
+  }, [content, blocks, highlight]);
 
   return (
     <div

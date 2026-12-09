@@ -1,24 +1,26 @@
 /**
  * 卡片库主视图 · 一整张纸：
- * 纸顶工具栏（标题 / 当前标签 + 摘要 + 导入 / 新建）→ 纸内三视图（卡片墙 / 列表 / 表格）。
+ * 纸顶工具栏（标题 / 当前标签 + 摘要 + 页内搜索 + 导入 / 新建）→ 纸内三视图（卡片墙 / 列表 / 表格）。
  *
  * 筛选：标签在侧栏「卡片库」入口的子项里（CardsNav 层级树，页面参数 id），页内不放标签树；
- * 三视图同一套筛选——卡片墙与列表只列命中、表格经 CardDatabaseView 外部查询收窄。
+ * 顶栏搜索走主进程混合召回（FTS + 向量）并集本地即时匹配（AI 标题 / 标签 / 预览块），
+ * 三视图共用同一数据源收窄——卡片墙按相关性平铺，列表默认相关性排布并可点列头重排，
+ * 表格经 CardDatabaseView 外部查询收窄数据源（表内自带搜索保留做列筛选）。
  *
  * 视图分工：卡片墙 = 等高网格 + 时间分组 + 行级虚拟滚动（本域实现）；
  * 列表 = 平铺行 + 列头排序；
  * 表格 = 既有 CardDatabaseView（Database 组件）复用。图谱已移到全局知识地图（KL-022）。
  * 视图切换在标题栏面包屑（「卡片库 / [卡片墙 ▾]」，usePageBreadcrumb 注入）。
- * 不设页内搜索——卡片标题由元信息承担，语义检索由全局命令面板（Ctrl+K）承担。
  * 卡面 / 列表行 ⇄ 预览弹窗 ⇄ 详情页的纸走共享元素形变；表格视图不形变。
  */
 
 import { useCardsI18n } from "../i18n";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePage, usePageBreadcrumb, usePageParams } from "@/page/PageProvider";
 import { morph, queryActivePageMorph } from "@/page/morph";
-import { Import, Layers, Plus, X } from "lucide-react";
+import { useFindOwner } from "@/components/GlobalFindBar/findOwner";
+import { Import, Layers, Loader2, Plus, Search, X, type LucideProps } from "lucide-react";
 import type { Descendant } from "slate";
 import type { ContentSessionTarget } from "@tau/collaboration";
 import "../cards.css";
@@ -31,16 +33,18 @@ import { ContentDocumentImageExportModal } from "@/components/ContentExportModal
 import EpubExportModal from "@/components/EpubExportModal";
 import { PdfExportModal } from "@/components/PdfExportModal";
 import { getScopedCard, openCardInNewWindow } from "@/commands/card";
-import { Button, ConfirmDialog, Loading, toast } from "@tau/ui";
+import { Button, ConfirmDialog, Input, Loading, Spinner, cn, toast } from "@tau/ui";
 import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import {
   cardDetailKey,
   filterCards,
   sortCards,
   useCardDetail,
+  useCardSearch,
   useCardsFeed,
   useCardsMutations,
 } from "../queries";
+import { mergeCardSearch } from "../searchModel";
 import { CardWallList } from "../components/CardWallList";
 import { CardListView } from "../components/CardListView";
 import { CardPreviewDialog } from "../components/CardPreviewDialog";
@@ -62,6 +66,13 @@ import { useImportDrop } from "@/features/transfer/useImportDrop";
 /** 悬停预取的新鲜期：鼠标在墙上来回划过时不重复读取 */
 const PREFETCH_STALE_MS = 30_000;
 
+const SearchSpinner = forwardRef<SVGSVGElement, Omit<LucideProps, "ref">>(
+  ({ className, ...props }, ref) => (
+    <Loader2 ref={ref} {...props} className={cn(className, "animate-spin")} />
+  )
+);
+SearchSpinner.displayName = "SearchSpinner";
+
 export function CardsView() {
   const { t, locale } = useCardsI18n();
   const { navigator } = usePage();
@@ -71,6 +82,15 @@ export function CardsView() {
   const mutations = useCardsMutations();
   const queryClient = useQueryClient();
   const databaseName = useSettingStore(state => state.setting.database.active);
+
+  const [search, setSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const trimmedSearch = search.trim();
+  const cardSearch = useCardSearch(search);
+
+  useEffect(() => {
+    setSearch("");
+  }, [databaseName]);
 
   const storedPreferences = useCardsPreferencesStore(state => state.byDatabase[databaseName]);
   const updatePreferences = useCardsPreferencesStore(state => state.update);
@@ -82,7 +102,7 @@ export function CardsView() {
   );
   const setListSort = (next: CardListSort) => updatePreferences(databaseName, { listSort: next });
   const clearTag = () => navigator.push("cards", { id: "" });
-  const resetScrollKey = tag;
+  const resetScrollKey = `${tag}\n${trimmedSearch}`;
   const [previewCardId, setPreviewCardId] = useState<number | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const [creating, setCreating] = useState(false);
@@ -95,10 +115,30 @@ export function CardsView() {
   const [exportingEpub, setExportingEpub] = useState<ICard | null>(null);
   const [exportingPdf, setExportingPdf] = useState<ICard | null>(null);
 
-  /* sorted = 排序全集（表格 allCards），filtered = 标签过滤结果 */
+  useFindOwner(
+    () => {
+      const input = searchInputRef.current;
+      if (!input) return;
+      input.focus();
+      input.select();
+    },
+    previewCardId === null && !creating && presenting === null
+  );
+
+  /* sorted = 排序全集（表格 allCards），tagFiltered = 标签过滤，searchResult = 并入顶栏搜索 */
   const sorted = useMemo(() => sortCards(feed.cards), [feed.cards]);
-  const filtered = useMemo(() => filterCards(feed.cards, filter), [feed.cards, filter]);
-  const filtering = Boolean(tag);
+  const tagFiltered = useMemo(() => filterCards(feed.cards, filter), [feed.cards, filter]);
+  const searchResult = useMemo(
+    () => mergeCardSearch(tagFiltered, trimmedSearch, cardSearch.hits),
+    [tagFiltered, trimmedSearch, cardSearch.hits]
+  );
+  const filtered = searchResult.cards;
+  const searchActive = Boolean(trimmedSearch);
+  const filtering = Boolean(tag || searchActive);
+  const searchCardIds = useMemo(
+    () => (searchActive ? filtered.map(card => card.id) : null),
+    [searchActive, filtered]
+  );
   /* 摘要跟随筛选：筛选中读命中集，否则读全集 */
   const summaryCards = filtering ? filtered : feed.cards;
   const totalWords = useMemo(
@@ -280,6 +320,28 @@ export function CardsView() {
                 )
               )}
           </span>
+          <Input
+            ref={searchInputRef}
+            size="sm"
+            lead={cardSearch.searching ? SearchSpinner : Search}
+            clearable
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Escape") {
+                if (search) {
+                  e.stopPropagation();
+                  setSearch("");
+                } else {
+                  e.currentTarget.blur();
+                }
+              }
+            }}
+            placeholder={t("search.placeholder")}
+            // 输入框自身不贡献最小宽度，窄窗口下随标题栏收缩
+            className="w-0"
+            wrapperClassName="w-auto max-w-[240px] flex-[0_1_240px]"
+          />
           {/* 导入：带文字的次要按钮（同文章页），不用「下载」语义的裸图标 */}
           <Button
             onClick={() => void handleImport()}
@@ -306,11 +368,28 @@ export function CardsView() {
         {(view === "wall" || view === "list") && (
           <div className="flex min-h-0 flex-1 flex-col pr-8 pb-4 pl-8">
             {filtered.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 px-0 py-20 text-center">
-                <Layers className="text-ink-3 size-6" strokeWidth={1.75} />
-                <p className="text-ink-2 text-[15px] font-medium">{t("empty.title")}</p>
-                <p className="text-ink-3 text-[12.5px]">{t("empty.hint")}</p>
-              </div>
+              searchActive && cardSearch.searching ? (
+                <div className="text-ink-3 flex flex-col items-center gap-2.5 px-0 py-20 text-center text-[13px]">
+                  <Spinner className="size-4" />
+                  <span>{t("search.searching")}</span>
+                </div>
+              ) : filtering ? (
+                <CardsNoMatch
+                  query={trimmedSearch}
+                  tag={tag}
+                  onClearSearch={() => {
+                    setSearch("");
+                    searchInputRef.current?.focus();
+                  }}
+                  onClearTag={clearTag}
+                />
+              ) : (
+                <div className="flex flex-col items-center gap-2 px-0 py-20 text-center">
+                  <Layers className="text-ink-3 size-6" strokeWidth={1.75} />
+                  <p className="text-ink-2 text-[15px] font-medium">{t("empty.title")}</p>
+                  <p className="text-ink-3 text-[12.5px]">{t("empty.hint")}</p>
+                </div>
+              )
             ) : view === "list" ? (
               <CardListView
                 cards={filtered}
@@ -318,9 +397,18 @@ export function CardsView() {
                 onSortChange={setListSort}
                 actions={actions}
                 resetScrollKey={resetScrollKey}
+                searchQuery={trimmedSearch || undefined}
+                matchSnippets={searchActive ? searchResult.snippets : undefined}
               />
             ) : (
-              <CardWallList cards={filtered} actions={actions} resetScrollKey={resetScrollKey} />
+              <CardWallList
+                cards={filtered}
+                actions={actions}
+                resetScrollKey={resetScrollKey}
+                flat={searchActive}
+                searchQuery={trimmedSearch || undefined}
+                matchSnippets={searchActive ? searchResult.snippets : undefined}
+              />
             )}
           </div>
         )}
@@ -331,6 +419,7 @@ export function CardsView() {
               bare
               cards={sorted}
               tag={tag}
+              searchCardIds={searchCardIds}
               onCardClick={card => setPreviewCardId(card.id)}
               onOpenCreateCard={() => setCreating(true)}
               onDeleteCard={handleDatabaseDelete}
@@ -408,6 +497,56 @@ export function CardsView() {
         content={exportingPdf?.content ?? []}
         title={cardTitle(exportingPdf)}
       />
+    </div>
+  );
+}
+
+function CardsNoMatch({
+  query,
+  tag,
+  onClearSearch,
+  onClearTag,
+}: {
+  query: string;
+  tag: string;
+  onClearSearch(): void;
+  onClearTag(): void;
+}) {
+  const { t } = useCardsI18n();
+  const renderQuerySentence = (template: string) =>
+    template.split("\uFFFC").flatMap((part, index) =>
+      index === 0
+        ? [part]
+        : [
+            <mark key={index} className="bg-accent-soft text-accent-text rounded-[4px] px-1">
+              {query}
+            </mark>,
+            part,
+          ]
+    );
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 px-8 pb-10 text-center">
+      <p className="text-ink-1 text-[15px] font-semibold">
+        {query && tag
+          ? renderQuerySentence(t("empty.queryInTag", { tag, query: "\uFFFC" }))
+          : query
+            ? renderQuerySentence(t("empty.query", { query: "\uFFFC" }))
+            : t("empty.tag")}
+      </p>
+      {query && <p className="text-tau-meta text-ink-3">{t("empty.queryHint")}</p>}
+      <div className="mt-3 flex gap-2">
+        {query && (
+          <Button variant="secondary" size="sm" onClick={onClearSearch}>
+            {t("filter.clearSearch")}
+          </Button>
+        )}
+        {tag && (
+          <Button variant={query ? "primary" : "secondary"} size="sm" onClick={onClearTag}>
+            {query ? t("filter.searchAll") : t("filter.showAll")}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
