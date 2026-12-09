@@ -44,7 +44,9 @@ export const ANSWER_JUDGEMENT_SYSTEM_PROMPT = `你是一位严谨、专业的学
 3. highlights 可以为空数组（如果没有亮点）
 4. missingPoints 可以为空数组（如果没有遗漏）
 5. suggestions 至少给出一条有帮助的建议
-6. 所有评价使用中文`;
+6. 所有评价使用中文
+7. 字符串中的半角双引号、反斜线与换行必须按 JSON 规则转义，不要直接复制未转义的原文
+8. 保持反馈简短，必须完整输出所有字段并闭合 JSON 对象`;
 
 export const buildAnswerJudgementUserPrompt = (
   question: string,
@@ -83,18 +85,63 @@ export interface AIJudgementResult {
   suggestions: string[];
 }
 
-/** 两端按同一协议读取模型评判，格式异常时保留用户自评入口。 */
-export function parseAnswerJudgementResponse(response: string): AIJudgementResult {
-  let cleaned = response
+export class AnswerJudgementResponseError extends Error {
+  readonly code = "ANSWER_JUDGEMENT_INVALID_RESPONSE";
+
+  constructor(
+    readonly reason: "json" | "result" | keyof AIJudgementResult,
+    readonly position?: number
+  ) {
+    super("AI 评判结果格式无效，请重试或对照参考答案自评");
+    this.name = "AnswerJudgementResponseError";
+  }
+}
+
+function extractJudgementJson(response: string): string {
+  const cleaned = response
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/, "");
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  if (start !== -1 && end > start) cleaned = cleaned.slice(start, end + 1);
-  const value: unknown = JSON.parse(cleaned);
+  const start = cleaned.search(/[\[{]/);
+  if (start === -1) return cleaned;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < cleaned.length; index++) {
+    const char = cleaned[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === "{" || char === "[") depth++;
+    else if (char === "}" || char === "]") {
+      depth--;
+      if (depth === 0) {
+        // 多个评分对象有歧义，不能擅自采用第一个分数。
+        if (cleaned.slice(index + 1).includes("{")) throw new AnswerJudgementResponseError("json");
+        return cleaned.slice(start, index + 1);
+      }
+    }
+  }
+  return cleaned.slice(start);
+}
+
+/** 两端按同一协议读取模型评判，格式异常时保留用户自评入口。 */
+export function parseAnswerJudgementResponse(response: string): AIJudgementResult {
+  let value: unknown;
+  const json = extractJudgementJson(response);
+  try {
+    value = JSON.parse(json);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    const position = /\bposition (\d+)/.exec(error.message);
+    throw new AnswerJudgementResponseError("json", position ? Number(position[1]) : undefined);
+  }
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("AI 评判结果格式无效");
+    throw new AnswerJudgementResponseError("result");
   const result = value as Record<string, unknown>;
   if (
     typeof result.score !== "number" ||
@@ -102,14 +149,14 @@ export function parseAnswerJudgementResponse(response: string): AIJudgementResul
     result.score < 1 ||
     result.score > 10
   )
-    throw new Error("AI 评判分数必须为 1–10");
+    throw new AnswerJudgementResponseError("score");
   if (result.comment !== undefined && typeof result.comment !== "string")
-    throw new Error("AI 评判说明格式无效");
-  const strings = (key: string): string[] => {
+    throw new AnswerJudgementResponseError("comment");
+  const strings = (key: "highlights" | "missingPoints" | "suggestions"): string[] => {
     const items = result[key];
     if (items === undefined) return [];
     if (!Array.isArray(items) || items.some(item => typeof item !== "string"))
-      throw new Error("AI 评判反馈格式无效");
+      throw new AnswerJudgementResponseError(key);
     return items;
   };
   return {

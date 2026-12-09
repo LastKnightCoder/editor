@@ -1,4 +1,5 @@
 import { FlashcardError } from "./errors";
+import { AnswerJudgementResponseError } from "@tau/ai/flashcards";
 import { defineI18n, type TranslationValues } from "@tau/i18n";
 import { useI18n } from "@tau/i18n/react";
 import { mobileI18n } from "../../services/i18n";
@@ -31,6 +32,8 @@ export function flashcardDisplayContext() {
   return { locale: mobileI18n.getSnapshot(), t: flashcardTranslator.t };
 }
 export function flashcardErrorText(error: unknown): string {
+  if (error instanceof AnswerJudgementResponseError)
+    return flashcardTranslator.t("ui.evaluationFailedCompareWithTheAnswerToRateYourself");
   return error instanceof FlashcardError
     ? flashcardTranslator.t(error.messageKey)
     : error instanceof Error

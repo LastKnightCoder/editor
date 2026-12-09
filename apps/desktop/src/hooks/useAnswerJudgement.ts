@@ -4,6 +4,7 @@ import { piCompleteChat } from "@/services/piLLM";
 import useLLMConfig from "./useLLMConfig";
 import {
   ANSWER_JUDGEMENT_SYSTEM_PROMPT,
+  AnswerJudgementResponseError,
   buildAnswerJudgementUserPrompt,
   parseAnswerJudgementResponse,
 } from "@tau/ai/flashcards";
@@ -42,6 +43,8 @@ const useAnswerJudgement = (): UseAnswerJudgementResult => {
 
   const judge = useMemoizedFn(async (userAnswer: string, flashcard: Flashcard) => {
     const version = ++requestVersion.current;
+    setError(null);
+    setResult(null);
     if (!provider || !model) {
       setError(
         Object.assign(new Error("请先在设置中配置闪卡模型"), {
@@ -53,8 +56,12 @@ const useAnswerJudgement = (): UseAnswerJudgementResult => {
     }
 
     setStatus("loading");
-    setError(null);
-    setResult(null);
+
+    const judgementId = crypto.randomUUID();
+    let stage: "request" | "response" | "parse" = "request";
+    let stopReason: string | null = null;
+    let aborted = false;
+    let responseLength = 0;
 
     try {
       // Extract question text
@@ -99,25 +106,59 @@ const useAnswerJudgement = (): UseAnswerJudgementResult => {
       });
       if (version !== requestVersion.current) return;
 
+      stage = "response";
+      stopReason = outcome.message?.stopReason ?? null;
+      aborted = outcome.aborted;
+      responseLength = outcome.text.length;
+      if (aborted || stopReason === "aborted") {
+        throw Object.assign(new Error("AI 评判已中断"), {
+          code: "ANSWER_JUDGEMENT_ABORTED",
+        });
+      }
       if (!outcome.ok) {
         throw outcome.error
           ? new Error(outcome.error)
           : Object.assign(new Error("AI 评判失败"), { code: "ANSWER_JUDGEMENT_FAILED" });
       }
+      if (!outcome.message || stopReason === "length") {
+        throw Object.assign(new Error("AI 评判未完整返回结果"), {
+          code: "ANSWER_JUDGEMENT_INCOMPLETE",
+        });
+      }
+      if (stopReason !== "stop") throw new AnswerJudgementResponseError("result");
       const response = outcome.text;
 
-      if (!response) {
+      if (!response.trim()) {
         throw Object.assign(new Error("AI 返回空响应"), { code: "ANSWER_JUDGEMENT_EMPTY" });
       }
 
+      stage = "parse";
       const judgementResult = parseAnswerJudgementResponse(response);
       setResult(judgementResult);
       setStatus("success");
     } catch (err) {
       if (version !== requestVersion.current) return;
-      setError(err as Error);
+      const failure =
+        err instanceof Error
+          ? err
+          : Object.assign(new Error("AI 评判失败"), { code: "ANSWER_JUDGEMENT_FAILED" });
+      setError(failure);
+      setResult(null);
       setStatus("error");
-      console.error("AI 评判失败:", err);
+      console.warn("[answer-judgement] AI 评判失败", {
+        judgementId,
+        cardId: flashcard.id,
+        providerId: provider.id,
+        modelId: model.id,
+        stage,
+        stopReason,
+        aborted,
+        responseLength,
+        errorCode: "code" in failure ? failure.code : "ANSWER_JUDGEMENT_FAILED",
+        ...(failure instanceof AnswerJudgementResponseError
+          ? { reason: failure.reason, position: failure.position }
+          : {}),
+      });
     }
   });
 

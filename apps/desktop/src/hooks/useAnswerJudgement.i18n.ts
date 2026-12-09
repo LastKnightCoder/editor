@@ -13,6 +13,9 @@ export function answerJudgementErrorText(error: unknown): string {
     if (error.code === "ANSWER_JUDGEMENT_MODEL_MISSING") return t("model");
     if (error.code === "ANSWER_JUDGEMENT_FAILED") return t("failed");
     if (error.code === "ANSWER_JUDGEMENT_EMPTY") return t("empty");
+    if (error.code === "ANSWER_JUDGEMENT_INVALID_RESPONSE") return t("invalid");
+    if (error.code === "ANSWER_JUDGEMENT_INCOMPLETE") return t("incomplete");
+    if (error.code === "ANSWER_JUDGEMENT_ABORTED") return t("aborted");
   }
   return error instanceof Error ? error.message : String(error ?? "");
 }

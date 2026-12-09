@@ -1,5 +1,8 @@
 {
   "model": "Configure a flashcard model in Settings first",
   "failed": "AI judgement failed",
-  "empty": "AI returned an empty response"
+  "empty": "AI returned no evaluation. Try again or compare with the reference answer to rate yourself.",
+  "invalid": "AI returned an invalid evaluation. Your answer is still here. Try again or compare with the reference answer to rate yourself.",
+  "incomplete": "AI returned an incomplete evaluation. Your answer is still here. Try again or compare with the reference answer to rate yourself.",
+  "aborted": "AI evaluation was interrupted. Your answer is still here. Try again or compare with the reference answer to rate yourself."
 }

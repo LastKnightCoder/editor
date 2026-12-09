@@ -45,7 +45,7 @@ export function JudgementBlock({
         )}
       </div>
       {status === "error" && (
-        <p className="text-danger mt-1">
+        <p role="alert" className="text-danger mt-1">
           {(error ? answerJudgementErrorText(error) : "") ||
             flashcardsTranslator.t("ui.evaluationFailed")}
         </p>
