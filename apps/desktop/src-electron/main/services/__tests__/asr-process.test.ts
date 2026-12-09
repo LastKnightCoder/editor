@@ -10,20 +10,73 @@ const context = { engine: "whisper", stage: "recognize", model: "base", device: 
 afterEach(() => vi.restoreAllMocks());
 
 describe("ASR 子进程", () => {
-  it("按完整 stdout 行交付完成信号，非零退出仍保留结构化错误", async () => {
-    const lines: string[] = [];
-    const pending = runASRProcess(
+  it.each(["\n", ""])(
+    "stdout 完成信号末尾为 %j 时仍交付末行，非零退出保留结构化错误",
+    async ending => {
+      const lines: string[] = [];
+      const pending = runASRProcess(
+        process.execPath,
+        [
+          "-e",
+          `process.stdout.write('Operation fin'); process.stdout.write('ished in:  0:00:04.464' + ${JSON.stringify(ending)}); console.error('stderr-only'); process.exitCode = 7;`,
+        ],
+        new AbortController().signal,
+        { context, onOutputLine: line => lines.push(line) }
+      );
+      await expect(pending).rejects.toBeInstanceOf(ASRProcessExitError);
+      await expect(pending).rejects.toMatchObject({ exitCode: 7, code: "internal" });
+      expect(lines).toEqual(["Operation finished in:  0:00:04.464"]);
+    }
+  );
+
+  it.each(["stdout", "stderr"])("保留 %s 的 C++ 原生错误签名，过滤正文与凭据", async stream => {
+    // 原生 abort 的 terminate/what 行曾全部被丢弃，只剩 Windows 退出码。
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const caught = await runASRProcess(
       process.execPath,
       [
         "-e",
-        "process.stdout.write('Operation fin'); setTimeout(() => { console.log('ished in:  0:00:04.464'); console.error('stderr-only'); process.exitCode = 7; }, 20)",
+        `
+      process.${stream}.write("terminate called after throwing an instance of 'std::runtime_error'\\n");
+      process.${stream}.write('  what(): cuBLAS failed with status CUBLAS_STATUS_NOT_SUPPORTED; token=private-token 私人正文');
+      process.exitCode = 7;
+    `,
       ],
       new AbortController().signal,
-      { context, onOutputLine: line => lines.push(line) }
-    );
-    await expect(pending).rejects.toBeInstanceOf(ASRProcessExitError);
-    await expect(pending).rejects.toMatchObject({ exitCode: 7, code: "internal" });
-    expect(lines).toEqual(["Operation finished in:  0:00:04.464"]);
+      { context }
+    ).catch(error => error);
+    expect(caught.diagnostics.summary.join("\n")).toContain("CUBLAS_STATUS_NOT_SUPPORTED");
+    expect(caught.diagnostics.summary.join("\n")).toContain("std::runtime_error");
+    expect(caught.diagnostics.output[stream]).toMatchObject({ lines: 2, errorLines: 2 });
+    expect(JSON.stringify(caught.diagnostics)).not.toContain("private-token");
+    expect(JSON.stringify(caught.diagnostics)).not.toContain("私人正文");
+  });
+
+  it("失败时保留运行版本、最后进度和采集计数，不保存识别正文", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const caught = await runASRProcess(
+      process.execPath,
+      [
+        "-e",
+        `
+      console.log('Standalone Faster-Whisper-XXL r245.2 running on: CUDA');
+      console.log('25%'); console.log('私人正文');
+      console.error('RuntimeError: CUDA out of memory');
+      console.error('x'.repeat(20000)); process.exitCode=7;
+    `,
+      ],
+      new AbortController().signal,
+      { context }
+    ).catch(error => error);
+    expect(caught.diagnostics).toMatchObject({
+      programVersion: "r245.2",
+      lastProgress: { percent: 25 },
+      output: {
+        stdout: { lines: 3, errorLines: 0 },
+        stderr: { lines: 2, errorLines: 1, truncatedLines: 1 },
+      },
+    });
+    expect(JSON.stringify(caught.diagnostics)).not.toContain("私人正文");
   });
   it("取消实际终止进程，退出后才拒绝结果", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "tau-asr-child-"));

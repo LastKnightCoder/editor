@@ -75,7 +75,9 @@ beforeAll(async () => {
   await embeddings.init();
 });
 beforeEach(async () => {
-  transport.directory = await fs.mkdtemp(path.join(os.tmpdir(), "tau-model-download-path-"));
+  transport.directory = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "tau-model-download-path-"))
+  );
   await fs.writeFile(path.join(transport.directory, "下载测试.db"), "isolated fixture");
   await libraryRegistry.registerLegacy(["下载测试.db"]);
   selected = path.join(transport.directory, "选择的下载目录");

@@ -116,3 +116,62 @@ export async function transcriptionGpuDiagnostics(
     };
   }
 }
+
+/** 记录运行中采样的最低空闲量，退出后的显存释放不能覆盖运行证据。 */
+export function monitorTranscriptionGpu(signal: AbortSignal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener("abort", abort, { once: true });
+  if (signal.aborted) abort();
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let result: TranscriptionGpuDiagnostics | undefined;
+  let samples = 0;
+  const minimum = new Map<number, number>();
+  const sample = async () => {
+    const gpu = await transcriptionGpuDiagnostics(controller.signal).catch(() => undefined);
+    if (stopped || !gpu) return;
+    if (gpu.status === "ok") {
+      samples++;
+      for (const device of gpu.devices ?? [])
+        if (device.memoryFreeMiB !== undefined)
+          minimum.set(
+            device.index,
+            Math.min(minimum.get(device.index) ?? Infinity, device.memoryFreeMiB)
+          );
+      result = {
+        ...gpu,
+        phase: "running",
+        sampledAt: new Date().toISOString(),
+        samples,
+        devices: gpu.devices?.map(device => ({
+          ...device,
+          minimumMemoryFreeMiB: minimum.get(device.index),
+        })),
+      };
+    } else if (!result)
+      result = { ...gpu, phase: "running", sampledAt: new Date().toISOString(), samples };
+    if (!signal.aborted && gpu.status === "ok")
+      timer = setTimeout(() => {
+        pending = sample();
+      }, 10000);
+  };
+  let pending = sample();
+  return {
+    async stop() {
+      stopped = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      controller.abort();
+      await pending;
+      return (
+        result ?? {
+          status: "unavailable" as const,
+          phase: "running" as const,
+          samples,
+          errorCode: "NO_RUNNING_SAMPLE",
+        }
+      );
+    },
+  };
+}

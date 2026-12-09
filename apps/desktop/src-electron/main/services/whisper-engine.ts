@@ -17,6 +17,49 @@ import {
 import { normalizeModelSize, whisperDtwPreset } from "../utils/transcription-model";
 import { readTranscriptionLocale } from "./transcription-settings";
 import { normalizeChineseTranscript } from "./transcription-script";
+import type { TranscriptionRecognitionDiagnostics } from "../../../shared/transcription-diagnostics";
+
+function completeSrt(srt: string): boolean {
+  const cue =
+    /^(\d+)\r?\n(\d{2,}):([0-5]\d):([0-5]\d)[,.](\d{3}) --> (\d{2,}):([0-5]\d):([0-5]\d)[,.](\d{3})\r?\n\S[\s\S]*$/;
+  return srt
+    .trim()
+    .split(/\r?\n\s*\r?\n/)
+    .every((block, index) => {
+      const match = cue.exec(block);
+      if (!match || Number(match[1]) !== index + 1) return false;
+      const start =
+        Number(match[2]) * 3600000 +
+        Number(match[3]) * 60000 +
+        Number(match[4]) * 1000 +
+        Number(match[5]);
+      const end =
+        Number(match[6]) * 3600000 +
+        Number(match[7]) * 60000 +
+        Number(match[8]) * 1000 +
+        Number(match[9]);
+      return end >= start;
+    });
+}
+
+async function subtitleOutputDiagnostics(
+  filename: string
+): Promise<TranscriptionRecognitionDiagnostics["output"]> {
+  try {
+    const text = await fs.readFile(filename, "utf8");
+    return {
+      status: !text.trim() ? "empty" : completeSrt(text) ? "complete" : "invalid",
+      bytes: Buffer.byteLength(text),
+    };
+  } catch (error) {
+    return {
+      status:
+        error instanceof Error && "code" in error && error.code === "ENOENT"
+          ? "missing"
+          : "unreadable",
+    };
+  }
+}
 
 // ==================== 类型定义 ====================
 
@@ -507,6 +550,21 @@ export class TranscriptionService {
             retryOf: previousAttempt?.diagnostics.id,
           },
           previousAttempt: previousAttempt?.diagnostics,
+          recognition: async exitCode => {
+            const output = await subtitleOutputDiagnostics(path.join(temporary, "input.srt"));
+            const recovery =
+              process.platform !== "win32" ||
+              path.basename(program.path).toLowerCase() !== "faster-whisper-xxl.exe"
+                ? "unsupported-program"
+                : exitCode === null || exitCode >>> 0 !== 0xc0000409
+                  ? "unsupported-exit"
+                  : !subtitlesWritten || !operationFinished
+                    ? "missing-completion"
+                    : output.status !== "complete"
+                      ? "invalid-output"
+                      : "eligible";
+            return { subtitlesWritten, operationFinished, output, recovery };
+          },
           onProgress,
           onOutputLine: line => {
             if (line.trim() === `Subtitles are written to '${temporary}' directory.`)
@@ -565,27 +623,7 @@ export class TranscriptionService {
       });
       throwIfASRAborted(signal);
       const srt = await fs.readFile(path.join(temporary, "input.srt"), "utf8");
-      if (recoveredExit) {
-        const blocks = srt.trim().split(/\r?\n\s*\r?\n/);
-        const cue =
-          /^(\d+)\r?\n(\d{2,}):([0-5]\d):([0-5]\d)[,.](\d{3}) --> (\d{2,}):([0-5]\d):([0-5]\d)[,.](\d{3})\r?\n\S[\s\S]*$/;
-        const complete = blocks.every((block, index) => {
-          const match = cue.exec(block);
-          if (!match || Number(match[1]) !== index + 1) return false;
-          const start =
-            Number(match[2]) * 3600000 +
-            Number(match[3]) * 60000 +
-            Number(match[4]) * 1000 +
-            Number(match[5]);
-          const end =
-            Number(match[6]) * 3600000 +
-            Number(match[7]) * 60000 +
-            Number(match[8]) * 1000 +
-            Number(match[9]);
-          return end >= start;
-        });
-        if (!complete) throw recoveredExit;
-      }
+      if (recoveredExit && !completeSrt(srt)) throw recoveredExit;
       const sentenceLevel =
         settings.useLLMOptimization || settings.wordTimestamps
           ? false

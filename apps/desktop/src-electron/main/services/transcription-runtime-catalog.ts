@@ -13,6 +13,11 @@ export const whisperRuntimeAssets = {
   },
 } as const;
 
+export function runtimeMutableFile(id: string, filename: string): boolean {
+  const relative = filename.replace(/\\/g, "/");
+  return id === whisperRuntimeAssets.gpu.id && relative.startsWith("Faster-Whisper-XXL/.cache/");
+}
+
 export function runtimeExecutable(id: string): string | undefined {
   const whisper = Object.values(whisperRuntimeAssets).find(asset => asset.id === id);
   if (whisper) return whisper.executable;

@@ -6,7 +6,11 @@ import type { LibraryLocation } from "@/commands/contracts/library-storage";
 import { ModelStorageError, isMissingFile } from "./model-storage-error";
 import type { LibraryRegistry } from "./library-storage/registry";
 import { containsPath } from "./library-storage/files";
-import { whisperRuntimeAssets, runtimeExecutable } from "./transcription-runtime-catalog";
+import {
+  whisperRuntimeAssets,
+  runtimeExecutable,
+  runtimeMutableFile,
+} from "./transcription-runtime-catalog";
 
 const RECEIPT = ".tau-runtime.json";
 const idValid = (value: string) =>
@@ -37,6 +41,30 @@ interface Payload {
   files: PayloadFile[];
   directories: string[];
   links: Array<{ path: string; identity: string; target: string }>;
+}
+interface RuntimeFileReceipt {
+  path: string;
+  size: number;
+  mode: number;
+  sha256: string;
+}
+function validFileReceipt(value: unknown): value is RuntimeFileReceipt {
+  if (!value || typeof value !== "object") return false;
+  const file = value as Partial<RuntimeFileReceipt>;
+  return (
+    typeof file.path === "string" &&
+    !/[\\\0]/.test(file.path) &&
+    file.path.split("/").every(part => part && part !== "." && part !== "..") &&
+    typeof file.size === "number" &&
+    Number.isSafeInteger(file.size) &&
+    file.size >= 0 &&
+    typeof file.mode === "number" &&
+    Number.isInteger(file.mode) &&
+    file.mode >= 0 &&
+    file.mode <= 0o777 &&
+    typeof file.sha256 === "string" &&
+    /^[a-f\d]{64}$/.test(file.sha256)
+  );
 }
 export interface RuntimeSourceReceipt {
   id: string;
@@ -412,8 +440,14 @@ export class RuntimeAssets {
       markerInfo = await fs.lstat(marker).catch(() => null);
     if (!markerInfo?.isFile() || markerInfo.isSymbolicLink())
       throw new ModelStorageError("conflict", "未能确认运行包文件归属，已保留安装");
-    const markerBytes = await fs.readFile(marker),
+    const markerBytes = await fs.readFile(marker);
+    let receipt: { format?: unknown; version?: unknown; id?: unknown; files?: unknown };
+    try {
       receipt = JSON.parse(markerBytes.toString("utf8"));
+    } catch {
+      console.warn("[RuntimeAssets] Remove conflict:", { id, reason: "invalid-receipt" });
+      throw new ModelStorageError("conflict", "运行包安装记录损坏，已保留当前文件");
+    }
     const expectedFiles = snapshot.files.map(file => ({
       path: file.relative.replace(/\\/g, "/"),
       size: file.size,
@@ -421,12 +455,65 @@ export class RuntimeAssets {
       sha256: file.digest,
     }));
     if (
+      !receipt ||
       receipt.format !== "tau-runtime" ||
       receipt.version !== 1 ||
       receipt.id !== id ||
-      JSON.stringify(receipt.files) !== JSON.stringify(expectedFiles)
-    )
+      !Array.isArray(receipt.files) ||
+      !receipt.files.every(validFileReceipt)
+    ) {
+      console.warn("[RuntimeAssets] Remove conflict:", { id, reason: "invalid-receipt" });
       throw new ModelStorageError("conflict", "运行包已被修改，已保留当前文件");
+    }
+    const recorded = new Map(
+      receipt.files
+        .filter(file => !runtimeMutableFile(id, file.path))
+        .map(file => [file.path, file])
+    );
+    const current = new Map(
+      expectedFiles
+        .filter(file => !runtimeMutableFile(id, file.path))
+        .map(file => [file.path, file])
+    );
+    const differences = {
+      added: 0,
+      missing: 0,
+      contentChanged: 0,
+      modeChanged: 0,
+      pythonBytecodeAdded: 0,
+      cacheFiles: expectedFiles.filter(file => runtimeMutableFile(id, file.path)).length,
+    };
+    for (const [filename, file] of current) {
+      const original = recorded.get(filename);
+      if (!original) {
+        differences.added++;
+        if (/(?:^|\/)__pycache__\/|\.pyc$/i.test(filename)) differences.pythonBytecodeAdded++;
+      } else {
+        if (original.size !== file.size || original.sha256 !== file.sha256)
+          differences.contentChanged++;
+        if (original.mode !== file.mode) differences.modeChanged++;
+      }
+    }
+    for (const filename of recorded.keys()) if (!current.has(filename)) differences.missing++;
+    if (
+      recorded.size !== receipt.files.filter(file => !runtimeMutableFile(id, file.path)).length ||
+      differences.added ||
+      differences.missing ||
+      differences.contentChanged ||
+      differences.modeChanged
+    ) {
+      console.warn("[RuntimeAssets] Remove conflict:", {
+        id,
+        reason: "files-changed",
+        differences,
+      });
+      throw new ModelStorageError("conflict", "运行包已被修改，已保留当前文件");
+    }
+    if (differences.cacheFiles)
+      console.info("[RuntimeAssets] Removing generated cache:", {
+        id,
+        files: differences.cacheFiles,
+      });
     await unchanged(asset, snapshot);
     this.registry.location(location.name, location.locationId);
     for (const file of snapshot.files) {

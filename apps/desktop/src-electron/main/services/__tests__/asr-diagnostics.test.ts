@@ -17,7 +17,9 @@ import {
   transcriptionFailureReason,
   transcriptionGpuDiagnostics,
   transcriptionProgramIdentity,
+  monitorTranscriptionGpu,
 } from "../asr-diagnostics";
+import { transcriptionWindowsDiagnostics } from "../asr-windows-diagnostics";
 import { ASRProcessExitError, asrProcessDiagnostics, runASRProcess } from "../asr-process";
 
 beforeEach(() => {
@@ -25,9 +27,83 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("CUDA 故障诊断", () => {
+  it("运行中显存采样保留最低观测空闲量，停止后释放采样定时器", async () => {
+    vi.useFakeTimers();
+    for (const free of [7000, 1000, 5000])
+      state.execute.mockResolvedValueOnce({
+        stdout: `0, NVIDIA RTX 2060 SUPER, 610.47, 8192, ${free}\n`,
+      });
+    const monitor = monitorTranscriptionGpu(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(await monitor.stop()).toMatchObject({
+      phase: "running",
+      samples: 3,
+      devices: [{ memoryFreeMiB: 5000, minimumMemoryFreeMiB: 1000 }],
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("Windows 诊断只保留依赖版本与崩溃技术字段，拒绝未知路径和事件正文", async () => {
+    const original = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    try {
+      state.execute.mockResolvedValue({
+        stdout: JSON.stringify({
+          fileVersion: "3.10.11.0",
+          dependencies: [
+            { name: "cublas64_12.dll", version: "12.4.5.8", path: "C:/private-user" },
+            { name: "C:/private-user/secret.dll", version: "1.0" },
+          ],
+          crashStatus: "found",
+          crash: {
+            module: "ucrtbase.dll",
+            version: "10.0.19041.0",
+            exceptionCode: "C0000409",
+            fastFailCode: "7",
+            offset: "a12",
+            recordedAt: "2026-12-08T06:04:31.6070000Z",
+            message: "私人正文",
+          },
+        }),
+      });
+      const result = await transcriptionWindowsDiagnostics(
+        "C:/private-user/program.exe",
+        123,
+        Date.now(),
+        new AbortController().signal
+      );
+      expect(result).toMatchObject({
+        status: "ok",
+        fileVersion: "3.10.11.0",
+        dependencies: [{ name: "cublas64_12.dll", version: "12.4.5.8" }],
+        crash: { module: "ucrtbase.dll", exceptionCode: "0xc0000409", fastFailCode: "0x7" },
+      });
+      expect(JSON.stringify(result)).not.toContain("private-user");
+      expect(JSON.stringify(result)).not.toContain("私人正文");
+      state.execute.mockResolvedValue({
+        stdout: JSON.stringify({
+          crashStatus: "found",
+          crash: { module: "C:/private-user/secret.dll" },
+        }),
+      });
+      expect(
+        await transcriptionWindowsDiagnostics(
+          "program.exe",
+          123,
+          Date.now(),
+          new AbortController().signal
+        )
+      ).toMatchObject({ crashStatus: "unavailable" });
+    } finally {
+      if (original) Object.defineProperty(process, "platform", original);
+    }
+  });
   it.each([
     ["RuntimeError: cuBLAS failed with status CUBLAS_STATUS_NOT_SUPPORTED", "cuda-unsupported"],
     ["RuntimeError: CUDA out of memory", "cuda-out-of-memory"],
@@ -157,7 +233,9 @@ describe("CUDA 故障诊断", () => {
       failureReason: "cuda-unsupported",
       gpu: { status: "unavailable" },
     });
-    state.execute.mockRejectedValue(new Error("query must not replace the first snapshot"));
+    state.execute.mockRejectedValue(
+      Object.assign(new Error("secret query timeout"), { code: "ETIMEDOUT" })
+    );
     const retry = await runASRProcess(
       process.execPath,
       ["-e", "console.error('RuntimeError: CUDA out of memory'); process.exitCode = 1"],
@@ -173,7 +251,7 @@ describe("CUDA 故障诊断", () => {
       computeType: "float16",
       failureReason: "cuda-out-of-memory",
       retryOf: previousAttempt?.id,
-      gpu: { status: "unavailable", errorCode: "ENOENT" },
+      gpu: { status: "timeout", errorCode: "ETIMEDOUT", phase: "after-exit" },
       previousAttempts: [previousAttempt],
     });
     expect(diagnostics?.id).not.toBe(previousAttempt?.id);

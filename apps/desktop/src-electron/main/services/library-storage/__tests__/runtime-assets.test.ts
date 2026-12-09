@@ -29,7 +29,7 @@ async function installed(id: string, executable: string, bytes: string, director
   return runtimes.installPrepared(fresh, directory, id, staged);
 }
 beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), "tau-runtime-assets-"));
+  root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "tau-runtime-assets-")));
   const app = path.join(root, "legacy"),
     profile = path.join(root, "profile");
   bin = path.join(profile, "bin");
@@ -49,12 +49,65 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
-  expect(path.dirname(path.resolve(root))).toBe(path.resolve(os.tmpdir()));
+  expect(path.dirname(path.resolve(root))).toBe(await fs.realpath(os.tmpdir()));
   expect(path.basename(root)).toMatch(/^tau-runtime-assets-/);
   await fs.rm(root, { recursive: true, force: true });
 });
 
 describe("下载运行包的离线归属、发布与保全", () => {
+  it("XXL 首次运行生成或更新缓存后仍能删除完整安装", async () => {
+    // XXL 将缓存放在程序目录，生成缓存不代表用户修改了原始程序。
+    const staged = await fs.mkdtemp(path.join(root, "download-"));
+    await write(path.join(staged, gpu.executable), "original executable");
+    await write(path.join(staged, gpu.legacyName, "dependency.dll"), "original dependency");
+    await write(path.join(staged, gpu.legacyName, ".cache", "existing.bin"), "old cache");
+    const target = await runtimes.installPrepared(fresh, modelRoot, gpu.id, staged);
+    await write(path.join(target, gpu.legacyName, ".cache", "existing.bin"), "updated cache");
+    await write(path.join(target, gpu.legacyName, ".cache", "generated.bin"), "new cache");
+    const dependency = path.join(target, gpu.legacyName, "dependency.dll");
+    await write(dependency, "changed dependency");
+    await expect(runtimes.remove(fresh, modelRoot, gpu.id)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    await write(dependency, "original dependency");
+    expect(await runtimes.remove(fresh, modelRoot, gpu.id)).toBe(true);
+    expect(await fs.stat(target).catch(() => null)).toBeNull();
+  });
+
+  it.each(["private-user-file.txt", "__pycache__/module.pyc"])(
+    "未知新增文件 %s 仍被保留，差异诊断不包含文件名",
+    async filename => {
+      const target = await installed(gpu.id, gpu.executable, "original executable");
+      await write(path.join(target, gpu.legacyName, filename), "private contents");
+      const logged = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await expect(runtimes.remove(fresh, modelRoot, gpu.id)).rejects.toMatchObject({
+        code: "conflict",
+      });
+      expect(await fs.readFile(path.join(target, gpu.legacyName, filename), "utf8")).toBe(
+        "private contents"
+      );
+      expect(logged.mock.calls[0]?.[1]).toMatchObject({
+        id: gpu.id,
+        differences: { added: 1, contentChanged: 0, missing: 0 },
+      });
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(filename);
+      expect(JSON.stringify(logged.mock.calls)).not.toContain("private contents");
+    }
+  );
+
+  it("缓存目录中的包外链接阻止删除并保全链接目标", async () => {
+    const target = await installed(gpu.id, gpu.executable, "original executable");
+    const external = path.join(root, "external-cache");
+    await write(path.join(external, "retained.bin"), "outside package");
+    await fs.symlink(external, path.join(target, gpu.legacyName, ".cache"), "junction");
+    await expect(runtimes.remove(fresh, modelRoot, gpu.id)).rejects.toMatchObject({
+      code: "invalid-path",
+    });
+    expect(await fs.readFile(path.join(external, "retained.bin"), "utf8")).toBe("outside package");
+    expect(await fs.readFile(path.join(target, gpu.executable), "utf8")).toBe(
+      "original executable"
+    );
+  });
   it("旧库直接读共用安装，新库不会误用同一 bin 或把零字节程序视为可用", async () => {
     const filename = path.join(bin, cpu.legacyName);
     await write(filename, "old offline executable");

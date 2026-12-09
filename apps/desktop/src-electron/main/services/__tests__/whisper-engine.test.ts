@@ -91,6 +91,36 @@ describe("Windows CUDA 兼容模式重试", () => {
     if (originalPlatform) Object.defineProperty(process, "platform", originalPlatform);
   });
 
+  it.each(["missing", "invalid", "complete"] as const)(
+    "失败诊断区分 %s 字幕，且完成标记独立记录",
+    async mode => {
+      const original = must(state.run.getMockImplementation(), "process fixture");
+      let observed: unknown;
+      state.run.mockImplementation(async (...args: Parameters<typeof runASRProcess>) => {
+        if (args[0] === "ffmpeg-fixture") return original(...args);
+        const input = must(args[1].at(-1), "input");
+        if (mode === "complete") await original(...args);
+        if (mode === "invalid")
+          await writeFile(input.replace(/\.wav$/, ".srt"), "1\n00:00:00,000 -->\n");
+        args[3].onOutputLine?.(`Subtitles are written to '${path.dirname(input)}' directory.`);
+        observed = await args[3].recognition?.(0xc0000409);
+        throw failedAttempt(args, "", 0xc0000409);
+      });
+      await expect(
+        scopedEngine().transcribe(path.join(state.root, "source.wav"))
+      ).rejects.toMatchObject({ exitCode: 0xc0000409 });
+      expect(observed).toMatchObject({
+        subtitlesWritten: true,
+        operationFinished: false,
+        output: { status: mode },
+        recovery: "missing-completion",
+      });
+      expect(JSON.stringify(observed)).not.toContain(state.root);
+      for (const directory of workingDirectories)
+        await expect(readdir(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  );
+
   function failedAttempt(
     [binary, , , options]: Parameters<typeof runASRProcess>,
     summary = unsupported,
