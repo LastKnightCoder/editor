@@ -224,9 +224,10 @@ export const buildBatchPdfPayload = async (input: {
     tocPage: boolean;
   };
   onProgress?: BatchProgressListener;
-}): Promise<PdfExportPayload> => {
+}): Promise<{ payload: PdfExportPayload; warnings: string[] }> => {
   const tailwindCssCollector: string[] = [];
   const sections: string[] = [];
+  const warnings: string[] = [];
   // 分组（无正文文件夹）标题延迟拼接：跟第一个内容章节同页，
   // 避免孤悬在分页前的上一页末尾
   let pendingGroupHeadings: string[] = [];
@@ -242,8 +243,13 @@ export const buildBatchPdfPayload = async (input: {
       continue;
     }
     // PDF 页面从 data: 地址加载，本机图片须先内联
-    const { content: printable, warnings } = await inlineLocalImages(chapter.content || []);
-    if (warnings.length > 0) console.warn("PDF 图片内联警告:", warnings);
+    const document = chapter.contentId ? await getContentById(chapter.contentId) : chapter;
+    if (!document) throw new MissingExportContentError();
+    const { content: printable, warnings: imageWarnings } = await inlineLocalImages(
+      document.content || [],
+      { contracts: document.contracts }
+    );
+    warnings.push(...imageWarnings);
     const serialized = await htmlSerializerRegistry.serializeAsync(printable, {
       theme: "light",
       tailwindCssCollector,
@@ -273,7 +279,7 @@ export const buildBatchPdfPayload = async (input: {
   const bodyHtml = processCodeBlocks(tocSection + sections.join("\n"), "adaptive");
   const tailwindStyles = Array.from(new Set(tailwindCssCollector)).join("\n");
 
-  return {
+  const payload: PdfExportPayload = {
     html: bodyHtml,
     styles: [PDF_BASE_STYLES, tocSection ? PDF_TOC_STYLES : "", tailwindStyles]
       .filter(Boolean)
@@ -301,6 +307,7 @@ export const buildBatchPdfPayload = async (input: {
     },
     defaultFileName: sanitizeFileName(input.title, UNTITLED_FILE_NAME),
   };
+  return { payload, warnings };
 };
 
 /**

@@ -34,6 +34,7 @@
   "pdf.title": "匯出為 PDF",
   "pdf.subtitle": "設定 PDF 匯出選項",
   "pdf.failed": "PDF 匯出失敗",
+  "pdf.warnings": "PDF 已匯出，但有 {{amount}} 個問題，部分圖片可能缺失",
   "pdf.paper": "紙張大小",
   "pdf.landscape": "橫向列印",
   "pdf.margins": "頁面邊距（毫米）",

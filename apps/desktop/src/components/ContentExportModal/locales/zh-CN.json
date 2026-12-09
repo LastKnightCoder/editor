@@ -34,6 +34,7 @@
   "pdf.title": "导出为 PDF",
   "pdf.subtitle": "配置 PDF 导出选项",
   "pdf.failed": "PDF 导出失败",
+  "pdf.warnings": "PDF 已导出，但有 {{amount}} 个问题，部分图片可能缺失",
   "pdf.paper": "纸张大小",
   "pdf.landscape": "横向打印",
   "pdf.margins": "页边距（毫米）",

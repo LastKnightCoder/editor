@@ -39,8 +39,13 @@ export const exportSlateToPdfWithDialog = async (
   input: ExportSlateToPdfInput
 ): Promise<PdfExportResult> => {
   const document = await readContentForExport(input.content || [], input.contentId);
-  const { html: bodyHtml, styles } = await buildPdfHtml({
+  const {
+    html: bodyHtml,
+    styles,
+    warnings,
+  } = await buildPdfHtml({
     content: document.content,
+    contracts: document.contracts,
     title: input.metadata.title,
     author: input.metadata.author,
     chapterBreak: true,
@@ -76,5 +81,6 @@ export const exportSlateToPdfWithDialog = async (
     defaultFileName: sanitizeFileName(input.defaultFileName || input.metadata.title, "未命名文档"),
   };
 
-  return await exportPdfWithDialog(payload);
+  const result = await exportPdfWithDialog(payload);
+  return { ...result, warnings: [...warnings, ...result.warnings] };
 };

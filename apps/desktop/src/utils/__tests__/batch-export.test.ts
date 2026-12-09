@@ -101,7 +101,7 @@ const pdfRule: BatchExportRule = {
 
 describe("batch export pdf payload", () => {
   it("开启目录页时插入目录 section、锚点链接与书签大纲设置", async () => {
-    const payload = await buildBatchPdfPayload({
+    const { payload } = await buildBatchPdfPayload({
       chapters: pdfChapters,
       title: "测试书",
       rule: pdfRule,
@@ -128,7 +128,7 @@ describe("batch export pdf payload", () => {
   });
 
   it("关闭目录页时不插入目录，但保留标题锚点", async () => {
-    const payload = await buildBatchPdfPayload({
+    const { payload } = await buildBatchPdfPayload({
       chapters: pdfChapters,
       title: "测试书",
       rule: pdfRule,
@@ -142,7 +142,7 @@ describe("batch export pdf payload", () => {
   });
 
   it("标题不插入正文时即使开启目录页也不生成目录与锚点", async () => {
-    const payload = await buildBatchPdfPayload({
+    const { payload } = await buildBatchPdfPayload({
       chapters: pdfChapters,
       title: "测试书",
       rule: { ...pdfRule, asHeading: false },
@@ -155,7 +155,7 @@ describe("batch export pdf payload", () => {
   });
 
   it("未传 pdf 设置时默认不生成书签大纲", async () => {
-    const payload = await buildBatchPdfPayload({
+    const { payload } = await buildBatchPdfPayload({
       chapters: pdfChapters,
       title: "测试书",
       rule: pdfRule,
@@ -166,7 +166,7 @@ describe("batch export pdf payload", () => {
   });
 
   it("目录条目对标题做 HTML 转义", async () => {
-    const payload = await buildBatchPdfPayload({
+    const { payload } = await buildBatchPdfPayload({
       chapters: [{ id: 1, title: '<script>"注入"</script>', depth: 0, content: [] }],
       title: "测试书",
       rule: pdfRule,
@@ -241,7 +241,7 @@ describe("batch export pdf 分组条目", () => {
       { id: 11, title: "文档1", depth: 1, content: [] },
       { id: 3, title: "顶层文档", depth: 0, content: [] },
     ];
-    const payload = await buildBatchPdfPayload({
+    const { payload } = await buildBatchPdfPayload({
       chapters,
       title: "分组测试",
       rule: pdfRule,
@@ -272,7 +272,7 @@ describe("batch export pdf 分组条目", () => {
       { id: 1, title: "文件夹A", depth: 0, content: [], isGroup: true },
       { id: 11, title: "文档1", depth: 1, content: [] },
     ];
-    const payload = await buildBatchPdfPayload({
+    const { payload } = await buildBatchPdfPayload({
       chapters,
       title: "分组测试",
       rule: { ...pdfRule, asHeading: false },
@@ -504,7 +504,7 @@ describe("空白文档与未选中祖先", () => {
     // 空白章节序列化为空串（模块级 mock 恒返回正文）
     vi.mocked(htmlSerializerRegistry.serializeAsync).mockResolvedValueOnce("");
     vi.mocked(getMarkdown).mockReturnValueOnce("");
-    const payload = await buildBatchPdfPayload({ chapters, title: "书", rule });
+    const { payload } = await buildBatchPdfPayload({ chapters, title: "书", rule });
     expect(payload.html).not.toContain("page-break-before");
     expect(buildMergedMarkdown(chapters, rule)).not.toContain("---");
   });

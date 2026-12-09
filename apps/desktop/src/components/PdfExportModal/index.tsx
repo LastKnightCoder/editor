@@ -4,7 +4,7 @@ import { readContentForExport } from "@/services/content-transfer";
 import React, { useEffect, useMemo, useState } from "react";
 import type { Descendant } from "slate";
 import { FileText } from "lucide-react";
-import { Button, Dialog, DialogBody, NumberInput, Select, Switch } from "@tau/ui";
+import { Button, Dialog, DialogBody, NumberInput, Select, Switch, toast } from "@tau/ui";
 import { exportPdfWithDialog } from "@/commands";
 import { buildPdfHtml, processCodeBlocks } from "@/utils/pdf-html-builder";
 import type { CodeBlockBreakStrategy, PdfExportOptions } from "@/types";
@@ -53,7 +53,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   title,
   author,
 }) => {
-  const { t } = useContentExportI18n();
+  const { t, locale } = useContentExportI18n();
   const [loading, setLoading] = useState(false);
   const [pageSize, setPageSize] = useState<PdfExportOptions["pageSize"]>(
     initialOptions?.pageSize ?? "A4"
@@ -107,8 +107,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       setError(null);
 
       const document = await readContentForExport(content, contentId);
-      const { html: rawHtml, styles } = await buildPdfHtml({
+      const {
+        html: rawHtml,
+        styles,
+        warnings,
+      } = await buildPdfHtml({
         content: document.content,
+        contracts: document.contracts,
         title,
         author,
         chapterBreak,
@@ -133,6 +138,16 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 
       if (!result.canceled) {
         if (result.filePath) {
+          const exportWarnings = [...warnings, ...result.warnings];
+          if (exportWarnings.length > 0) {
+            toast.warning(
+              t("pdf.warnings", {
+                count: exportWarnings.length,
+                amount: exportWarnings.length.toLocaleString(locale),
+              })
+            );
+            console.warn("PDF 导出警告:", exportWarnings);
+          }
           onClose();
         } else {
           setError(result.warnings[0] ? { message: result.warnings[0] } : { key: "pdf.failed" });

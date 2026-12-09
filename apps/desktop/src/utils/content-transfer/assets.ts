@@ -209,11 +209,15 @@ export const readAssetBytes = async (
  */
 export const inlineLocalImages = async (
   content: Descendant[],
-  io: AssetIo = defaultAssetIo
+  options: {
+    io?: AssetIo;
+    contracts?: import("@tau/db-schema/content-contracts").ContentContractDictionary;
+  } = {}
 ): Promise<{ content: Descendant[]; warnings: string[] }> => {
+  const io = options.io ?? defaultAssetIo;
   const warnings: string[] = [];
   const inlined = new Map<string, string>();
-  for (const { url, kind } of collectAssetUrls(content)) {
+  for (const { url, kind } of collectAssetUrls(content, undefined, options.contracts)) {
     if (kind !== "image" || !isPortableAssetSource(url) || isDataUri(url)) continue;
     try {
       const { bytes, mimeType } = await readAssetBytes(url, io);
@@ -224,8 +228,10 @@ export const inlineLocalImages = async (
   }
   if (inlined.size === 0) return { content, warnings };
   return {
-    content: mapAssetUrls(content, (url, kind) =>
-      kind === "image" ? inlined.get(url) : undefined
+    content: mapAssetUrls(
+      content,
+      (url, kind) => (kind === "image" ? inlined.get(url) : undefined),
+      { contracts: options.contracts }
     ),
     warnings,
   };

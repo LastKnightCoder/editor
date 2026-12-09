@@ -343,16 +343,19 @@ export const PDF_TOC_STYLES = `
  */
 export const buildPdfHtml = async (options: {
   content: Descendant[];
+  contracts?: import("@tau/db-schema/content-contracts").ContentContractDictionary;
   title: string;
   author?: string;
   chapterBreak?: boolean;
   additionalStyles?: string;
-}): Promise<{ html: string; styles: string }> => {
+}): Promise<{ html: string; styles: string; warnings: string[] }> => {
   const { content, additionalStyles = "" } = options;
+  const contracts =
+    options.contracts ??
+    (await (await import("@/services/editorKit")).prepareContentContracts()).dictionary;
 
   // 1. 使用 htmlSerializerRegistry 序列化内容（PDF 页面从 data: 地址加载，本机图片须先内联）
-  const { content: printable, warnings } = await inlineLocalImages(content);
-  if (warnings.length > 0) console.warn("PDF 图片内联警告:", warnings);
+  const { content: printable, warnings } = await inlineLocalImages(content, { contracts });
   const tailwindCssCollector: string[] = [];
   const bodyHtml = await htmlSerializerRegistry.serializeAsync(printable, {
     theme: "light",
@@ -368,6 +371,7 @@ export const buildPdfHtml = async (options: {
   return {
     html: bodyHtml,
     styles: combinedStyles,
+    warnings,
   };
 };
 

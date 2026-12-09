@@ -7,7 +7,10 @@ import type { Descendant } from "slate";
 import { readWordPackage } from "../word-export/__tests__/read-word-package";
 import { DEFAULT_WINDOW_FONT } from "../../../shared/window-font";
 
-afterEach(() => desktopContentPlugins.install([]));
+afterEach(() => {
+  desktopContentPlugins.install([]);
+  vi.restoreAllMocks();
+});
 it("实际桌面导出按保存契约分发新旧源码，并按该版本收集附件", async () => {
   const previous = defineEditorElement({
     type: "example.diagram",
@@ -190,6 +193,117 @@ it("HTML 按保存版本分发，缺失插件时拒绝丢失，代码步骤逐�
   const html = await htmlSerializerRegistry.serializeAsync(prepared.content);
   expect(html).toContain("first-step");
   expect(html).toContain("second-step");
+}, 20000);
+
+it("PDF 单篇与批量导出把保存契约声明的图片和裁剪结果嵌入 HTML", async () => {
+  // 带 tauContract 的图片必须带着资源声明完成收集和改写，否则导出页面只剩本机地址。
+  const store = (await import("../../stores/useDynamicExtensionsStore")).default;
+  await store.getState().initExtensions();
+  const { prepareNewContent } = await import("../../services/editorKit");
+  const { buildPdfHtml } = await import("../pdf-html-builder");
+  const { buildBatchPdfPayload } = await import("../batch-export");
+  const { parseDataUri } = await import("../content-transfer/assets");
+  const { platform } = await import("../../platform");
+  const contentCommands = await import("../../commands/content");
+  const original = new Uint8Array([1, 2, 3]);
+  const cropped = new Uint8Array([4, 5, 6]);
+  vi.spyOn(platform.localFile, "readBinaryFile").mockImplementation(async path => {
+    if (path === "/original.png") return original;
+    if (path === "/cropped.png") return cropped;
+    throw new Error("文件不存在");
+  });
+  const prepared = await prepareNewContent([
+    {
+      type: "image",
+      uuid: "block-image",
+      url: "/original.png",
+      previewUrl: "/cropped.png",
+      children: [{ type: "formatted", text: "" }],
+    },
+    {
+      type: "paragraph",
+      children: [
+        {
+          type: "inline-image",
+          uuid: "inline-image",
+          url: "/original.png",
+          children: [{ type: "formatted", text: "" }],
+        },
+      ],
+    },
+  ]);
+  const snapshot = structuredClone(prepared);
+  vi.spyOn(contentCommands, "getContentById").mockResolvedValue({
+    ...prepared,
+    id: 73,
+    createTime: 0,
+    updateTime: 0,
+    count: 0,
+    refCount: 1,
+  });
+
+  const single = await buildPdfHtml({ ...prepared, title: "图片" });
+  const draft = await buildPdfHtml({ content: prepared.content, title: "草稿" });
+  const batch = await buildBatchPdfPayload({
+    chapters: [{ id: 1, contentId: 73, title: "图片", depth: 0, content: [] }],
+    title: "图片",
+    rule: { pageBreak: true, asHeading: true, headingLevel: 1 },
+  });
+  expect(single.warnings).toEqual([]);
+  expect(draft.warnings).toEqual([]);
+  expect(batch.warnings).toEqual([]);
+  for (const html of [single.html, draft.html, batch.payload.html]) {
+    const document = new DOMParser().parseFromString(html, "text/html");
+    const embedded = Array.from(document.images, image => parseDataUri(image.src).bytes);
+    expect(embedded).toEqual([cropped, original]);
+  }
+  expect(prepared).toEqual(snapshot);
+}, 20000);
+
+it("PDF 图片读取失败的警告保留到单篇导出结果与批量导出结果", async () => {
+  const store = (await import("../../stores/useDynamicExtensionsStore")).default;
+  await store.getState().initExtensions();
+  const { prepareNewContent } = await import("../../services/editorKit");
+  const { buildBatchPdfPayload } = await import("../batch-export");
+  const { exportSlateToPdfWithDialog } = await import("../pdf-export");
+  const { platform } = await import("../../platform");
+  const contentCommands = await import("../../commands/content");
+  const commands = await import("../../commands");
+  vi.spyOn(platform.localFile, "readBinaryFile").mockRejectedValue(new Error("文件不存在"));
+  const prepared = await prepareNewContent([
+    {
+      type: "image",
+      url: "/missing.png",
+      children: [{ type: "formatted", text: "" }],
+    },
+  ]);
+  vi.spyOn(contentCommands, "getContentById").mockResolvedValue({
+    ...prepared,
+    id: 74,
+    createTime: 0,
+    updateTime: 0,
+    count: 0,
+    refCount: 1,
+  });
+  vi.spyOn(commands, "exportPdfWithDialog").mockResolvedValue({
+    canceled: false,
+    filePath: "/export.pdf",
+    warnings: ["打印警告"],
+  });
+
+  const single = await exportSlateToPdfWithDialog({
+    content: [],
+    contentId: 74,
+    metadata: { title: "图片" },
+  });
+  const batch = await buildBatchPdfPayload({
+    chapters: [{ ...prepared, id: 1, title: "图片", depth: 0 }],
+    title: "图片",
+    rule: { pageBreak: false, asHeading: false, headingLevel: 1 },
+  });
+  expect(single.warnings).toEqual([...batch.warnings, "打印警告"]);
+  expect(batch.warnings).toEqual([expect.stringContaining("/missing.png")]);
+  expect(single.filePath).toBe("/export.pdf");
 }, 20000);
 
 it("无损载荷在文件窗口重开和修改源码后仍可导入原版本", async () => {

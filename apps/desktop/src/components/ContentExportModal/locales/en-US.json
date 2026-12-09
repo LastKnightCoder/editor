@@ -34,6 +34,8 @@
   "pdf.title": "Export as PDF",
   "pdf.subtitle": "Configure PDF export options",
   "pdf.failed": "Could not export PDF",
+  "pdf.warnings_one": "PDF exported with {{amount}} issue; some images may be missing",
+  "pdf.warnings_other": "PDF exported with {{amount}} issues; some images may be missing",
   "pdf.paper": "Paper size",
   "pdf.landscape": "Landscape",
   "pdf.margins": "Margins (mm)",

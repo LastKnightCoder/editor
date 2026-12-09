@@ -287,7 +287,7 @@ const BatchExportModal = (props: BatchExportModalProps) => {
       }
 
       if (formats.pdf && !canceled) {
-        const payload = await buildBatchPdfPayload({
+        const { payload, warnings: pdfWarnings } = await buildBatchPdfPayload({
           chapters,
           title,
           author: normalizeText(author) || undefined,
@@ -298,7 +298,7 @@ const BatchExportModal = (props: BatchExportModalProps) => {
         report(pdfUnits - 1, undefined, "progress.generatePdf");
         const result = await exportPdfWithDialog(payload);
         finishedUnits += pdfUnits;
-        warnings.push(...(result.warnings || []));
+        warnings.push(...pdfWarnings, ...(result.warnings || []));
         if (result.canceled) {
           canceled = true;
         } else if (result.filePath) {

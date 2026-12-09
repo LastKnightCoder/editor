@@ -40,7 +40,11 @@ export const exportVideoNoteToPdfWithDialog = async (
   input: ExportVideoNoteToPdfInput
 ): Promise<PdfExportResult> => {
   // 1. 构建 HTML 和样式
-  const { html: bodyHtml, styles } = await buildPdfHtml({
+  const {
+    html: bodyHtml,
+    styles,
+    warnings,
+  } = await buildPdfHtml({
     content: input.content || [],
     title: input.metadata.title,
     author: input.metadata.author,
@@ -82,5 +86,6 @@ export const exportVideoNoteToPdfWithDialog = async (
   };
 
   // 5. 调用导出对话框
-  return await exportPdfWithDialog(payload);
+  const result = await exportPdfWithDialog(payload);
+  return { ...result, warnings: [...warnings, ...result.warnings] };
 };
