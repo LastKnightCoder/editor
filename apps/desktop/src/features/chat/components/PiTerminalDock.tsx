@@ -1,13 +1,15 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, MessageCircleQuestion, TerminalSquare, X } from "lucide-react";
-import { Button, IconButton, toast } from "@tau/ui";
+import { Button, IconButton, Menu, cn, toast } from "@tau/ui";
 import { piSessionTerminalInput } from "@/commands/piSession";
 import { useSidebarI18n } from "@/components/ChatSidebar/sidebar.i18n";
 import {
   claimPiTerminal,
   collapsePiTerminal,
   expandPiTerminal,
+  isPiTerminalOpenInState,
   releasePiTerminal,
+  togglePiTerminal,
   usePiTerminal,
 } from "./PiTerminalHost";
 
@@ -182,5 +184,63 @@ export function PiTerminalDock({
         <TerminalView key={sessionId} sessionId={sessionId} />
       )}
     </section>
+  );
+}
+
+/**
+ * 工作目录栏右侧的 Pi 终端单键开关：常态淡墨，展开为 accent 激活态，
+ * 存在被收起的等待交互时叠加琥珀点提示。
+ */
+export function PiTerminalToggle({
+  sessionId,
+  compact = false,
+}: {
+  sessionId: string;
+  compact?: boolean;
+}) {
+  const { t } = useSidebarI18n();
+  const open = usePiTerminal(state => isPiTerminalOpenInState(state, sessionId));
+  const pending = usePiTerminal(state => state.pending[sessionId] ?? 0);
+  const label = open ? t("terminal.close") : t("terminal.open");
+
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={open}
+      title={`${label} (Ctrl+\`)`}
+      onClick={() => togglePiTerminal(sessionId)}
+      className={cn(
+        "rounded-tau-sm text-tau-meta ease-tau-out relative inline-flex h-6 shrink-0 items-center gap-1 px-1.5 transition-colors duration-[160ms]",
+        open
+          ? "bg-accent-soft text-accent-text hover:bg-selected font-medium"
+          : "text-ink-3 hover:bg-hover hover:text-ink-1"
+      )}
+    >
+      <TerminalSquare size={13} strokeWidth={1.75} className="shrink-0" />
+      {!compact && <span>{t("terminal.title")}</span>}
+      {pending > 0 && !open && (
+        <span
+          aria-hidden
+          className="bg-warn ring-surface absolute top-0.5 right-0.5 size-1.5 rounded-full ring-1"
+        />
+      )}
+    </button>
+  );
+}
+
+/** 无工作目录栏的对话宿主（如学习项目）在标题行 ⋯ 菜单中的终端切换项。 */
+export function PiTerminalMenuItem({ sessionId }: { sessionId: string }) {
+  const { t } = useSidebarI18n();
+  const open = usePiTerminal(state => isPiTerminalOpenInState(state, sessionId));
+
+  return (
+    <Menu.Item
+      icon={<TerminalSquare size={14} strokeWidth={1.75} />}
+      kbd="Ctrl+`"
+      onSelect={() => togglePiTerminal(sessionId)}
+    >
+      {open ? t("terminal.close") : t("terminal.open")}
+    </Menu.Item>
   );
 }

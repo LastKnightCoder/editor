@@ -33,6 +33,8 @@ import { useChatMarkdownComponents } from "@/components/ChatUI";
 
 import type { ChatContainerHandle } from "@/components/ChatSidebar/ChatContainer";
 import ChatDropdownSelector from "@/components/ChatDropdownSelector";
+import { PiTerminalToggle } from "@/features/chat/components/PiTerminalDock";
+import { usePiTerminalSessionId } from "@/features/chat/components/PiTerminalHost";
 import { WorkspaceBar } from "@/features/chat/components/WorkspaceBar";
 import { clearDockEntry, useDockEntryStore } from "@/features/chat/openInDock";
 import { ActivePageComposerPills, LinkedChatHintBar } from "./ActivePageContextBar";
@@ -231,6 +233,12 @@ export const RightChatPanel = memo(
       liveChat: true,
     });
 
+    const terminalSessionId = usePiTerminalSessionId(
+      "main-chat",
+      currentChat.id,
+      currentChat.databaseName
+    );
+
     const composerAccessory = (
       <div className="flex flex-col">
         <ActivePageComposerPills
@@ -244,7 +252,15 @@ export const RightChatPanel = memo(
           pendingQuote={pendingQuote}
           onClearPendingQuote={() => clearPendingChatQuote()}
         />
-        <WorkspaceBar chatId={currentChat.id} busy={sendLoading} />
+        <WorkspaceBar
+          chatId={currentChat.id}
+          busy={sendLoading}
+          trailing={
+            terminalSessionId ? (
+              <PiTerminalToggle sessionId={terminalSessionId} compact />
+            ) : undefined
+          }
+        />
       </div>
     );
 

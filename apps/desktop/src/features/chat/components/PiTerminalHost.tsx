@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { on, off, invoke } from "@/electron";
+import { piChatSessionManager } from "@/services/piChatSession";
 import type { JsonValue } from "@tau/plugins";
 import type { PiSessionUiPromptUpdate } from "../../../../shared/agent-terminal";
 
@@ -29,9 +30,28 @@ const without = <T,>(record: Record<string, T>, key: string): Record<string, T> 
   return next;
 };
 
-export function isPiTerminalOpen(sessionId: string): boolean {
-  const state = usePiTerminal.getState();
+export function isPiTerminalOpenInState(state: PiTerminalState, sessionId: string): boolean {
   return !!state.manual[sessionId] || (!!state.pending[sessionId] && !state.collapsed[sessionId]);
+}
+
+export function isPiTerminalOpen(sessionId: string): boolean {
+  return isPiTerminalOpenInState(usePiTerminal.getState(), sessionId);
+}
+
+const subscribePiSessions = (listener: () => void) =>
+  piChatSessionManager.subscribeSessions?.(listener) ?? (() => {});
+
+/** 订阅某对话当前关联的 Pi 运行时 sessionId（启动中或活跃会话）。 */
+export function usePiTerminalSessionId(
+  chatScope: string,
+  chatId: string,
+  databaseName?: string
+): string | undefined {
+  return useSyncExternalStore(
+    subscribePiSessions,
+    () => piChatSessionManager.resolveSessionId?.(chatScope, chatId, databaseName),
+    () => undefined
+  );
 }
 
 export function openPiTerminal(sessionId: string): void {

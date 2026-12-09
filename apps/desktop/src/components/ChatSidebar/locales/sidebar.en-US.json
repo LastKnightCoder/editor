@@ -1,6 +1,7 @@
 {
   "terminal.title": "Pi terminal",
   "terminal.open": "Open Pi terminal",
+  "terminal.close": "Collapse Pi terminal",
   "terminal.waiting": "A Pi extension is waiting for you",
   "terminal.expand": "Expand",
   "terminal.cancel": "Cancel this prompt",
@@ -11,7 +12,6 @@
   "terminal.attention": "Waiting for you",
   "terminal.attentionHint": "Pi extensions in these chats are waiting for you",
   "terminal.untitled": "Untitled chat",
-  "header.more": "More",
   "branch.view": "View chat branches",
   "branch.title": "Chat branches",
   "branch.empty": "(Empty message)",

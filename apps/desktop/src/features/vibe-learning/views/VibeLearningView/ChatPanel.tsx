@@ -44,6 +44,8 @@ import {
 
 import type { EditTextHandle } from "@tau/ui";
 import ChatDropdownSelector from "@/components/ChatDropdownSelector";
+import { PiTerminalMenuItem } from "@/features/chat/components/PiTerminalDock";
+import { usePiTerminalSessionId } from "@/features/chat/components/PiTerminalHost";
 
 import useTheme from "@/hooks/useTheme";
 import useDatabaseConnected from "@/hooks/useDatabaseConnected";
@@ -934,6 +936,13 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
       </div>
     ) : null;
 
+  const chatScope = `vibe-learning-chat:${projectId}`;
+  const terminalSessionId = usePiTerminalSessionId(
+    chatScope,
+    currentChat.id,
+    currentChat.databaseName
+  );
+
   if (!loaded) {
     return <Loading minHeight={0} />;
   }
@@ -952,6 +961,11 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
                   onTitleChange={onTitleChange}
                   onChatDelete={handleChatDelete}
                   titleRef={editTitleRef}
+                  extraMenuItems={
+                    terminalSessionId ? (
+                      <PiTerminalMenuItem sessionId={terminalSessionId} />
+                    ) : undefined
+                  }
                 />
               </div>
               <IconButton
@@ -971,7 +985,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
                 isDark={isDark}
                 markdownComponents={markdownComponents}
                 isVisible={isVisible}
-                chatScope={`vibe-learning-chat:${projectId}`}
+                chatScope={chatScope}
                 toolScope={toolScope}
                 sendLoading={sendLoading}
                 setSendLoading={setSendLoading}

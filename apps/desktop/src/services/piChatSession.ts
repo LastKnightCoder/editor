@@ -119,16 +119,32 @@ class PiChatSessionManager {
   private readonly sessions = new Map<string, ChatSessionDescriptor>();
   private readonly creating = new Map<string, Promise<EnsuredChatSession>>();
   private readonly starting = new Map<string, string>();
+  private readonly sessionListeners = new Set<() => void>();
   constructor() {
     subscribePiSessionContexts(change => {
+      let changed = false;
       for (const [key, descriptor] of this.sessions)
         if (
           descriptor.sessionId === change.sessionId &&
           change.conversationKey &&
           key !== change.conversationKey
-        )
+        ) {
           this.sessions.delete(key);
+          changed = true;
+        }
+      if (changed) this.emitSessionsChanged();
     });
+  }
+
+  public subscribeSessions(listener: () => void): () => void {
+    this.sessionListeners.add(listener);
+    return () => {
+      this.sessionListeners.delete(listener);
+    };
+  }
+
+  private emitSessionsChanged(): void {
+    for (const listener of this.sessionListeners) listener();
   }
 
   public resolveSessionId(
@@ -177,6 +193,7 @@ class PiChatSessionManager {
       cwd: found.cwd ?? "",
       toolUniverse: found.toolSpecs?.map(piToolDefinitionKey).join("\u0000"),
     });
+    this.emitSessionsChanged();
     registerPiToolSessionContext(
       found.sessionId,
       {
@@ -258,6 +275,7 @@ class PiChatSessionManager {
     if (!descriptor) return;
     this.sessions.delete(key);
     unregisterPiToolSessionContext(descriptor.sessionId);
+    this.emitSessionsChanged();
   }
 
   public async disposeByKey(key: string): Promise<void> {
@@ -267,6 +285,7 @@ class PiChatSessionManager {
     if (!descriptor) return;
     this.sessions.delete(key);
     unregisterPiToolSessionContext(descriptor.sessionId);
+    this.emitSessionsChanged();
     await piSessionDispose(descriptor.sessionId);
   }
 
@@ -316,62 +335,66 @@ class PiChatSessionManager {
     }
     // session_start 可以等待终端作答，此时创建响应和首个原生上下文都尚未返回。
     this.starting.set(key, sessionId);
-    const outcome = await piSessionCreate(sessionId, {
-      ...(options.extensions === undefined ? {} : { extensions: options.extensions }),
-      ...(toolSetId ? { toolSetId } : {}),
-      toolScope: options.toolScope,
-      ...(options.databaseName ? { databaseName: options.databaseName } : {}),
-      // scope 用会话键（`<scope前缀>:<chatId>`）：渲染层重载后 find-by-scope 靠它收养会话
-      scope: key,
-      chatScope: options.chatScope,
-      cwd: options.cwd ?? "",
-      modelRef: { providerId: options.provider.id, modelId: options.model.id },
-      systemPrompt: options.systemPrompt,
-      interactive: options.interactive ?? true,
-      piSessionId: options.chatId,
-      ...(options.sessionFile ? { sessionFile: options.sessionFile } : {}),
-      ...(options.browserPageUrl ? { browserPageUrl: options.browserPageUrl } : {}),
-      ...(options.persist === false ? { persist: false } : {}),
-      ...(customTools.length > 0 ? { customTools, activeToolNames: loadout.activeToolNames } : {}),
-      ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
-    })
-      .catch(error => {
+    this.emitSessionsChanged();
+    try {
+      const outcome = await piSessionCreate(sessionId, {
+        ...(options.extensions === undefined ? {} : { extensions: options.extensions }),
+        ...(toolSetId ? { toolSetId } : {}),
+        toolScope: options.toolScope,
+        ...(options.databaseName ? { databaseName: options.databaseName } : {}),
+        // scope 用会话键（`<scope前缀>:<chatId>`）：渲染层重载后 find-by-scope 靠它收养会话
+        scope: key,
+        chatScope: options.chatScope,
+        cwd: options.cwd ?? "",
+        modelRef: { providerId: options.provider.id, modelId: options.model.id },
+        systemPrompt: options.systemPrompt,
+        interactive: options.interactive ?? true,
+        piSessionId: options.chatId,
+        ...(options.sessionFile ? { sessionFile: options.sessionFile } : {}),
+        ...(options.browserPageUrl ? { browserPageUrl: options.browserPageUrl } : {}),
+        ...(options.persist === false ? { persist: false } : {}),
+        ...(customTools.length > 0
+          ? { customTools, activeToolNames: loadout.activeToolNames }
+          : {}),
+        ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
+      }).catch(error => {
         if (toolSetId) releasePiToolSet(toolSetId);
         throw error;
-      })
-      .finally(() => {
-        if (this.starting.get(key) === sessionId) this.starting.delete(key);
       });
-    if (!outcome.ok) {
-      if (toolSetId) releasePiToolSet(toolSetId);
-      throw new Error(outcome.error ?? "pi 会话创建失败");
+      if (!outcome.ok) {
+        if (toolSetId) releasePiToolSet(toolSetId);
+        throw new Error(outcome.error ?? "pi 会话创建失败");
+      }
+      const binding = getPiSessionContext(sessionId) ?? outcome.context;
+      if (binding) {
+        receivePiSessionContext(binding);
+        if (
+          binding.context.sessionId !== options.chatId ||
+          (options.databaseName &&
+            binding.context.workspaceId.replace(/\.db$/, "") !==
+              options.databaseName.replace(/\.db$/, ""))
+        )
+          throw new AgentProtocolError(
+            "SESSION_REPLACED",
+            "会话在启动期间已被原生扩展切换",
+            "unknown"
+          );
+      }
+      this.sessions.set(key, {
+        sessionId,
+        ...(outcome.sessionFile ? { sessionFile: outcome.sessionFile } : {}),
+        providerId: options.provider.id,
+        modelId: options.model.id,
+        cwd: options.cwd ?? "",
+        toolUniverse: loadout.universe,
+        activeToolNames: loadout.activeToolNames,
+        ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
+      });
+      return { sessionId, ...(outcome.sessionFile ? { sessionFile: outcome.sessionFile } : {}) };
+    } finally {
+      if (this.starting.get(key) === sessionId) this.starting.delete(key);
+      this.emitSessionsChanged();
     }
-    const binding = getPiSessionContext(sessionId) ?? outcome.context;
-    if (binding) {
-      receivePiSessionContext(binding);
-      if (
-        binding.context.sessionId !== options.chatId ||
-        (options.databaseName &&
-          binding.context.workspaceId.replace(/\.db$/, "") !==
-            options.databaseName.replace(/\.db$/, ""))
-      )
-        throw new AgentProtocolError(
-          "SESSION_REPLACED",
-          "会话在启动期间已被原生扩展切换",
-          "unknown"
-        );
-    }
-    this.sessions.set(key, {
-      sessionId,
-      ...(outcome.sessionFile ? { sessionFile: outcome.sessionFile } : {}),
-      providerId: options.provider.id,
-      modelId: options.model.id,
-      cwd: options.cwd ?? "",
-      toolUniverse: loadout.universe,
-      activeToolNames: loadout.activeToolNames,
-      ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
-    });
-    return { sessionId, ...(outcome.sessionFile ? { sessionFile: outcome.sessionFile } : {}) };
   }
 }
 

@@ -1,6 +1,7 @@
 {
   "terminal.title": "Pi 终端",
   "terminal.open": "打开 Pi 终端",
+  "terminal.close": "收起 Pi 终端",
   "terminal.waiting": "Pi 扩展在等你回应",
   "terminal.expand": "展开",
   "terminal.cancel": "取消此交互",
@@ -11,7 +12,6 @@
   "terminal.attention": "等你回应",
   "terminal.attentionHint": "这些对话里的 Pi 扩展在等你回应",
   "terminal.untitled": "未命名对话",
-  "header.more": "更多",
   "branch.view": "查看对话分支",
   "branch.count": "{{number}} 条分支",
   "branch.title": "对话分支",

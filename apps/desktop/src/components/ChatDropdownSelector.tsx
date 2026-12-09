@@ -1,5 +1,5 @@
 import { useReadingI18n } from "./reading.i18n";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
@@ -39,6 +39,8 @@ interface ChatDropdownSelectorProps {
   /** 外部受控展开（如续接提示条点「全部 ▾」） */
   listOpen?: boolean;
   onListOpenChange?: (open: boolean) => void;
+  /** 标题行 ⋯ 菜单中的附加操作项（无工作目录栏的宿主用于承接终端开关） */
+  extraMenuItems?: ReactNode;
 }
 
 /**
@@ -62,6 +64,7 @@ const ChatDropdownSelector = memo(
     otherGroupLabel,
     listOpen: controlledListOpen,
     onListOpenChange,
+    extraMenuItems,
   }: ChatDropdownSelectorProps) => {
     const { t } = useReadingI18n();
     const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -236,10 +239,10 @@ const ChatDropdownSelector = memo(
 
         <span className="min-w-0 flex-1" />
 
-        {hasChat && (
+        {(hasChat || Boolean(extraMenuItems)) && (
           <Menu
             align="end"
-            className="w-[168px]"
+            className="min-w-[168px]"
             trigger={
               <IconButton
                 aria-label={t("chat.more")}
@@ -251,16 +254,24 @@ const ChatDropdownSelector = memo(
               </IconButton>
             }
           >
-            <Menu.Item
-              icon={<Pencil />}
-              onSelect={() => {
-                draftTitle.current = currentChat.title;
-                setRenaming(true);
-              }}
-            >
-              {t("chat.rename")}
-            </Menu.Item>
-            {onChatDelete && (
+            {hasChat && (
+              <Menu.Item
+                icon={<Pencil />}
+                onSelect={() => {
+                  draftTitle.current = currentChat.title;
+                  setRenaming(true);
+                }}
+              >
+                {t("chat.rename")}
+              </Menu.Item>
+            )}
+            {extraMenuItems && (
+              <>
+                {hasChat && <Menu.Separator />}
+                {extraMenuItems}
+              </>
+            )}
+            {hasChat && onChatDelete && (
               <>
                 <Menu.Separator />
                 <Menu.Item danger icon={<Trash2 />} onSelect={askDelete}>

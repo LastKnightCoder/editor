@@ -7,7 +7,7 @@ import { usePlatformLabels } from "@/platform/i18n";
  * 对话进行中不允许切换，免得一轮命令跑到一半换了地方。
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronDown, ExternalLink, Folder, FolderOpen, GitBranch, RotateCcw } from "lucide-react";
 import { Menu, toast } from "@tau/ui";
 import { selectDirectoryWithDialog, showInFolder } from "@/commands";
@@ -21,7 +21,15 @@ const TRIGGER =
 
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-export function WorkspaceBar({ chatId, busy }: { chatId: string; busy: boolean }) {
+export function WorkspaceBar({
+  chatId,
+  busy,
+  trailing,
+}: {
+  chatId: string;
+  busy: boolean;
+  trailing?: ReactNode;
+}) {
   const { t } = useChatWorkspaceI18n();
   const { revealInFileManagerLabel } = usePlatformLabels();
   const cwd = useChatCwd(chatId);
@@ -43,57 +51,64 @@ export function WorkspaceBar({ chatId, busy }: { chatId: string; busy: boolean }
     if (picked) await changeCwd(picked);
   };
 
-  if (!info) return null;
+  if (!info && !trailing) return null;
 
   return (
-    <div className="mb-1 -ml-1.5 flex h-7 min-w-0 items-center gap-0.5 overflow-hidden">
-      <Menu
-        className="w-[300px]"
-        trigger={
-          <button
-            type="button"
-            className={TRIGGER}
-            disabled={busy}
-            title={busyTitle ?? info.path}
-            aria-label={t("workspace.label")}
-          >
-            <Folder size={13} strokeWidth={1.75} className="shrink-0" />
-            <span className="truncate">{baseName(info.path)}</span>
-            <ChevronDown size={12} strokeWidth={1.75} className="text-ink-3 shrink-0" />
-          </button>
-        }
-      >
-        <Menu.Group>
-          <span className="block font-normal tracking-normal break-all">{info.path}</span>
-        </Menu.Group>
-        <Menu.Item
-          icon={<FolderOpen className={MENU_ICON} strokeWidth={1.75} />}
-          onSelect={() => void pickDirectory()}
-        >
-          {t("workspace.choose")}
-        </Menu.Item>
-        {cwd !== defaultCwd && (
-          <Menu.Item
-            icon={<RotateCcw className={MENU_ICON} strokeWidth={1.75} />}
-            onSelect={() => void changeCwd("")}
-          >
-            {t("workspace.reset")}
-          </Menu.Item>
+    <div className="mb-1 flex h-7 min-w-0 items-center gap-1">
+      <div className="-ml-1.5 flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
+        {info && (
+          <>
+            <Menu
+              className="w-[300px]"
+              trigger={
+                <button
+                  type="button"
+                  className={TRIGGER}
+                  disabled={busy}
+                  title={busyTitle ?? info.path}
+                  aria-label={t("workspace.label")}
+                >
+                  <Folder size={13} strokeWidth={1.75} className="shrink-0" />
+                  <span className="truncate">{baseName(info.path)}</span>
+                  <ChevronDown size={12} strokeWidth={1.75} className="text-ink-3 shrink-0" />
+                </button>
+              }
+            >
+              <Menu.Group>
+                <span className="block font-normal tracking-normal break-all">{info.path}</span>
+              </Menu.Group>
+              <Menu.Item
+                icon={<FolderOpen className={MENU_ICON} strokeWidth={1.75} />}
+                onSelect={() => void pickDirectory()}
+              >
+                {t("workspace.choose")}
+              </Menu.Item>
+              {cwd !== defaultCwd && (
+                <Menu.Item
+                  icon={<RotateCcw className={MENU_ICON} strokeWidth={1.75} />}
+                  onSelect={() => void changeCwd("")}
+                >
+                  {t("workspace.reset")}
+                </Menu.Item>
+              )}
+              <Menu.Separator />
+              <Menu.Item
+                icon={<ExternalLink className={MENU_ICON} strokeWidth={1.75} />}
+                onSelect={() => void showInFolder(info.path)}
+              >
+                {revealInFileManagerLabel}
+              </Menu.Item>
+            </Menu>
+
+            {info.git && <BranchMenu cwd={cwd} git={info.git} busy={busy} busyTitle={busyTitle} />}
+
+            {info.missing && (
+              <span className="text-warn text-tau-tiny truncate">{t("workspace.missing")}</span>
+            )}
+          </>
         )}
-        <Menu.Separator />
-        <Menu.Item
-          icon={<ExternalLink className={MENU_ICON} strokeWidth={1.75} />}
-          onSelect={() => void showInFolder(info.path)}
-        >
-          {revealInFileManagerLabel}
-        </Menu.Item>
-      </Menu>
-
-      {info.git && <BranchMenu cwd={cwd} git={info.git} busy={busy} busyTitle={busyTitle} />}
-
-      {info.missing && (
-        <span className="text-warn text-tau-tiny truncate">{t("workspace.missing")}</span>
-      )}
+      </div>
+      {trailing}
     </div>
   );
 }

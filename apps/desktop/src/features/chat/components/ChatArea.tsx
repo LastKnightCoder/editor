@@ -22,6 +22,8 @@ import ChatDropdownSelector from "@/components/ChatDropdownSelector";
 import { useChatMarkdownComponents } from "@/components/ChatUI";
 import type { ChatContainerHandle } from "@/components/ChatSidebar/ChatContainer";
 import type { BlockData } from "@/types/block-preview";
+import { PiTerminalToggle } from "./PiTerminalDock";
+import { usePiTerminalSessionId } from "./PiTerminalHost";
 import { WorkspaceBar } from "./WorkspaceBar";
 import { useChatStartConsumer } from "../chatStart";
 import { useChatSendConsumer } from "../chatSend";
@@ -129,6 +131,11 @@ const ChatArea = memo(
       });
 
       const isDraft = !currentChat.sessionFile;
+      const terminalSessionId = usePiTerminalSessionId(
+        "main-chat",
+        currentChat.id,
+        currentChat.databaseName
+      );
 
       const startedChat = useChatStartConsumer("page", {
         active: true,
@@ -201,7 +208,17 @@ const ChatArea = memo(
                   onChatCreated={onChatCreated}
                   contentMaxWidth={READING_WIDTH}
                   emptyState={<EmptyHint />}
-                  composerAccessory={<WorkspaceBar chatId={currentChat.id} busy={sendLoading} />}
+                  composerAccessory={
+                    <WorkspaceBar
+                      chatId={currentChat.id}
+                      busy={sendLoading}
+                      trailing={
+                        terminalSessionId ? (
+                          <PiTerminalToggle sessionId={terminalSessionId} />
+                        ) : undefined
+                      }
+                    />
+                  }
                 />
               </Suspense>
             </div>

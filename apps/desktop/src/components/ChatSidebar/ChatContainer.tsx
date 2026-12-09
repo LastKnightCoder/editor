@@ -12,19 +12,12 @@ import React, {
 import type { ElementType } from "react";
 import { useMemoizedFn } from "ahooks";
 import { useDrop } from "react-dnd";
+import { CornerDownRight, GitBranch, Pencil, RotateCw, Trash2, TriangleAlert } from "lucide-react";
 import {
-  CornerDownRight,
-  GitBranch,
-  MoreHorizontal,
-  Pencil,
-  RotateCw,
-  Trash2,
-  TriangleAlert,
-  TerminalSquare,
-} from "lucide-react";
-import { togglePiTerminal, usePiTerminal } from "@/features/chat/components/PiTerminalHost";
+  togglePiTerminal,
+  usePiTerminalSessionId,
+} from "@/features/chat/components/PiTerminalHost";
 import { PiTerminalDock } from "@/features/chat/components/PiTerminalDock";
-import { piChatSessionManager } from "@/services/piChatSession";
 
 import ChatInputArea from "@/components/ChatInputArea";
 import type { ChatInputAreaHandle } from "@/components/ChatInputArea";
@@ -69,7 +62,7 @@ import { SidebarError, sidebarErrorText } from "./sidebar-errors";
 import { useConversationTree } from "@/features/chat/useConversationTree";
 import { ConversationTreePanel } from "@/features/chat/components/ConversationTreePanel";
 import { conversationEntryTail } from "@/features/chat/conversationTree";
-import { FADE_SCROLL_CLASS, Menu, Popover, cn, toast } from "@tau/ui";
+import { FADE_SCROLL_CLASS, Popover, cn, toast } from "@tau/ui";
 import type { EditTextHandle } from "@tau/ui";
 import { useChatModelConfig } from "./hooks/useChatModelConfig";
 import { useChatRuntime } from "./hooks/useChatRuntime";
@@ -230,14 +223,11 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       setExternalSendLoading,
       isVisible,
     });
-    const pendingTerminalSessionId = usePiTerminal(state => {
-      const id = piChatSessionManager.resolveSessionId(
-        chatScope,
-        currentChat.id,
-        currentChat.databaseName
-      );
-      return id && state.pending[id] ? id : undefined;
-    });
+    const terminalSessionId = usePiTerminalSessionId(
+      chatScope,
+      currentChat.id,
+      currentChat.databaseName
+    );
 
     const editTextRef = useRef<ChatInputAreaHandle>(null);
     const messagesRef = useRef<HTMLDivElement>(null);
@@ -565,9 +555,6 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       ) : (
         node
       );
-    const terminalSessionId =
-      piChatSessionManager.resolveSessionId(chatScope, currentChat.id, currentChat.databaseName) ??
-      pendingTerminalSessionId;
 
     return (
       <SubagentParentContext.Provider value={subagentParent}>
@@ -599,7 +586,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
                 "bg-accent-soft shadow-[inset_0_0_0_2px_var(--tau-accent)]"
             )}
           >
-            {(conversationTree.branchCount > 1 || hasSubagents || terminalSessionId) && (
+            {(conversationTree.branchCount > 1 || hasSubagents) && (
               <div
                 className={cn("flex flex-none items-center justify-end gap-1.5 pt-1.5", chatGutter)}
               >
@@ -639,29 +626,6 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
                       onSelect={row => void handleTreeSelect(row)}
                     />
                   </Popover>
-                )}
-                {terminalSessionId && (
-                  <Menu
-                    align="end"
-                    trigger={
-                      <button
-                        type="button"
-                        aria-label={t("header.more")}
-                        title={t("header.more")}
-                        className="hover:bg-hover aria-expanded:bg-hover text-ink-2 rounded p-1.5"
-                      >
-                        <MoreHorizontal size={14} strokeWidth={1.75} />
-                      </button>
-                    }
-                  >
-                    <Menu.Item
-                      icon={<TerminalSquare size={14} strokeWidth={1.75} />}
-                      kbd="Ctrl+`"
-                      onSelect={() => togglePiTerminal(terminalSessionId, true)}
-                    >
-                      {t("terminal.open")}
-                    </Menu.Item>
-                  </Menu>
                 )}
               </div>
             )}

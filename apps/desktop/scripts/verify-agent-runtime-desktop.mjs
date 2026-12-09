@@ -355,8 +355,7 @@ try {
             entry.data.choice === "Continue"
         )
     );
-    await page.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: /Open Pi terminal/ }).click();
+    await page.getByRole("button", { name: "Open Pi terminal", exact: true }).click();
     const terminal = page.getByRole("region", { name: "Pi terminal", exact: true });
     await terminal
       .locator(".xterm-rows")
