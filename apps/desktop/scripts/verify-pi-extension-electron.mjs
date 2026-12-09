@@ -179,7 +179,7 @@ async function verify() {
       );
       assert.equal(status.state, "completed", JSON.stringify(status));
       await evaluate(`command('apply', ${JSON.stringify(input)})`);
-      return status.package;
+      return { ...status.package, selectionId: replace ?? input.operationId };
     };
     stage("install-original-public-npm");
     let web = await request("npm:pi-web-access@0.48.0");
@@ -195,7 +195,7 @@ async function verify() {
     stage("install-public-git-tag");
     web = await request(
       "git:https://github.com/nicobailon/pi-web-access.git@v0.48.0",
-      web.installationId
+      web.selectionId
     );
     assert(web.summary.counts.extensions > 0);
     report.gitPackage = {
@@ -467,7 +467,7 @@ async function verify() {
         .version,
       "v1"
     );
-    const localUpdated = await request(local, localPackage.installationId);
+    const localUpdated = await request(local, localPackage.selectionId);
     const updatedSession = await start();
     await updatedSession.prompt("/adapter-marker", {
       inputId: randomUUID(),
@@ -530,6 +530,8 @@ async function verify() {
     );
     const slow = {
       operationId: randomUUID(),
+      workspaceId: "adapter-library",
+      selectionId: "cancel-verification",
       spec: "npm:tau-cancel-verification",
       npmCommand: ["node", slowInstaller],
     };
@@ -567,7 +569,9 @@ async function verify() {
     if (process.argv.includes("--stress")) {
       stage("concurrent-installation-and-long-session-stress");
       const inputs = Array.from({ length: 12 }, () => ({ operationId: randomUUID(), spec: local }));
-      await Promise.all(inputs.map(input => backends.call(descriptor, "install", input)));
+      await Promise.all(
+        inputs.map(input => evaluate(`command('install', ${JSON.stringify(input)})`))
+      );
       const canceledInputs = inputs.filter((_, index) => index % 2 === 1);
       for (const input of canceledInputs)
         assert.equal(
@@ -634,12 +638,12 @@ async function verify() {
       report.checks.parallelInstallsQueuedCancelsAndRepeatedNativeCommandsKeepOriginalResources = true;
     }
     stage("update-disable-uninstall-while-running");
-    const updated = await request("npm:pi-web-access@0.48.0", web.installationId);
+    const updated = await request("npm:pi-web-access@0.48.0", web.selectionId);
     assert.notEqual(updated.installationId, web.installationId);
     const fresh = await start();
     assert(fresh.getActiveToolNames().includes("fetch_content"));
     await evaluate(
-      `command('edit', ${JSON.stringify({ installationId: updated.installationId, enabled: false })})`
+      `command('edit', ${JSON.stringify({ selectionId: updated.selectionId, enabled: false })})`
     );
     assert(
       !(await evaluate("listBundles()")).some(

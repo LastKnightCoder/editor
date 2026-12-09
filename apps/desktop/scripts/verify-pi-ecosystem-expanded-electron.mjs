@@ -182,7 +182,12 @@ async function verify() {
         let reference = reused?.reference;
         if (!reference) {
           const operationId = randomUUID();
-          await backends.call(descriptor, "install", { operationId, spec: result.source });
+          await backends.call(descriptor, "install", {
+            operationId,
+            selectionId: operationId,
+            workspaceId: "ecosystem-verification",
+            spec: result.source,
+          });
           const status = await poll(
             async () => {
               const status = await backends.call(descriptor, "status", { operationId });
