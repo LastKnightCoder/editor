@@ -21,7 +21,7 @@ import {
 import { useLocalStorageState } from "ahooks";
 import { sortBy } from "lodash";
 import { Ellipsis, Type } from "lucide-react";
-import { cn } from "@tau/ui";
+import { cn, UiProvider, usePortalContainer } from "@tau/ui";
 
 import { IConfigItem } from "../../types";
 import CompactGroupMenu from "./CompactGroupMenu";
@@ -36,7 +36,8 @@ import { calculateFloatingPosition } from "./floatingPosition";
 import { menuGlassClass } from "../EditorContextMenu/menuClasses";
 
 const Portal = ({ children }: { children: ReactNode }) => {
-  return createPortal(children, document.body);
+  const container = usePortalContainer();
+  return createPortal(children, container);
 };
 
 const VIEWPORT_GAP = 8;
@@ -77,7 +78,11 @@ const HoveringToolbar = memo((props: IHoveringToolbarProps) => {
   useEffect(() => {
     if (expanded) setActivated(true);
   }, [expanded]);
-  return expanded || activated ? <SelectionToolbar {...props} /> : null;
+  return expanded || activated ? (
+    <UiProvider className="contents">
+      <SelectionToolbar {...props} />
+    </UiProvider>
+  ) : null;
 });
 
 const SelectionToolbar = memo((props: IHoveringToolbarProps) => {
@@ -96,6 +101,7 @@ const SelectionToolbar = memo((props: IHoveringToolbarProps) => {
   const editor = useSlateStatic();
   const selection = useSlateSelection();
   const readOnly = useReadOnly();
+  const portalContainer = usePortalContainer();
 
   const [localStoragePosition, setLocalStoragePosition] = useLocalStorageState<{
     top: number;
@@ -197,11 +203,23 @@ const SelectionToolbar = memo((props: IHoveringToolbarProps) => {
     }
 
     const domSelection = window.getSelection();
-    if (!domSelection || domSelection.rangeCount <= 0) {
+    // 子面板接管焦点后仍操作原选区，不用输入框的原生选区重新定位。
+    if (portalContainer.contains(document.activeElement)) {
+      return;
+    }
+    if (!domSelection || domSelection.rangeCount <= 0 || domSelection.isCollapsed) {
+      setIsHoveringBarShow(false);
       return;
     }
 
     const domRange = domSelection.getRangeAt(0);
+    if (
+      !ReactEditor.hasDOMNode(editor, domRange.startContainer) ||
+      !ReactEditor.hasDOMNode(editor, domRange.endContainer)
+    ) {
+      setIsHoveringBarShow(false);
+      return;
+    }
     const rect = domRange.getBoundingClientRect();
 
     const viewportWidth = Math.round(window.visualViewport?.width ?? window.innerWidth);
@@ -226,10 +244,12 @@ const SelectionToolbar = memo((props: IHoveringToolbarProps) => {
       left: nextPosition.left,
     });
     setIsHoveringBarShow(true);
-  }, [editor, readOnly, selection, setLocalStoragePosition]);
+  }, [editor, portalContainer, readOnly, selection, setLocalStoragePosition]);
 
   useEffect(() => {
     updateToolbarPosition();
+    document.addEventListener("selectionchange", updateToolbarPosition);
+    return () => document.removeEventListener("selectionchange", updateToolbarPosition);
   }, [updateToolbarPosition]);
 
   useEffect(() => {

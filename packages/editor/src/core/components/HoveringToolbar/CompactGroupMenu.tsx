@@ -10,6 +10,7 @@ import React, {
 import { createPortal } from "react-dom";
 import { Tooltip } from "../../ui/Tooltip";
 import classnames from "classnames";
+import { usePortalContainer } from "@tau/ui";
 
 import { IConfigItem } from "../../types";
 import { HoveringBarContext } from "./context";
@@ -23,6 +24,7 @@ type CompactGroupMenuProps = {
 };
 
 function CompactGroupMenu(props: CompactGroupMenuProps) {
+  const portalContainer = usePortalContainer();
   const { t } = useEditorI18n();
   const { titleMessage, icon, items, id } = props;
   const title = t(titleMessage);
@@ -129,7 +131,7 @@ function CompactGroupMenu(props: CompactGroupMenuProps) {
               );
             })}
           </div>,
-          document.body
+          portalContainer
         )
       : null;
 

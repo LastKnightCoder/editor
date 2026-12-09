@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import classnames from "classnames";
+import { usePortalContainer } from "@tau/ui";
 import OverlayBackDismiss from "../OverlayBackDismiss";
 
 import type { HoveringSubmenuTrigger } from "./context";
@@ -27,6 +28,7 @@ interface FloatingSubmenuProps {
 }
 
 const FloatingSubmenu = (props: FloatingSubmenuProps) => {
+  const portalContainer = usePortalContainer();
   const {
     open,
     onOpenChange,
@@ -237,7 +239,7 @@ const FloatingSubmenu = (props: FloatingSubmenuProps) => {
           >
             {content}
           </div>,
-          document.body
+          portalContainer
         )
       : null;
 
