@@ -31,6 +31,7 @@
     "bench:whiteboard-acceptance": "vite build --mode whiteboard-benchmark --configLoader runner && cross-env WHITEBOARD_COMPLEX=1 WHITEBOARD_RENDERER_HTML=output/whiteboard-acceptance/renderer/index.html playwright test e2e/whiteboard-pdf-pan.spec.ts --output=output/whiteboard-acceptance/results",
     "bench:whiteboard-hit": "pnpm --filter @tau/whiteboard bench:hit",
     "bench:whiteboard-render-profile": "pnpm --filter @tau/whiteboard bench:render",
+    "test:video-diagnostics": "cross-env TAU_VIDEO_DIAGNOSTICS_TEST=1 node scripts/verify-video-diagnostics.mjs",
     "test:perf-cpu": "cross-env TAU_PERF_BENCH=1 node scripts/verify-perf-cpu.mjs",
     "perf:symbolicate": "node scripts/perf-symbolicate.mjs",
     "bench:perf-diagnostics": "cross-env TAU_PERF_BENCH=1 node scripts/bench-perf-diagnostics.mjs",

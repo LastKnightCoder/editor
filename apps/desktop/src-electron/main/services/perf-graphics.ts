@@ -118,7 +118,9 @@ export class PerfGraphicsRecorder {
     if (this.closed || incident.graphics || incident.status !== "recording") return;
     if (
       !incident.reasons.some(row =>
-        ["sustained-gpu", "ui-blocked", "window-unresponsive"].includes(row.reason)
+        ["sustained-gpu", "ui-blocked", "window-unresponsive", "video-presentation"].includes(
+          row.reason
+        )
       )
     )
       return;

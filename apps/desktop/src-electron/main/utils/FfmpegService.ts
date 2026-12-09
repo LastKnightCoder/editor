@@ -79,6 +79,18 @@ export default class FfmpegService {
   private static inFlight: Promise<string> | null = null;
   private static configuredForFluent = false;
 
+  /** 诊断只使用已有运行包，不进行联网检查或下载。 */
+  static async installedBinary(): Promise<string | undefined> {
+    const filename = this.binaryPath ?? this.getBinaryPath(this.getBinaryDescriptor());
+    try {
+      await fs.access(filename);
+      return filename;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+      throw error;
+    }
+  }
+
   static async ensureBinary(proxy?: string): Promise<string> {
     if (this.binaryPath) {
       return this.binaryPath;

@@ -4,16 +4,19 @@
 
 ## 模块与数据流
 
-| 模块                                                      | 职责                                                                    |
-| --------------------------------------------------------- | ----------------------------------------------------------------------- |
-| renderer `utils/perf-trace.ts`                            | 页面与编辑器上下文、操作身份、阶段计时和批量传输                        |
-| renderer `utils/perf-observer.ts`                         | 心跳、长任务、长帧、慢交互、堆趋势和查询频率                            |
-| main `modules/perf-record.ts`                             | import 期可用的记录入口、窗口角色与上下文、AsyncLocalStorage 操作作用域 |
-| main `services/perf-diagnostics.ts`                       | 有界时间线、异常状态机、证据固定与结构化摘要                            |
-| main `services/perf-incident-store.ts`                    | 串行 gzip、临时文件原子替换、容量及过期回收                             |
-| main `services/perf-cpu-*` / `workers/perf-cpu.worker.ts` | 异常 CPU 采样调度、原生接口、路径清理与热点聚合                         |
-| main `services/perf-gpu.ts` / `services/perf-graphics.ts` | Windows 显卡计数、显卡环境与异常渲染阶段聚合                            |
-| main `modules/perf-monitor.ts`                            | BACKGROUND 采样、窗口/PID 映射、导出与反馈装配                          |
+| 模块                                                                                  | 职责                                                                    |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| renderer `utils/perf-trace.ts`                                                        | 页面与编辑器上下文、操作身份、阶段计时和批量传输                        |
+| renderer `utils/perf-observer.ts`                                                     | 心跳、长任务、长帧、慢交互、堆趋势和查询频率                            |
+| shared `media-diagnostics.ts` / renderer `services/video-playback-diagnostics.ts`     | 主播放元素的状态、抽样出帧与桌面诊断传输                                |
+| main `services/video-playback-*` / `video-native-events.ts` / `video-source-probe.ts` | 媒体元素关联、原生解码证据、源轨道探测、分类与现场保全                  |
+| main `services/renderer-debugger.ts`                                                  | Media 与 Profiler 共用的调试连接所有权                                  |
+| main `modules/perf-record.ts`                                                         | import 期可用的记录入口、窗口角色与上下文、AsyncLocalStorage 操作作用域 |
+| main `services/perf-diagnostics.ts`                                                   | 有界时间线、异常状态机、证据固定与结构化摘要                            |
+| main `services/perf-incident-store.ts`                                                | 串行 gzip、临时文件原子替换、容量及过期回收                             |
+| main `services/perf-cpu-*` / `workers/perf-cpu.worker.ts`                             | 异常 CPU 采样调度、原生接口、路径清理与热点聚合                         |
+| main `services/perf-gpu.ts` / `services/perf-graphics.ts`                             | Windows 显卡计数、显卡环境与异常渲染阶段聚合                            |
+| main `modules/perf-monitor.ts`                                                        | BACKGROUND 采样、窗口/PID 映射、导出与反馈装配                          |
 
 事件经 `perf-monitor:renderer-event` 独立通道传输。主进程验证白名单字段并补充 PID、窗口编号、webContents 编号和可信窗口角色，不接受渲染端自报的进程身份。正文、标题、查询文本、DOM 属性、数据库名和 IPC 参数不进入性能事件；同步写文件只记代码阶段标签。普通日志仍按自身规则记录异常原文及堆栈。
 
@@ -71,7 +74,7 @@ CPU 全部来自 `app.getAppMetrics()`，同时记录按整机归一的 `cpuMach
 
 异常片段根据原因 PID 选择可采样进程，优先 UI 阻塞/无响应，再考虑持续 CPU。新增原因通知采样器重新评估；unsupported、busy、cooldown 等暂未采样状态可在采集窗口内由后续信号或每 5 秒 tick 重新评估，已开始或完成的录制不重复启动。目标或跳过原因变化时保留最近 4 条跳过历史。主进程通过临时 worker 的 inspector `connectToMainThread()` 采样；renderer 使用 `webContents.debugger` 的 CDP Profiler。GPU、utility 与其他进程标为 unsupported-process，不将它们的高占用解释成 renderer 的 JS 热点。采样目标是该进程的 JavaScript 主线程，不涵盖 Web Worker、原生线程或 GPU 栈。
 
-常态不开 profiler，不开调试端口。每次默认 5 秒，采样间隔 10,000µs；全局单任务、全局间隔至少 10 秒、同一进程冷却 5 分钟，滚动 30 分钟最多尝试 6 次；资格检查跳过不消耗尝试名额，长会话预算会恢复。已有启动 CPU profile、外部 inspector 或 renderer 调试会话时跳过；从不释放其他会话。异常片段的 cpu 字段记录 buildId、目标、状态、时间与失败/跳过原因，CPU 结果更新会沿用原片段写盘，不递归触发新采样。关闭或目标失效时结束本次任务；重启后未完成 CPU 状态读取为 interrupted。
+常态不开 profiler，不开调试端口。每次默认 5 秒，采样间隔 10,000µs；全局单任务、全局间隔至少 10 秒、同一进程冷却 5 分钟，滚动 30 分钟最多尝试 6 次；资格检查跳过不消耗尝试名额，长会话预算会恢复。已有启动 CPU profile、外部 inspector 或外部 renderer 调试会话时跳过；内部 Media 与 Profiler 通过所有权租约共用连接，消费者只释放自己的租约，最后一个消费者退出才断开连接。DevTools 打开或目标退出会使租约失效，不释放后来建立的外部连接。异常片段的 cpu 字段记录 buildId、目标、状态、时间与失败/跳过原因，CPU 结果更新会沿用原片段写盘，不递归触发新采样。关闭或目标失效时结束本次任务；重启后未完成 CPU 状态读取为 interrupted。
 
 主进程 worker 独立计时并停止采样，停止及失败路径断开 inspector；worker 10 秒保护、宿主 12 秒保护。renderer 命令及录制合计 10 秒保护，完成、取消、目标 detach 或失败后回收本次会话。**这些是停止请求期限，不保证原生 profiler 在任意阻塞下严格按墙钟停止**：renderer 长时间不让出执行、主进程阻塞或原生调用均可延迟命令处理。日志保留 actualDurationMs；保留的样本只覆盖前 5 秒，超出计入 omittedSamples。异常已结束才开始的采样可能主要是 idle，不能用它反推异常之前的调用栈。
 
@@ -102,6 +105,20 @@ buildId 由 `crypto.randomUUID()` 在每次 Vite 构建创建，独立 Mac/Windo
 `scripts/perf-symbolicate.mjs` 离线读取性能快照或异常 gzip、可选普通日志以及对应归档，映射 CPU 热点、完整调用图及 JS/React 栈位置。CPU 行列按零基，普通日志行列按一基转换；完整 profile 导出仍保持节点/样本图结构。映射缺失、构建不同、哈希不符或位置不可得均报告 unmapped 原因，不降级使用邻近版本。工具不执行日志内容、不根据日志 URL 下载 map；一次最多缓存 4 份解码映射。
 
 ## 导出、反馈与摘要
+
+### 视频播放证据
+
+公共 `VideoPlayer` 通过可选宿主 sink 产生事实，未装配宿主时不启用采集。桌面按媒体元素分配随机播放身份，换源递增代次；本地播放器另外传递已解析的源文件路径，路径只用于本机探测。离屏预览与封面抽帧没有主播放标记。主进程从真实 IPC sender 补充窗口和进程身份，固定播放开始时的页面上下文，并拒绝旧代次回调。
+
+播放状态事件即时传输，播放期间每 2 秒采样一次；每个元素最多一个待完成的出帧回调，回调只更新内存，不逐帧发送 IPC。采样记录播放位置、缓冲、媒体状态、固有与显示尺寸、可见状态、画中画，以及可用的总帧数、丢帧数、解码帧计数和提交合成帧计数。缺少的能力不记零。可见且未暂停、拖动或等待、当前位置有缓冲时，连续 8 秒时钟推进但提交帧未变触发采证；隐藏、拖动、缓冲不足、采样间隔超过 5 秒和已知低帧率会中断或禁用该判断。阈值只触发采证，不直接证明解码或渲染故障。
+
+原生采集使用固定 Electron 支持的 CDP Media。节点身份可能在初始 `playerCreated` 后才可用，因此短时重订阅以取得 Chromium 补发的 DOM 节点编号，再读取该元素自己的随机标记关联。缺少编号、关联失败、调试占用和协议不可用都有明确状态；不按 URL 猜测归属。只保留白名单轨道字段、解码器历史、原生错误类型与代码、受限原因链和视频轨被跳过的事实；解码器候选被拒绝不等于最终播放失败。平台解码标志和 GPU 进程退出不能单独证明硬解故障。
+
+异常或打开反馈时补充本地源轨道参数。探测只使用已安装的 FFmpeg，不联网或下载；单任务、5 秒期限、64 KiB 输出上限，结果按本机路径及文件大小、修改时间缓存。无运行包、任务占用、读取失败、超时和解析失败分别记录。导出不包含路径、文件名、完整 URL、任意媒体元数据、原始 CDP/FFmpeg 文本或帧像素。
+
+快照的可选 `media` 区域具有独立 schemaVersion，保留最多 16 个近期会话、最多 8 个活动会话，每会话最多 64 条采样；合并导出预算 256 KiB，裁剪时保留分类、依据和缺项并报告省略。分类为当前环境不支持视频配置、硬解链路失败、解码失败、疑似呈现异常、读源失败、证据不足或未观测到异常。每个会话保留最近 4 次分类变化，恢复播放不会抹掉已有故障结论。出帧回调只证明提交合成，不能证明屏幕最终显示正常；解码计数只按无帧窗口内的增长辅助判断。
+
+媒体异常携带播放身份进入既有异常片段机制，固定事发时的构建、系统、硬件加速与 GPU 环境；采集中持续更新该片段的媒体证据并沿用原子落盘与保留规则。冷却按进程、媒体原因和播放代次隔离。近期媒体异常参与反馈选片，目录保留被省略片段的分类摘要。打开反馈和导出前请求渲染端刷新，单窗口最多等 250ms，探测最多额外等 1 秒；超时保留缺项，后续完成仍更新本机片段。重启后的导出从异常留档恢复事发环境，不用当前设置覆盖。
 
 快照 `schemaVersion: 2` 包含 meta、windows、timeline、summary、incidents、collector，保留已有 `main.startupCpuProfile`。摘要包含时间范围、错误数、按进程聚合的最慢阶段（次数/总耗时/最大耗时及最大值上下文）、资源峰值与未完成操作。阶段只反映观测到的部分，不自动归因。
 

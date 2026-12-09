@@ -17,6 +17,14 @@ export function incidentIndex(incident: PerfIncident) {
     sampledMs: incident.cpu?.summary?.sampledMs,
     graphicsStatus: incident.graphics?.status,
     graphicsReason: incident.graphics?.reason,
+    media: incident.media?.sessions
+      .filter(row => row.captureReason)
+      .map(row => ({
+        playbackId: row.playbackId,
+        generation: row.generation,
+        assessment: row.assessment,
+        findings: row.findings,
+      })),
   };
 }
 
@@ -40,7 +48,8 @@ export function selectPerfIncidents(
         row.graphics?.status === "complete" &&
         row.graphics.stages?.length
     ) ?? recent.find(row => row.graphics?.status === "complete" && row.graphics.stages?.length);
-  const ordered = [...new Set([recent[0], profiled, graphics, ...recent])].filter(
+  const media = recent.find(row => row.media?.sessions.some(session => session.captureReason));
+  const ordered = [...new Set([recent[0], media, profiled, graphics, ...recent])].filter(
     (row): row is PerfIncident => !!row
   );
   const selected: PerfIncident[] = [];

@@ -18,6 +18,8 @@ import {
 import { PerfIncidentStore } from "../services/perf-incident-store";
 import { PerfCpuScheduler } from "../services/perf-cpu-scheduler";
 import { captureCpu } from "../services/perf-cpu-capture";
+import { VideoPlaybackDiagnostics } from "../services/video-playback-diagnostics";
+import { mergeVideoSnapshots, completeVideoProbes } from "../services/video-playback-store";
 import { perfBuildId } from "../../../shared/perf-build";
 import {
   incidentKey,
@@ -44,6 +46,11 @@ const rates = new Map<number, { second: number; count: number }>();
 let histogram: IntervalHistogram | undefined;
 const gpu = new PerfGpuSampler();
 let stopped = false;
+let video: VideoPlaybackDiagnostics | undefined;
+
+export async function captureVideoFeedback(contentsId?: number) {
+  await video?.feedback(contentsId);
+}
 let graphicsInfo:
   | ReturnType<typeof graphicsEnvironment>
   | { status: "pending" | "failed"; reason?: string } = { status: "pending" };
@@ -221,6 +228,7 @@ export interface PerfSnapshotResult {
 }
 
 export async function buildSnapshot() {
+  await captureVideoFeedback();
   flushIpcRate();
   const current = perfDiagnostics.snapshot();
   const saved = await store.readRecent(perfDiagnostics.sessionId).catch(error => {
@@ -258,6 +266,10 @@ export async function buildSnapshot() {
       featureStatus: app.getGPUFeatureStatus(),
       counters: gpu.state,
     },
+    media: mergeVideoSnapshots(
+      ...selected.map(incident => incident.media),
+      video?.store.snapshot()
+    ),
     windows: windows(),
     summary: current.summary,
     timeline: current.events,
@@ -285,6 +297,65 @@ export async function exportSnapshot(): Promise<PerfSnapshotResult> {
 }
 
 const init = async (): Promise<void> => {
+  let syncingMedia = false;
+  video = new VideoPlaybackDiagnostics({
+    environment: () => ({
+      buildId: perfBuildId,
+      appVersion: app.getVersion(),
+      electronVersion: process.versions.electron,
+      chromeVersion: process.versions.chrome,
+      platform: process.platform,
+      osRelease: release(),
+      arch: process.arch,
+      hardwareAcceleration: app.isHardwareAccelerationEnabled(),
+      graphics: graphicsInfo,
+    }),
+    source: sourceFor,
+    context: id => perfWindowContext(id) ?? {},
+    anomaly: session => {
+      recordPerf(
+        {
+          t: Date.now(),
+          kind: "media",
+          status: "error",
+          label:
+            session.assessment.category === "presentation-suspected"
+              ? "video-presentation"
+              : "video-playback",
+          context: {
+            ...session.context,
+            mediaSessionId: `${session.playbackId}:${session.generation}`,
+          },
+        },
+        session.source
+      );
+    },
+    changed: () => {
+      if (syncingMedia || !video || stopped) return;
+      syncingMedia = true;
+      try {
+        const current = video.store.snapshot();
+        for (const incident of perfDiagnostics.snapshot().incidents) {
+          if (
+            incident.status === "recording" &&
+            incident.reasons.some(row => row.reason.startsWith("video-"))
+          )
+            perfDiagnostics.updateMedia(incident.id, current);
+          else if (incident.media) {
+            const completed = completeVideoProbes(incident.media, current, Date.now());
+            if (completed) perfDiagnostics.updateMedia(incident.id, completed);
+          }
+        }
+      } finally {
+        syncingMedia = false;
+      }
+    },
+  });
+  video.start();
+  const childGone = (_event: Electron.Event, details: Electron.Details) => {
+    if (details.type === "GPU") video?.gpuExited();
+  };
+  app.on("child-process-gone", childGone);
   const gpuDeadline = setTimeout(() => {
     graphicsInfo = { status: "failed", reason: "gpu-info-timeout" };
   }, 5000);
@@ -311,6 +382,11 @@ const init = async (): Promise<void> => {
     void store
       .save({
         ...incident,
+        media:
+          incident.media ??
+          (incident.reasons.some(row => row.reason.startsWith("video-"))
+            ? video?.store.snapshot()
+            : undefined),
         environment: {
           buildId: perfBuildId,
           appVersion: app.getVersion(),
@@ -337,6 +413,8 @@ const init = async (): Promise<void> => {
   ipcMain.handle("perf-monitor:export-snapshot", exportSnapshot);
   app.once("will-quit", () => {
     stopped = true;
+    video?.close();
+    app.removeListener("child-process-gone", childGone);
     clearInterval(interval);
     clearInterval(rateInterval);
     histogram?.disable();

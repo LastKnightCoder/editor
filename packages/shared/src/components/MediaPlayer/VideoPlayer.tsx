@@ -1,4 +1,5 @@
 import { useMediaPlayerI18n } from "./i18n";
+import { observeVideoPlayback } from "../../../media-diagnostics";
 import React, { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@tau/ui";
 import { AnimatePresence, motion } from "motion/react";
@@ -42,6 +43,8 @@ export interface VideoMarker {
 }
 
 export interface VideoPlayerProps extends React.VideoHTMLAttributes<HTMLVideoElement> {
+  /** 宿主已解析的本地源路径，仅供本机诊断探测。 */
+  diagnosticSource?: string;
   /** 长按加速倍率，默认 2；设为 0 关闭长按加速 */
   longPressRate?: number;
   /** 基础播放速率。React 原生类型未收录该属性，这里显式支持并真正写入媒体元素 */
@@ -84,6 +87,7 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
   (
     {
       src,
+      diagnosticSource,
       className,
       style,
       // 自定义控件始终接管，忽略原生 controls；尺寸由容器布局决定
@@ -129,6 +133,10 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
       },
       [ref]
     );
+
+    useEffect(() => {
+      if (videoElement) return observeVideoPlayback(videoElement, src, diagnosticSource);
+    }, [videoElement, src, diagnosticSource]);
 
     const isHls = isHlsSource(src);
     useHlsSource(videoElement, src, isHls);

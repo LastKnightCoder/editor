@@ -59,7 +59,10 @@ vi.mock("../../services/plugin-center-visitor", () => ({ visitorHeaders: async (
 vi.mock("../logger", () => ({
   setupLogger: () => ({ logDir: state.directory, sessionLogPath: "unused" }),
 }));
-vi.mock("../perf-monitor", () => ({ buildSnapshot: vi.fn() }));
+vi.mock("../perf-monitor", () => ({
+  buildSnapshot: vi.fn(),
+  captureVideoFeedback: vi.fn(async () => undefined),
+}));
 vi.mock("../notification-locale", () => ({ notificationT: (key: string) => key }));
 
 const entry = (id: string) => ({

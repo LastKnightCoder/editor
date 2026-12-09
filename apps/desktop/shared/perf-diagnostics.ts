@@ -1,3 +1,4 @@
+import type { VideoDiagnosticsSnapshot } from "./video-playback-diagnostics";
 import type { PerfCpuCapture } from "./perf-cpu";
 
 export const PERF_EVENT_CHANNEL = "perf-monitor:renderer-event";
@@ -7,6 +8,7 @@ export const PERF_EVENT_BYTES = 4096;
 export const PERF_BATCH_SIZE = 64;
 
 export interface PerfContext {
+  mediaSessionId?: string;
   task?: string;
   reason?: string;
   provider?: string;
@@ -46,7 +48,8 @@ export type PerfKind =
   | "query"
   | "exception"
   | "unresponsive"
-  | "collector";
+  | "collector"
+  | "media";
 
 export interface PerfInput {
   t: number;
@@ -132,6 +135,7 @@ export interface PerfSummary {
 }
 
 export interface PerfIncident {
+  media?: VideoDiagnosticsSnapshot;
   cpu?: PerfCpuCapture;
   cpuHistory?: PerfCpuCapture[];
   graphics?: PerfGraphicsCapture;
@@ -140,7 +144,7 @@ export interface PerfIncident {
   startedAt: number;
   endsAt: number;
   status: "recording" | "complete" | "interrupted";
-  reasons: Array<{ reason: string; pid: number; count: number }>;
+  reasons: Array<{ reason: string; pid: number; count: number; mediaSessionId?: string }>;
   events: PerfEvent[];
   summary: PerfSummary;
   dropped: number;
@@ -172,6 +176,7 @@ export interface PerfGraphicsCapture {
 }
 
 const kinds = new Set<PerfKind>([
+  "media",
   "context",
   "operation-start",
   "operation-end",
@@ -253,6 +258,7 @@ export function parsePerfContext(value: unknown): PerfContext {
   if (!object(value)) return {};
   const result: PerfContext = {};
   for (const key of [
+    "mediaSessionId",
     "role",
     "pageKey",
     "pageId",

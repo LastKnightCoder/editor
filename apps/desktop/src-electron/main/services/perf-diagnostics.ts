@@ -1,3 +1,4 @@
+import type { VideoDiagnosticsSnapshot } from "../../../shared/video-playback-diagnostics";
 import type { PerfCpuCapture } from "../../../shared/perf-cpu";
 import {
   PERF_EVENT_BYTES,
@@ -251,6 +252,8 @@ export class PerfDiagnostics {
   }
 
   private signal(event: PerfEvent): string | undefined {
+    if (event.kind === "media" && event.status === "error")
+      return event.label === "video-presentation" ? "video-presentation" : "video-playback";
     if (event.kind === "unresponsive") return "window-unresponsive";
     if (event.kind === "exception")
       return event.label === "react-loop" ? "react-loop" : "exception";
@@ -318,15 +321,27 @@ export class PerfDiagnostics {
   private trigger(event: PerfEvent, reason: string, now: number) {
     if (this.pending) {
       const reasons = this.pending.incident.reasons;
-      const match = reasons.find(row => row.reason === reason && row.pid === event.source.pid);
+      const match = reasons.find(
+        row =>
+          row.reason === reason &&
+          row.pid === event.source.pid &&
+          row.mediaSessionId === event.context?.mediaSessionId
+      );
       if (match) match.count++;
       else if (reasons.length < 16) {
-        reasons.push({ reason, pid: event.source.pid, count: 1 });
+        reasons.push({
+          reason,
+          pid: event.source.pid,
+          count: 1,
+          ...(event.context?.mediaSessionId
+            ? { mediaSessionId: event.context.mediaSessionId }
+            : {}),
+        });
         this.notifyIncident(this.pending.incident);
       }
       return;
     }
-    const key = `${event.source.pid}:${reason}`;
+    const key = `${event.source.pid}:${reason}${event.context?.mediaSessionId ? ":" + event.context.mediaSessionId : ""}`;
     if ((this.cooldown.get(key) ?? -Infinity) > now) {
       this.suppressed++;
       return;
@@ -347,7 +362,16 @@ export class PerfDiagnostics {
       startedAt: now,
       endsAt: now + (this.options.afterMs ?? 30_000),
       status: "recording",
-      reasons: [{ reason, pid: event.source.pid, count: 1 }],
+      reasons: [
+        {
+          reason,
+          pid: event.source.pid,
+          count: 1,
+          ...(event.context?.mediaSessionId
+            ? { mediaSessionId: event.context.mediaSessionId }
+            : {}),
+        },
+      ],
       events: events.map(row => row.event),
       summary: summarizePerf(events.map(row => row.event)),
       dropped: 0,
@@ -389,8 +413,21 @@ export class PerfDiagnostics {
     this.recent.push(incident);
     this.recent = this.recent.slice(-3);
     for (const row of incident.reasons)
-      this.cooldown.set(`${row.pid}:${row.reason}`, now + (this.options.cooldownMs ?? 300_000));
+      this.cooldown.set(
+        `${row.pid}:${row.reason}${row.mediaSessionId ? ":" + row.mediaSessionId : ""}`,
+        now + (this.options.cooldownMs ?? 300_000)
+      );
     for (const [key, until] of this.cooldown) if (until < now) this.cooldown.delete(key);
+    this.notifyIncident(incident);
+  }
+
+  updateMedia(incidentId: string, value: VideoDiagnosticsSnapshot): void {
+    const incident =
+      this.pending?.incident.id === incidentId
+        ? this.pending.incident
+        : this.recent.find(row => row.id === incidentId);
+    if (!incident) return;
+    incident.media = structuredClone(value);
     this.notifyIncident(incident);
   }
 

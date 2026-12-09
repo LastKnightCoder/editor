@@ -37,6 +37,7 @@ const LocalVideo = memo(
     }, []);
 
     const [previewUrl, setPreviewUrl] = useState<string>("");
+    const [diagnosticSource, setDiagnosticSource] = useState<string>();
     const [reloadNonce, setReloadNonce] = useState(0);
     const needsProxy = /^https?:\/\//i.test(previewUrl) && !isDirectMediaUrl(previewUrl);
     const stream = useRemoteVideoStream(needsProxy ? previewUrl : undefined);
@@ -104,6 +105,7 @@ const LocalVideo = memo(
             currentTime.current = videoElement.currentTime;
             playStatus.current = !videoElement.paused;
           }
+          setDiagnosticSource(resolved.localPath);
           setPreviewUrl(resolved.url);
         } catch (error) {
           if (version !== sourceVersion.current) return;
@@ -216,6 +218,7 @@ const LocalVideo = memo(
         ref={setVideoRef}
         onError={handleOnError}
         src={playbackUrl}
+        diagnosticSource={diagnosticSource}
         crossOrigin="anonymous"
         persistKey={src}
         {...rest}

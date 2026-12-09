@@ -305,3 +305,26 @@ describe("异常片段状态机", () => {
     });
   });
 });
+
+it("一个视频的冷却期不会压掉同进程另一个视频的故障", () => {
+  let now = 0;
+  const recorder = new PerfDiagnostics("media-session", { now: () => now });
+  const source = { pid: 7, type: "renderer" };
+  recorder.record(
+    { t: now, kind: "media", status: "error", context: { mediaSessionId: "first:1" } },
+    source
+  );
+  recorder.finish(false);
+  now = 100;
+  recorder.record(
+    { t: now, kind: "media", status: "error", context: { mediaSessionId: "second:1" } },
+    source
+  );
+  expect(
+    recorder
+      .snapshot()
+      .incidents.find(incident =>
+        incident.reasons.some(reason => reason.mediaSessionId === "second:1")
+      )
+  ).toMatchObject({ status: "recording" });
+});

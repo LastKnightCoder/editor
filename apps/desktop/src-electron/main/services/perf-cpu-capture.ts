@@ -6,6 +6,7 @@ import { CPU_DURATION_MS, CPU_INTERVAL_US, type CpuProfile } from "../../../shar
 import type { PerfSource } from "../../../shared/perf-diagnostics";
 import type { prepareCpuProfile } from "./perf-cpu-profile";
 import { startupCpuProfile } from "../startup-cpu-profile";
+import { acquireRendererDebugger } from "./renderer-debugger";
 
 type Result = ReturnType<typeof prepareCpuProfile>;
 type Reply = { type: "started" } | { type: "failed" } | { type: "complete"; result: Result };
@@ -47,56 +48,62 @@ async function rendererProfile(source: PerfSource, signal: AbortSignal): Promise
     source.webContentsId === undefined ? undefined : webContents.fromId(source.webContentsId);
   if (!contents || contents.isDestroyed() || contents.getOSProcessId() !== source.pid)
     throw new Error("target-gone");
-  const debuggerApi = contents.debugger;
-  if (debuggerApi.isAttached() || contents.isDevToolsOpened()) throw new Error("debugger-busy");
   signal.throwIfAborted();
-  debuggerApi.attach("1.3");
+  const debuggerApi = acquireRendererDebugger(contents, "profiler");
   let cleanup: (() => void) | undefined;
-  let owned = true;
   let raw: CpuProfile;
   const assertOwner = () => {
     signal.throwIfAborted();
-    if (!owned || !debuggerApi.isAttached()) throw new Error("target-detached");
+    if (!debuggerApi.alive()) throw new Error("target-detached");
   };
   try {
     raw = await new Promise<CpuProfile>((resolve, reject) => {
       const abort = () => reject(new Error("cancelled"));
       const detached = () => {
-        owned = false;
         reject(new Error("target-detached"));
       };
       let timer: ReturnType<typeof setTimeout> | undefined;
       const deadline = setTimeout(() => reject(new Error("renderer-timeout")), 10_000);
       cleanup = () => {
         signal.removeEventListener("abort", abort);
-        debuggerApi.removeListener("detach", detached);
+        stopDetached();
         clearTimeout(timer);
         clearTimeout(deadline);
       };
       signal.addEventListener("abort", abort, { once: true });
-      debuggerApi.once("detach", detached);
+      const stopDetached = debuggerApi.onDetach(detached);
       void (async () => {
         assertOwner();
-        await debuggerApi.sendCommand("Profiler.enable");
+        await debuggerApi.send("Profiler.enable");
         assertOwner();
-        await debuggerApi.sendCommand("Profiler.setSamplingInterval", {
+        await debuggerApi.send("Profiler.setSamplingInterval", {
           interval: CPU_INTERVAL_US,
         });
         assertOwner();
-        await debuggerApi.sendCommand("Profiler.start");
+        await debuggerApi.send("Profiler.start");
         assertOwner();
         await new Promise<void>(done => {
           timer = setTimeout(done, CPU_DURATION_MS);
         });
         assertOwner();
-        const result: { profile: CpuProfile } = await debuggerApi.sendCommand("Profiler.stop");
-        resolve(result.profile);
+        const result = await debuggerApi.send("Profiler.stop");
+        if (
+          !result ||
+          typeof result !== "object" ||
+          !("profile" in result) ||
+          !result.profile ||
+          typeof result.profile !== "object" ||
+          !("nodes" in result.profile) ||
+          !Array.isArray(result.profile.nodes)
+        )
+          throw new Error("invalid-profile");
+        resolve(result.profile as CpuProfile);
       })().catch(() => reject(new Error("renderer-command-failed")));
     });
   } finally {
     cleanup?.();
-    if (owned && debuggerApi.isAttached()) debuggerApi.detach();
-    owned = false;
+    if (debuggerApi.alive()) await debuggerApi.send("Profiler.disable").catch(() => undefined);
+    debuggerApi.release();
   }
   return runCpuWorker(signal, raw);
 }

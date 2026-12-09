@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import type { VideoDiagnosticsSnapshot } from "../../../shared/video-playback-diagnostics";
 import path from "node:path";
 import { promisify } from "node:util";
 import { gzip as gzipCallback } from "node:zlib";
@@ -90,6 +91,7 @@ export async function collectAppLog(logDir: string, current: string): Promise<Bu
 export async function compressPerfSnapshot(
   snapshot: {
     main: Record<string, unknown>;
+    media?: VideoDiagnosticsSnapshot;
     timeline?: unknown[];
     incidents?: unknown[];
     collector?: Record<string, unknown>;

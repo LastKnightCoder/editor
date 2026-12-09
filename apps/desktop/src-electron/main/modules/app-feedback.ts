@@ -53,7 +53,7 @@ import {
 } from "../services/app-feedback-inbox";
 import { notificationT } from "./notification-locale";
 import { setupLogger } from "./logger";
-import { buildSnapshot } from "./perf-monitor";
+import { buildSnapshot, captureVideoFeedback } from "./perf-monitor";
 
 /**
  * 用户反馈：独立反馈窗口的主进程侧——截图、环境信息、日志收集与提交。
@@ -116,6 +116,9 @@ async function capture(win: BrowserWindow): Promise<FeedbackCapture> {
 
 async function openFeedback(source: BrowserWindow | null, options: AppFeedbackOpenOptions = {}) {
   if (options.page !== undefined) sourcePage = options.page;
+  void captureVideoFeedback(source?.webContents.id).catch(() =>
+    log.warn("[app-feedback] 视频现场采集未完成")
+  );
   if (options.capture && source && !source.isDestroyed())
     pendingCaptures.push(await capture(source));
   const win = showFeedbackWindow(source);

@@ -29,6 +29,7 @@
     "./service-registry": "./service-registry.ts",
     "./host-services": "./host-services.ts",
     "./media-services": "./media-services.ts",
+    "./media-diagnostics": "./media-diagnostics.ts",
     "./runtime-style": "./runtime-style.ts",
     "./markdown-directives": "./markdown-directives.ts",
     "./browser-companion": "./browser-companion.ts",

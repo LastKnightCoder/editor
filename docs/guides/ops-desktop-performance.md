@@ -25,6 +25,22 @@
 
 旧快照没有 schemaVersion 2 时按原 renderer/main 数组阅读，不假设它具备操作关联或持久异常证据。
 
+## 视频只有声音或画面停滞
+
+1. 播放问题视频后打开反馈，附带「性能日志」；需要离线分析时执行「导出性能快照」。先按 `media.sessions` 的播放身份、换源代次、页面和时间找到对应记录。重启后同时检查 `incidents[].media` 和 `incidentIndex[].media`。
+2. 先读 `assessment.category/confidence/evidence/gaps`，再检查 `native.status/reason`、`probe.status/reason` 和省略计数。关联失败、调试占用或探测缺失时，保留证据不足结论；不要把缺失值当作零。
+3. `unsupported-video-config` 要核对源轨道与原生拒绝视频配置的证据；MP4 后缀不代表具体编码受支持。`hardware-decoder-failure` 要查看原生错误和底层原因链，平台解码标志或硬件加速开启本身不是故障证据。
+4. `decode-failure` 只定位到解码环节；`presentation-suspected` 需对照无帧窗口中的解码增长和提交帧情况。持续提交合成帧时仍看到黑屏，继续在目标设备核查呈现链路，不能据此认定屏幕已正常显示。
+5. 使用记录中事发时的 `environment` 核对系统、构建、显卡驱动和硬件加速；关闭加速重启后若恢复，可作为对照证据。仍失败不能直接排除硬件相关问题，部分编码依赖硬解。
+
+真实链路验证在仓库根目录运行：
+
+```sh
+pnpm --filter desktop test:video-diagnostics
+```
+
+该环境门控验证需要可执行的 FFmpeg（可用 `TAU_VIDEO_TEST_FFMPEG` 指定），生成合成媒体并在隔离 Electron 中验证正常出帧、预览隔离、视频轨被跳过而音频继续播放、换源、Profiler 共存、源轨道探测、反馈压缩及重启留档。它不读取用户资料库，不做视觉验收；Windows 硬解和驱动故障须在目标 Windows 设备补充复现证据。
+
 ## 验证采集开销
 
 ```sh
