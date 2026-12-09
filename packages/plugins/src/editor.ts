@@ -3,7 +3,14 @@ import type { EditorExtension as InternalExtension } from "@tau/editor/contracts
 import { normalizePluginEditorExtension, type OpenEditorExtensionField } from "./editor-fields";
 
 export { defineElement as defineEditorElement } from "@tau/editor/contracts";
-export type { ElementRenderProps as EditorElementRenderProps } from "@tau/editor/contracts";
+export type {
+  DragPreviewData as EditorDragPreviewData,
+  DragPreviewIcon as EditorDragPreviewIcon,
+  DragPreviewVariant as EditorDragPreviewVariant,
+  ElementDrag as EditorElementDrag,
+  ElementDragSpec as EditorElementDragSpec,
+  ElementRenderProps as EditorElementRenderProps,
+} from "@tau/editor/contracts";
 export type { ContentMetricRule as EditorMetricRule } from "@tau/db-schema/content-metrics";
 export type { MarkdownCodec as EditorMarkdownCodec } from "@tau/markdown";
 export type {

@@ -1,8 +1,10 @@
 /* eslint-disable react-refresh/only-export-components -- 此文件验证作者声明，不作为热更新组件入口。 */
 import {
+  defineEditorElement,
   usePluginEnvironment,
   type AudioInstance,
   type AudioPlayback,
+  type EditorDragPreviewData,
   type PluginContext,
   type PluginPageProps,
 } from "@tau/plugins";
@@ -158,4 +160,35 @@ export function audioPlaybackContract(legacy: AuthorAudioPlayback) {
   const headers: Record<string, string> | undefined = legacy.headers;
   const mimeType: string | undefined = legacy.mimeType;
   return { legacyInstance, extractInstance, headers, mimeType };
+}
+
+interface ContractDragCounterElement {
+  type: "example.drag-counter";
+  count: number;
+  children: { type: "formatted"; text: string }[];
+}
+
+declare module "@tau/plugins" {
+  interface EditorElementMap {
+    "example.drag-counter": ContractDragCounterElement;
+  }
+}
+
+export function editorDragPreviewContract() {
+  return defineEditorElement<ContractDragCounterElement>({
+    type: "example.drag-counter",
+    dataVersion: 1,
+    kind: "block",
+    isVoid: true,
+    drag: {
+      self: true,
+      children: false,
+      preview: (element): EditorDragPreviewData => ({
+        label: "计数器",
+        text: `当前计数：${element.count}`,
+        icon: "block",
+      }),
+    },
+    render: ({ attributes, children }) => <div {...attributes}>{children}</div>,
+  });
 }

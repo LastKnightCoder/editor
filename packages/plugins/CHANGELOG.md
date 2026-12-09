@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.77.0
+
+- 编辑器块声明 `drag` 支持可选的 `preview(element, editor)` 纯数据摘要函数，并新增导出 `EditorDragPreviewData`、`EditorDragPreviewIcon`、`EditorDragPreviewVariant`、`EditorElementDrag` 与 `EditorElementDragSpec`；外壳、尺寸上限与深浅主题由宿主统一渲染为实体跟随卡，未声明时自动按节点文本、渲染内容或块面板名称兜底。该能力需要 Tau 桌面端 0.76.0 或更新版本，旧版本会忽略 `preview` 字段。用法见随包的 `docs/editor.md`。
+
 ## 0.76.0
 
 - 音频播放源支持可选 `kind: "extract"`、`audioFormat` 与 `proxy`，由宿主下载并缓存纯音频；原有直链与流式音频接口保持兼容。提取能力需要 Tau 桌面端 0.75.0 或更新版本。
