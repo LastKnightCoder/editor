@@ -48,17 +48,24 @@ const Callout: React.FC<React.PropsWithChildren<ICalloutProps>> = props => {
             color: "var(--ed-callout-text)",
           }}
         >
-          <div contentEditable={false} style={{ userSelect: "none" }}>
+          <div
+            contentEditable={false}
+            style={{ userSelect: "none" }}
+            className="relative mt-[0.625em] mb-[1em] leading-tight font-semibold"
+          >
+            {/* 真实节点在图片导出时能保留 SVG 遮罩。 */}
+            <span
+              aria-hidden="true"
+              className={cn(
+                "bg-(--ed-callout-border) absolute left-0 h-[1.25em] w-[1.25em]",
+                "[mask-image:var(--ed-callout-icon)] [mask-position:left_center] [mask-repeat:no-repeat] [mask-size:contain]"
+              )}
+            />
             <p
               data-slate-editor
               ref={titleRef}
               onBlur={handleTitleBlur}
-              className={cn(
-                "relative mb-[1em] mt-[0.625em] pl-[1.5em] font-semibold leading-tight",
-                "before:bg-(--ed-callout-border) before:absolute before:left-0 before:h-[1.25em] before:w-[1.25em] before:content-['']",
-                "before:[mask-image:var(--ed-callout-icon)] before:[mask-position:left_center] before:[mask-repeat:no-repeat] before:[mask-size:contain]",
-                "text-(--ed-callout-text)"
-              )}
+              className="relative pl-[1.5em] text-(--ed-callout-text)"
               // @ts-ignore
               contentEditable={!readOnly ? "plaintext-only" : false}
               suppressContentEditableWarning

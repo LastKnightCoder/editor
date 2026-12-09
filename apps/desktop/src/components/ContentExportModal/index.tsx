@@ -138,7 +138,7 @@ const ContentExportModal = memo((props: ContentExportModalProps) => {
                 ref={imageRef}
                 data-theme={themeKey}
                 data-mode={mode}
-                className="text-ink-1"
+                className="text-ink-1 [&_[data-slate-chunk]]:[content-visibility:visible]!"
                 style={{
                   width,
                   padding: layout.outer,
