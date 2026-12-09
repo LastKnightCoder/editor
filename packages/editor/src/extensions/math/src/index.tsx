@@ -1,5 +1,6 @@
 import { defineElement, defineExtension, type ElementRenderProps } from "@tau/editor/api";
 import React from "react";
+import { editorT } from "../../../i18n-runtime";
 import "./augmentations";
 
 import type { BlockMathElement, InlineMathElement } from "./types";
@@ -49,7 +50,17 @@ export const blockMathExtension = defineExtension({
       dataVersion: 1,
       collaboration: { textFields: ["tex"] },
       kind: "block",
-      drag: true,
+      drag: {
+        self: true,
+        children: true,
+        preview: (element, editor) => {
+          const tex = element.tex?.trim();
+          const label = editorT(editor, "block.math");
+          return tex
+            ? { label, text: tex, variant: "code", icon: "math" }
+            : { label, icon: "math" };
+        },
+      },
       isVoid: true,
       isEmpty: element => element.tex === "",
       render: ({ attributes, element, children }: ElementRenderProps<BlockMathElement>) => (

@@ -1,8 +1,9 @@
 import { withNewUndoStep } from "../utils/undoStep";
 import { editorT, type EditorMessageKey } from "../../i18n-runtime";
-import { useState, useCallback, type RefCallback } from "react";
+import { useState, useCallback, useEffect, useRef, type RefCallback } from "react";
 import { Editor, Element, Node, Path, Transforms } from "slate";
 import { useDrag, useDrop } from "react-dnd";
+import { getEmptyImage } from "react-dnd-html5-backend";
 import { ReactEditor, useSlateStatic, useReadOnly } from "slate-react";
 import type { DropTargetMonitor, XYCoord } from "react-dnd";
 import { findPathSafely, getNodeAtPathSafely } from "../utils/path";
@@ -12,6 +13,14 @@ import type {
   BlockSideDropHandler,
   ElementDragSpec,
 } from "../api/drag";
+import type { ExtensionAssembly } from "../kit/ExtensionAssembly";
+import {
+  EDITOR_DRAG_TYPE,
+  clearActiveSideDrop,
+  setActiveSideDrop,
+  type BlockDragItem,
+} from "../components/BlockDrag/dragSession";
+import { resolveDragPreview } from "../components/BlockDrag/resolvePreview";
 import { contentFragmentTransferOf } from "../api/clipboardFragment";
 import { captureElementSubmission } from "../api/submission";
 import { notifierOf } from "../services/editorNotifier";
@@ -29,17 +38,13 @@ interface IUseDragAndDropParams {
   dragSpec: ElementDragSpec;
   /** 全量声明表（查祖先链） */
   dragSpecs: ReadonlyMap<string, ElementDragSpec>;
+  /** 扩展装配（预览兜底查询块面板名称） */
+  assembly?: ExtensionAssembly;
   /** 扩展声明的左右边缘放置处理器 */
   sideDropHandlers?: readonly BlockSideDropHandler[];
 }
 
-const EDITOR_DRAG_TYPE = "editor-item";
-
-interface IDragItem {
-  sourceEditor: Editor;
-  dragPath: Path;
-  dragElementSnapshot: Element;
-}
+type IDragItem = BlockDragItem;
 
 const pendingMoves = new WeakSet<Element>();
 
@@ -203,6 +208,26 @@ const moveNode = (editor: Editor, dragPath: Path, dropPath: Path, isBefore: bool
 
 const SIDE_DROP_EDGE_RATIO = 0.16;
 
+/** 同父级下落在源块紧邻的前块下方或后块上方不会改变顺序，抑制误导性的插入线与空撤销步。 */
+const isNoOpVerticalDrop = (
+  editor: Editor,
+  item: IDragItem,
+  dropPath: Path,
+  before: boolean
+): boolean => {
+  if (item.sourceEditor !== editor) return false;
+  const dragPath = getCommandElementPath(editor, {
+    element: item.dragElementSnapshot,
+    path: item.dragPath,
+  });
+  if (!dragPath) return false;
+  if (Path.equals(dragPath, dropPath) || Path.isAncestor(dragPath, dropPath)) return true;
+  if (!Path.equals(Path.parent(dragPath), Path.parent(dropPath))) return false;
+  if (!before && Path.equals(Path.next(dropPath), dragPath)) return true;
+  if (before && Path.equals(Path.next(dragPath), dropPath)) return true;
+  return false;
+};
+
 const isBeforeBlock = (editor: Editor, element: Element, offset: XYCoord | null) => {
   if (!offset) return undefined;
   try {
@@ -311,10 +336,12 @@ const ancestorsAccept = (
 const useDragAndDrop = (params: IUseDragAndDropParams) => {
   const editor = useSlateStatic();
   const readOnly = useReadOnly();
-  const { element, dragSpec, dragSpecs, sideDropHandlers } = params;
+  const { element, dragSpec, dragSpecs, assembly, sideDropHandlers } = params;
 
   const [isBefore, setIsBefore] = useState(false);
   const [dropSide, setDropSide] = useState<BlockDropSide | null>(null);
+  const [isNoOpDrop, setIsNoOpDrop] = useState(false);
+  const sideDropSourceRef = useRef<Editor | null>(null);
 
   const getCurrentElementPath = useCallback(() => {
     return findPathSafely(editor, element);
@@ -332,8 +359,8 @@ const useDragAndDrop = (params: IUseDragAndDropParams) => {
     );
   }, [dragSpec, dragSpecs, editor, element, getCurrentElementPath, readOnly]);
 
-  // 拖拽相关部分
-  const [{ isDragging }, dragConnector] = useDrag(
+  // 拖拽相关部分：接入空图禁用浏览器原生截屏，由 BlockDragLayer 统一渲染跟随卡
+  const [{ isDragging }, dragConnector, previewConnector] = useDrag(
     {
       type: EDITOR_DRAG_TYPE,
       item: () => {
@@ -341,19 +368,33 @@ const useDragAndDrop = (params: IUseDragAndDropParams) => {
         if (!dragPath) {
           return null;
         }
+        const dragElementSnapshot = Node.get(editor, dragPath) as Element;
         return {
           sourceEditor: editor,
           dragPath,
-          dragElementSnapshot: Node.get(editor, dragPath) as Element,
+          dragElementSnapshot,
+          preview: resolveDragPreview({
+            editor,
+            element: dragElementSnapshot,
+            dragSpec,
+            assembly,
+          }),
         };
+      },
+      end: () => {
+        clearActiveSideDrop(editor);
       },
       canDrag: canDragFn,
       collect: monitor => ({
         isDragging: monitor.isDragging(),
       }),
     },
-    [readOnly, element, canDragFn]
+    [readOnly, element, canDragFn, dragSpec, assembly, editor]
   );
+
+  useEffect(() => {
+    previewConnector(getEmptyImage(), { captureDraggingState: true });
+  }, [previewConnector]);
 
   // 使用 useCallback 优化 canDrop 函数
   const canDropFn = useCallback(
@@ -400,11 +441,21 @@ const useDragAndDrop = (params: IUseDragAndDropParams) => {
         dropPath && resolveSideDrop(editor, element, dropPath, item, offset, sideDropHandlers);
       if (sideMatch) {
         setDropSide(sideMatch.side);
+        setIsNoOpDrop(false);
+        sideDropSourceRef.current = item.sourceEditor;
+        setActiveSideDrop(item.sourceEditor, element, sideMatch.side);
         return;
       }
       setDropSide(null);
+      if (sideDropSourceRef.current) {
+        clearActiveSideDrop(sideDropSourceRef.current, element);
+        sideDropSourceRef.current = null;
+      }
       const before = isBeforeBlock(editor, element, offset);
-      if (before !== undefined) setIsBefore(before);
+      if (before !== undefined) {
+        setIsBefore(before);
+        setIsNoOpDrop(dropPath ? isNoOpVerticalDrop(editor, item, dropPath, before) : false);
+      }
     },
     [editor, element, getCurrentElementPath, sideDropHandlers]
   );
@@ -417,6 +468,8 @@ const useDragAndDrop = (params: IUseDragAndDropParams) => {
         return;
       }
       try {
+        clearActiveSideDrop(item.sourceEditor);
+        sideDropSourceRef.current = null;
         const dropPath = getCurrentElementPath();
         const offset = monitor.getClientOffset();
         if (!dropPath) {
@@ -441,6 +494,9 @@ const useDragAndDrop = (params: IUseDragAndDropParams) => {
         // 松手可能早于插入线的状态更新，直接使用本次落点坐标。
         const before = isBeforeBlock(editor, element, offset);
         if (before === undefined) {
+          return;
+        }
+        if (isNoOpVerticalDrop(editor, item, dropPath, before)) {
           return;
         }
 
@@ -489,6 +545,22 @@ const useDragAndDrop = (params: IUseDragAndDropParams) => {
     [canDropFn, hoverFn, dropFn]
   );
 
+  useEffect(() => {
+    if (!isOverCurrent && sideDropSourceRef.current) {
+      clearActiveSideDrop(sideDropSourceRef.current, element);
+      sideDropSourceRef.current = null;
+    }
+  }, [isOverCurrent, element]);
+
+  useEffect(() => {
+    return () => {
+      if (sideDropSourceRef.current) {
+        clearActiveSideDrop(sideDropSourceRef.current, element);
+        sideDropSourceRef.current = null;
+      }
+    };
+  }, [element]);
+
   const drag = useCallback<RefCallback<HTMLDivElement>>(
     node => {
       dragConnector(node);
@@ -511,6 +583,7 @@ const useDragAndDrop = (params: IUseDragAndDropParams) => {
     isDragging,
     isBefore,
     dropSide: isOverCurrent ? dropSide : null,
+    isNoOpDrop: isOverCurrent ? isNoOpDrop : false,
     isOverCurrent,
     canDrop,
     // 拖拽期间 monitor.canDrag() 会变为 false，手柄仍需留在 DOM 中。

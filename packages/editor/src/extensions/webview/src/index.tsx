@@ -1,4 +1,5 @@
 import { defineElement, defineExtension, type ElementRenderProps } from "@tau/editor/api";
+import { editorT } from "../../../i18n-runtime";
 import type { WebviewElement } from "./types";
 import "./augmentations";
 
@@ -19,7 +20,15 @@ const webviewExtension = defineExtension({
           {children}
         </WebviewComponent>
       ),
-      drag: true,
+      drag: {
+        self: true,
+        children: true,
+        preview: (element, editor) => ({
+          label: editorT(editor, "block.webview"),
+          text: element.url?.trim() || undefined,
+          icon: "link",
+        }),
+      },
     }),
   ],
   blockPanel: blockPanelItems,

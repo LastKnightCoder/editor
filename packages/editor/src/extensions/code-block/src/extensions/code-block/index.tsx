@@ -1,7 +1,14 @@
 import loadable from "@loadable/component";
 import React from "react";
+import type { Editor } from "slate";
 
-import { defineElement, defineExtension, type ElementRenderProps } from "@tau/editor/api";
+import {
+  defineElement,
+  defineExtension,
+  type DragPreviewData,
+  type ElementRenderProps,
+} from "@tau/editor/api";
+import { editorT } from "../../../../../i18n-runtime";
 
 import type { CodeBlockElement, CodeBlockV2Element, CodeStepElement } from "../../types";
 
@@ -15,6 +22,21 @@ import { codeBlockHighlightCommands } from "./highlightCommands";
 
 // loadable 组件走 Suspense，加载期间内核渲染保留结构的空壳
 const CodeBlock = loadable(() => import("./components/CodeBlock"));
+
+function buildCodePreview(
+  editor: Editor,
+  language: string | undefined,
+  filename: string | undefined,
+  code: string
+): DragPreviewData {
+  const trimmed = code.trim();
+  const lineCount = trimmed ? code.replace(/\r\n?/g, "\n").split("\n").length : 0;
+  const head = filename?.trim() || language?.trim() || editorT(editor, "block.code");
+  const label = lineCount
+    ? `${head} · ${editorT(editor, "core.drag.codeLines", { count: lineCount })}`
+    : head;
+  return trimmed ? { label, text: code, variant: "code", icon: "code" } : { label, icon: "code" };
+}
 
 const codeBlockExtension = defineExtension({
   id: "tau.code-block",
@@ -42,7 +64,15 @@ const codeBlockExtension = defineExtension({
           </CodeBlock>
         </React.Fragment>
       ),
-      drag: true,
+      drag: {
+        self: true,
+        children: true,
+        preview: (element, editor) => {
+          const code =
+            element.magicMove?.steps[element.magicMove.activeStep]?.code ?? element.code ?? "";
+          return buildCodePreview(editor, element.language, element.filename, code);
+        },
+      },
     }),
   ],
   blockPanel: blockPanelItems,
@@ -92,7 +122,17 @@ export const codeBlockV2Extension = defineExtension({
           {children}
         </CodeBlock>
       ),
-      drag: true,
+      drag: {
+        self: true,
+        children: true,
+        preview: (element, editor) =>
+          buildCodePreview(
+            editor,
+            element.language,
+            element.filename,
+            element.children[0]?.code ?? ""
+          ),
+      },
     }),
     codeStepElement,
   ],

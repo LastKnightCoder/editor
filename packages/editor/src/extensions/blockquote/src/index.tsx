@@ -1,5 +1,7 @@
 import "./augmentations";
+import { Node } from "slate";
 import { defineElement, defineExtension } from "@tau/editor/api";
+import { editorT } from "../../../i18n-runtime";
 
 import type { BlockquoteElement } from "./types";
 import Blockquote from "./components/Blockquote";
@@ -17,7 +19,17 @@ const blockquoteExtension = defineExtension({
       isEmpty: (element, context) => element.children.every(context.isEmpty),
       render: Blockquote,
       // 大引号与竖线都在块内左栏，手柄留在默认槽位不会重叠
-      drag: { self: true, children: true },
+      drag: {
+        self: true,
+        children: true,
+        preview: (element, editor) => {
+          const text = Node.string(element).trim();
+          const label = editorT(editor, "block.quote");
+          return text
+            ? { label, text, variant: "callout", icon: "quote" }
+            : { label, icon: "quote" };
+        },
+      },
       behaviors: blockquoteBehaviors,
       copy: ({ fullySelected }) => (fullySelected ? "keep" : "unwrap"),
     }),

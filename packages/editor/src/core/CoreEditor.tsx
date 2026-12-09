@@ -51,6 +51,7 @@ import {
 import { bindElementResources } from "./api/resources";
 import { ElementErrorBoundary, UnknownElement } from "./components/ElementGuard";
 import { BlockDragHost } from "./components/BlockDrag/BlockDragHost";
+import { BlockDragLayer } from "./components/BlockDrag/BlockDragLayer";
 import { ShowDragHandleContext } from "./components/BlockDrag/context";
 import { consoleErrorReporter } from "./services/errorReporter";
 import { applyPlugin, normalizeEditorContent, registerHotKey, Plugin } from "./utils";
@@ -743,12 +744,20 @@ const Index = memo(
                 />
                 {binding?.renderOverlay?.(overlayContainerRef)}
                 {!readonly && <CaretAffinityIndicator />}
+                {!readonly && (
+                  <BlockDragLayer
+                    containerRef={overlayContainerRef}
+                    themeKey={scope.themeKey}
+                    mode={scope.mode}
+                    themeOverridden={scope.overridden}
+                  />
+                )}
                 {/* 文件拖拽的落点指示线（与块拖拽的插入线同款；fixed 定位，位置由 dragover 直接写 style） */}
                 <div
                   ref={fileDropLineRef}
                   aria-hidden
                   style={{ display: "none" }}
-                  className="pointer-events-none fixed z-[9998] h-[2px] rounded-full bg-[var(--ed-accent-text)]"
+                  className="pointer-events-none fixed z-[9998] h-[2px] rounded-full bg-[var(--ed-accent)] before:absolute before:top-1/2 before:-left-[6px] before:size-[7px] before:-translate-y-1/2 before:rounded-full before:border-2 before:border-solid before:border-[var(--ed-accent)] before:bg-[var(--ed-bg-surface)] before:content-['']"
                 />
               </div>
               <ExtensionLayers

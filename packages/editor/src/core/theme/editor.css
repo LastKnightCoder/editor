@@ -109,6 +109,30 @@
   }
 }
 
+/* 块拖拽进行中隐藏其他块的悬停手柄，避免拖拽经过时手柄闪烁 */
+.tau-editor[data-block-dragging="true"] [data-drag-handle] {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+/* 拖拽源块原位退隐 + 左侧细竖迹（仅源块应用，目标块保持清晰） */
+.ed-block-dragging {
+  opacity: 0.3;
+}
+
+.ed-block-dragging::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--ed-text-tertiary);
+  opacity: 0.65;
+  pointer-events: none;
+}
+
 /* 玻璃菜单（右键菜单、块面板）入场 */
 @keyframes ed-menu-fade-in {
   from {

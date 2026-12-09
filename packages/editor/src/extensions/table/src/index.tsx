@@ -1,5 +1,7 @@
 import "./augmentations";
+import { Node } from "slate";
 import { defineElement, defineExtension } from "@tau/editor/api";
+import { editorT } from "../../../i18n-runtime";
 
 import type { TableElement, TableCellElement, TableRowElement } from "./types";
 
@@ -31,7 +33,28 @@ export const tableExtension = defineExtension({
         (element.children.length > 0 && element.children.every(child => child.type === "table-row"))
           ? "keep"
           : "unwrap",
-      drag: true,
+      drag: {
+        self: true,
+        children: true,
+        preview: (element, editor) => {
+          const rows = element.children.length;
+          const cols = element.children[0]?.children.length ?? 0;
+          const label =
+            rows && cols
+              ? `${editorT(editor, "block.table")} · ${editorT(editor, "core.drag.tableSize", { rows, cols })}`
+              : editorT(editor, "block.table");
+          const firstRow = (element.children[0]?.children ?? [])
+            .map(cell => Node.string(cell).trim())
+            .filter(Boolean)
+            .slice(0, 4)
+            .join(" · ");
+          return {
+            label,
+            text: firstRow || undefined,
+            icon: "table",
+          };
+        },
+      },
     }),
   ],
   blockPanel: blockPanelItems,

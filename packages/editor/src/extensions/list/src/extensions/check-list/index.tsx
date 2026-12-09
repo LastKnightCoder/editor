@@ -1,6 +1,7 @@
-import { Editor, type Element } from "slate";
+import { Editor, Node, type Element } from "slate";
 
 import { defineElement, defineExtension } from "@tau/editor/api";
+import { editorT } from "../../../../../i18n-runtime";
 
 import type { CheckListElement, CheckListItemElement } from "../../types";
 
@@ -61,6 +62,12 @@ export const checkListItemExtension = defineExtension({
         children: false,
         accepts: (dragElement: Element) => dragElement.type === "check-list-item",
         handleClassName: "-left-[1.5em] top-[0.0625em]",
+        preview: (element, editor) => {
+          const body = element.children[0] ? Node.string(element.children[0]).trim() : "";
+          return body
+            ? { text: body, icon: "checklist" }
+            : { label: editorT(editor, "block.todo"), icon: "checklist" };
+        },
       },
       behaviors: checkListItemBehaviors,
       copy: ({ fullySelected }) => (fullySelected ? "keep" : "unwrap"),

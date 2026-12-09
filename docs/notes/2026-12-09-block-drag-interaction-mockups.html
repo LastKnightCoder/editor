@@ -1,0 +1,2129 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>编辑器块拖拽 · 交互设计稿</title>
+<style>
+  :root,
+  [data-theme="paper"][data-mode="light"] {
+    color-scheme: light;
+    --tau-bg-page: #f3eee2;
+    --tau-bg-surface: #fffdf9;
+    --tau-bg-surface-hover: #f6f3ef;
+    --tau-bg-track: #e0d6c3;
+    --tau-bg-hover: rgba(67, 57, 44, 0.05);
+    --tau-bg-press: rgba(67, 57, 44, 0.09);
+    --tau-bg-selected: rgba(217, 119, 87, 0.12);
+    --tau-ink-1: #43392c;
+    --tau-ink-2: #6a5c49;
+    --tau-ink-3: #a89a85;
+    --tau-ink-inverse: #fff8ef;
+    --tau-line-1: #e9e1d2;
+    --tau-line-2: rgba(233, 225, 210, 0.55);
+    --tau-accent: hsl(22 58% 42%);
+    --tau-accent-hover: hsl(22 58% 35%);
+    --tau-accent-soft: hsla(22, 58%, 42%, 0.12);
+    --tau-accent-text: #a05236;
+    --tau-focus-ring: 0 0 0 3px rgba(217, 119, 87, 0.28);
+    --tau-ok: #61795f;
+    --tau-ok-soft: #e5ede2;
+    --tau-warn: #a38c4d;
+    --tau-warn-soft: #f6efd6;
+    --tau-danger: #b0564d;
+    --tau-danger-soft: #f6e3e0;
+    --tau-info: #5c7d99;
+    --tau-info-soft: #e2ebf3;
+    --tau-shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+    --tau-shadow-lift: 0 1px 2px rgba(120, 100, 70, 0.06), 0 6px 16px -10px rgba(120, 100, 70, 0.22);
+    --tau-shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.4);
+    --tau-shadow-paper:
+      0 0 0 1px rgba(120, 100, 70, 0.07),
+      0 2px 4px -1px rgba(120, 100, 70, 0.12),
+      0 22px 44px -18px rgba(120, 100, 70, 0.42);
+    --ed-code-bg: var(--tau-bg-surface-hover);
+  }
+
+  [data-theme="paper"][data-mode="dark"] {
+    color-scheme: dark;
+    --tau-bg-page: #221d16;
+    --tau-bg-surface: #2e2820;
+    --tau-bg-surface-hover: #39332b;
+    --tau-bg-track: #463d31;
+    --tau-bg-hover: rgba(236, 226, 208, 0.06);
+    --tau-bg-press: rgba(236, 226, 208, 0.11);
+    --tau-bg-selected: hsla(22, 62%, 65%, 0.2);
+    --tau-ink-1: #ece2d0;
+    --tau-ink-2: #a89a85;
+    --tau-ink-3: #857768;
+    --tau-ink-inverse: #241a10;
+    --tau-line-1: #3a3227;
+    --tau-line-2: rgba(58, 50, 39, 0.55);
+    --tau-accent: hsl(22 62% 65%);
+    --tau-accent-hover: hsl(22 62% 72%);
+    --tau-accent-soft: hsla(22, 62%, 65%, 0.16);
+    --tau-accent-text: hsl(22 66% 70%);
+    --tau-focus-ring: 0 0 0 3px hsla(22, 62%, 65%, 0.4);
+    --tau-ok: #8cab87;
+    --tau-ok-soft: #243023;
+    --tau-warn: #c4a458;
+    --tau-warn-soft: #302917;
+    --tau-danger: #d97e66;
+    --tau-danger-soft: #34201a;
+    --tau-info: #83aecf;
+    --tau-info-soft: #1e2a35;
+    --tau-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+    --tau-shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.26), 0 6px 16px -10px rgba(0, 0, 0, 0.52);
+    --tau-shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.68);
+    --tau-shadow-paper:
+      0 0 0 1px rgba(255, 255, 255, 0.06),
+      0 2px 4px -1px rgba(0, 0, 0, 0.4),
+      0 24px 48px -16px rgba(0, 0, 0, 0.72);
+    --ed-code-bg: var(--tau-bg-surface-hover);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--tau-bg-page);
+    color: var(--tau-ink-1);
+    font: 14px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    transition: background 180ms ease, color 180ms ease;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body.is-dragging-global {
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grabbing !important;
+  }
+  body.is-dragging-global * {
+    cursor: grabbing !important;
+  }
+
+  main {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 36px 28px 96px;
+  }
+
+  /* 顶部抬头 */
+  .topbar {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 10px;
+  }
+  h1 {
+    font-size: 22px;
+    font-weight: 650;
+    margin: 0 0 6px;
+    letter-spacing: -0.01em;
+  }
+  h2 {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 48px 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  h3 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0 0 4px;
+  }
+  p.lead {
+    color: var(--tau-ink-2);
+    margin: 0 0 24px;
+    max-width: 800px;
+  }
+  p.section-desc {
+    color: var(--tau-ink-2);
+    margin: 0 0 18px;
+    max-width: 820px;
+  }
+
+  .pill-btn {
+    all: unset;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: var(--tau-bg-surface);
+    color: var(--tau-ink-2);
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-lift);
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .pill-btn:hover {
+    background: var(--tau-bg-surface-hover);
+    color: var(--tau-ink-1);
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    background: var(--tau-accent-soft);
+    color: var(--tau-accent-text);
+  }
+  .badge.muted {
+    background: var(--tau-bg-hover);
+    color: var(--tau-ink-2);
+  }
+  .badge.danger {
+    background: var(--tau-danger-soft);
+    color: var(--tau-danger);
+  }
+
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--tau-bg-hover);
+    color: var(--tau-ink-2);
+    font: 500 11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    background: var(--tau-bg-page);
+    border: 1px solid var(--tau-line-1);
+    padding: 1px 5px;
+    border-radius: 5px;
+    color: var(--tau-ink-1);
+  }
+
+  /* 通用面板与对比网格 */
+  .grid2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+  @media (max-width: 880px) {
+    .grid2 { grid-template-columns: 1fr; }
+  }
+
+  .panel {
+    background: var(--tau-bg-surface);
+    border-radius: 14px;
+    padding: 20px 22px 22px;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-card);
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .panel-desc {
+    color: var(--tau-ink-2);
+    font-size: 13px;
+    margin: 0 0 16px;
+  }
+
+  /* =========================================================
+     第一部分：现状 Bug 解剖 vs 优化形态静态对照
+     ========================================================= */
+  .dissect-stage {
+    position: relative;
+    background: var(--tau-bg-surface);
+    border-radius: 10px;
+    padding: 20px 20px 22px 40px;
+    border: 1px solid var(--tau-line-1);
+    font-size: 14.5px;
+    line-height: 1.8;
+    color: var(--tau-ink-1);
+    overflow: hidden;
+  }
+  .dissect-p {
+    position: relative;
+    margin: 0 0 18px;
+  }
+  .dissect-p:last-child { margin-bottom: 0; }
+
+  .dissect-handle {
+    position: absolute;
+    left: -24px;
+    top: 3px;
+    width: 18px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    color: var(--tau-ink-3);
+  }
+
+  /* 现状 Bug：::before 裁切区域 */
+  .bug-before-box {
+    position: absolute;
+    left: -32px;
+    top: -5px;
+    width: 60px;
+    height: 45px;
+    border: 1.5px dashed var(--tau-danger);
+    background: color-mix(in srgb, var(--tau-danger) 7%, transparent);
+    border-radius: 3px;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+  }
+  .bug-before-box.hidden { opacity: 0; }
+  .bug-before-tag {
+    position: absolute;
+    left: 64px;
+    top: -8px;
+    white-space: nowrap;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--tau-danger);
+    background: var(--tau-danger-soft);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+
+  /* 现状 Bug：模拟 Chromium 截出的小方块幽灵 */
+  .bug-square-ghost {
+    position: absolute;
+    left: 16px;
+    top: 104px;
+    width: 64px;
+    height: 46px;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--tau-bg-surface) 84%, transparent);
+    border: 1.5px solid var(--tau-danger);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14);
+    padding: 4px 5px;
+    font-size: 14px;
+    line-height: 1.65;
+    color: color-mix(in srgb, var(--tau-ink-1) 68%, transparent);
+    pointer-events: none;
+    z-index: 4;
+  }
+  .bug-square-ghost-row {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+  }
+  .bug-square-ghost-clip {
+    margin-left: 17px;
+    white-space: nowrap;
+    line-height: 1.2;
+    opacity: 0.55;
+  }
+
+  .dissect-dim-50 { opacity: 0.48; }
+  .dissect-source-soft {
+    opacity: 0.30;
+  }
+  .dissect-source-soft::before {
+    content: "";
+    position: absolute;
+    left: -12px;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--tau-line-1);
+  }
+
+  /* 优化后静态示意：插入线 + 锚点圆环 */
+  .static-drop-line {
+    position: relative;
+    height: 2px;
+    margin: -9px 0 11px;
+    background: var(--tau-accent);
+    border-radius: 2px;
+  }
+  .static-drop-line::before {
+    content: "";
+    position: absolute;
+    left: -6px;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    transform: translateY(-50%);
+    border-radius: 50%;
+    background: var(--tau-bg-surface);
+    border: 2px solid var(--tau-accent);
+  }
+
+  .static-floating-card {
+    position: absolute;
+    right: 18px;
+    top: 112px;
+    width: 256px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: var(--tau-bg-surface);
+    border: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-float);
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    z-index: 4;
+    pointer-events: none;
+  }
+  .static-floating-card .fc-text {
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--tau-ink-1);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .legend-list {
+    margin: 14px 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--tau-ink-2);
+  }
+  .legend-list li {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .legend-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    transform: translateY(-1px);
+    background: var(--tau-accent);
+  }
+  .legend-dot.danger { background: var(--tau-danger); }
+
+  /* =========================================================
+     第二部分：交互演练场（真实可拖拽暖纸文档）
+     ========================================================= */
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .control-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .control-label {
+    font-size: 12px;
+    color: var(--tau-ink-3);
+    font-weight: 500;
+  }
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--tau-bg-surface);
+    box-shadow: 0 0 0 1px var(--tau-line-1);
+    gap: 2px;
+  }
+  .seg-btn {
+    all: unset;
+    cursor: pointer;
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: var(--tau-ink-2);
+    transition: background 140ms ease, color 140ms ease;
+    white-space: nowrap;
+  }
+  .seg-btn:hover {
+    background: var(--tau-bg-hover);
+    color: var(--tau-ink-1);
+  }
+  .seg-btn.active {
+    background: var(--tau-accent-soft);
+    color: var(--tau-accent-text);
+    font-weight: 550;
+  }
+
+  .paper-shell {
+    background: var(--tau-bg-surface);
+    border-radius: 16px;
+    box-shadow: var(--tau-shadow-paper);
+    overflow: visible;
+    position: relative;
+  }
+  .paper-sheet {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 36px 56px 40px 68px;
+    position: relative;
+  }
+  @media (max-width: 680px) {
+    .paper-sheet { padding: 24px 20px 28px 44px; }
+  }
+
+  .doc-row {
+    position: relative;
+    margin-bottom: 16px;
+  }
+  .doc-row:last-child { margin-bottom: 0; }
+
+  .doc-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px;
+    align-items: start;
+  }
+
+  /* 每个可拖块 */
+  .ed-block {
+    position: relative;
+    border-radius: 8px;
+    transition: opacity 150ms ease, background-color 220ms ease;
+  }
+
+  /* 源块淡退样式 A：柔退 + 左侧细竖迹 */
+  .ed-block.is-source-dim {
+    opacity: 0.30;
+  }
+  .ed-block.is-source-dim::before {
+    content: "";
+    position: absolute;
+    left: -10px;
+    top: 3px;
+    bottom: 3px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--tau-ink-3);
+    opacity: 0.65;
+  }
+
+  /* 源块淡退样式 B：虚线轮廓槽位 */
+  .ed-block.is-source-slot {
+    opacity: 0.35;
+    box-shadow: inset 0 0 0 1px var(--tau-line-1);
+    background: var(--tau-bg-hover);
+    outline: 1px dashed var(--tau-ink-3);
+    outline-offset: 2px;
+  }
+
+  /* 落地后的轻柔确认微光 */
+  @keyframes ed-settle {
+    0% { background-color: var(--tau-accent-soft); }
+    100% { background-color: transparent; }
+  }
+  .ed-block.just-landed {
+    animation: ed-settle 620ms ease-out;
+  }
+
+  /* 拖拽手柄：仅悬停最内层块显现；拖拽期间全局隐藏其他手柄 */
+  .drag-handle {
+    position: absolute;
+    left: -28px;
+    top: 2px;
+    width: 22px;
+    height: 24px;
+    border-radius: 6px;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--tau-ink-3);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+  }
+  /* 隐形向内桥接热区，不进入 dragPreview（因自定义浮层不截 DOM） */
+  .drag-handle::after {
+    content: "";
+    position: absolute;
+    inset: -4px -8px -4px -4px;
+  }
+  .ed-block:hover > .drag-handle,
+  .drag-handle:focus-visible,
+  .drag-handle.menu-open {
+    opacity: 1;
+  }
+  .drag-handle:hover,
+  .drag-handle.menu-open {
+    background: var(--tau-bg-hover);
+    color: var(--tau-ink-1);
+  }
+  .drag-handle:active {
+    background: var(--tau-bg-press);
+    cursor: grabbing;
+  }
+  .paper-sheet.is-dragging .drag-handle {
+    opacity: 0 !important;
+    pointer-events: none;
+  }
+
+  /* 标题手柄垂直对齐大字号 */
+  .ed-block[data-type="heading"] > .drag-handle {
+    top: 5px;
+  }
+
+  /* 上下插入线（含左端 6px 锚点圆环） */
+  .drop-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--tau-accent);
+    pointer-events: none;
+    z-index: 12;
+  }
+  .drop-line::before {
+    content: "";
+    position: absolute;
+    left: -6px;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    transform: translateY(-50%);
+    border-radius: 50%;
+    background: var(--tau-bg-surface);
+    border: 2px solid var(--tau-accent);
+  }
+  .drop-line.before { top: -9px; }
+  .drop-line.after { bottom: -9px; }
+
+  /* 左右分栏竖向指示线 + 柔和边缘提示 */
+  .side-drop-line {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 3px;
+    border-radius: 99px;
+    background: var(--tau-accent);
+    pointer-events: none;
+    z-index: 12;
+  }
+  .side-drop-line.left { left: -11px; }
+  .side-drop-line.right { right: -11px; }
+
+  .side-drop-wash {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 16%;
+    min-width: 28px;
+    max-width: 64px;
+    pointer-events: none;
+    z-index: 2;
+    border-radius: 6px;
+  }
+  .side-drop-wash.left {
+    left: 0;
+    background: linear-gradient(90deg, var(--tau-accent-soft), transparent);
+  }
+  .side-drop-wash.right {
+    right: 0;
+    background: linear-gradient(270deg, var(--tau-accent-soft), transparent);
+  }
+
+  /* 块内容排版（真实还原暖纸编辑器） */
+  .blk-heading {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 650;
+    line-height: 1.45;
+    letter-spacing: -0.01em;
+    color: var(--tau-ink-1);
+  }
+  .blk-paragraph {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--tau-ink-1);
+  }
+  .blk-callout {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--tau-warn-soft);
+    box-shadow: inset 3px 0 0 var(--tau-warn);
+    font-size: 14.5px;
+    line-height: 1.72;
+    color: var(--tau-ink-1);
+  }
+  .blk-callout-ic {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    margin-top: 2px;
+    color: var(--tau-warn);
+  }
+  .blk-checklist {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 15px;
+    line-height: 1.75;
+    color: var(--tau-ink-1);
+  }
+  .blk-checklist input {
+    margin-top: 6px;
+    width: 15px;
+    height: 15px;
+    accent-color: var(--tau-accent);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .blk-checklist.done span {
+    text-decoration: line-through;
+    color: var(--tau-ink-3);
+  }
+  .blk-image {
+    border-radius: 10px;
+    border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-page);
+    overflow: hidden;
+  }
+  .blk-image-canvas {
+    padding: 14px 18px 10px;
+  }
+  .blk-image-caption {
+    padding: 7px 14px;
+    border-top: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-surface);
+    font-size: 12px;
+    color: var(--tau-ink-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .blk-code {
+    border-radius: 10px;
+    background: var(--ed-code-bg);
+    box-shadow: inset 0 0 0 1px var(--tau-line-1);
+    overflow: hidden;
+  }
+  .blk-code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--tau-line-2);
+    font-size: 11.5px;
+    color: var(--tau-ink-3);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .blk-code pre {
+    margin: 0;
+    padding: 12px 14px;
+    font: 12.5px/1.62 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--tau-ink-1);
+    overflow-x: auto;
+  }
+  .tok-k { color: var(--tau-accent-text); font-weight: 500; }
+  .tok-c { color: var(--tau-ink-3); }
+  .tok-n { color: var(--tau-info); }
+  .tok-s { color: var(--tau-ok); }
+
+  /* 轻点手柄弹出的迷你块菜单 */
+  .handle-menu {
+    position: fixed;
+    z-index: 60;
+    width: 176px;
+    padding: 5px;
+    border-radius: 10px;
+    background: var(--tau-bg-surface);
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-float);
+    display: none;
+  }
+  .handle-menu.open { display: block; }
+  .handle-menu-item {
+    all: unset;
+    box-sizing: border-box;
+    width: 100%;
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: var(--tau-ink-1);
+    cursor: pointer;
+  }
+  .handle-menu-item:hover { background: var(--tau-bg-hover); }
+  .handle-menu-item.danger { color: var(--tau-danger); }
+  .handle-menu-item.danger:hover { background: var(--tau-danger-soft); }
+  .handle-menu-sep {
+    height: 1px;
+    background: var(--tau-line-2);
+    margin: 4px 6px;
+  }
+
+  /* 演练场底部状态条 */
+  .stage-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 20px;
+    border-top: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-surface-hover);
+    border-radius: 0 0 16px 16px;
+    font-size: 12px;
+    color: var(--tau-ink-2);
+  }
+  .status-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--tau-ink-3);
+    transition: background 140ms ease;
+  }
+  .status-dot.active { background: var(--tau-accent); }
+  .status-hints {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--tau-ink-3);
+  }
+
+  /* =========================================================
+     实时拖拽浮层（方案 A / B / C）
+     ========================================================= */
+  #dragLayer {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 9999;
+    pointer-events: none;
+    will-change: transform;
+    display: none;
+  }
+  #dragLayer.visible { display: block; }
+
+  /* 方案 A：实体暖纸跟随卡片 */
+  .preview-card {
+    width: 320px;
+    max-width: min(340px, 72vw);
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--tau-bg-surface);
+    border: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-float);
+    color: var(--tau-ink-1);
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+  }
+  .preview-card.is-side {
+    border-color: color-mix(in srgb, var(--tau-accent) 45%, var(--tau-line-1));
+  }
+  .preview-grip {
+    flex-shrink: 0;
+    width: 18px;
+    height: 20px;
+    margin-top: 1px;
+    display: grid;
+    place-items: center;
+    color: var(--tau-ink-3);
+  }
+  .preview-body {
+    min-width: 0;
+    flex: 1;
+  }
+  .preview-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 3px;
+  }
+  .preview-type-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--tau-ink-3);
+  }
+  .preview-mode-chip {
+    font-size: 10.5px;
+    font-weight: 550;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--tau-accent-soft);
+    color: var(--tau-accent-text);
+  }
+  .preview-text-clamp {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--tau-ink-1);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .preview-text-clamp.is-heading {
+    font-size: 14px;
+    font-weight: 650;
+    -webkit-line-clamp: 1;
+  }
+  .preview-code-mini {
+    margin-top: 2px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: var(--ed-code-bg);
+    border: 1px solid var(--tau-line-2);
+    font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--tau-ink-2);
+    white-space: pre;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .preview-callout-mini {
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--tau-warn-soft);
+    box-shadow: inset 2.5px 0 0 var(--tau-warn);
+    font-size: 12.5px;
+    line-height: 1.48;
+    color: var(--tau-ink-1);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .preview-media-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .preview-thumb {
+    width: 48px;
+    height: 36px;
+    border-radius: 6px;
+    border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-page);
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+  }
+  .preview-media-title {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--tau-ink-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .preview-media-sub {
+    font-size: 11px;
+    color: var(--tau-ink-3);
+  }
+
+  /* 方案 B：紧凑单行胶囊 */
+  .preview-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    max-width: 268px;
+    padding: 0 12px 0 9px;
+    border-radius: 9px;
+    background: var(--tau-bg-surface);
+    border: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-float);
+    color: var(--tau-ink-1);
+    font-size: 12.5px;
+  }
+  .preview-pill.is-side {
+    border-color: color-mix(in srgb, var(--tau-accent) 45%, var(--tau-line-1));
+  }
+  .preview-pill-ic {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: var(--tau-bg-hover);
+    color: var(--tau-ink-2);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .preview-pill-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 方案 C：原生整块半透明拖影（对照组） */
+  .preview-native-clone {
+    opacity: 0.60;
+    filter: drop-shadow(0 8px 18px rgba(67, 57, 44, 0.16));
+    background: color-mix(in srgb, var(--tau-bg-surface) 75%, transparent);
+    border-radius: 8px;
+    padding: 4px 6px;
+  }
+
+  /* =========================================================
+     第三部分：全块型预览卡规格矩阵
+     ========================================================= */
+  .matrix-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 820px) {
+    .matrix-grid { grid-template-columns: 1fr; }
+  }
+  .specimen {
+    background: var(--tau-bg-surface);
+    border-radius: 12px;
+    padding: 16px 18px;
+    box-shadow: 0 0 0 1px var(--tau-line-1);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .specimen-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .specimen-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--tau-ink-1);
+  }
+  .specimen-rule {
+    font-size: 11.5px;
+    color: var(--tau-ink-3);
+  }
+  .specimen-stage {
+    padding: 14px;
+    border-radius: 9px;
+    background: var(--tau-bg-page);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .specimen-stage .preview-card {
+    width: 100%;
+    max-width: 100%;
+    box-shadow: var(--tau-shadow-lift);
+  }
+  .specimen-stage .preview-pill {
+    box-shadow: var(--tau-shadow-lift);
+  }
+
+  /* =========================================================
+     第四部分：决策与架构表格
+     ========================================================= */
+  .summary-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--tau-bg-surface);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-card);
+    font-size: 13px;
+  }
+  .summary-table th,
+  .summary-table td {
+    text-align: left;
+    padding: 12px 15px;
+    border-bottom: 1px solid var(--tau-line-2);
+    vertical-align: top;
+  }
+  .summary-table tr:last-child td { border-bottom: 0; }
+  .summary-table th {
+    background: var(--tau-bg-surface-hover);
+    color: var(--tau-ink-2);
+    font-weight: 600;
+    font-size: 12.5px;
+  }
+  .summary-table td { color: var(--tau-ink-1); }
+  .summary-table td.muted { color: var(--tau-ink-2); }
+</style>
+</head>
+<body>
+<main>
+  <header class="topbar">
+    <div>
+      <h1>编辑器块拖拽 · 交互设计稿</h1>
+      <p class="lead">
+        定位现网「拖出小方块」的真实根因，对比三种主流跟随预览形态，并提供可直接上手拖拽的暖纸演练场（含上下重排与左右 16% 边缘分栏）。
+      </p>
+    </div>
+    <button id="themeToggle" class="pill-btn" type="button">☀ 浅色暖纸 / 切换深色</button>
+  </header>
+
+  <!-- ==================== 一、问题剖析 ==================== -->
+  <h2>一、为什么会拖出一个方块？</h2>
+  <p class="section-desc">
+    检查 <code>useDragAndDrop.ts</code> 与 <code>BlockDrag/index.tsx</code> 可见两处直接问题：其一，<code>useDrag</code> 未接入 <code>dragPreview</code>，Chromium 默认对 <code>&lt;DragHandle&gt;</code> 及其向四周外扩的 <code>::before</code> 隐形热区（共 <code>3.75em × 2.8em</code>）直接截屏，把正文开头截成了一块 60×45px 的半透明方片；其二，<code>BlockDragHost</code> 把 <code>isDragging || dropActive</code> 一起变淡，导致拖经的目标块也跟着发灰。
+  </p>
+
+  <section class="grid2">
+    <!-- 左：现状 Bug -->
+    <div class="panel">
+      <div class="panel-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <h3>现状（问题复现）</h3>
+          <span class="badge danger">原生截屏裁切</span>
+        </div>
+        <button id="toggleBeforeBox" class="pill-btn" style="height:26px;font-size:11.5px;" type="button">隐藏 ::before 边界</button>
+      </div>
+      <p class="panel-desc">手柄向右延伸 <code>-right-[2em]</code> 覆盖到正文前两个字，浏览器拖影正好切出一块方块。</p>
+
+      <div class="dissect-stage">
+        <p class="dissect-p">经济发展创造的财富如何惠及普通人？有一种流传很广的回答，就是涓滴理论，也叫做涓滴经济学。</p>
+
+        <p class="dissect-p">
+          <span class="dissect-handle" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>
+          </span>
+          <span id="beforeDebugBox" class="bug-before-box">
+            <span class="bug-before-tag">::before 热区 3.75em × 2.8em</span>
+          </span>
+          <span class="dissect-dim-50">它的核心主张是让大企业和富人受利（减税、放宽准入、放松监管），然后财富就能像水滴一样自上而下滴落到普通人身上，富人投资更多，进而创造就业、带动工资上涨，让普通人也能受益。</span>
+        </p>
+
+        <p class="dissect-p dissect-dim-50">支持者认为，即使分配比例不变，只要蛋糕做大了，底层拿到的绝对收益也是增加的。</p>
+
+        <!-- 模拟截出来的方块鬼影 -->
+        <div class="bug-square-ghost" aria-hidden="true">
+          <div class="bug-square-ghost-row">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" style="flex-shrink:0"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>
+            <span>它的</span>
+          </div>
+          <div class="bug-square-ghost-clip">造就</div>
+        </div>
+      </div>
+
+      <ul class="legend-list">
+        <li><span class="legend-dot danger"></span><span><strong>方块鬼影：</strong>未关原生拖影，手柄热区硬生生切下「⋮⋮ 它的 + 半行残字」。</span></li>
+        <li><span class="legend-dot danger"></span><span><strong>目标块误灰：</strong>下方目标段落也触发了 <code>opacity: 0.5</code>，分不清谁在被拖。</span></li>
+        <li><span class="legend-dot danger"></span><span><strong>缺少手柄状态：</strong>光标仍是 <code>pointer</code>，拖拽时其他块的手柄还会随悬停闪烁。</span></li>
+      </ul>
+    </div>
+
+    <!-- 右：优化后 -->
+    <div class="panel">
+      <div class="panel-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <h3>优化方案（推荐 · 纸片跟随卡）</h3>
+          <span class="badge">四要素协同</span>
+        </div>
+      </div>
+      <p class="panel-desc">关闭浏览器原生拖影，改由自定义浮层渲染不透明暖纸跟随卡；目标块保持清晰，落点线居中带锚点。</p>
+
+      <div class="dissect-stage">
+        <p class="dissect-p">经济发展创造的财富如何惠及普通人？有一种流传很广的回答，就是涓滴理论，也叫做涓滴经济学。</p>
+
+        <p class="dissect-p dissect-source-soft">它的核心主张是让大企业和富人受利（减税、放宽准入、放松监管），然后财富就能像水滴一样自上而下滴落到普通人身上，富人投资更多，进而创造就业、带动工资上涨，让普通人也能受益。</p>
+
+        <p class="dissect-p" style="margin-bottom:18px;">支持者认为，即使分配比例不变，只要蛋糕做大了，底层拿到的绝对收益也是增加的。</p>
+
+        <div class="static-drop-line" aria-hidden="true"></div>
+
+        <!-- 实体暖纸微缩卡 -->
+        <div class="static-floating-card" aria-hidden="true">
+          <span class="preview-grip">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>
+          </span>
+          <span class="fc-text">它的核心主张是让大企业和富人受利（减税、放宽准入、放松监管），然后财富就能像水滴一样…</span>
+        </div>
+      </div>
+
+      <ul class="legend-list">
+        <li><span class="legend-dot"></span><span><strong>实体暖纸卡：</strong>不透明纸面 + 1px 细边 + 浮层阴影，文字最多 2 行，长块/大图绝不遮挡视野。</span></li>
+        <li><span class="legend-dot"></span><span><strong>源块轻退、目标清晰：</strong>仅源块退至 30% 并留细竖迹；目标块始终 100% 锐利可读。</span></li>
+        <li><span class="legend-dot"></span><span><strong>锚点落点线：</strong>2px 陶土橙线 + 左端 6px 中空圆环，精准落在块间距中线；左右边缘切换竖向分栏线。</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ==================== 二、可拖拽交互演练场 ==================== -->
+  <h2>二、交互演练场（可直接上手拖拽）</h2>
+  <p class="section-desc">
+    悬停任意块左侧 <code>⋮⋮</code> 手柄后按住拖动，实时对比三种跟随预览形态。拖到其他块<strong>上下半区</strong>可重排，拖到其他块<strong>左右 16% 边缘</strong>可并排成双栏，拖回原位自动抑制无效落点线；轻点手柄不移动则弹出块菜单。
+  </p>
+
+  <div class="controls-bar">
+    <div class="control-group">
+      <span class="control-label">跟随预览</span>
+      <div class="seg" id="previewStyleSeg" role="radiogroup" aria-label="跟随预览样式">
+        <button class="seg-btn active" data-preview="card" type="button">方案 A · 纸片跟随卡（推荐）</button>
+        <button class="seg-btn" data-preview="pill" type="button">方案 B · 紧凑类型胶囊</button>
+        <button class="seg-btn" data-preview="native" type="button">方案 C · 原生整块拖影（对照）</button>
+      </div>
+    </div>
+
+    <div class="control-group">
+      <span class="control-label">源块占位</span>
+      <div class="seg" id="sourceStyleSeg" role="radiogroup" aria-label="源块占位样式">
+        <button class="seg-btn active" data-source="dim" type="button">淡退 + 细竖迹</button>
+        <button class="seg-btn" data-source="slot" type="button">虚线轮廓槽位</button>
+      </div>
+      <button id="resetDocBtn" class="pill-btn" type="button">重置文档</button>
+    </div>
+  </div>
+
+  <section class="paper-shell">
+    <div id="paperSheet" class="paper-sheet"></div>
+    <div class="stage-status">
+      <div class="status-live">
+        <span id="statusDot" class="status-dot"></span>
+        <span id="statusText">待机 · 悬停左侧 ⋮⋮ 手柄拖动手感，或拖到块左右边缘体验分栏</span>
+      </div>
+      <div class="status-hints">
+        <span>轻点 <code>⋮⋮</code> 块菜单</span>
+        <span>拖动中 <span class="kbd">Esc</span> 取消</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 三、全块型预览规格 ==================== -->
+  <h2>三、全块型跟随预览规格（方案 A vs 方案 B）</h2>
+  <p class="section-desc">
+    不同块高度跨度很大（从 1 行段落到 30 行代码或整张长图）。自定义跟随层按块类型提取真实内容摘要，统一限制最大宽度与高度，既保留「拎起这块内容」的辨识度，又避免遮住下方落点。
+  </p>
+
+  <section class="matrix-grid">
+    <!-- 1. 长段落 -->
+    <div class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">正文段落（长段截断）</span>
+        <span class="specimen-rule">最多 2 行 · 宽度上限 320px</span>
+      </div>
+      <div class="specimen-stage">
+        <div class="preview-card">
+          <span class="preview-grip"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg></span>
+          <div class="preview-body">
+            <div class="preview-text-clamp">它的核心主张是让大企业和富人受利（减税、放宽准入、放松监管），然后财富就能像水滴一样自上而下滴落到普通人身上…</div>
+          </div>
+        </div>
+        <div class="preview-pill">
+          <span class="preview-pill-ic"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4h10M3 8h10M3 12h6"/></svg></span>
+          <span class="preview-pill-label">它的核心主张是让大企业和富人受利（减税、放宽准入…</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. 标题 -->
+    <div class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">标题块（H1 – H6）</span>
+        <span class="specimen-rule">保留级别标 + 粗体单行</span>
+      </div>
+      <div class="specimen-stage">
+        <div class="preview-card">
+          <span class="preview-grip"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg></span>
+          <div class="preview-body">
+            <div class="preview-meta-row"><span class="preview-type-tag">H2 标题</span></div>
+            <div class="preview-text-clamp is-heading">涓滴理论与财富分配</div>
+          </div>
+        </div>
+        <div class="preview-pill">
+          <span class="preview-pill-ic" style="font-size:10px;font-weight:700;">H2</span>
+          <span class="preview-pill-label" style="font-weight:600;">涓滴理论与财富分配</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. 代码块 -->
+    <div class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">代码块（多行折叠）</span>
+        <span class="specimen-rule">语言标签 + 行数 + 首 2 行等宽</span>
+      </div>
+      <div class="specimen-stage">
+        <div class="preview-card">
+          <span class="preview-grip"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg></span>
+          <div class="preview-body">
+            <div class="preview-meta-row"><span class="preview-type-tag">TypeScript · 7 行</span></div>
+            <div class="preview-code-mini">export function gini(incomes: number[]) {
+  const sorted = [...incomes].sort((a, b) => a - b);</div>
+          </div>
+        </div>
+        <div class="preview-pill">
+          <span class="preview-pill-ic"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></svg></span>
+          <span class="preview-pill-label">TypeScript · 7 行代码</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. 图片 / 音视频 -->
+    <div class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">图片 / 媒体块</span>
+        <span class="specimen-rule">真实微缩图（无图退图标）+ 说明/文件名</span>
+      </div>
+      <div class="specimen-stage">
+        <div class="preview-card">
+          <span class="preview-grip"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg></span>
+          <div class="preview-body">
+            <div class="preview-media-row">
+              <div class="preview-thumb">
+                <svg width="42" height="28" viewBox="0 0 42 28" fill="none">
+                  <rect x="4" y="14" width="6" height="10" rx="1.5" fill="var(--tau-accent)" opacity="0.85"/>
+                  <rect x="13" y="8" width="6" height="16" rx="1.5" fill="var(--tau-info)" opacity="0.8"/>
+                  <rect x="22" y="11" width="6" height="13" rx="1.5" fill="var(--tau-ok)" opacity="0.8"/>
+                  <rect x="31" y="5" width="6" height="19" rx="1.5" fill="var(--tau-warn)" opacity="0.85"/>
+                </svg>
+              </div>
+              <div style="min-width:0;flex:1;">
+                <div class="preview-media-title">图 1：减税后资本流向分布示意</div>
+                <div class="preview-media-sub">图片 · 1280 × 720</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="preview-pill">
+          <span class="preview-pill-ic"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="5.5" cy="6.5" r="1"/><path d="m3 12 3.5-3.5L9 11l2-2 2 2"/></svg></span>
+          <span class="preview-pill-label">图 1：减税后资本流向分布示意</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. 提示块 / 引用 -->
+    <div class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">提示块 / 引用块</span>
+        <span class="specimen-rule">保留左侧语义色条 + 2 行摘录</span>
+      </div>
+      <div class="specimen-stage">
+        <div class="preview-card">
+          <span class="preview-grip"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg></span>
+          <div class="preview-body">
+            <div class="preview-callout-mini">关键检验：富人获得的减税和收益是否真的会转化为投资和就业，而不是被用于金融投机…</div>
+          </div>
+        </div>
+        <div class="preview-pill">
+          <span class="preview-pill-ic" style="color:var(--tau-warn);background:var(--tau-warn-soft);"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.5v3M8 10.7h.01"/></svg></span>
+          <span class="preview-pill-label">关键检验：富人获得的减税和收益是否真的…</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. 表格 / 待办 / 公式 -->
+    <div class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">表格与结构化块</span>
+        <span class="specimen-rule">维度标签 + 首行内容，绝不整表截屏</span>
+      </div>
+      <div class="specimen-stage">
+        <div class="preview-card">
+          <span class="preview-grip"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg></span>
+          <div class="preview-body">
+            <div class="preview-meta-row"><span class="preview-type-tag">表格 · 4 行 × 3 列</span></div>
+            <div class="preview-text-clamp">时期 · 最高边际税率 · 顶层 1% 收入占比</div>
+          </div>
+        </div>
+        <div class="preview-pill">
+          <span class="preview-pill-ic"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6.5h11M7.5 6.5V13"/></svg></span>
+          <span class="preview-pill-label">表格 · 4 行 × 3 列</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 四、方案对比与技术落地 ==================== -->
+  <h2>四、方案对比与落地清单</h2>
+  <p class="section-desc">
+    三种预览方案中，<strong>方案 A（实体暖纸跟随卡）</strong>最契合暖纸设计语言（「悬浮层不透明、内容要真、轻与稳」），且在长段落、代码块、大图场景下依然通透可控；如偏爱更极致的无遮挡体验可选<strong>方案 B（紧凑胶囊）</strong>。确认方向后即可在 <code>packages/editor</code> 内收口落地，不影响现有 <code>react-dnd</code> 跨编辑器移动与分栏协议。
+  </p>
+
+  <table class="summary-table">
+    <thead>
+      <tr>
+        <th style="width:20%;">方案 / 模块</th>
+        <th style="width:28%;">视觉与交互表现</th>
+        <th style="width:26%;">优势</th>
+        <th style="width:26%;">权衡 / 改动点</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>方案 A · 纸片跟随卡</strong><br><span class="badge" style="margin-top:4px;">推荐</span></td>
+        <td class="muted">不透明暖纸卡（最大宽 320px，文字最多 2 行、代码首 2 行、图片微缩图），左带 <code>⋮⋮</code> 抓手；拖入左右 16% 边缘时右侧浮出「并排分栏」微标。</td>
+        <td class="muted">与暖纸设计语言完全统一；不透明浮层无鬼影感；有实体感又不挡下方落点；沉浸写作 <code>zoom</code> 坐标可控。</td>
+        <td class="muted">需为各块类型写一层轻量的摘要提取器（有通用文本兜底，未注册类型自动回退首行纯文本）。</td>
+      </tr>
+      <tr>
+        <td><strong>方案 B · 紧凑类型胶囊</strong></td>
+        <td class="muted">统一 34px 单行暖纸胶囊（类型图标 + 单行截断标题/首句，最大宽 268px）。</td>
+        <td class="muted">遮挡面积最小、各类块高度完全一致、实现更轻。</td>
+        <td class="muted">对图片/提示块/长段落的视觉实体感弱于方案 A。</td>
+      </tr>
+      <tr>
+        <td><strong>方案 C · 原生整块拖影</strong><br><span class="badge muted" style="margin-top:4px;">不推荐</span></td>
+        <td class="muted">直接把 <code>dragPreview</code> 绑到块内容 DOM，沿用浏览器原生截屏。</td>
+        <td class="muted">改动量最小（仅换 ref 绑定）。</td>
+        <td class="muted">浏览器强加半透明鬼影（与偏好冲突）；拖大图/长代码会遮住半屏；macOS / Windows 渲染不统一。</td>
+      </tr>
+      <tr>
+        <td><strong>配套必改项</strong><br><span class="badge muted" style="margin-top:4px;">无论 A/B 均包含</span></td>
+        <td class="muted">
+          1. <code>useDragAndDrop</code> 接入 <code>getEmptyImage()</code> 禁用原生截屏。<br>
+          2. <code>BlockDragHost</code> 去掉 <code>dropActive</code> 触发的误灰，仅源块退至 30%。<br>
+          3. <code>DragHandle</code> 改 <code>cursor-grab / grabbing</code> + 悬停轻底，拖拽中隐藏全局其他手柄。<br>
+          4. <code>DropIndicator</code> 升级 2px 线 + 左端 6px 锚点圆环，抑制原位无意义落点线。
+        </td>
+        <td class="muted">彻底根除方块鬼影、目标误灰、手柄闪烁三大痛点；保留现有 <code>react-dnd</code>、跨编辑器移动、<code>columns</code> 边缘分栏与 <code>currentCSSZoom</code> 适配。</td>
+        <td class="muted">改动集中在 <code>packages/editor/src/core/components/BlockDrag/</code>、<code>useDragAndDrop.ts</code> 与 <code>editor.css</code>，不改动文档数据模型。</td>
+      </tr>
+    </tbody>
+  </table>
+</main>
+
+<!-- 轻点手柄菜单 -->
+<div id="handleMenu" class="handle-menu" role="menu">
+  <button class="handle-menu-item" data-act="duplicate" type="button"><span>复制该块</span><span class="kbd">⌘D</span></button>
+  <button class="handle-menu-item" data-act="moveUp" type="button"><span>上移一层</span><span class="kbd">⌥↑</span></button>
+  <button class="handle-menu-item" data-act="moveDown" type="button"><span>下移一层</span><span class="kbd">⌥↓</span></button>
+  <div class="handle-menu-sep"></div>
+  <button class="handle-menu-item danger" data-act="delete" type="button"><span>删除</span><span class="kbd">⌫</span></button>
+</div>
+
+<!-- 实时拖拽浮层 -->
+<div id="dragLayer" aria-hidden="true"></div>
+
+<script>
+(() => {
+  // ===== 主题切换 =====
+  const html = document.documentElement;
+  const themeToggle = document.getElementById("themeToggle");
+  themeToggle.addEventListener("click", () => {
+    const dark = html.dataset.mode === "dark";
+    html.dataset.mode = dark ? "light" : "dark";
+    themeToggle.textContent = dark ? "☀ 浅色暖纸 / 切换深色" : "☾ 深色烛光 / 切换浅色";
+  });
+
+  // ===== 现状 ::before 边界开关 =====
+  const toggleBeforeBox = document.getElementById("toggleBeforeBox");
+  const beforeDebugBox = document.getElementById("beforeDebugBox");
+  let showBefore = true;
+  toggleBeforeBox.addEventListener("click", () => {
+    showBefore = !showBefore;
+    beforeDebugBox.classList.toggle("hidden", !showBefore);
+    toggleBeforeBox.textContent = showBefore ? "隐藏 ::before 边界" : "显示 ::before 边界";
+  });
+
+  // ===== 初始文档数据（复用截图原文 + 丰富块型） =====
+  const INITIAL_ROWS = () => [
+    {
+      kind: "single",
+      block: {
+        id: "h1",
+        type: "heading",
+        level: 2,
+        text: "涓滴理论与财富分配",
+      },
+    },
+    {
+      kind: "single",
+      block: {
+        id: "p1",
+        type: "paragraph",
+        text: "经济发展创造的财富如何惠及普通人？有一种流传很广的回答，就是涓滴理论，也叫做涓滴经济学。",
+      },
+    },
+    {
+      kind: "single",
+      block: {
+        id: "p2",
+        type: "paragraph",
+        text: "它的核心主张是让大企业和富人受利（减税、放宽准入、放松监管），然后财富就能像水滴一样自上而下滴落到普通人身上，富人投资更多，进而创造就业、带动工资上涨，让普通人也能受益。",
+      },
+    },
+    {
+      kind: "single",
+      block: {
+        id: "p3",
+        type: "paragraph",
+        text: "支持者认为，即使分配比例不变，只要蛋糕做大了，底层拿到的绝对收益也是增加的。",
+      },
+    },
+    {
+      kind: "single",
+      block: {
+        id: "c1",
+        type: "callout",
+        text: "关键检验：富人获得的减税和收益是否真的会转化为投资和就业，而不是被用于金融投机、股票回购或海外转移。不少研究发现，给富人减税对经济增长的拉动很有限，反而拉大了贫富差距。",
+      },
+    },
+    {
+      kind: "single",
+      block: {
+        id: "chk1",
+        type: "checklist",
+        checked: false,
+        text: "核对 1980–2020 年经合组织国家最高边际税率与基尼系数实证对照表",
+      },
+    },
+    {
+      kind: "single",
+      block: {
+        id: "img1",
+        type: "image",
+        caption: "图 1：减税后资本流向分布示意.png",
+        meta: "1280 × 720",
+      },
+    },
+    {
+      kind: "single",
+      block: {
+        id: "code1",
+        type: "code",
+        lang: "TypeScript",
+        lines: 7,
+        code: `export function gini(incomes: number[]): number {\n  const sorted = [...incomes].sort((a, b) => a - b);\n  const n = sorted.length;\n  const sum = sorted.reduce((acc, v) => acc + v, 0);\n  if (!n || sum === 0) return 0;\n  const weighted = sorted.reduce((acc, v, i) => acc + (2 * (i + 1) - n - 1) * v, 0);\n  return weighted / (n * sum);\n}`,
+      },
+    },
+  ];
+
+  let rows = INITIAL_ROWS();
+  let previewMode = "card"; // 'card' | 'pill' | 'native'
+  let sourceStyle = "dim";  // 'dim' | 'slot'
+  let lastLandedId = null;
+  let menuBlockId = null;
+
+  const sheet = document.getElementById("paperSheet");
+  const dragLayer = document.getElementById("dragLayer");
+  const statusDot = document.getElementById("statusDot");
+  const statusText = document.getElementById("statusText");
+  const handleMenu = document.getElementById("handleMenu");
+
+  // ===== 图标 SVG =====
+  const GRIP_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="3.5" r="1.25"/><circle cx="10.5" cy="3.5" r="1.25"/><circle cx="5.5" cy="8" r="1.25"/><circle cx="10.5" cy="8" r="1.25"/><circle cx="5.5" cy="12.5" r="1.25"/><circle cx="10.5" cy="12.5" r="1.25"/></svg>`;
+
+  const TYPE_ICON = {
+    heading: `<span style="font-size:10px;font-weight:700;">H2</span>`,
+    paragraph: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4h10M3 8h10M3 12h6"/></svg>`,
+    callout: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.5v3M8 10.7h.01"/></svg>`,
+    checklist: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="m5.5 8.2 1.8 1.8 3.5-3.8"/></svg>`,
+    image: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="5.5" cy="6.5" r="1"/><path d="m3 12 3.5-3.5L9 11l2-2 2 2"/></svg>`,
+    code: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></svg>`,
+  };
+
+  function esc(str) {
+    return String(str)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;");
+  }
+
+  function shortLabel(block) {
+    if (block.type === "image") return block.caption;
+    if (block.type === "code") return `${block.lang} · ${block.lines} 行代码`;
+    const s = block.text.trim();
+    return s.length > 22 ? s.slice(0, 22) + "…" : s;
+  }
+
+  function highlightCode(src) {
+    return esc(src)
+      .replace(/\b(export|function|const|if|return)\b/g, '<span class="tok-k">$1</span>')
+      .replace(/\b(number)\b/g, '<span class="tok-n">$1</span>');
+  }
+
+  function renderBlockInner(block) {
+    switch (block.type) {
+      case "heading":
+        return `<h3 class="blk-heading">${esc(block.text)}</h3>`;
+      case "paragraph":
+        return `<p class="blk-paragraph">${esc(block.text)}</p>`;
+      case "callout":
+        return `<div class="blk-callout">
+          <svg class="blk-callout-ic" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="9" r="7"/><path d="M9 6v3.5M9 12.2h.01"/></svg>
+          <div>${esc(block.text)}</div>
+        </div>`;
+      case "checklist":
+        return `<label class="blk-checklist ${block.checked ? "done" : ""}">
+          <input type="checkbox" data-check-id="${block.id}" ${block.checked ? "checked" : ""} />
+          <span>${esc(block.text)}</span>
+        </label>`;
+      case "image":
+        return `<div class="blk-image">
+          <div class="blk-image-canvas">
+            <svg width="100%" height="122" viewBox="0 0 560 122" fill="none" style="display:block;">
+              <line x1="20" y1="102" x2="540" y2="102" stroke="var(--tau-line-1)" stroke-width="1.2"/>
+              <line x1="20" y1="62" x2="540" y2="62" stroke="var(--tau-line-2)" stroke-dasharray="4 4"/>
+              <line x1="20" y1="22" x2="540" y2="22" stroke="var(--tau-line-2)" stroke-dasharray="4 4"/>
+              <rect x="46" y="28" width="84" height="74" rx="5" fill="var(--tau-accent)" opacity="0.82"/>
+              <rect x="172" y="42" width="84" height="60" rx="5" fill="var(--tau-warn)" opacity="0.82"/>
+              <rect x="298" y="64" width="84" height="38" rx="5" fill="var(--tau-info)" opacity="0.8"/>
+              <rect x="424" y="80" width="84" height="22" rx="5" fill="var(--tau-ok)" opacity="0.8"/>
+              <text x="88" y="20" text-anchor="middle" font-size="11" fill="var(--tau-ink-2)">股票回购 42%</text>
+              <text x="214" y="34" text-anchor="middle" font-size="11" fill="var(--tau-ink-2)">金融资产 31%</text>
+              <text x="340" y="56" text-anchor="middle" font-size="11" fill="var(--tau-ink-2)">资本开支 18%</text>
+              <text x="466" y="72" text-anchor="middle" font-size="11" fill="var(--tau-ink-2)">工资增长 9%</text>
+            </svg>
+          </div>
+          <div class="blk-image-caption">
+            <span>${esc(block.caption)}</span>
+            <span style="color:var(--tau-ink-3);">${esc(block.meta)}</span>
+          </div>
+        </div>`;
+      case "code":
+        return `<div class="blk-code">
+          <div class="blk-code-head">
+            <span>${esc(block.lang)}</span>
+            <span>giniCoefficient.ts</span>
+          </div>
+          <pre><code>${highlightCode(block.code)}</code></pre>
+        </div>`;
+    }
+  }
+
+  function renderBlockHTML(block, rowIndex, colIndex) {
+    const isSource = drag && drag.active && drag.blockId === block.id;
+    const srcCls = isSource ? (sourceStyle === "slot" ? "is-source-slot" : "is-source-dim") : "";
+    const landCls = lastLandedId === block.id ? "just-landed" : "";
+    const menuOpenCls = menuBlockId === block.id ? "menu-open" : "";
+    return `
+      <div class="ed-block ${srcCls} ${landCls}"
+           data-block-id="${block.id}"
+           data-type="${block.type}"
+           data-row="${rowIndex}"
+           data-col="${colIndex === null ? "" : colIndex}">
+        <button class="drag-handle ${menuOpenCls}"
+                type="button"
+                data-handle-id="${block.id}"
+                aria-label="拖动移动或点击打开块菜单"
+                title="拖动移动 · 轻点打开菜单">${GRIP_SVG}</button>
+        ${renderBlockInner(block)}
+      </div>
+    `;
+  }
+
+  function renderSheet() {
+    sheet.innerHTML = rows
+      .map((row, rIdx) => {
+        if (row.kind === "single") {
+          return `<div class="doc-row" data-row-idx="${rIdx}">${renderBlockHTML(row.block, rIdx, null)}</div>`;
+        }
+        return `<div class="doc-row doc-columns" data-row-idx="${rIdx}">
+          ${row.cols.map((b, cIdx) => renderBlockHTML(b, rIdx, cIdx)).join("")}
+        </div>`;
+      })
+      .join("");
+
+    // 复选框事件
+    sheet.querySelectorAll("input[data-check-id]").forEach(cb => {
+      cb.addEventListener("change", () => {
+        const loc = findBlock(cb.dataset.checkId);
+        if (loc) {
+          loc.block.checked = cb.checked;
+          renderSheet();
+        }
+      });
+    });
+
+    // 手柄按下事件
+    sheet.querySelectorAll("[data-handle-id]").forEach(btn => {
+      btn.addEventListener("pointerdown", onHandlePointerDown);
+    });
+  }
+
+  function findBlock(id) {
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      if (row.kind === "single" && row.block.id === id) {
+        return { rowIndex: r, colIndex: null, block: row.block, row };
+      }
+      if (row.kind === "columns") {
+        for (let c = 0; c < row.cols.length; c++) {
+          if (row.cols[c].id === id) {
+            return { rowIndex: r, colIndex: c, block: row.cols[c], row };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // ===== 渲染跟随浮层（A / B / C） =====
+  function renderPreviewContent(block, isSideDrop, sourceEl) {
+    if (previewMode === "native") {
+      // 模拟 Chromium 整块原生拖影
+      const rect = sourceEl ? sourceEl.getBoundingClientRect() : { width: 580 };
+      return `<div class="preview-native-clone" style="width:${Math.round(rect.width)}px;">${renderBlockInner(block)}</div>`;
+    }
+
+    const sideBadge = isSideDrop ? `<span class="preview-mode-chip">并排分栏</span>` : "";
+
+    if (previewMode === "pill") {
+      return `<div class="preview-pill ${isSideDrop ? "is-side" : ""}">
+        <span class="preview-pill-ic">${TYPE_ICON[block.type] || TYPE_ICON.paragraph}</span>
+        <span class="preview-pill-label">${esc(shortLabel(block))}</span>
+        ${sideBadge}
+      </div>`;
+    }
+
+    // 方案 A：实体暖纸跟随卡片
+    let bodyHTML = "";
+    if (block.type === "heading") {
+      bodyHTML = `
+        <div class="preview-meta-row"><span class="preview-type-tag">H${block.level} 标题</span>${sideBadge}</div>
+        <div class="preview-text-clamp is-heading">${esc(block.text)}</div>`;
+    } else if (block.type === "paragraph") {
+      bodyHTML = `
+        ${isSideDrop ? `<div class="preview-meta-row"><span class="preview-type-tag">段落</span>${sideBadge}</div>` : ""}
+        <div class="preview-text-clamp">${esc(block.text)}</div>`;
+    } else if (block.type === "callout") {
+      bodyHTML = `
+        ${isSideDrop ? `<div class="preview-meta-row"><span class="preview-type-tag">提示块</span>${sideBadge}</div>` : ""}
+        <div class="preview-callout-mini">${esc(block.text)}</div>`;
+    } else if (block.type === "checklist") {
+      bodyHTML = `
+        ${isSideDrop ? `<div class="preview-meta-row"><span class="preview-type-tag">待办项</span>${sideBadge}</div>` : ""}
+        <div style="display:flex;align-items:flex-start;gap:7px;">
+          <span style="margin-top:2px;color:var(--tau-accent);">${TYPE_ICON.checklist}</span>
+          <div class="preview-text-clamp">${esc(block.text)}</div>
+        </div>`;
+    } else if (block.type === "image") {
+      bodyHTML = `
+        ${isSideDrop ? `<div class="preview-meta-row"><span class="preview-type-tag">图片</span>${sideBadge}</div>` : ""}
+        <div class="preview-media-row">
+          <div class="preview-thumb">
+            <svg width="42" height="28" viewBox="0 0 42 28" fill="none">
+              <rect x="4" y="12" width="6" height="12" rx="1.5" fill="var(--tau-accent)" opacity="0.85"/>
+              <rect x="13" y="8" width="6" height="16" rx="1.5" fill="var(--tau-warn)" opacity="0.85"/>
+              <rect x="22" y="14" width="6" height="10" rx="1.5" fill="var(--tau-info)" opacity="0.8"/>
+              <rect x="31" y="17" width="6" height="7" rx="1.5" fill="var(--tau-ok)" opacity="0.8"/>
+            </svg>
+          </div>
+          <div style="min-width:0;flex:1;">
+            <div class="preview-media-title">${esc(block.caption)}</div>
+            <div class="preview-media-sub">图片 · ${esc(block.meta)}</div>
+          </div>
+        </div>`;
+    } else if (block.type === "code") {
+      const twoLines = block.code.split("\n").slice(0, 2).join("\n");
+      bodyHTML = `
+        <div class="preview-meta-row"><span class="preview-type-tag">${esc(block.lang)} · ${block.lines} 行</span>${sideBadge}</div>
+        <div class="preview-code-mini">${esc(twoLines)}</div>`;
+    }
+
+    return `<div class="preview-card ${isSideDrop ? "is-side" : ""}">
+      <span class="preview-grip">${GRIP_SVG}</span>
+      <div class="preview-body">${bodyHTML}</div>
+    </div>`;
+  }
+
+  // ===== 拖拽引擎 =====
+  let drag = null;
+  let activeIndicatorEls = [];
+
+  function clearIndicators() {
+    activeIndicatorEls.forEach(el => el.remove());
+    activeIndicatorEls = [];
+  }
+
+  function setStatus(active, text) {
+    statusDot.classList.toggle("active", active);
+    statusText.textContent = text;
+  }
+
+  function closeHandleMenu() {
+    if (!menuBlockId) return;
+    menuBlockId = null;
+    handleMenu.classList.remove("open");
+    sheet.querySelectorAll(".drag-handle.menu-open").forEach(el => el.classList.remove("menu-open"));
+  }
+
+  function openHandleMenu(blockId, anchorBtn) {
+    if (menuBlockId === blockId) {
+      closeHandleMenu();
+      return;
+    }
+    closeHandleMenu();
+    menuBlockId = blockId;
+    anchorBtn.classList.add("menu-open");
+    const rect = anchorBtn.getBoundingClientRect();
+    handleMenu.style.left = Math.max(12, Math.min(window.innerWidth - 190, rect.left)) + "px";
+    handleMenu.style.top = Math.min(window.innerHeight - 160, rect.bottom + 6) + "px";
+    handleMenu.classList.add("open");
+    setStatus(false, `已打开「${shortLabel(findBlock(blockId).block)}」的块菜单 · 点击外部关闭`);
+  }
+
+  document.addEventListener("pointerdown", e => {
+    if (menuBlockId && !handleMenu.contains(e.target) && !e.target.closest("[data-handle-id]")) {
+      closeHandleMenu();
+    }
+  });
+
+  handleMenu.addEventListener("click", e => {
+    const btn = e.target.closest("[data-act]");
+    if (!btn || !menuBlockId) return;
+    const act = btn.dataset.act;
+    const loc = findBlock(menuBlockId);
+    closeHandleMenu();
+    if (!loc) return;
+    if (act === "delete") {
+      if (rows.length === 1 && loc.row.kind === "single") return;
+      removeBlockById(loc.block.id);
+      setStatus(false, "已删除块 · 可随时点击「重置文档」恢复");
+      renderSheet();
+    } else if (act === "duplicate") {
+      const clone = { ...structuredClone(loc.block), id: loc.block.id + "_" + Math.random().toString(36).slice(2, 6) };
+      rows.splice(loc.rowIndex + 1, 0, { kind: "single", block: clone });
+      lastLandedId = clone.id;
+      setStatus(false, `已复制「${shortLabel(clone)}」`);
+      renderSheet();
+    } else if (act === "moveUp" && loc.rowIndex > 0) {
+      const [item] = rows.splice(loc.rowIndex, 1);
+      rows.splice(loc.rowIndex - 1, 0, item);
+      lastLandedId = loc.block.id;
+      renderSheet();
+    } else if (act === "moveDown" && loc.rowIndex < rows.length - 1) {
+      const [item] = rows.splice(loc.rowIndex, 1);
+      rows.splice(loc.rowIndex + 1, 0, item);
+      lastLandedId = loc.block.id;
+      renderSheet();
+    }
+  });
+
+  function onHandlePointerDown(e) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const btn = e.currentTarget;
+    const blockId = btn.dataset.handleId;
+    const loc = findBlock(blockId);
+    if (!loc) return;
+    const sourceEl = sheet.querySelector(`[data-block-id="${blockId}"]`);
+    drag = {
+      pointerId: e.pointerId,
+      blockId,
+      block: loc.block,
+      sourceEl,
+      anchorBtn: btn,
+      startX: e.clientX,
+      startY: e.clientY,
+      active: false,
+      target: null,
+      lastSideFlag: null,
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", cancelDrag);
+    window.addEventListener("keydown", onDragKeyDown);
+  }
+
+  function positionDragLayer(x, y) {
+    if (previewMode === "native") {
+      dragLayer.style.transform = `translate3d(${Math.round(x - 16)}px, ${Math.round(y - 16)}px, 0)`;
+    } else {
+      // 光标位于预览卡左上外侧，既不遮挡指针落点，也不盖住插入线左端锚点
+      dragLayer.style.transform = `translate3d(${Math.round(x + 16)}px, ${Math.round(y - 14)}px, 0)`;
+    }
+  }
+
+  function computeDropTarget(clientX, clientY) {
+    const sheetRect = sheet.getBoundingClientRect();
+    if (
+      clientX < sheetRect.left - 80 ||
+      clientX > sheetRect.right + 80 ||
+      clientY < sheetRect.top - 40 ||
+      clientY > sheetRect.bottom + 40
+    ) {
+      return null;
+    }
+
+    const blockEls = [...sheet.querySelectorAll(".ed-block")];
+    if (!blockEls.length) return null;
+
+    // 先找直接命中的块，否则找纵向距离最近的块
+    let hitEl = null;
+    let bestDist = Infinity;
+    for (const el of blockEls) {
+      const r = el.getBoundingClientRect();
+      if (clientX >= r.left - 36 && clientX <= r.right + 36 && clientY >= r.top - 10 && clientY <= r.bottom + 10) {
+        hitEl = el;
+        break;
+      }
+      const cy = (r.top + r.bottom) / 2;
+      const dist = Math.abs(clientY - cy);
+      if (dist < bestDist) {
+        bestDist = dist;
+        hitEl = el;
+      }
+    }
+    if (!hitEl) return null;
+
+    const targetId = hitEl.dataset.blockId;
+    if (targetId === drag.blockId) {
+      return { mode: "noop", targetId, targetEl: hitEl };
+    }
+
+    const targetLoc = findBlock(targetId);
+    const sourceLoc = findBlock(drag.blockId);
+    if (!targetLoc || !sourceLoc) return null;
+
+    const rect = hitEl.getBoundingClientRect();
+
+    // 1. 判定左右 16% 边缘分栏热区（仅当目标行尚未是双栏，或同双栏内互换左右列）
+    const relX = (clientX - rect.left) / Math.max(1, rect.width);
+    const withinY = clientY >= rect.top && clientY <= rect.bottom;
+    const withinX = clientX >= rect.left && clientX <= rect.right;
+    const canSideDrop =
+      targetLoc.row.kind === "single" ||
+      (targetLoc.row.kind === "columns" && targetLoc.rowIndex === sourceLoc.rowIndex);
+
+    if (canSideDrop && withinX && withinY && (relX < 0.16 || relX > 0.84)) {
+      const side = relX < 0.16 ? "left" : "right";
+      // 双栏内如果已经在该侧，视为 noop
+      if (targetLoc.row.kind === "columns" && targetLoc.rowIndex === sourceLoc.rowIndex) {
+        const wantSwap = (sourceLoc.colIndex === 0 && side === "right") || (sourceLoc.colIndex === 1 && side === "left");
+        if (!wantSwap) return { mode: "noop", targetId, targetEl: hitEl };
+      }
+      return { mode: "side", side, targetId, targetEl: hitEl, targetLoc };
+    }
+
+    // 2. 上下插入线判定
+    const before = clientY < rect.top + rect.height / 2;
+
+    // 抑制原位相邻的无效落点（例如把第 2 块拖到第 1 块下方，或第 3 块上方）
+    if (sourceLoc.row.kind === "single" && targetLoc.row.kind === "single") {
+      if (targetLoc.rowIndex === sourceLoc.rowIndex - 1 && !before) {
+        return { mode: "noop", targetId, targetEl: hitEl };
+      }
+      if (targetLoc.rowIndex === sourceLoc.rowIndex + 1 && before) {
+        return { mode: "noop", targetId, targetEl: hitEl };
+      }
+    }
+
+    // 如果目标在双栏内，落在整行上方或下方
+    const lineHost = targetLoc.row.kind === "columns" ? hitEl.closest(".doc-row") : hitEl;
+    return { mode: "vertical", before, targetId, targetEl: hitEl, lineHost, targetLoc };
+  }
+
+  function applyIndicators(target) {
+    clearIndicators();
+    if (!target || target.mode === "noop") return;
+
+    if (target.mode === "vertical") {
+      const line = document.createElement("div");
+      line.className = `drop-line ${target.before ? "before" : "after"}`;
+      target.lineHost.appendChild(line);
+      activeIndicatorEls.push(line);
+    } else if (target.mode === "side") {
+      const line = document.createElement("div");
+      line.className = `side-drop-line ${target.side}`;
+      const wash = document.createElement("div");
+      wash.className = `side-drop-wash ${target.side}`;
+      target.targetEl.appendChild(wash);
+      target.targetEl.appendChild(line);
+      activeIndicatorEls.push(wash, line);
+    }
+  }
+
+  function onPointerMove(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+    if (!drag.active) {
+      if (dist < 4) return;
+      closeHandleMenu();
+      drag.active = true;
+      document.body.classList.add("is-dragging-global");
+      sheet.classList.add("is-dragging");
+      // 仅标源块，目标块绝不加灰
+      const srcEl = sheet.querySelector(`[data-block-id="${drag.blockId}"]`);
+      if (srcEl) srcEl.classList.add(sourceStyle === "slot" ? "is-source-slot" : "is-source-dim");
+      dragLayer.innerHTML = renderPreviewContent(drag.block, false, drag.sourceEl);
+      drag.lastSideFlag = false;
+      dragLayer.classList.add("visible");
+    }
+
+    positionDragLayer(e.clientX, e.clientY);
+
+    const target = computeDropTarget(e.clientX, e.clientY);
+    drag.target = target;
+    applyIndicators(target);
+
+    const isSide = Boolean(target && target.mode === "side");
+    if (isSide !== drag.lastSideFlag) {
+      drag.lastSideFlag = isSide;
+      dragLayer.innerHTML = renderPreviewContent(drag.block, isSide, drag.sourceEl);
+    }
+
+    if (!target) {
+      setStatus(true, "拖拽中 · 移出编辑纸面（松手将取消移动）");
+    } else if (target.mode === "noop") {
+      setStatus(true, "拖拽中 · 原位区域（自动抑制无效落点线，松手保持不变）");
+    } else if (target.mode === "vertical") {
+      const posLabel = target.before ? "上方" : "下方";
+      setStatus(true, `拖拽中 · 将插入到「${shortLabel(target.targetLoc.block)}」${posLabel}`);
+    } else if (target.mode === "side") {
+      const sideLabel = target.side === "left" ? "左侧" : "右侧";
+      setStatus(true, `拖拽中 · 将放到「${shortLabel(target.targetLoc.block)}」${sideLabel}并排成双栏`);
+    }
+  }
+
+  function removeBlockById(id) {
+    const loc = findBlock(id);
+    if (!loc) return null;
+    if (loc.row.kind === "single") {
+      rows.splice(loc.rowIndex, 1);
+      return loc.block;
+    }
+    const [removed] = loc.row.cols.splice(loc.colIndex, 1);
+    // 剩 1 列时自动解包回单块
+    if (loc.row.cols.length === 1) {
+      rows[loc.rowIndex] = { kind: "single", block: loc.row.cols[0] };
+    }
+    return removed;
+  }
+
+  function commitDrop(target) {
+    if (!target || target.mode === "noop") return false;
+    const draggedId = drag.blockId;
+    const targetId = target.targetId;
+
+    if (target.mode === "side") {
+      const srcLoc = findBlock(draggedId);
+      const tgtLoc = findBlock(targetId);
+      if (srcLoc && tgtLoc && srcLoc.rowIndex === tgtLoc.rowIndex && tgtLoc.row.kind === "columns") {
+        tgtLoc.row.cols.reverse();
+        lastLandedId = draggedId;
+        return true;
+      }
+      const moved = removeBlockById(draggedId);
+      const newTgt = findBlock(targetId);
+      if (!moved || !newTgt || newTgt.row.kind !== "single") return false;
+      rows[newTgt.rowIndex] = {
+        kind: "columns",
+        cols: target.side === "left" ? [moved, newTgt.block] : [newTgt.block, moved],
+      };
+      lastLandedId = draggedId;
+      return true;
+    }
+
+    if (target.mode === "vertical") {
+      const moved = removeBlockById(draggedId);
+      const newTgt = findBlock(targetId);
+      if (!moved || !newTgt) return false;
+      const insertAt = target.before ? newTgt.rowIndex : newTgt.rowIndex + 1;
+      rows.splice(insertAt, 0, { kind: "single", block: moved });
+      lastLandedId = draggedId;
+      return true;
+    }
+    return false;
+  }
+
+  function cleanupDragListeners() {
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", cancelDrag);
+    window.removeEventListener("keydown", onDragKeyDown);
+    document.body.classList.remove("is-dragging-global");
+    sheet.classList.remove("is-dragging");
+    dragLayer.classList.remove("visible");
+    clearIndicators();
+  }
+
+  function onPointerUp(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const wasActive = drag.active;
+    const target = drag.target;
+    const blockId = drag.blockId;
+    const anchorBtn = drag.anchorBtn;
+
+    cleanupDragListeners();
+
+    if (!wasActive) {
+      drag = null;
+      openHandleMenu(blockId, anchorBtn);
+      return;
+    }
+
+    const moved = commitDrop(target);
+    drag = null;
+    renderSheet();
+    if (moved) {
+      setStatus(false, "已完成移动 · 可继续拖拽其他块或拖出分栏");
+      setTimeout(() => { lastLandedId = null; }, 700);
+    } else {
+      setStatus(false, "已取消移动 · 块留在原位");
+    }
+  }
+
+  function cancelDrag() {
+    if (!drag) return;
+    cleanupDragListeners();
+    drag = null;
+    renderSheet();
+    setStatus(false, "已按 Esc 取消拖拽 · 块回到原位");
+  }
+
+  function onDragKeyDown(e) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      cancelDrag();
+    }
+  }
+
+  // ===== 控制台切换 =====
+  document.getElementById("previewStyleSeg").addEventListener("click", e => {
+    const btn = e.target.closest("[data-preview]");
+    if (!btn) return;
+    previewMode = btn.dataset.preview;
+    document.querySelectorAll("#previewStyleSeg .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+    setStatus(false, `已切换为「${btn.textContent}」· 请拖拽任意块对比手感`);
+  });
+
+  document.getElementById("sourceStyleSeg").addEventListener("click", e => {
+    const btn = e.target.closest("[data-source]");
+    if (!btn) return;
+    sourceStyle = btn.dataset.source;
+    document.querySelectorAll("#sourceStyleSeg .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+  });
+
+  document.getElementById("resetDocBtn").addEventListener("click", () => {
+    closeHandleMenu();
+    rows = INITIAL_ROWS();
+    lastLandedId = null;
+    renderSheet();
+    setStatus(false, "已重置文档到初始顺序");
+  });
+
+  // 首次渲染
+  renderSheet();
+})();
+</script>
+</body>
+</html>

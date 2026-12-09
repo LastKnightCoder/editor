@@ -85,7 +85,7 @@ export interface ElementSpec<E extends Element = Element> {
   /** 选区复制的包装策略；未声明时保留整棵片段子树。仅非 void 块生效。 */
   copy?: ElementCopy<E>;
   /** 拖拽声明（01 §5.4）：未声明的类型没有拖拽 chrome；块组件不再自己接手柄 */
-  drag?: ElementDrag;
+  drag?: ElementDrag<E>;
   /** 内容注入声明（01 §5.4）：drop 与 paste 共用的认领规则；块组件不再改写 insertData */
   ingest?: ElementIngestSpec;
   /** 节点里的资源字段：导出打包、协作上传、灯箱等只按它找图片、视频、音频与文件 */

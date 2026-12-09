@@ -8,3 +8,10 @@ export type {
   PreviousElementVersion,
   ElementContractDefinition,
 } from "./src/core/api/extension";
+export type {
+  DragPreviewData,
+  DragPreviewIcon,
+  DragPreviewVariant,
+  ElementDrag,
+  ElementDragSpec,
+} from "./src/core/api/drag";

@@ -66,6 +66,9 @@ export type {
   BlockDropSide,
   BlockSideDropContext,
   BlockSideDropHandler,
+  DragPreviewData,
+  DragPreviewIcon,
+  DragPreviewVariant,
   ElementDrag,
   ElementDragSpec,
 } from "./drag";

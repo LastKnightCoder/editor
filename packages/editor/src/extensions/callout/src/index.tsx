@@ -1,5 +1,7 @@
 import "./augmentations";
+import { Node } from "slate";
 import { defineElement, defineExtension } from "@tau/editor/api";
+import { editorT } from "../../../i18n-runtime";
 
 import type { CalloutElement } from "./types";
 import blockPanelItems from "./blockPanelItems";
@@ -17,7 +19,18 @@ const calloutExtension = defineExtension({
       kind: "block",
       isEmpty: (element, context) => element.children.every(context.isEmpty),
       render: Callout,
-      drag: true,
+      drag: {
+        self: true,
+        children: true,
+        preview: (element, editor) => {
+          const text = Node.string(element).trim();
+          const typeLabel = editorT(editor, `callout.${element.calloutType}` as const);
+          const label = element.title?.trim() || typeLabel;
+          return text
+            ? { label, text, variant: "callout", icon: "callout" }
+            : { label, icon: "callout" };
+        },
+      },
       behaviors: calloutBehaviors,
       copy: ({ fullySelected }) => (fullySelected ? "keep" : "unwrap"),
     }),

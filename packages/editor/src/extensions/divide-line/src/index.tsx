@@ -1,5 +1,6 @@
 import { Editor, Transforms } from "slate";
 import { defineElement, defineExtension } from "@tau/editor/api";
+import { editorT } from "../../../i18n-runtime";
 import "./augmentations";
 
 import { type DivideLineElement } from "./types.ts";
@@ -45,6 +46,10 @@ const divideLineExtension = defineExtension({
         self: true,
         children: true,
         handleClassName: "-left-[1.25em] -top-[0.75em] h-[1.75em] w-[1.25em] transition-opacity",
+        preview: (_element, editor) => ({
+          label: editorT(editor, "block.divider"),
+          icon: "divider",
+        }),
       },
     }),
   ],

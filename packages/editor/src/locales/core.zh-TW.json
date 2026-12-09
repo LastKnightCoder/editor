@@ -20,5 +20,9 @@
   "core.source.unavailable": "原始碼欄位無法使用",
   "core.source.syncFailed": "原始碼同步失敗",
   "core.source.draftPreserved": "{{reason}}；輸入框保留了尚未提交的草稿，請先複製。",
-  "core.source.metadataUnavailable": "中繼資料無法編輯"
+  "core.source.metadataUnavailable": "中繼資料無法編輯",
+  "core.drag.sideColumns": "並排分欄",
+  "core.drag.blockFallback": "內容區塊",
+  "core.drag.codeLines": "{{count}} 行",
+  "core.drag.tableSize": "{{rows}} 列 × {{cols}} 欄"
 }

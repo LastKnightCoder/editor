@@ -20,5 +20,9 @@
   "core.source.unavailable": "The source field is unavailable",
   "core.source.syncFailed": "Source synchronization failed",
   "core.source.draftPreserved": "{{reason}}; the input retains your unsubmitted draft. Copy it before continuing.",
-  "core.source.metadataUnavailable": "Metadata editing is unavailable"
+  "core.source.metadataUnavailable": "Metadata editing is unavailable",
+  "core.drag.sideColumns": "Side columns",
+  "core.drag.blockFallback": "Block",
+  "core.drag.codeLines": "{{count}} lines",
+  "core.drag.tableSize": "{{rows}} × {{cols}}"
 }

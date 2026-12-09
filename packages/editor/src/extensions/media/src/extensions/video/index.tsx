@@ -1,5 +1,7 @@
 import { BUILTIN_CONTENT_RESOURCES } from "@tau/db-schema/content-resources";
 import { defineElement, defineExtension } from "@tau/editor/api";
+import { editorT } from "../../../../../i18n-runtime";
+import { extractMediaFileName } from "../../utils/mediaFileName";
 
 import { type VideoElement } from "../../types/index";
 import VideoComponent from "./components/VideoComponent/index";
@@ -17,7 +19,22 @@ const videoExtension = defineExtension({
       kind: "block",
       isVoid: true,
       render: VideoComponent,
-      drag: true,
+      drag: {
+        self: true,
+        children: true,
+        preview: (element, editor) => {
+          const typeLabel = editorT(editor, "block.video");
+          const metaTitle =
+            typeof element.metaInfo?.title === "string" ? element.metaInfo.title.trim() : "";
+          const rawName = extractMediaFileName(element.src);
+          const text = metaTitle || rawName || undefined;
+          return {
+            label: typeLabel,
+            text,
+            icon: "video",
+          };
+        },
+      },
       // 拖入 / 粘贴视频文件的认领（01 §5.4 ingest）
       ingest: videoIngestSpec,
     }),

@@ -1,8 +1,9 @@
 import "./augmentations";
-import type { Element } from "slate";
+import { Node, type Editor, type Element } from "slate";
 import { cn } from "@tau/ui";
 
 import { defineElement, defineExtension, type ElementRenderProps } from "@tau/editor/api";
+import { editorT } from "../../../i18n-runtime";
 
 import type { HeaderElement } from "./types";
 
@@ -52,6 +53,16 @@ export const createHeaderExtension = (options: HeaderExtensionOptions = {}) => {
           self: true,
           children: true,
           handleClassName,
+          preview: (element: HeaderElement, editor: Editor) => {
+            const level = element.level >= 1 && element.level <= 6 ? element.level : 1;
+            const text = Node.string(element).trim();
+            return {
+              label: `H${level} ${editorT(editor, "block.heading")}`,
+              text: text || undefined,
+              variant: text ? "heading" : undefined,
+              icon: text ? undefined : "heading",
+            };
+          },
         },
         behaviors: headerBehaviors,
       }),

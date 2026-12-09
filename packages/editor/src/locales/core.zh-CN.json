@@ -20,5 +20,9 @@
   "core.source.unavailable": "源码字段不可用",
   "core.source.syncFailed": "源码同步失败",
   "core.source.draftPreserved": "{{reason}}；输入框保留了未提交草稿，请先复制。",
-  "core.source.metadataUnavailable": "元数据编辑不可用"
+  "core.source.metadataUnavailable": "元数据编辑不可用",
+  "core.drag.sideColumns": "并排分栏",
+  "core.drag.blockFallback": "内容块",
+  "core.drag.codeLines": "{{count}} 行",
+  "core.drag.tableSize": "{{rows}} 行 × {{cols}} 列"
 }

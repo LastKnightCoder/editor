@@ -40,10 +40,11 @@ export function DragHandle({
       data-drag-handle
       data-block-reveal={canDrag || undefined}
       className={cn(
-        "absolute -left-[1.25em] top-0 flex h-[1.8em] w-[1.25em] cursor-pointer select-none items-center justify-center opacity-0",
+        "absolute -left-[1.25em] top-0 flex h-[1.8em] w-[1.25em] cursor-grab select-none items-center justify-center rounded-[5px] text-[var(--ed-text-tertiary)] opacity-0 transition-[opacity,background-color,color] duration-150 active:cursor-grabbing",
         // 热区向四周、尤其向右（内容区）扩大，鼠标从正文移向手柄时不会中途消失；不拦截事件，不影响选中文字
         "before:pointer-events-none before:absolute before:-bottom-[0.5em] before:-left-[0.5em] before:-right-[2em] before:-top-[0.5em] before:content-['']",
-        canDrag && "hover:opacity-100",
+        canDrag &&
+          "hover:bg-[var(--ed-bg-hover)] hover:text-[var(--ed-text)] hover:opacity-100 active:bg-[var(--ed-bg-press)]",
         className
       )}
     >
@@ -61,7 +62,7 @@ export interface DropIndicatorProps {
   className?: string;
 }
 
-/** 拖拽经过时的 accent 插入线；父元素需 position: relative */
+/** 拖拽经过时的 accent 插入线（带左端锚点圆环）；父元素需 position: relative */
 export function DropIndicator({ active, before, className }: DropIndicatorProps): ReactNode {
   if (!active) return null;
   return (
@@ -70,7 +71,8 @@ export function DropIndicator({ active, before, className }: DropIndicatorProps)
       aria-hidden
       data-drop-indicator={before ? "before" : "after"}
       className={cn(
-        "pointer-events-none absolute inset-x-0 z-10 h-[0.125em] bg-[var(--ed-accent-text)]",
+        "pointer-events-none absolute inset-x-0 z-10 h-[2px] rounded-full bg-[var(--ed-accent)]",
+        "before:absolute before:-left-[6px] before:top-1/2 before:size-[7px] before:-translate-y-1/2 before:rounded-full before:border-2 before:border-solid before:border-[var(--ed-accent)] before:bg-[var(--ed-bg-surface)] before:content-['']",
         before ? "-top-[0.625em]" : "bottom-[0.375em]",
         className
       )}
@@ -84,22 +86,34 @@ export interface SideDropIndicatorProps {
   className?: string;
 }
 
-/** 拖拽经过块左右边缘时的竖向 accent 插入线；父元素需 position: relative */
+/** 拖拽经过块左右边缘时的竖向 accent 分栏线与柔和边缘提示；父元素需 position: relative */
 export function SideDropIndicator({ active, side, className }: SideDropIndicatorProps): ReactNode {
   if (!active) return null;
   return (
-    <div
-      contentEditable={false}
-      aria-hidden
-      data-drop-indicator={side}
-      className={cn(
-        "pointer-events-none absolute inset-y-0 z-10 w-[3px] rounded-full bg-[var(--ed-accent-text)]",
-        side === "left" ? "-left-[8px]" : "-right-[8px]",
-        className
-      )}
-    />
+    <>
+      <div
+        contentEditable={false}
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-0 z-[2] w-[16%] min-w-[24px] max-w-[56px] rounded-[6px]",
+          side === "left"
+            ? "left-0 bg-gradient-to-r from-[var(--ed-accent-soft)] to-transparent"
+            : "right-0 bg-gradient-to-l from-[var(--ed-accent-soft)] to-transparent"
+        )}
+      />
+      <div
+        contentEditable={false}
+        aria-hidden
+        data-drop-indicator={side}
+        className={cn(
+          "pointer-events-none absolute inset-y-0 z-10 w-[3px] rounded-full bg-[var(--ed-accent)]",
+          side === "left" ? "-left-[8px]" : "-right-[8px]",
+          className
+        )}
+      />
+    </>
   );
 }
 
-/** 拖拽源 / 放置目标的半透明（原 .dragging / .drop 的 opacity: 0.5） */
-export const dimWhileDragging = (dragging: boolean) => (dragging ? "opacity-50" : undefined);
+/** 仅用于拖拽源块的原位退隐 + 细竖迹，规则见 `theme/editor.css` */
+export const dimWhileDragging = (dragging: boolean) => (dragging ? "ed-block-dragging" : undefined);

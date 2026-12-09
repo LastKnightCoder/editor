@@ -1,6 +1,7 @@
 import loadable from "@loadable/component";
 
 import { defineElement, defineExtension, type ElementRenderProps } from "@tau/editor/api";
+import { editorT } from "../../../../../i18n-runtime";
 
 import type { PlantUMLElement } from "../../types/plantuml";
 import blockPanelItems from "./block-panel-items";
@@ -23,7 +24,17 @@ export const createPlantUMLExtension = (options: PlantUMLExtensionOptions = {}) 
         dataVersion: 1,
         collaboration: { textFields: ["content"] },
         kind: "block",
-        drag: true,
+        drag: {
+          self: true,
+          children: true,
+          preview: (element, editor) => {
+            const content = element.content?.trim();
+            const label = editorT(editor, "block.plantuml");
+            return content
+              ? { label, text: content, variant: "code", icon: "diagram" }
+              : { label, icon: "diagram" };
+          },
+        },
         isVoid: true,
         render: ({ attributes, element, children }: ElementRenderProps<PlantUMLElement>) => (
           <PlantUMLBlock

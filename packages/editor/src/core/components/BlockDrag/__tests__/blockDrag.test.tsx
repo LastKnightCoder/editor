@@ -5,8 +5,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cn } from "@tau/ui";
+import { createEditor, type Element } from "slate";
 import { BLOCK_DRAG_GROUP, DragHandle, DropIndicator, dimWhileDragging } from "..";
+import { resolveDragPreview } from "../resolvePreview";
 
 describe("BlockDrag", () => {
   let root: Root | null = null;
@@ -60,7 +61,7 @@ describe("BlockDrag", () => {
         dragRef={dragRef}
         canDrag
         onClick={onClick}
-        className="-left-[1.5em] top-[0.0625em]"
+        className="top-[0.0625em] -left-[1.5em]"
       />
     );
     const handle = host.querySelector<HTMLElement>("[data-drag-handle]")!;
@@ -90,8 +91,43 @@ describe("BlockDrag", () => {
     expect(indicators[1].className).not.toContain("bottom-[0.375em]");
   });
 
-  it("拖拽中半透明", () => {
-    expect(dimWhileDragging(true)).toBe("opacity-50");
+  it("拖拽源块应用退隐与细竖迹类名", () => {
+    expect(dimWhileDragging(true)).toBe("ed-block-dragging");
     expect(dimWhileDragging(false)).toBeUndefined();
+  });
+
+  it("预览解析支持三层兜底并隔离扩展 preview 异常", () => {
+    const editor = createEditor();
+    const paragraph = {
+      type: "paragraph",
+      children: [{ type: "formatted", text: "第一行正文内容" }],
+    } as Element;
+    expect(
+      resolveDragPreview({
+        editor,
+        element: paragraph,
+        dragSpec: { self: true, children: true },
+      })
+    ).toEqual({ text: "第一行正文内容" });
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = {
+      type: "custom-void",
+      children: [{ type: "formatted", text: "" }],
+    } as unknown as Element;
+    const result = resolveDragPreview({
+      editor,
+      element: broken,
+      dragSpec: {
+        self: true,
+        children: true,
+        preview: () => {
+          throw new Error("boom");
+        },
+      },
+    });
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(result.label).toBeTruthy();
+    errorSpy.mockRestore();
   });
 });

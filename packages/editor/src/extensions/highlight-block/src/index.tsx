@@ -1,5 +1,7 @@
 import "./augmentations";
+import { Node } from "slate";
 import { defineElement, defineExtension } from "@tau/editor/api";
+import { editorT } from "../../../i18n-runtime";
 
 import HighlightBlock from "./components/HighlightBlock";
 import type { HighlightBlockElement } from "./types";
@@ -17,7 +19,17 @@ const highlightBlockExtension = defineExtension({
       dataVersion: 1,
       kind: "block",
       render: HighlightBlock,
-      drag: true,
+      drag: {
+        self: true,
+        children: true,
+        preview: (element, editor) => {
+          const text = Node.string(element).trim();
+          const label = editorT(editor, "block.highlight");
+          return text
+            ? { label, text, variant: "callout", icon: "callout" }
+            : { label, icon: "callout" };
+        },
+      },
       behaviors: highlightBlockBehaviors,
       copy: ({ fullySelected }) => (fullySelected ? "keep" : "unwrap"),
     }),

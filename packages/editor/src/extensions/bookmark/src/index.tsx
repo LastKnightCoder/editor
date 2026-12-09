@@ -1,5 +1,6 @@
 import { BUILTIN_CONTENT_RESOURCES } from "@tau/db-schema/content-resources";
 import { defineElement, defineExtension } from "@tau/editor/api";
+import { editorT } from "../../../i18n-runtime";
 import "./augmentations";
 
 import type { BookmarkElement } from "./types";
@@ -21,7 +22,31 @@ const bookmarkExtension = defineExtension({
       resources: BUILTIN_CONTENT_RESOURCES.bookmark,
       render: BookmarkCard,
       frame: true,
-      drag: true,
+      drag: {
+        self: true,
+        children: true,
+        preview: (element, editor) => {
+          let host = "";
+          try {
+            host = element.url ? new URL(element.url).hostname : "";
+          } catch {
+            host = "";
+          }
+          const title = element.overrides?.title?.trim() || element.meta?.title?.trim();
+          const desc = element.overrides?.description?.trim() || element.meta?.description?.trim();
+          const thumbnail =
+            element.overrides?.image === null
+              ? undefined
+              : element.overrides?.image || element.meta?.image || element.meta?.sourceImage;
+          return {
+            label: element.meta?.siteName?.trim() || host || editorT(editor, "block.bookmark"),
+            text: title || element.url || undefined,
+            meta: desc || host || undefined,
+            thumbnail: thumbnail || undefined,
+            icon: "link",
+          };
+        },
+      },
       ingest: {
         text: {
           when: claimsBookmarkPaste,
