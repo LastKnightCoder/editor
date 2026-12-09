@@ -12,6 +12,7 @@ import type { MoveNodeOperation } from "../../../types/operation";
 import { resolveBoardAccess } from "../../../extensions/access";
 import type { WhiteboardAPI, WhiteboardCommand } from "../../../extensions/api";
 import type { HotkeyCodeSpec } from "../../../extensions/hotkeys";
+import { BOARD_TO_CONTAINER } from "../../../constants/map";
 import {
   relationRemovals,
   removedNodeIds,
@@ -525,6 +526,8 @@ const handleFinishEditing: KeyHandler = ({ setIsEditing, element, board }) => {
         board.apply(ops);
       }
     }
+    // 编辑器切为只读前交还画布焦点，避免后续快捷键落到 body。
+    BOARD_TO_CONTAINER.get(board)?.focus({ preventScroll: true });
   }
 };
 

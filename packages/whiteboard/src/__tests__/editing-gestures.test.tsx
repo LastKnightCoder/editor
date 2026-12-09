@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import Board from "../Board";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Whiteboard from "../Whiteboard";
 import { useBoard } from "../hooks/useBoard";
@@ -16,11 +16,13 @@ import { ColumnUtil } from "../utils/ColumnUtil";
 import { DocumentPlugin } from "../plugins/DocumentPlugin";
 import { MindUtil } from "../utils/MindUtil";
 import { buildMindRootElement } from "../extensions/creators/mind";
+import { useMindNodeKeyboardNavigation } from "../components/MindNode/hooks/useMindNodeKeyboardNavigation";
+import useEventHandlers from "../hooks/useEventHandlers";
 
 import { createDocumentExtension, createStandardWhiteboardExtensions } from "../extensions";
 import { BOARD_TO_CONTAINER } from "../constants/map";
 import { GEOMETRY_TOOL_ID, HAND_TOOL_ID } from "../constants/tools";
-import type { BoardElement } from "../types";
+import type { BoardElement, MindNodeElement } from "../types";
 
 const boards: Board[] = [];
 const disposers: Array<() => void | Promise<void>> = [];
@@ -94,6 +96,98 @@ function setup(children: BoardElement[]) {
 
 const key = (type: "keydown" | "keyup", value: string) =>
   new KeyboardEvent(type, { key: value, cancelable: true });
+
+// 回归：结束节点编辑后焦点曾落到 body，后续结构快捷键必须重新选中才生效。
+it.each(
+  [false, true].flatMap(documentMode =>
+    ["Enter", "Escape"].flatMap(finishKey =>
+      ["Tab", "Enter"].map(nextKey => [documentMode, finishKey, nextKey] as const)
+    )
+  )
+)(
+  "节点结束编辑后可直接继续创建节点：文档=%s，结束=%s，继续=%s",
+  async (documentMode, finishKey, nextKey) => {
+    const tree = MindUtil.layout({
+      ...buildMindRootElement(100, 100, 13),
+      id: "root",
+      defaultFocus: false,
+      children: [{ ...buildMindRootElement(0, 0, 13), id: "child", level: 2, defaultFocus: false }],
+    });
+    const fixture = documentMode ? await createRemovalFixture() : null;
+    const board = fixture?.board ?? setup([tree]).board;
+    if (fixture) {
+      disposers.push(fixture.dispose);
+      fixture.insert(tree);
+    }
+    const element = board.children[0].children?.[0] as MindNodeElement;
+    board.isEditingElements = [element.id];
+    function EditorHarness() {
+      const [isEditing, setIsEditing] = useState(true);
+      const { handleEditingKeyDown } = useMindNodeKeyboardNavigation(
+        board,
+        element,
+        false,
+        isEditing,
+        setIsEditing,
+        null
+      );
+      const { handleKeyDown } = useEventHandlers(board);
+      return (
+        <div
+          tabIndex={0}
+          data-whiteboard-root
+          ref={node => {
+            if (node) BOARD_TO_CONTAINER.set(board, node);
+          }}
+          onKeyDown={event => handleKeyDown(event.nativeEvent)}
+        >
+          <input defaultValue="d" readOnly={!isEditing} onKeyDown={handleEditingKeyDown} />
+        </div>
+      );
+    }
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<EditorHarness />));
+      const input = host.querySelector("input");
+      if (!input) throw new Error("节点编辑器未挂载");
+      await act(async () => input.focus());
+      const press = async (value: string) => {
+        const keyCode = value === "Tab" ? 9 : value === "Escape" ? 27 : 13;
+        await act(async () =>
+          document.activeElement?.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: value,
+              keyCode,
+              which: keyCode,
+              bubbles: true,
+              cancelable: true,
+            })
+          )
+        );
+      };
+      await press(finishKey);
+      expect(document.activeElement).toBe(containerOf(board));
+      expect(board.isEditingElements).toEqual([]);
+      expect(board.selection.selectedElements.map(node => node.id)).toEqual([element.id]);
+      await press(nextKey);
+      const current = board.children[0] as MindNodeElement;
+      const siblings = current.children.filter(node => node.id !== element.id);
+      const child = current.children.find(node => node.id === element.id);
+      if (nextKey === "Tab") {
+        expect(child?.children).toHaveLength(1);
+        expect(siblings).toEqual([]);
+      } else {
+        expect(siblings).toHaveLength(1);
+        expect(child?.children).toEqual([]);
+      }
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  }
+);
 
 it("在锁定元素上拖动是框选：锁定元素不动，只选中框里未锁定的元素；不移动就松手则选中它", () => {
   // 锁定的底板铺在下面，上面放一张卡片
