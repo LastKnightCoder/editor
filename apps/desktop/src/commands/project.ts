@@ -205,7 +205,7 @@ export const removeRootProjectItem = async (
   projectId: number,
   projectItemId: number,
   notDelete?: boolean
-): Promise<[Project, ProjectItem | null]> => {
+): Promise<[Project, ProjectItem | null] | null> => {
   return await invoke("remove-root-project-item", projectId, projectItemId, notDelete);
 };
 
@@ -214,7 +214,7 @@ export const removeChildProjectItem = async (
   parentProjectItemId: number,
   projectItemId: number,
   notDelete?: boolean
-): Promise<[ProjectItem | null, ProjectItem | null]> => {
+): Promise<[ProjectItem | null, ProjectItem | null] | null> => {
   return await invoke(
     "remove-child-project-item",
     projectId,

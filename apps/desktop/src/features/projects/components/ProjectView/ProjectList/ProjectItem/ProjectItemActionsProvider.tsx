@@ -54,6 +54,13 @@ export function ProjectItemActionsProvider({ children }: { children: ReactNode }
     const preparation = { id: target.projectItem.id, latest: undefined as ProjectItem | undefined };
     preparing.current = preparation;
     const scope = currentCommandScope();
+    const deletion = {
+      databaseName: scope?.databaseName,
+      projectId: target.projectId,
+      itemId: target.projectItem.id,
+      parentId: target.isRoot ? 0 : target.parentProjectItemId,
+    };
+    if (key === "remove") console.info("[project-item-delete] target.read.start", deletion);
     const commands = bindDatabaseCommands({ getProjectItemById }, scope);
     void commands
       .getProjectItemById(target.projectItem.id)
@@ -61,8 +68,10 @@ export function ProjectItemActionsProvider({ children }: { children: ReactNode }
         if (
           sequence.current !== ticket ||
           currentCommandScope()?.connectionId !== scope?.connectionId
-        )
+        ) {
+          if (key === "remove") console.info("[project-item-delete] target.discarded", deletion);
           return;
+        }
         if (!projectItem) throw new Error("CONTENT_NOT_FOUND");
         const latest = preparation.latest;
         const next = {
@@ -76,6 +85,11 @@ export function ProjectItemActionsProvider({ children }: { children: ReactNode }
           sequence: ticket,
           connectionId: scope?.connectionId,
         };
+        if (key === "remove")
+          console.info("[project-item-delete] target.ready", {
+            ...deletion,
+            queued: !ready.current,
+          });
         if (ready.current) setRequest(next);
         else queued.current = next;
       })
@@ -85,7 +99,8 @@ export function ProjectItemActionsProvider({ children }: { children: ReactNode }
           currentCommandScope()?.connectionId !== scope?.connectionId
         )
           return;
-        console.error("读取项目条目操作目标失败:", error);
+        if (key === "remove") console.error("[project-item-delete] target.failed", deletion, error);
+        else console.error("读取项目条目操作目标失败:", error);
         if (error instanceof Error) toast.error(error.message);
       });
   });

@@ -1,6 +1,6 @@
 import { useProjectsI18n } from "@/features/projects/i18n";
 import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
-import { ReactNode, useMemo, useRef, useState } from "react";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@tau/ui";
 import { produce } from "immer";
 
@@ -136,33 +136,90 @@ export const useProjectItemMoreActions = (
 
   const handleRemoveProjectItem = useMemoizedFn(() => {
     if (!projectItem) return;
+    console.info("[project-item-delete] confirmation.open", {
+      databaseName,
+      projectId,
+      itemId: projectItem.id,
+      parentId: isRoot ? 0 : parentProjectItemId,
+      itemType: projectItem.projectItemType,
+      refType: projectItem.refType,
+      refId: projectItem.refId,
+    });
     setRemoveConfirmOpen(true);
   });
+  useEffect(() => {
+    if (!removeConfirmOpen) return;
+    const context = {
+      databaseName,
+      projectId,
+      itemId: projectItem?.id,
+      parentId: isRoot ? 0 : parentProjectItemId,
+    };
+    if (videoDelete.error)
+      console.error("[project-item-delete] confirmation.check.failed", context, videoDelete.error);
+    else if (videoDelete.ready) console.info("[project-item-delete] confirmation.ready", context);
+  }, [
+    removeConfirmOpen,
+    videoDelete.ready,
+    videoDelete.error,
+    databaseName,
+    projectId,
+    projectItem?.id,
+    isRoot,
+    parentProjectItemId,
+  ]);
   const handleRemoveProjectItemConfirm = useMemoizedFn(async () => {
-    if (!projectItem) return;
-    {
-      {
-        if (isRoot) {
-          await commands.removeRootProjectItem(projectId, projectItem.id);
-          refreshProject?.();
-        } else if (parentProjectItemId) {
-          const [parentProjectItem] = await commands.removeChildProjectItem(
-            projectId,
-            parentProjectItemId,
-            projectItem.id
-          );
-          if (parentProjectItem) {
-            publishProjectItemUpdate(parentProjectItem);
-          }
-        }
-        await reloadTree?.({ silent: true });
-        if (activeItemId === projectItem.id) {
-          navigator.push("project-detail", {
-            id: projectId,
-            itemId: undefined,
-          });
+    const startedAt = Date.now();
+    const context = {
+      databaseName,
+      projectId,
+      itemId: projectItem?.id,
+      parentId: isRoot ? 0 : parentProjectItemId,
+      itemType: projectItem?.projectItemType,
+      refType: projectItem?.refType,
+      refId: projectItem?.refId,
+    };
+    let stage = "remove-item";
+    let removed = false;
+    console.info("[project-item-delete] execute.start", context);
+    try {
+      if (!projectItem || (!isRoot && !parentProjectItemId))
+        throw new Error(t("delete.targetChanged"));
+      const result = isRoot
+        ? await commands.removeRootProjectItem(projectId, projectItem.id)
+        : await commands.removeChildProjectItem(projectId, parentProjectItemId, projectItem.id);
+      if (!result) throw new Error(t("delete.targetChanged"));
+      removed = true;
+      console.info("[project-item-delete] mutation.done", {
+        ...context,
+        elapsedMs: Date.now() - startedAt,
+      });
+      if (!currentScope()) return;
+      stage = "refresh-tree";
+      if (isRoot) await refreshProject?.();
+      else {
+        const parent = result[0];
+        if (parent && "projectItemType" in parent) {
+          publishProjectItemUpdate(parent);
         }
       }
+      await reloadTree?.({ silent: true });
+      if (currentScope() && activeItemId === projectItem.id) {
+        stage = "navigate";
+        navigator.push("project-detail", { id: projectId, itemId: undefined });
+      }
+      console.info("[project-item-delete] completed", {
+        ...context,
+        elapsedMs: Date.now() - startedAt,
+      });
+    } catch (error) {
+      console.error(
+        "[project-item-delete] failed",
+        { ...context, stage, removed, elapsedMs: Date.now() - startedAt },
+        error
+      );
+      if (currentScope()) toast.error(t(removed ? "delete.refreshFailed" : "delete.failed"));
+      if (!removed) throw error;
     }
   });
 
@@ -320,7 +377,15 @@ export const useProjectItemMoreActions = (
       <ConfirmDialog
         onAfterClose={removeDialog.afterClose}
         open={removeConfirmOpen}
-        onOpenChange={setRemoveConfirmOpen}
+        onOpenChange={open => {
+          console.info("[project-item-delete] confirmation.changed", {
+            databaseName,
+            projectId,
+            itemId: projectItem?.id,
+            open,
+          });
+          setRemoveConfirmOpen(open);
+        }}
         title={t("delete.nodeTitle")}
         description={
           <>
@@ -331,10 +396,7 @@ export const useProjectItemMoreActions = (
         confirmDisabled={!videoDelete.ready}
         danger
         confirmText={t("confirm")}
-        onConfirm={async () => {
-          setRemoveConfirmOpen(false);
-          await handleRemoveProjectItemConfirm();
-        }}
+        onConfirm={handleRemoveProjectItemConfirm}
       />
       <EditTitleModal
         onAfterClose={editDialog.afterClose}

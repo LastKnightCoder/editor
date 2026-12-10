@@ -37,5 +37,9 @@ export function useVideoDeleteImpact(target: VideoDeleteTarget | null) {
       )}
     </span>
   );
-  return { ready: !target || (query.isSuccess && !query.isFetching), description };
+  return {
+    ready: !target || (query.isSuccess && !query.isFetching),
+    description,
+    error: query.error,
+  };
 }

@@ -895,7 +895,31 @@ export default class ProjectTable {
     projectItemId: number,
     notDelete?: boolean
   ): [Project, ProjectItem | null] | null {
-    return this.itemOwnership(db).removeRoot(projectId, projectItemId, notDelete);
+    const startedAt = Date.now();
+    const context = {
+      databaseName: basename(db.name),
+      projectId,
+      parentId: 0,
+      itemId: projectItemId,
+    };
+    log.info("[project-item-delete] database.start", context);
+    try {
+      const result = this.itemOwnership(db).removeRoot(projectId, projectItemId, notDelete);
+      if (!result) log.warn("[project-item-delete] database.noop", context);
+      else
+        log.info("[project-item-delete] database.done", {
+          ...context,
+          elapsedMs: Date.now() - startedAt,
+        });
+      return result;
+    } catch (error) {
+      log.error(
+        "[project-item-delete] database.failed",
+        { ...context, elapsedMs: Date.now() - startedAt },
+        error
+      );
+      throw error;
+    }
   }
 
   static removeChildProjectItem(
@@ -905,12 +929,36 @@ export default class ProjectTable {
     projectItemId: number,
     notDelete?: boolean
   ): [ProjectItem | null, ProjectItem | null] | null {
-    return this.itemOwnership(db).removeChild(
+    const startedAt = Date.now();
+    const context = {
+      databaseName: basename(db.name),
       projectId,
-      parentProjectItemId,
-      projectItemId,
-      notDelete
-    );
+      parentId: parentProjectItemId,
+      itemId: projectItemId,
+    };
+    log.info("[project-item-delete] database.start", context);
+    try {
+      const result = this.itemOwnership(db).removeChild(
+        projectId,
+        parentProjectItemId,
+        projectItemId,
+        notDelete
+      );
+      if (!result) log.warn("[project-item-delete] database.noop", context);
+      else
+        log.info("[project-item-delete] database.done", {
+          ...context,
+          elapsedMs: Date.now() - startedAt,
+        });
+      return result;
+    } catch (error) {
+      log.error(
+        "[project-item-delete] database.failed",
+        { ...context, elapsedMs: Date.now() - startedAt },
+        error
+      );
+      throw error;
+    }
   }
 
   static previewItemRemoval(
@@ -936,32 +984,59 @@ export default class ProjectTable {
     operationId: string,
     ctx: CommandContext = fallbackCommandContext
   ) {
-    const impact = this.previewItemRemoval(db, projectId, targets);
-    if (impact.revision !== revision) throw new Error("项目目录已变化，请关闭后重新检查删除影响");
-    for (const item of impact.removedItems)
-      if (item.contentId) assertContentIsLocal(db, item.contentId);
-    const ownership = this.itemOwnership(db);
-    const result = executeBatchDeletion(
-      impact.targets,
+    const startedAt = Date.now();
+    const context = {
+      databaseName: basename(db.name),
+      projectId,
       operationId,
-      ctx,
-      target => ({
-        id: projectItemPlacementKey(target),
-        title: this.getProjectItem(db, target.itemId)?.title ?? String(target.itemId),
-      }),
-      target => {
-        const removed =
-          target.parentId === 0
-            ? ownership.removeRoot(projectId, target.itemId)
-            : ownership.removeChild(projectId, target.parentId, target.itemId);
-        if (!removed) throw new Error("项目条目已变化");
-      }
-    );
-    return {
-      ...result,
-      project: this.getProject(db, projectId),
-      remainingItemIds: this.getProjectTree(db, projectId).map(item => item.id),
+      count: Array.isArray(targets) ? targets.length : 0,
     };
+    let stage = "check-impact";
+    log.info("[project-item-delete] batch.database.start", context);
+    try {
+      const impact = this.previewItemRemoval(db, projectId, targets);
+      if (impact.revision !== revision) throw new Error("项目目录已变化，请关闭后重新检查删除影响");
+      for (const item of impact.removedItems)
+        if (item.contentId) assertContentIsLocal(db, item.contentId);
+      stage = "remove-items";
+      const result = executeBatchDeletion(
+        impact.targets,
+        operationId,
+        ctx,
+        target => ({
+          id: projectItemPlacementKey(target),
+          title: this.getProjectItem(db, target.itemId)?.title ?? String(target.itemId),
+        }),
+        target => {
+          const removed =
+            target.parentId === 0
+              ? this.removeRootProjectItem(db, projectId, target.itemId)
+              : this.removeChildProjectItem(db, projectId, target.parentId, target.itemId);
+          if (!removed) throw new Error("项目条目已变化");
+        }
+      );
+      stage = "read-result";
+      const response = {
+        ...result,
+        project: this.getProject(db, projectId),
+        remainingItemIds: this.getProjectTree(db, projectId).map(item => item.id),
+      };
+      log.info("[project-item-delete] batch.database.done", {
+        ...context,
+        succeededCount: result.succeededCount,
+        failedCount: result.failed.length,
+        failedIds: result.failed.slice(0, 20).map(item => item.id),
+        elapsedMs: Date.now() - startedAt,
+      });
+      return response;
+    } catch (error) {
+      log.error(
+        "[project-item-delete] batch.database.failed",
+        { ...context, stage, elapsedMs: Date.now() - startedAt },
+        error
+      );
+      throw error;
+    }
   }
 
   private static itemOwnership(
