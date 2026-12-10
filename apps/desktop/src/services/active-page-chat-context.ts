@@ -23,6 +23,7 @@ import type { MessageContentItem } from "@tau/shared";
 import type { LineageNode } from "@/entity/lineage";
 import type { AnnotationFilter, PdfQuote } from "@/features/pdfs/reader/annotationModel";
 import type { PdfCitationTarget } from "@/utils/pdfCitation";
+import type { EbookCitationTarget } from "@/utils/ebookCitation";
 import { useShellStore } from "@/app/shellStore";
 import useChatSessionStore, { MAIN_CHAT_BUCKET } from "@/stores/useChatSessionStore";
 
@@ -31,10 +32,24 @@ export interface PdfFollowUpContext {
   answer: string;
 }
 
+export interface EbookQuote {
+  bookId: number;
+  chapterIndex: number;
+  chapterTitle: string;
+  cfi: string;
+  text: string;
+  progress: number;
+}
+
 export type ChatQuote =
   | {
       kind: "pdf";
       quote: PdfQuote;
+      followUp?: PdfFollowUpContext;
+    }
+  | {
+      kind: "ebook";
+      quote: EbookQuote;
       followUp?: PdfFollowUpContext;
     }
   | {
@@ -57,7 +72,7 @@ export interface ActivePageChatContext {
   entityKey: string;
   /** 写入与反查 entity_lineage(discussed_in) 的源节点 */
   lineageNode: LineageNode;
-  kind: "pdf" | "video" | "audio";
+  kind: "pdf" | "ebook" | "video" | "audio";
   entityId: number;
   title: string;
   /** 输入框上下文胶囊展示短文案，如 "Attention Is All You Need · P4" */
@@ -83,6 +98,10 @@ export interface ActivePageChatContext {
   onNavigatePdfCitation?: (target: PdfCitationTarget) => boolean;
   /** 当前文档内按标注 ID 精准跳转闪烁（白板摘录卡回跳左侧 PDF 时使用） */
   onNavigatePdfAnnotation?: (annotationId: number) => boolean;
+  /** 当前电子书内精准跳转（命中同书时跳章/跳 CFI，返回 true 表示已消费） */
+  onNavigateEbookCitation?: (target: EbookCitationTarget) => boolean;
+  /** 当前电子书内按标注 ID 精准跳转 */
+  onNavigateEbookAnnotation?: (annotationId: number) => boolean;
   /** 音视频内精准跳转 */
   onSeekMediaTime?: (seconds: number) => boolean;
 }
@@ -251,6 +270,26 @@ export function applyPendingChatQuote(
     return [{ type: "text" as const, text: contextPrefix }, ...withQuote];
   }
 
+  if (pending.kind === "ebook") {
+    const loc = pending.quote.chapterTitle?.trim() || `第 ${pending.quote.chapterIndex + 1} 章`;
+    const quoteLine = pending.quote.text.trim()
+      ? `> [${loc}] ${pending.quote.text.trim()}\n\n`
+      : "";
+    const followUp = pending.followUp;
+    const followUpPrefix = followUp?.answer.trim()
+      ? `[此前针对该片段的「${followUp.actionLabel}」结果]\n${followUp.answer.trim()}\n\n`
+      : "";
+    const prefix = `${quoteLine}${followUpPrefix}`;
+    if (!prefix) return content;
+    const idx = content.findIndex(item => item.type === "text");
+    if (idx >= 0 && content[idx].type === "text") {
+      const next = [...content];
+      next[idx] = { ...content[idx], text: `${prefix}${content[idx].text}` };
+      return next;
+    }
+    return [{ type: "text" as const, text: prefix }, ...content];
+  }
+
   const timeLabel = formatMediaTime(pending.timeSec);
   const mediaLabel = pending.media === "audio" ? "音频" : "视频";
   const prefix = `> [${mediaLabel} ${timeLabel}] ${pending.text.trim()}\n\n`;
@@ -319,6 +358,10 @@ export function preparePageChatSubmission(
           if (source.lineageNode.kind === "pdf") {
             void queryClient.invalidateQueries({
               queryKey: ["pdf-related", source.databaseName, source.lineageNode.id],
+            });
+          } else if (source.lineageNode.kind === "ebook") {
+            void queryClient.invalidateQueries({
+              queryKey: ["ebook-related", source.databaseName, source.lineageNode.id],
             });
           }
           useActivePageChatContextStore.setState(current => ({

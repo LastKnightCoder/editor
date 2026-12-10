@@ -40,6 +40,11 @@ export async function openContextTarget(target: ContextOpenTarget): Promise<void
       });
     case "pdf-detail":
       return openPage("pdf-detail", { pdfId: target.pdfId });
+    case "ebook-detail":
+      return openPage("ebook-detail", {
+        bookId: target.bookId,
+        ...(target.annotation ? { annotation: target.annotation } : {}),
+      });
     case "entity":
       return target.at || target.compose
         ? openEntity(target.ref, {

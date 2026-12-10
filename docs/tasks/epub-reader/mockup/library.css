@@ -1,0 +1,688 @@
+/* Sidebar + EPUB Library (Warm Paper "一整张纸" + Unified Batch Selection) */
+.sb {
+  width: 224px;
+  flex: none;
+  background: var(--page);
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px;
+  user-select: none;
+  transition:
+    width 0.22s var(--ease),
+    opacity 0.22s var(--ease),
+    padding 0.22s var(--ease);
+}
+.sb.collapsed {
+  width: 0;
+  opacity: 0;
+  padding: 12px 0;
+  overflow: hidden;
+}
+.sb-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px 12px;
+  font-weight: 650;
+  font-size: 14px;
+  color: var(--ink1);
+}
+.sb-brand .dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--inverse);
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+.sb-grp {
+  font-size: 11px;
+  color: var(--ink3);
+  padding: 10px 8px 4px;
+  font-weight: 600;
+}
+.sb-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--ink2);
+  font-size: 13px;
+  transition:
+    background 0.14s var(--ease),
+    color 0.14s var(--ease);
+}
+.sb-item:hover {
+  background: var(--hover);
+  color: var(--ink1);
+}
+.sb-item.on {
+  background: var(--selected);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.sb-item .cnt {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--ink3);
+}
+.sb-tags {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0 6px 14px;
+}
+.sb-tag {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--ink2);
+  font-size: 12.5px;
+}
+.sb-tag:hover {
+  background: var(--hover);
+  color: var(--ink1);
+}
+.sb-tag.on {
+  background: var(--selected);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.sb-tag.sub {
+  padding-left: 24px;
+}
+.sb-tag .cnt {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ink3);
+}
+
+/* Main Column & Paper Surface */
+.main-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 12px 0;
+}
+.sb.collapsed + .main-col {
+  padding-left: 12px;
+}
+.paper {
+  flex: 1;
+  min-height: 0;
+  background: var(--surface);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Library Header & Filters */
+.lib-head {
+  padding: 18px 24px 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.lib-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.lib-title h2 {
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--ink1);
+}
+.lib-title .stat {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.lib-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  width: 210px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line1);
+  color: var(--ink3);
+}
+.search-box:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    var(--ring);
+}
+.search-box input {
+  border: 0;
+  outline: 0;
+  background: none;
+  width: 100%;
+  color: var(--ink1);
+  font-size: 12.5px;
+}
+
+.lib-bar {
+  padding: 0 24px 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.chip {
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--ink2);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition:
+    background 0.14s var(--ease),
+    color 0.14s var(--ease);
+}
+.chip:hover {
+  background: var(--hover);
+  color: var(--ink1);
+}
+.chip.on {
+  background: var(--selected);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.chip .n {
+  font-size: 11px;
+  opacity: 0.72;
+}
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--page);
+  gap: 2px;
+}
+.seg button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.seg button.on {
+  background: var(--surface);
+  color: var(--ink1);
+  box-shadow: var(--shadow-lift);
+  font-weight: 600;
+}
+
+/* Unified Batch Bar (aligned with shared/list BatchControls) */
+.batch-bar {
+  margin: 0 24px 12px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--page);
+  box-shadow: inset 0 0 0 1px var(--line1);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.batch-cnt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 12.5px;
+  margin-right: 4px;
+}
+.batch-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* Library Scroll Body */
+.lib-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 24px 26px;
+}
+.sec-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink3);
+  margin: 4px 0 10px;
+}
+
+/* Recent Reading Strip */
+.recent-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 22px;
+}
+.recent-card {
+  min-width: 0;
+  display: flex;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line2);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background 0.16s var(--ease),
+    box-shadow 0.16s var(--ease);
+}
+.recent-card:hover {
+  background: var(--surface-hover);
+  box-shadow:
+    inset 0 0 0 1px var(--line1),
+    var(--shadow-lift);
+}
+.mini-cover {
+  width: 44px;
+  height: 62px;
+  border-radius: 5px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 6px 5px;
+  color: #fffdf9;
+  font-size: 9px;
+  font-weight: 650;
+  box-shadow: 0 3px 8px -3px rgba(67, 57, 44, 0.35);
+}
+.rc-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rc-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ink1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rc-ch {
+  font-size: 11.5px;
+  color: var(--ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rc-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  font-size: 11px;
+  color: var(--ink3);
+}
+.prog-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--track);
+  overflow: hidden;
+}
+.prog-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 99px;
+}
+
+/* Cover Wall (2:3 Book Proportions, Clean Surface) */
+.cover-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 18px 16px;
+  align-items: start;
+}
+.book-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  position: relative;
+}
+.book-cover-wrap {
+  width: 100%;
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+  transition: box-shadow 0.18s var(--ease);
+}
+.book-card:hover .book-cover-wrap {
+  box-shadow: var(--shadow-lift);
+}
+.book-card.selected .book-cover-wrap {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    var(--shadow-lift);
+}
+.book-cover {
+  width: 100%;
+  height: 100%;
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #fffdf9;
+  position: relative;
+}
+.book-cover::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 0;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.16) 0,
+    rgba(255, 255, 255, 0.08) 7px,
+    transparent 14px
+  );
+  pointer-events: none;
+}
+.bc-series {
+  font-size: 10px;
+  opacity: 0.82;
+  letter-spacing: 0.04em;
+}
+.bc-title {
+  font-family: "Songti SC", "Noto Serif SC", Georgia, serif;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.bc-author {
+  font-size: 11px;
+  opacity: 0.86;
+}
+.bc-prog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(0, 0, 0, 0.22);
+}
+.bc-prog i {
+  display: block;
+  height: 100%;
+  background: rgba(255, 248, 239, 0.92);
+}
+.bc-top-right {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 2;
+}
+.bc-more {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: rgba(34, 29, 22, 0.56);
+  color: #fff8ef;
+  opacity: 0;
+  transition: opacity 0.15s var(--ease);
+}
+.book-card:hover .bc-more {
+  opacity: 1;
+}
+/* Transparent-stroke SelectionCheckbox (onCover variant, zero white sticker) */
+.sel-chk {
+  width: 19px;
+  height: 19px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  border: 1.6px solid rgba(255, 248, 239, 0.88);
+  background: rgba(34, 29, 22, 0.24);
+  color: transparent;
+}
+.sel-chk.list-chk {
+  border-color: var(--ink3);
+  background: transparent;
+}
+.sel-chk.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--inverse);
+}
+.book-meta-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink1);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.book-meta-sub {
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ink3);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.book-meta-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.book-meta-prog {
+  flex: none;
+}
+
+/* List View (Zero Placeholder Normally, 5px Row Gap in Multi-Select) */
+.list-table {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.list-head,
+.list-row {
+  display: grid;
+  grid-template-columns: 1fr 140px 108px 66px 76px 32px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+}
+.list-table.selecting .list-head,
+.list-table.selecting .list-row {
+  grid-template-columns: 24px 1fr 140px 108px 66px 76px 32px;
+}
+.list-head {
+  font-size: 11.5px;
+  color: var(--ink3);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line2);
+}
+.list-row {
+  height: 52px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition:
+    background 0.14s var(--ease),
+    box-shadow 0.14s var(--ease);
+}
+.list-row:hover {
+  background: var(--hover);
+}
+.list-row.selected {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px hsla(22, 58%, 42%, 0.28);
+}
+.lr-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.lr-thumb {
+  width: 26px;
+  height: 36px;
+  border-radius: 4px;
+  flex: none;
+}
+.lr-t {
+  font-weight: 600;
+  color: var(--ink1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lr-sub {
+  font-size: 11.5px;
+  color: var(--ink3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Book Info & Delete Dialog Forms */
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.field.full {
+  grid-column: 1 / -1;
+}
+.field label {
+  font-size: 11.5px;
+  color: var(--ink2);
+  font-weight: 500;
+}
+.field input,
+.field textarea,
+.field select {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line1);
+  font-size: 12.5px;
+  outline: 0;
+}
+.field input:focus,
+.field textarea:focus {
+  border-color: var(--accent);
+  box-shadow: var(--ring);
+}
+.bucket {
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.bucket.red {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.bucket.safe {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+/* Unified Ebooks Format Micro-Badges & PDF Cover Paper Accent */
+.fmt-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  flex: none;
+}
+.fmt-tag.epub {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.fmt-tag.pdf {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.fmt-hint {
+  font-size: 11px;
+  color: var(--ink3);
+  padding: 0 6px;
+}
+.pdf-cover-paper {
+  width: 100%;
+  height: 100%;
+  padding: 14px 12px;
+  background: var(--surface);
+  color: var(--ink1);
+  border: 1px solid var(--line1);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+}
+.pdf-cover-paper .pdf-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+.pdf-cover-paper .pdf-lines i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line1);
+}
+.pdf-cover-paper .pdf-lines i.hl {
+  background: var(--hl-yellow);
+}

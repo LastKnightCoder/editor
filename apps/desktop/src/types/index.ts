@@ -4,6 +4,7 @@ export * from "./project";
 export * from "./database-item";
 export * from "./vibe-learning-project";
 export * from "./pdf";
+export * from "./ebook";
 export * from "./epub-export";
 export * from "./pdf-export";
 export * from "./batch-export";

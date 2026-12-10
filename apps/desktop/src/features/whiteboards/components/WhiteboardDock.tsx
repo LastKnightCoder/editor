@@ -39,6 +39,7 @@ import { openPage } from "@/services/page-navigation";
 import {
   useActiveDockTarget,
   type ActiveWhiteboardDockTarget,
+  type EbookWhiteboardDropPayload,
 } from "@/services/active-dock-target";
 import { referenceWhiteboardEntity } from "@/commands/whiteboard-document";
 import { bindDatabaseCommands } from "@/services/command-context";
@@ -162,6 +163,82 @@ function WhiteboardDockTargetLayer() {
     [board]
   );
 
+  const dropEbookExcerpt = useCallback(
+    async (payload: EbookWhiteboardDropPayload) => {
+      const current = cfgRef.current;
+      if (!current?.open || board.isDestroyed || board.readonly) return false;
+      const scope = captureMaterialActionScope({ databaseName: current.databaseName });
+      const commands = bindDatabaseCommands({ recordLineage }, scope);
+      const activation = activationRef.current;
+      const canSubmit = board.captureSubmission();
+      const available = () =>
+        canSubmit() &&
+        activationRef.current === activation &&
+        isMaterialActionActive(scope) &&
+        cfgRef.current?.open === true &&
+        cfgRef.current.whiteboardId === current.whiteboardId &&
+        cfgRef.current.pageId === current.pageId;
+      if (!available()) return false;
+
+      const vp = board.viewPort;
+      const offset = (dropCountRef.current % 6) * 28;
+      dropCountRef.current += 1;
+      const element = placeExcerpt(
+        board,
+        {
+          quote: payload.quote,
+          note: payload.note || undefined,
+          color: payload.color,
+          sourceTitle: payload.sourceTitle,
+          source: {
+            kind: "ebook",
+            bookId: payload.bookId,
+            annotationId: payload.annotationId,
+            chapterIndex: payload.chapterIndex,
+            chapterTitle: payload.chapterTitle,
+            cfi: payload.cfi,
+          },
+        },
+        {
+          at: {
+            x: vp.minX + vp.width / 2 + offset,
+            y: vp.minY + vp.height / 2 + offset,
+          },
+          align: "center",
+        }
+      );
+      ViewPortTransforms.centerElementsIfNotInViewPort(board, [element]);
+      board.flashElement(element.id);
+
+      void Promise.all([
+        commands.recordLineage({
+          src: { kind: "ebook", id: payload.bookId },
+          dst: { kind: "whiteboard", id: current.whiteboardId },
+          relation: "derived",
+        }),
+        ...(payload.annotationId
+          ? [
+              commands.recordLineage({
+                src: { kind: "ebook-annotation", id: payload.annotationId },
+                dst: { kind: "whiteboard", id: current.whiteboardId },
+                relation: "excerpt_of",
+              }),
+            ]
+          : []),
+      ])
+        .then(() => {
+          void appQueryClient.invalidateQueries({
+            queryKey: ["ebook-related", current.databaseName, payload.bookId],
+          });
+        })
+        .catch(error => {
+          if (available()) toast.error(error instanceof Error ? error.message : "关联摘录来源失败");
+        });
+      return true;
+    },
+    [board]
+  );
+
   const target = useMemo<ActiveWhiteboardDockTarget | null>(() => {
     if (!cfg) return null;
     return {
@@ -171,8 +248,9 @@ function WhiteboardDockTargetLayer() {
       title: cfg.title,
       databaseName: cfg.databaseName,
       dropPdfExcerpt,
+      dropEbookExcerpt,
     };
-  }, [cfg, dropPdfExcerpt]);
+  }, [cfg, dropPdfExcerpt, dropEbookExcerpt]);
 
   useActiveDockTarget(target, Boolean(cfg?.open));
   return null;

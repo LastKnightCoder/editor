@@ -22,6 +22,30 @@ export interface PdfDockExcerptPayload {
   annotationId?: number;
 }
 
+export interface EbookDockExcerptPayload {
+  bookId: number;
+  sourceTitle: string;
+  chapterIndex: number;
+  chapterTitle: string;
+  cfi: string;
+  quote?: string;
+  note?: string;
+  imageUrl?: string;
+  annotationId?: number;
+}
+
+export interface EbookWhiteboardDropPayload {
+  bookId: number;
+  sourceTitle: string;
+  chapterIndex: number;
+  chapterTitle: string;
+  cfi: string;
+  quote: string;
+  note?: string;
+  color: string;
+  annotationId: number | null;
+}
+
 export interface ActiveContentDockTarget {
   kind: "content";
   entityKind: DockContentKind;
@@ -29,6 +53,7 @@ export interface ActiveContentDockTarget {
   title: string;
   databaseName: string;
   insertPdfExcerpt: (payload: PdfDockExcerptPayload) => Promise<boolean> | boolean;
+  insertEbookExcerpt?: (payload: EbookDockExcerptPayload) => Promise<boolean> | boolean;
 }
 
 export interface ActiveWhiteboardDockTarget {
@@ -42,6 +67,7 @@ export interface ActiveWhiteboardDockTarget {
     record: PdfAnnotation,
     sourceTitle: string
   ) => Promise<boolean> | boolean;
+  dropEbookExcerpt?: (payload: EbookWhiteboardDropPayload) => Promise<boolean> | boolean;
 }
 
 export type ActiveDockTarget = ActiveContentDockTarget | ActiveWhiteboardDockTarget;
@@ -95,12 +121,20 @@ export function useActiveDockTarget(target: ActiveDockTarget | null, active = tr
               available() && targetRef.current?.kind === "content"
                 ? targetRef.current.insertPdfExcerpt(payload)
                 : false,
+            insertEbookExcerpt: payload =>
+              available() && targetRef.current?.kind === "content"
+                ? (targetRef.current.insertEbookExcerpt?.(payload) ?? false)
+                : false,
           }
         : {
             ...value,
             dropPdfExcerpt: (...args) =>
               available() && targetRef.current?.kind === "whiteboard"
                 ? targetRef.current.dropPdfExcerpt(...args)
+                : false,
+            dropEbookExcerpt: payload =>
+              available() && targetRef.current?.kind === "whiteboard"
+                ? (targetRef.current.dropEbookExcerpt?.(payload) ?? false)
                 : false,
           };
     guardRef.current = guard;

@@ -15,6 +15,7 @@ import { flashcardToolsProvider } from "./flashcard-tools";
 import { mediaNoteToolsProvider } from "./media-note-tools";
 import { openAIImageToolsProvider } from "./openai-image-tools";
 import { pdfToolsProvider } from "./pdf-tools";
+import { ebookToolsProvider } from "./ebook-tools";
 import { pomodoroToolsProvider } from "./pomodoro-tools";
 import { sqlQueryToolsProvider } from "./sql-query-tools";
 import { taskAssistantToolsProvider } from "./task-assistant-tools";
@@ -33,6 +34,7 @@ export const MCP_PROVIDERS: MCPProviderDefinition[] = [
   contextToolsProvider,
   dataTableToolsProvider,
   pdfToolsProvider,
+  ebookToolsProvider,
   mediaNoteToolsProvider,
   whiteboardToolsProvider,
   fetchToolsProvider,

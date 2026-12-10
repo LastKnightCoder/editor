@@ -54,6 +54,7 @@ vi.mock("@/commands/file", async () => {
   };
 });
 vi.mock("@/commands", async () => ({
+  ...(await import("@/commands/ebook")),
   ...(await import("@/commands/pdf")),
   ...(await import("@/commands/file")),
 }));

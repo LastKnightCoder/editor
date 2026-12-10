@@ -4,6 +4,7 @@
 
 import {
   FileText,
+  BookOpen,
   Clapperboard,
   AudioLines,
   FlaskConical,
@@ -45,6 +46,8 @@ export const LINEAGE_KIND_META: Record<LineageNodeKind, { label: string; icon: L
   "video-note-item": { label: "视频笔记", icon: Clapperboard },
   "audio-note-item": { label: "音频笔记", icon: AudioLines },
   pdf: { label: "PDF", icon: FileText },
+  ebook: { label: "电子书", icon: BookOpen },
+  "ebook-annotation": { label: "电子书标注", icon: Highlighter },
   "video-note": { label: "视频", icon: Clapperboard },
   "audio-note": { label: "音频", icon: AudioLines },
   whiteboard: { label: "白板", icon: Presentation },

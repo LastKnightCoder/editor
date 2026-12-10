@@ -7,6 +7,7 @@ import type { BatchDeleteFailure } from "../../../../shared/batch-deletion";
  */
 
 import { pdfText, pdfValue, usePdfI18n } from "../i18n";
+import { ebookText, useEbookI18n } from "@/features/ebooks/i18n";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   ArrowDownUp,
@@ -36,6 +37,10 @@ import {
   PDF_SORTS,
   PDF_SOURCES,
   PDF_STATUS_FILTERS,
+  entryFormat,
+  entrySelectionKey,
+  isEbookEntry,
+  matchFormat,
   matchQuery,
   matchSource,
   matchStatus,
@@ -43,13 +48,24 @@ import {
   recentEntries,
   sortEntries,
   tagLeaf,
+  type BookFormat,
+  type BookFormatFilter,
   type PdfEntry,
   type PdfSort,
   type PdfSource,
   type PdfStatusFilter,
 } from "../model";
 import { copyBibtex } from "../bibtex";
-import { usePdfActions, usePdfLibrary, usePdfTagTree } from "../queries";
+import {
+  isPdfFile,
+  usePdfActions,
+  usePdfLibrary,
+  usePdfTagTree,
+  type PdfImportItem,
+} from "../queries";
+import { isEbookFile } from "@/features/ebooks/model";
+import { useEbookActions, useEbookLibrary } from "@/features/ebooks/queries";
+import { EbookInfoDialog } from "@/features/ebooks/components/EbookInfoDialog";
 import { usePdfPrefs } from "../prefs";
 import { enqueueThumbnail } from "../thumbnails";
 import { scanDataTransfer, scanDirectoryInput, type ScannedPdf } from "../import-scan";
@@ -69,19 +85,23 @@ const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes("Fi
 
 export function PdfsView() {
   usePdfI18n();
+  useEbookI18n();
   const { t: tList } = useListI18n();
 
   const { navigator } = usePage();
   const params = usePageParams<{ id?: string }>();
   const tag = params.id || null;
   const activeDb = useSettingStore(state => state.setting.database.active);
-  const { entries, loading } = usePdfLibrary();
+  const { entries: pdfEntries, loading: pdfLoading } = usePdfLibrary();
+  const { entries: ebookEntries, loading: ebookLoading } = useEbookLibrary();
   const { tree } = usePdfTagTree();
-  const actions = usePdfActions();
+  const pdfActions = usePdfActions();
+  const ebookActions = useEbookActions();
   const { layout, sort, uploadOnImport, setLayout, setSort, setUploadOnImport } = usePdfPrefs();
   const canUpload = useSettingStore(state => hasRemoteUploadTarget(state.setting.imageBed));
   const shouldUpload = canUpload && uploadOnImport;
 
+  const [formatFilter, setFormatFilter] = useState<BookFormatFilter>("all");
   const [status, setStatus] = useState<PdfStatusFilter>("all");
   const [includeArchived, setIncludeArchived] = useState(false);
   const [source, setSource] = useState<PdfSource>("all");
@@ -100,11 +120,29 @@ export function PdfsView() {
     setIncludeArchived(false);
   }, [tag]);
 
-  const all = useMemo(() => entries ?? [], [entries]);
-  /** 标签 + 来源 + 搜索，不含状态：状态 chips 的计数基于它 */
+  const all = useMemo(
+    () => [...(pdfEntries ?? []), ...(ebookEntries ?? [])],
+    [pdfEntries, ebookEntries]
+  );
+  const availableFormats = useMemo<BookFormat[]>(() => {
+    const extras = new Set<BookFormat>();
+    for (const item of all) {
+      const fmt = entryFormat(item);
+      if (fmt !== "pdf" && fmt !== "epub") extras.add(fmt);
+    }
+    return ["pdf", "epub", ...extras];
+  }, [all]);
+  /** 标签 + 格式 + 来源 + 搜索，不含状态：状态 chips 的计数基于它 */
   const scoped = useMemo(
-    () => all.filter(e => matchTag(e, tag) && matchSource(e, source) && matchQuery(e, query)),
-    [all, tag, source, query]
+    () =>
+      all.filter(
+        e =>
+          matchTag(e, tag) &&
+          matchFormat(e, formatFilter) &&
+          matchSource(e, source) &&
+          matchQuery(e, query)
+      ),
+    [all, tag, formatFilter, source, query]
   );
   const visible = useMemo(
     () =>
@@ -114,9 +152,9 @@ export function PdfsView() {
       ),
     [scoped, status, tag, includeArchived, sort]
   );
-  const visibleIds = useMemo(() => visible.map(e => e.id), [visible]);
+  const visibleKeys = useMemo(() => visible.map(entrySelectionKey), [visible]);
   const selectedEntriesRef = useRef<PdfEntry[]>([]);
-  const selection = useBatchSelection(visibleIds, {
+  const selection = useBatchSelection<string>(visibleKeys, {
     scopeKey: activeDb,
     shortcutsEnabled: !editing && !pendingDelete && !adding && !folderImport,
     onRequestDelete: () => {
@@ -124,7 +162,7 @@ export function PdfsView() {
     },
   });
   const selectedEntries = useMemo(
-    () => visible.filter(e => selection.selected.has(e.id)),
+    () => visible.filter(e => selection.selected.has(entrySelectionKey(e))),
     [visible, selection.selected]
   );
   selectedEntriesRef.current = selectedEntries;
@@ -132,22 +170,30 @@ export function PdfsView() {
   const readingCount = useMemo(() => all.filter(e => e.status === "reading").length, [all]);
   const unsortedCount = useMemo(() => all.filter(e => matchStatus(e, "unsorted")).length, [all]);
 
-  // 本地文件缺缩略图：后台串行补生成（远程文件要下载，等打开时再生成）
+  // 本地 PDF 缺缩略图：后台串行补生成（EPUB 封面在导入时由主进程直接解析）
   useEffect(() => {
     for (const e of all) {
-      if (e.isLocal && !e.fileMissing && !e.thumbnailUrl) enqueueThumbnail(e.id, e.raw.filePath);
+      if (!isEbookEntry(e) && e.isLocal && !e.fileMissing && !e.thumbnailUrl)
+        enqueueThumbnail(e.id, e.raw.filePath);
     }
   }, [all]);
 
   const inheritTags = tag ? [tag] : [];
+  const importUnifiedItems = (items: PdfImportItem[]) => {
+    const pdfItems = items.filter(({ file }) => isPdfFile(file));
+    const ebookItems = items.filter(({ file }) => isEbookFile(file));
+    if (pdfItems.length === 0 && ebookItems.length === 0) {
+      toast.warning(ebookText("validation.supportedOnly"));
+      return;
+    }
+    if (pdfItems.length > 0) void pdfActions.importFiles(pdfItems, shouldUpload);
+    if (ebookItems.length > 0) void ebookActions.importFiles(ebookItems, shouldUpload);
+  };
   const importFiles = (files: File[]) =>
-    void actions.importFiles(
-      files.map(file => ({ file, tags: inheritTags })),
-      shouldUpload
-    );
+    importUnifiedItems(files.map(file => ({ file, tags: inheritTags })));
   const importScanned = (scanned: ScannedPdf[]) => {
     if (!scanned.length) {
-      toast.warning(pdfText("validation.pdfOnly"));
+      toast.warning(ebookText("validation.supportedOnly"));
       return;
     }
     // 有子目录结构就走预览（可选标签映射方式），否则按普通文件导入
@@ -164,10 +210,19 @@ export function PdfsView() {
     }
   };
 
+  const splitTargets = (targets: PdfEntry[]) => ({
+    pdfIds: targets.filter(e => !isEbookEntry(e)).map(e => e.id),
+    ebookIds: targets.filter(e => isEbookEntry(e)).map(e => e.id),
+  });
+
   const setStatusFor = (targets: PdfEntry[], next: PdfReadingStatus | "unarchive") =>
     runBatch(async () => {
-      const before = targets.map(e => ({ id: e.id, status: e.status }));
-      await actions.batchUpdate({ ids: targets.map(e => e.id), readingStatus: next });
+      const before = targets.map(e => ({ id: e.id, ebook: isEbookEntry(e), status: e.status }));
+      const { pdfIds, ebookIds } = splitTargets(targets);
+      await Promise.all([
+        pdfIds.length ? pdfActions.batchUpdate({ ids: pdfIds, readingStatus: next }) : null,
+        ebookIds.length ? ebookActions.batchUpdate({ ids: ebookIds, readingStatus: next }) : null,
+      ]);
       const count = pdfValue(targets.length);
       const message =
         next === "unarchive"
@@ -180,23 +235,28 @@ export function PdfsView() {
           label: pdfText("action.undo"),
           onClick: () =>
             void runBatch(async () => {
-              for (const status of new Set(before.map(b => b.status)))
-                await actions.batchUpdate({
-                  ids: before.filter(b => b.status === status).map(b => b.id),
-                  readingStatus: status,
-                });
+              for (const st of new Set(before.map(b => b.status))) {
+                const pIds = before.filter(b => !b.ebook && b.status === st).map(b => b.id);
+                const eIds = before.filter(b => b.ebook && b.status === st).map(b => b.id);
+                await Promise.all([
+                  pIds.length ? pdfActions.batchUpdate({ ids: pIds, readingStatus: st }) : null,
+                  eIds.length ? ebookActions.batchUpdate({ ids: eIds, readingStatus: st }) : null,
+                ]);
+              }
             }),
         },
       });
     });
 
   const toggleTagFor = (targets: PdfEntry[], tagPath: string, add: boolean) =>
-    runBatch(() =>
-      actions.batchUpdate({
-        ids: targets.map(e => e.id),
-        ...(add ? { addTags: [tagPath] } : { removeTags: [tagPath] }),
-      })
-    );
+    runBatch(async () => {
+      const { pdfIds, ebookIds } = splitTargets(targets);
+      const patch = add ? { addTags: [tagPath] } : { removeTags: [tagPath] };
+      await Promise.all([
+        pdfIds.length ? pdfActions.batchUpdate({ ids: pdfIds, ...patch }) : null,
+        ebookIds.length ? ebookActions.batchUpdate({ ids: ebookIds, ...patch }) : null,
+      ]);
+    });
 
   const buildIndexFor = (targets: PdfEntry[]) => {
     const todo = targets.filter(
@@ -217,21 +277,33 @@ export function PdfsView() {
     );
     // 串行入队：同时建多份会抢占向量模型
     void (async () => {
-      for (const entry of todo) await actions.buildIndex(entry);
+      for (const entry of todo) {
+        if (isEbookEntry(entry)) await ebookActions.buildIndex(entry);
+        else await pdfActions.buildIndex(entry);
+      }
     })();
   };
 
   const itemActions: PdfItemActions = {
-    onOpen: e => navigator.push("pdf-detail", { pdfId: e.id }),
+    onOpen: e =>
+      isEbookEntry(e)
+        ? navigator.push("ebook-detail", { bookId: e.id })
+        : navigator.push("pdf-detail", { pdfId: e.id }),
     onInfo: setEditing,
-    onUpload: canUpload ? e => void actions.uploadToCloud(e) : undefined,
+    onUpload: canUpload
+      ? e => void (isEbookEntry(e) ? ebookActions.uploadToCloud(e) : pdfActions.uploadToCloud(e))
+      : undefined,
     onCopyLink: e => void copyLink(e.raw.remoteUrl),
-    onReveal: e => void actions.reveal(e),
+    onReveal: e => void (isEbookEntry(e) ? ebookActions.reveal(e) : pdfActions.reveal(e)),
     onBuildIndex: e => {
-      toast.info(pdfText("feedback.indexStarted", { title: pdfValue(e.title) }));
-      void actions.buildIndex(e);
+      toast.info(
+        isEbookEntry(e)
+          ? ebookText("feedback.indexStarted", { title: e.title })
+          : pdfText("feedback.indexStarted", { title: pdfValue(e.title) })
+      );
+      void (isEbookEntry(e) ? ebookActions.buildIndex(e) : pdfActions.buildIndex(e));
     },
-    onRelocate: e => void actions.relocate(e),
+    onRelocate: e => void (isEbookEntry(e) ? ebookActions.relocate(e) : pdfActions.relocate(e)),
     onDelete: e => setPendingDelete([e]),
     onSetStatus: (e, next) => void setStatusFor([e], next),
     onToggleTag: (e, tagPath, add) => void toggleTagFor([e], tagPath, add),
@@ -240,14 +312,19 @@ export function PdfsView() {
   const selectionProps: PdfSelection = {
     selecting: selection.selecting,
     selected: selection.selected,
-    onToggle: (entry, event) => selection.toggle(entry.id, event.shiftKey),
-    onEnterWith: entry => selection.enterWith(entry.id),
+    onToggle: (entry, event) => selection.toggle(entrySelectionKey(entry), event.shiftKey),
+    onEnterWith: entry => selection.enterWith(entrySelectionKey(entry)),
     onToggleAll: selection.toggleAll,
   };
 
-  if (loading) return <Loading />;
+  if (pdfLoading && ebookLoading) return <Loading />;
 
-  const filtering = Boolean(tag) || status !== "all" || source !== "all" || query.trim().length > 0;
+  const filtering =
+    Boolean(tag) ||
+    formatFilter !== "all" ||
+    status !== "all" ||
+    source !== "all" ||
+    query.trim().length > 0;
   const sortLabel = pdfText(`sort.${sort}`);
   const statusCount = (s: PdfStatusFilter) => scoped.filter(e => matchStatus(e, s)).length;
   const archivedInTag =
@@ -255,9 +332,10 @@ export function PdfsView() {
       ? scoped.filter(e => e.status === "archived").length
       : 0;
   const allVisibleSelected =
-    visible.length > 0 && visible.every(entry => selection.selected.has(entry.id));
+    visible.length > 0 && visible.every(entry => selection.selected.has(entrySelectionKey(entry)));
   const clearFilters = () => {
     setQuery("");
+    setFormatFilter("all");
     setSource("all");
     setStatus("all");
     if (tag) navigator.push("pdfs", { id: "" });
@@ -299,7 +377,7 @@ export function PdfsView() {
                     className="text-ink-3 hover:text-ink-1 shrink-0"
                     onClick={() => navigator.push("pdfs", { id: "" })}
                   >
-                    PDF /
+                    {ebookText("library.title")} /
                   </button>
                   {tag
                     .split("/")
@@ -312,7 +390,7 @@ export function PdfsView() {
                   <span className="truncate">{tagLeaf(tag)}</span>
                 </>
               ) : (
-                "PDF"
+                ebookText("library.title")
               )}
             </h1>
             <span className="text-tau-meta text-ink-2 w-0 flex-1 truncate whitespace-nowrap tabular-nums">
@@ -374,7 +452,7 @@ export function PdfsView() {
                   className="shrink-0"
                   onClick={() => setAdding("local")}
                 >
-                  {pdfText("file.addPdf")}
+                  {ebookText("library.add")}
                 </Button>
               </>
             )}
@@ -390,6 +468,26 @@ export function PdfsView() {
                     onClick={() => setStatus(s.value)}
                     label={pdfText(`status.${s.value}`)}
                     count={statusCount(s.value)}
+                  />
+                ))}
+                <span className="bg-line-1 mx-1 h-4 w-px shrink-0" aria-hidden />
+                <FilterPill
+                  active={formatFilter === "all"}
+                  onClick={() => setFormatFilter("all")}
+                  label={ebookText("library.formatAll")}
+                />
+                {availableFormats.map(fmt => (
+                  <FilterPill
+                    key={fmt}
+                    active={formatFilter === fmt}
+                    onClick={() => setFormatFilter(fmt)}
+                    label={
+                      fmt === "pdf"
+                        ? ebookText("library.formatPdf")
+                        : fmt === "epub"
+                          ? ebookText("library.formatEpub")
+                          : fmt.toUpperCase()
+                    }
                   />
                 ))}
               </div>
@@ -469,7 +567,7 @@ export function PdfsView() {
                 onToggleTag={(tagPath, add) => void toggleTagFor(selectedEntries, tagPath, add)}
                 onSetStatus={next => void setStatusFor(selectedEntries, next)}
                 onBuildIndex={() => buildIndexFor(selectedEntries)}
-                onCopyBibtex={() => void copyBibtex(selectedEntries)}
+                onCopyBibtex={() => void copyBibtex(selectedEntries.filter(e => !isEbookEntry(e)))}
                 onDelete={() => setPendingDelete(selectedEntries)}
                 onCancel={selection.clear}
               />
@@ -512,7 +610,7 @@ export function PdfsView() {
                       <div className="-mx-3.5 grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-1">
                         {recent.map(entry => (
                           <RecentCard
-                            key={entry.id}
+                            key={entrySelectionKey(entry)}
                             entry={entry}
                             onOpen={() => itemActions.onOpen(entry)}
                           />
@@ -529,11 +627,11 @@ export function PdfsView() {
                     <p className="text-tau-meta text-ink-2">
                       {status === "unsorted" && !query.trim()
                         ? pdfText("empty.unsorted")
-                        : pdfText("empty.filtered")}
+                        : ebookText("library.emptyFiltered")}
                     </p>
                     <p className="text-tau-sm text-ink-3">
                       {status === "unsorted" && !query.trim()
-                        ? pdfText("empty.unsortedHint")
+                        ? ebookText("library.emptyUnsortedHint")
                         : pdfText("empty.filteredHintMeta")}
                     </p>
                     {filtering && (
@@ -569,7 +667,7 @@ export function PdfsView() {
                     <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-x-[22px] gap-y-6">
                       {visible.map(entry => (
                         <CoverTile
-                          key={entry.id}
+                          key={entrySelectionKey(entry)}
                           entry={entry}
                           actions={itemActions}
                           selection={selectionProps}
@@ -588,7 +686,7 @@ export function PdfsView() {
           <div className="border-accent bg-accent-soft/90 text-accent-text rounded-tau-lg pointer-events-none absolute inset-2.5 z-10 grid place-items-center border-2 border-dashed text-center">
             <div className="flex flex-col items-center gap-1.5">
               <FileDown className="size-7" strokeWidth={1.5} />
-              <span className="text-[15px] font-semibold">{pdfText("upload.dropTitle")}</span>
+              <span className="text-[15px] font-semibold">{ebookText("library.dropTitle")}</span>
               <span className="text-tau-meta text-ink-2">
                 {tag
                   ? pdfText("import.inheritHint", { tag })
@@ -611,7 +709,11 @@ export function PdfsView() {
         onFiles={importFiles}
         onFolder={files => importScanned(scanDirectoryInput(files))}
         inheritTag={tag}
-        onAddRemote={(url, fileName) => actions.addRemote(url, fileName, inheritTags)}
+        onAddRemote={(url, fileName) =>
+          /\.epub$/i.test(fileName)
+            ? ebookActions.addRemote(url, fileName, inheritTags)
+            : pdfActions.addRemote(url, fileName, inheritTags)
+        }
       />
       <FolderImportDialog
         files={folderImport}
@@ -619,10 +721,19 @@ export function PdfsView() {
         onClose={() => setFolderImport(null)}
         onImport={items => {
           setFolderImport(null);
-          void actions.importFiles(items, shouldUpload);
+          importUnifiedItems(items);
         }}
       />
-      <PdfInfoDialog entry={editing} tree={tree} onClose={() => setEditing(null)} />
+      <PdfInfoDialog
+        entry={editing && !isEbookEntry(editing) ? editing : null}
+        tree={tree}
+        onClose={() => setEditing(null)}
+      />
+      <EbookInfoDialog
+        entry={editing && isEbookEntry(editing) ? editing : null}
+        tree={tree}
+        onClose={() => setEditing(null)}
+      />
       <BatchDeleteDialog
         open={pendingDelete !== null && pendingDelete.length > 0}
         onOpenChange={open => {
@@ -630,8 +741,8 @@ export function PdfsView() {
         }}
         title={
           pendingDelete && pendingDelete.length > 1
-            ? pdfText("batch.deleteTitle", { count: pdfValue(pendingDelete.length) })
-            : pdfText("file.deleteTitle")
+            ? ebookText("library.deleteBatchTitle", { count: pendingDelete.length })
+            : ebookText("library.deleteTitle")
         }
         context={tag ? tag : undefined}
         previewTitles={(pendingDelete ?? []).map(entry => entry.title)}
@@ -643,14 +754,12 @@ export function PdfsView() {
           const hasRemote = targets.some(e => !e.isLocal);
           const dangerPoints: string[] = [];
           if (targets.length > 1) {
-            dangerPoints.push(
-              pdfText("batch.deleteImpactItems", { count: pdfValue(targets.length) })
-            );
+            dangerPoints.push(ebookText("library.deleteBatchImpact", { count: targets.length }));
           }
           dangerPoints.push(
-            pdfText(totalAnnotations > 0 ? "file.deleteImpactCount" : "file.deleteImpact", {
-              count: pdfValue(totalAnnotations),
-            })
+            totalAnnotations > 0
+              ? ebookText("library.deleteImpactCount", { count: totalAnnotations })
+              : ebookText("library.deleteImpact")
           );
           const safePoints: string[] = [];
           if (hasLocal) safePoints.push(pdfText("file.keepLocalCopy"));
@@ -664,19 +773,20 @@ export function PdfsView() {
         }}
         onExecute={async (onProgress, retryIds) => {
           const targets = (pendingDelete ?? []).filter(entry =>
-            retryIds ? retryIds.includes(entry.id) : true
+            retryIds ? retryIds.includes(entrySelectionKey(entry)) : true
           );
           let succeededCount = 0;
           const failed: BatchDeleteFailure[] = [];
           let done = 0;
           for (const entry of targets) {
             try {
-              await actions.remove(entry);
+              if (isEbookEntry(entry)) await ebookActions.remove(entry);
+              else await pdfActions.remove(entry);
               succeededCount += 1;
             } catch (error) {
               console.error("[pdfs] 删除失败", error);
               failed.push({
-                id: entry.id,
+                id: entrySelectionKey(entry),
                 title: entry.title,
                 reason: error instanceof Error ? error.message : pdfText("feedback.deleteFailed"),
               });
@@ -686,7 +796,7 @@ export function PdfsView() {
           }
           if (failed.length > 0) {
             selection.replaceSelected(
-              failed.map(item => Number(item.id)),
+              failed.map(item => String(item.id)),
               true
             );
           } else if (selection.selecting) {
@@ -743,7 +853,7 @@ function EmptyLibrary({ onPickFiles, onAddLink }: { onPickFiles(): void; onAddLi
           {pdfText("file.addLink")}
         </Button>
       </div>
-      <p className="text-tau-sm text-ink-3 mt-1.5">{pdfText("empty.dropHint")}</p>
+      <p className="text-tau-sm text-ink-3 mt-1.5">{ebookText("library.emptyDropHint")}</p>
     </div>
   );
 }

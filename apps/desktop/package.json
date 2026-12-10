@@ -123,6 +123,7 @@
     "@tau/editor": "workspace:*",
     "@tau/editor-collab": "workspace:*",
     "@tau/editor-source-view": "workspace:*",
+    "@tau/epub-engine": "workspace:*",
     "@tau/markdown": "workspace:*",
     "@tau/platform": "workspace:*",
     "@tau/plugins": "workspace:*",

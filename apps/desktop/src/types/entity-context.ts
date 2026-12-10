@@ -54,6 +54,7 @@ export type ContextOpenTarget =
     }
   | { page: "audio-note-detail"; id: number; audioNoteItemId?: number }
   | { page: "pdf-detail"; pdfId: number }
+  | { page: "ebook-detail"; bookId: number; annotation?: number }
   | { page: "review"; deckId: number }
   | { page: "diary"; date: string; momentId: number; at?: EntityLocation }
   | { page: "todos"; selectedId: number }

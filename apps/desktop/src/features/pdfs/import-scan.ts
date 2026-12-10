@@ -3,7 +3,7 @@
  * 每份记下所在的相对目录段，供按文件夹映射层级标签。
  */
 
-import { isPdfFile } from "./queries";
+import { isSupportedBookFile } from "@/features/ebooks/model";
 
 export interface ScannedPdf {
   file: File;
@@ -33,7 +33,7 @@ const entryFile = (entry: FileSystemFileEntry) =>
 async function walk(entry: Entry, dirs: string[], out: ScannedPdf[]) {
   if (entry.isFile) {
     const file = await entryFile(entry as FileSystemFileEntry);
-    if (isPdfFile(file)) out.push({ file, dirs });
+    if (isSupportedBookFile(file)) out.push({ file, dirs });
     return;
   }
   if (entry.isDirectory) {
@@ -55,7 +55,7 @@ export async function scanDataTransfer(data: DataTransfer): Promise<ScannedPdf[]
 
 /** <input webkitdirectory> 的结果：相对路径首段是所选文件夹名 */
 export function scanDirectoryInput(files: File[]): ScannedPdf[] {
-  return files.filter(isPdfFile).map(file => ({
+  return files.filter(isSupportedBookFile).map(file => ({
     file,
     dirs: (file.webkitRelativePath || file.name).split("/").slice(0, -1),
   }));

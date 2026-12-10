@@ -19,6 +19,8 @@
   "server.flashcard-tools.description": "查询卡组、待复习队列与统计，以及创建、编辑、暂停和删除闪卡与卡组。",
   "server.pdf-tools.name": "PDF 文档工具",
   "server.pdf-tools.description": "检索 PDF 原文、按页读取内容，以及查看文档结构、目录、书签与用户标注。",
+  "server.ebook-tools.name": "电子书工具",
+  "server.ebook-tools.description": "检索电子书全文、按章读取正文、查看目录书签与标注，并支持更新书目元数据与标签。",
   "server.pomodoro-tools.name": "番茄专注工具",
   "server.pomodoro-tools.description": "查询番茄钟状态、预设与统计，控制专注计时、绑定待办/日程、切换白噪音及管理预设。",
   "server.media-note-tools.name": "音视频笔记工具",

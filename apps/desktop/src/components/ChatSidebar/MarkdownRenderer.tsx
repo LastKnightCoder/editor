@@ -23,6 +23,7 @@ import { Tooltip, toast } from "@tau/ui";
 import MarkdownContext, { useMarkdownContext, MarkdownMessageMeta } from "./MarkdownContext";
 import { remarkDocumentReference } from "@tau/shared";
 import remarkPdfCitation from "@/utils/remark-pdf-citation";
+import remarkEbookCitation from "@/utils/remark-ebook-citation";
 import remarkVlCitation from "@/utils/remark-vl-citation";
 import { getRefTypeLabel } from "@/utils";
 import { openContent, openEntity } from "@/services/open-content";
@@ -45,6 +46,7 @@ const remarkPlugins = [
   remarkCjkFriendlyGfmStrikethrough,
   remarkDocumentReference,
   remarkPdfCitation,
+  remarkEbookCitation,
   remarkVlCitation,
 ];
 const rehypePlugins = [rehypeKatex];

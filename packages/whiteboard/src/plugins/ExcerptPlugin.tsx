@@ -29,6 +29,14 @@ export type ExcerptSource =
       page: number;
       rect?: { x: number; y: number; width: number; height: number };
     }
+  | {
+      kind: "ebook";
+      bookId: number;
+      annotationId: number | null;
+      chapterIndex: number;
+      chapterTitle?: string;
+      cfi?: string;
+    }
   | { kind: "card" | "article" | "project-item"; id: number };
 
 /**

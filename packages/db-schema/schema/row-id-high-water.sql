@@ -8,6 +8,7 @@ WITH aliases(kind, table_name) AS (VALUES
   ('whiteboard','white_boards'), ('whiteboard-content','white_board_contents'),
   ('data-table','data_tables'), ('data-table-view','data_table_views'),
   ('pdf','pdfs'), ('pdf-annotation','pdf_annotations'), ('pdf-bookmark','pdf_bookmarks'),
+  ('ebook','ebooks'), ('ebook-annotation','ebook_annotations'), ('ebook-bookmark','ebook_bookmarks'),
   ('daily','daily_notes'), ('daily-note','daily_notes'),
   ('diary','diary_segments'), ('diary-moment','diary_segments'), ('diary-entry','diary_entries'),
   ('video-note','video_notes'), ('audio-note','audio_note_sources'), ('web-clip','web_clip'), ('web-note','web_note'),

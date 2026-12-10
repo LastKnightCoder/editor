@@ -15,6 +15,7 @@ import { Tooltip, toast } from "@tau/ui";
 import { openWebInDock } from "@/features/web/openInDock";
 import { getActivePageChatContext } from "@/services/active-page-chat-context";
 import { buildPdfCitationMarkerLabel, type PdfCitationTarget } from "@/utils/pdfCitation";
+import { buildEbookCitationMarkerLabel, type EbookCitationTarget } from "@/utils/ebookCitation";
 import BlockCard from "@/components/BlockCard";
 import { RecoverableBoundary } from "@/components/ErrorState";
 import { blockRegistry } from "@/utils/blockRegistry";
@@ -196,6 +197,84 @@ export function useChatMarkdownComponents({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars
     const Span = ({ children, className, node: _node, ...props }: any) => {
       const page = usePageOptional();
+      if (className === "ebook-citation") {
+        const label = extractText(children).trim();
+        const bookIdRaw = Number(props["data-book-id"]);
+        const chapterIndexRaw =
+          props["data-chapter-index"] !== undefined ? Number(props["data-chapter-index"]) : NaN;
+        const cfi = typeof props["data-cfi"] === "string" ? props["data-cfi"] : undefined;
+        const chapterTitle = props["data-chapter-title"] || undefined;
+        const citation: EbookCitationTarget = {
+          ...(Number.isSafeInteger(bookIdRaw) && bookIdRaw > 0 ? { bookId: bookIdRaw } : {}),
+          ...(Number.isSafeInteger(chapterIndexRaw) && chapterIndexRaw >= 0
+            ? { chapterIndex: chapterIndexRaw }
+            : {}),
+          ...(cfi ? { cfi } : {}),
+          chapterTitle,
+          previewText: props["data-preview-text"] || undefined,
+          label: props["data-label"] || label,
+        };
+        const handleEbookJump = () => {
+          const currentKey = page?.navigator.current()?.key;
+          const activeCtx = getActivePageChatContext(currentKey);
+          const resolvedBookId =
+            citation.bookId ?? (activeCtx?.kind === "ebook" ? activeCtx.entityId : undefined);
+          if (!resolvedBookId) {
+            toast.warning("这条引用未记录来源电子书，无法定位");
+            return;
+          }
+          if (
+            activeCtx?.kind === "ebook" &&
+            activeCtx.onNavigateEbookCitation &&
+            resolvedBookId === activeCtx.entityId
+          ) {
+            if (activeCtx.onNavigateEbookCitation({ ...citation, bookId: resolvedBookId })) return;
+          }
+          if (page?.navigator) {
+            page.navigator.push("ebook-detail", {
+              bookId: resolvedBookId,
+              ...(citation.chapterIndex !== undefined ? { chapter: citation.chapterIndex } : {}),
+              ...(citation.cfi ? { cfi: citation.cfi } : {}),
+            });
+          }
+        };
+        return (
+          <Tooltip
+            placement="top"
+            delay={200}
+            content={
+              <span className="block max-w-[260px]">
+                <span className="mb-0.5 block font-medium">
+                  {chapterTitle ||
+                    (citation.chapterIndex !== undefined
+                      ? `第 ${citation.chapterIndex + 1} 章`
+                      : "电子书引用")}
+                </span>
+                <span className="block opacity-85">
+                  {citation.previewText || label || "电子书引用"}
+                </span>
+              </span>
+            }
+          >
+            <button
+              type="button"
+              className="rounded-tau-sm bg-accent-soft text-accent-text ease-tau-out text-tau-tiny hover:bg-selected mx-px inline-flex translate-y-[-0.2em] cursor-pointer items-center px-1.5 py-px leading-none font-medium tabular-nums transition-colors duration-[160ms]"
+              aria-label={`跳转到${chapterTitle || "电子书章节"}`}
+              onMouseDown={event => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onClick={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                handleEbookJump();
+              }}
+            >
+              {buildEbookCitationMarkerLabel(citation)}
+            </button>
+          </Tooltip>
+        );
+      }
       if (className !== "pdf-citation") {
         return (
           <span className={className} {...props}>

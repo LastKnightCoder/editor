@@ -80,6 +80,8 @@ const KIND_LABEL: Record<LineageNode["kind"], string> = {
   "video-note-item": "视频笔记",
   "audio-note-item": "音频笔记",
   pdf: "PDF",
+  ebook: "电子书",
+  "ebook-annotation": "电子书标注",
   "video-note": "视频",
   "audio-note": "音频",
   whiteboard: "白板",
@@ -315,6 +317,43 @@ function resolveNode(
         title: row.title?.trim() || "未命名白板",
         meta: KIND_LABEL.whiteboard,
         open: { page: "whiteboard-detail", id: node.id },
+      };
+    }
+    case "ebook": {
+      const row = db.prepare(`SELECT title, file_name FROM ebooks WHERE id = ?`).get(node.id) as
+        | { title: string | null; file_name: string }
+        | undefined;
+      if (!row) return null;
+      return {
+        title: row.title?.trim() || row.file_name.replace(/\.[^.]+$/, "") || "未命名电子书",
+        meta: KIND_LABEL.ebook,
+        open: { page: "ebook-detail", bookId: node.id },
+      };
+    }
+    case "ebook-annotation": {
+      const row = db
+        .prepare(
+          `SELECT a.book_id, a.quote_text, a.chapter_title, e.title, e.file_name
+           FROM ebook_annotations a
+           LEFT JOIN ebooks e ON e.id = a.book_id
+           WHERE a.id = ?`
+        )
+        .get(node.id) as
+        | {
+            book_id: number;
+            quote_text: string;
+            chapter_title: string;
+            title: string | null;
+            file_name: string | null;
+          }
+        | undefined;
+      if (!row) return null;
+      const bookTitle =
+        row.title?.trim() || row.file_name?.replace(/\.[^.]+$/, "") || `电子书 #${row.book_id}`;
+      return {
+        title: row.quote_text.trim().slice(0, 48) || bookTitle,
+        meta: row.chapter_title ? `${bookTitle} · ${row.chapter_title}` : bookTitle,
+        open: { page: "ebook-detail", bookId: row.book_id, annotation: node.id },
       };
     }
     case "web-clip":

@@ -8,7 +8,8 @@ import { pdfText, pdfValue, usePdfI18n } from "../i18n";
 import { useState, type ReactNode } from "react";
 import { Cloud, FileX } from "lucide-react";
 import { cn } from "@tau/ui";
-import { coverTone, type PdfEntry } from "../model";
+import { coverTone, entryFormat, isEbookEntry, type PdfEntry } from "../model";
+import { ebookText, useEbookI18n } from "@/features/ebooks/i18n";
 
 const TONE_BG = {
   1: "bg-tag-1-soft text-tag-1",
@@ -31,7 +32,17 @@ export function PdfCover({
   children?: ReactNode;
 }) {
   usePdfI18n();
+  useEbookI18n();
 
+  const formatLabel = entryFormat(entry).toUpperCase();
+  const isEbook = isEbookEntry(entry);
+  const countSuffix = isEbook
+    ? entry.chapterCount
+      ? ` · ${ebookText("reader.chaptersUnit", { count: entry.chapterCount })}`
+      : ""
+    : entry.pageCount
+      ? pdfText("page.countSuffix", { count: pdfValue(entry.pageCount) })
+      : "";
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const thumbnailUrl = entry.thumbnailUrl;
   const showImage = Boolean(thumbnailUrl) && failedUrl !== thumbnailUrl;
@@ -72,10 +83,8 @@ export function PdfCover({
           </span>
           <span className="mt-auto flex items-center gap-2 text-[10px] font-medium tracking-[0.08em] opacity-70">
             <span className="min-w-0 flex-1 truncate">
-              PDF
-              {entry.pageCount
-                ? pdfText("page.countSuffix", { count: pdfValue(entry.pageCount) })
-                : ""}
+              {formatLabel}
+              {countSuffix}
             </span>
             {mark}
           </span>
@@ -97,6 +106,7 @@ function SourceMark({
   className?: string;
 }) {
   usePdfI18n();
+  useEbookI18n();
 
   return (
     <span title={label} aria-label={label} className={cn("inline-flex shrink-0", className)}>

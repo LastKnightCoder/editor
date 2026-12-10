@@ -173,6 +173,14 @@ export const CONTENT_TYPES: Record<
     tag: "bg-tag-1-soft text-tag-1",
     icon: BookOpen,
   },
+  ebook: {
+    get label() {
+      return searchTranslator.t("type.ebook");
+    },
+    navKey: "pdfs",
+    tag: "bg-accent-soft text-accent-text",
+    icon: BookOpen,
+  },
   "video-note": {
     get label() {
       return searchTranslator.t("type.video-note");
@@ -235,7 +243,7 @@ export const SCOPE_GROUPS: { key: ScopeGroupKey; scopes: PaletteScope[] }[] = [
   { key: "plans", scopes: ["todo", "calendar-event"] },
   {
     key: "files",
-    scopes: ["whiteboard", "notebook", "pdf", "video-note", "audio-note", "database"],
+    scopes: ["whiteboard", "notebook", "pdf", "ebook", "video-note", "audio-note", "database"],
   },
   { key: "other", scopes: ["chat-session", "cmd"] },
 ];

@@ -19,6 +19,8 @@
   "server.flashcard-tools.description": "Query decks, due queues, and stats, and create, edit, suspend, and delete flashcards and decks.",
   "server.pdf-tools.name": "PDF document tools",
   "server.pdf-tools.description": "Search PDF full text, read page ranges, and inspect document structure, outlines, bookmarks, and annotations.",
+  "server.ebook-tools.name": "Ebook tools",
+  "server.ebook-tools.description": "Search ebook chapters, read chapter ranges, inspect structure, bookmarks and annotations, and update ebook metadata or tags.",
   "server.pomodoro-tools.name": "Pomodoro focus tools",
   "server.pomodoro-tools.description": "Inspect timer status, presets, and focus stats; control sessions, bindings, ambient sounds, and presets.",
   "server.media-note-tools.name": "Audio & video note tools",

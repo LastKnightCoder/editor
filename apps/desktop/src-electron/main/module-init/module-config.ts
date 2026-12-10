@@ -67,6 +67,7 @@ import composeGatherModule from "../modules/compose-gather";
 import knowledgeInsightsModule from "../modules/knowledge-insights-module";
 import updaterModule from "../modules/updater";
 import pdfIndexQueue from "../modules/pdf-index-queue";
+import ebookIndexQueue from "../modules/ebook-index-queue";
 import pdfIndexOrchestrator from "../modules/pdf-index-orchestrator";
 import telemetryModule from "../modules/telemetry";
 import perfMonitorModule from "../modules/perf-monitor";
@@ -504,6 +505,12 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
     layer: InitLayer.BACKGROUND,
     dependencies: ["logger", "database"],
     init: () => pdfIndexQueue.init(),
+  },
+  {
+    name: "ebook-index-queue",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "database"],
+    init: () => ebookIndexQueue.init(),
   },
   {
     name: "embedding-index-orchestrator",

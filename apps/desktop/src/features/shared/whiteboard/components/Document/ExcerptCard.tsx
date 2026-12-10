@@ -22,6 +22,7 @@ import {
 } from "@tau/whiteboard";
 import { getWhiteboardDocument } from "@tau/whiteboard/collaboration";
 import { getPdfAnnotations, getPdfById } from "@/commands/pdf";
+import { getEbookById } from "@/commands/ebook";
 import { resolveWhiteboardEntity } from "@/commands/whiteboard-document";
 import { bindDatabaseCommands } from "@/services/command-context";
 import useSettingStore from "@/stores/useSettingStore";
@@ -78,6 +79,40 @@ async function resolveSourcePdf(board: Board, source: PdfSource, database: strin
 
 export async function openExcerptSource(board: Board, excerpt: ExcerptElement) {
   const source = excerpt.source;
+  if (source?.kind === "ebook") {
+    const database = useSettingStore.getState().setting.database.active;
+    const commands = bindDatabaseCommands({ getEbookById }, { databaseName: database });
+    const exists = await commands.getEbookById(source.bookId).catch(() => null);
+    if (board.isDestroyed || database !== useSettingStore.getState().setting.database.active)
+      return;
+    if (!exists) return toast.info(documentReaderTranslator.t("excerpt.unavailable"));
+    const activeEbook = getActivePageChatContext("ebook-detail");
+    if (
+      activeEbook &&
+      activeEbook.kind === "ebook" &&
+      activeEbook.entityId === source.bookId &&
+      (!activeEbook.databaseName || activeEbook.databaseName === database)
+    ) {
+      if (source.annotationId && activeEbook.onNavigateEbookAnnotation?.(source.annotationId))
+        return;
+      if (
+        activeEbook.onNavigateEbookCitation?.({
+          bookId: source.bookId,
+          chapterIndex: source.chapterIndex,
+          chapterTitle: source.chapterTitle,
+          cfi: source.cfi,
+        })
+      )
+        return;
+    }
+    openPage("ebook-detail", {
+      bookId: source.bookId,
+      chapter: source.chapterIndex,
+      ...(source.cfi ? { cfi: source.cfi } : {}),
+      ...(source.annotationId ? { annotation: source.annotationId } : {}),
+    });
+    return;
+  }
   if (source?.kind !== "pdf") return;
   const database = useSettingStore.getState().setting.database.active;
   const commands = bindDatabaseCommands({ getPdfAnnotations }, { databaseName: database });
@@ -129,12 +164,24 @@ function useSourceAlive(board: Board, excerpt: ExcerptElement) {
   const source = excerpt.source;
   const database = useSettingStore(state => state.setting.database.active);
   const reference =
-    source?.kind === "pdf" ? ("entity" in source ? source.entity : source.pdfId) : null;
+    source?.kind === "pdf"
+      ? "entity" in source
+        ? source.entity
+        : source.pdfId
+      : source?.kind === "ebook"
+        ? `ebook:${source.bookId}`
+        : null;
   return useQuery({
     queryKey: ["whiteboard-excerpt-source", database, !!getWhiteboardDocument(board), reference],
-    queryFn: async () =>
-      source?.kind === "pdf" && (await resolveSourcePdf(board, source, database)) !== null,
-    enabled: source?.kind === "pdf",
+    queryFn: async () => {
+      if (source?.kind === "pdf") return (await resolveSourcePdf(board, source, database)) !== null;
+      if (source?.kind === "ebook") {
+        const commands = bindDatabaseCommands({ getEbookById }, { databaseName: database });
+        return (await commands.getEbookById(source.bookId).catch(() => null)) !== null;
+      }
+      return true;
+    },
+    enabled: source?.kind === "pdf" || source?.kind === "ebook",
     staleTime: 60_000,
   }).data;
 }
@@ -189,7 +236,11 @@ export const ExcerptCard = memo(({ element }: { element: ExcerptElement; sketch:
                 ? t("excerpt.unavailable")
                 : [
                     element.sourceTitle,
-                    source.kind === "pdf" ? t("pdf.page", { count: source.page }) : "",
+                    source.kind === "pdf"
+                      ? t("pdf.page", { count: source.page })
+                      : source.kind === "ebook"
+                        ? source.chapterTitle || `Ch.${source.chapterIndex + 1}`
+                        : "",
                   ]
                     .filter(Boolean)
                     .join(" · ")}

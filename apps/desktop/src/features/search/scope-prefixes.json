@@ -71,5 +71,10 @@
   "conversations": "chat-session",
   "notebooks": "notebook",
   "pdfs": "pdf",
+  "电子书": "ebook",
+  "電子書": "ebook",
+  "ebook": "ebook",
+  "ebooks": "ebook",
+  "epub": "ebook",
   "databases": "database"
 }

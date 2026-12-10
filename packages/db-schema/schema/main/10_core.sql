@@ -146,6 +146,58 @@ CREATE TABLE IF NOT EXISTS pdf_bookmarks (
         pdf_id INTEGER NOT NULL,
         bookmark_payload TEXT NOT NULL
       );
+CREATE TABLE IF NOT EXISTS ebooks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        format TEXT NOT NULL DEFAULT 'epub',
+        create_time INTEGER NOT NULL,
+        update_time INTEGER NOT NULL,
+        is_local INTEGER NOT NULL,
+        file_name TEXT NOT NULL,
+        file_path TEXT NOT NULL DEFAULT '',
+        remote_url TEXT NOT NULL DEFAULT '',
+        title TEXT,
+        author TEXT,
+        publisher TEXT,
+        pub_year INTEGER,
+        isbn TEXT,
+        language TEXT,
+        summary TEXT,
+        tags TEXT NOT NULL DEFAULT '[]',
+        reading_status TEXT NOT NULL DEFAULT 'unread' CHECK(reading_status IN ('unread','reading','done','archived')),
+        last_open_time INTEGER,
+        last_cfi TEXT,
+        last_chapter_title TEXT,
+        progress REAL NOT NULL DEFAULT 0,
+        chapter_count INTEGER,
+        cover_path TEXT,
+        content_hash TEXT
+      );
+CREATE TABLE IF NOT EXISTS ebook_annotations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        create_time INTEGER NOT NULL,
+        update_time INTEGER NOT NULL,
+        book_id INTEGER NOT NULL,
+        cfi TEXT NOT NULL,
+        spine_index INTEGER NOT NULL DEFAULT 0,
+        chapter_title TEXT NOT NULL DEFAULT '',
+        progress REAL NOT NULL DEFAULT 0,
+        quote_text TEXT NOT NULL DEFAULT '',
+        quote_context TEXT NOT NULL DEFAULT '{}',
+        color TEXT NOT NULL DEFAULT 'yellow',
+        style TEXT NOT NULL DEFAULT 'highlight',
+        notes TEXT NOT NULL DEFAULT '[]'
+      );
+CREATE TABLE IF NOT EXISTS ebook_bookmarks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        create_time INTEGER NOT NULL,
+        update_time INTEGER NOT NULL,
+        book_id INTEGER NOT NULL,
+        cfi TEXT NOT NULL,
+        spine_index INTEGER NOT NULL DEFAULT 0,
+        chapter_title TEXT NOT NULL DEFAULT '',
+        excerpt TEXT NOT NULL DEFAULT '',
+        progress REAL NOT NULL DEFAULT 0
+      );
 CREATE TABLE IF NOT EXISTS daily_notes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             date TEXT NOT NULL,

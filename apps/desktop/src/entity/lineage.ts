@@ -13,6 +13,8 @@ export type LineageNode =
   | MaterialRef
   | { kind: "chat-session"; id: string }
   | { kind: "pdf"; id: number }
+  | { kind: "ebook"; id: number }
+  | { kind: "ebook-annotation"; id: number }
   | { kind: "video-note"; id: number }
   | { kind: "audio-note"; id: number }
   | { kind: "whiteboard"; id: number }
@@ -62,6 +64,8 @@ export interface StoredLineageNode {
 
 type ExtraKind =
   | "pdf"
+  | "ebook"
+  | "ebook-annotation"
   | "video-note"
   | "audio-note"
   | "whiteboard"
@@ -72,6 +76,8 @@ type ExtraKind =
   | "audio-note-item";
 const EXTRA_KINDS = new Set<string>([
   "pdf",
+  "ebook",
+  "ebook-annotation",
   "video-note",
   "audio-note",
   "whiteboard",

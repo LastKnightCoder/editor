@@ -19,6 +19,8 @@
   "server.flashcard-tools.description": "查詢卡組、待複習佇列與統計，以及建立、編輯、暫停與刪除閃卡和卡組。",
   "server.pdf-tools.name": "PDF 文件工具",
   "server.pdf-tools.description": "檢索 PDF 原文、依頁讀取內容，以及查看文件結構、目錄、書籤與使用者註記。",
+  "server.ebook-tools.name": "電子書工具",
+  "server.ebook-tools.description": "檢索電子書全文、依章讀取正文、查看目錄書籤與標註，並支援更新書目中繼資料與標籤。",
   "server.pomodoro-tools.name": "番茄專注工具",
   "server.pomodoro-tools.description": "查詢番茄鐘狀態、預設與統計，控制專注計時、綁定待辦/行程、切換白噪音及管理預設。",
   "server.media-note-tools.name": "影音筆記工具",

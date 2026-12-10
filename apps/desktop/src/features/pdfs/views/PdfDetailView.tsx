@@ -5,6 +5,7 @@
  */
 
 import { pdfDisplayTitle, pdfText, usePdfI18n } from "../i18n";
+import { ebookText, useEbookI18n } from "@/features/ebooks/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileX, PanelLeft } from "lucide-react";
@@ -56,6 +57,7 @@ const READER_COMMANDS = { patchPdfMeta, recordPdfOpen, recordPdfPage, captureLib
 
 export function PdfDetailView() {
   const { t } = usePdfI18n();
+  useEbookI18n();
 
   const { pdfId, annotation } = usePageParams<{ pdfId: number; annotation?: number }>();
   const { navigator } = usePage();
@@ -84,7 +86,7 @@ export function PdfDetailView() {
           onClick={() => navigator.push("pdfs", {})}
           className="text-ink-2 hover:bg-hover hover:text-ink-1 shrink-0 rounded-[6px] px-1.5 py-0.5"
         >
-          PDF
+          {ebookText("library.title")}
         </button>
         {title && (
           <>

@@ -48,6 +48,11 @@ export async function openSearchResult(
       return navigator.push("vibe-learning-detail", { id: result.id });
     case "pdf":
       return navigator.push("pdf-detail", { pdfId: result.id });
+    case "ebook":
+      return navigator.push("ebook-detail", {
+        bookId: result.id,
+        ...(result.annotationId ? { annotation: result.annotationId } : {}),
+      });
     case "video-note":
       return navigator.push("video-note-detail", {
         id: result.id,

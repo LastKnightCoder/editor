@@ -64,11 +64,103 @@ export default class CatalogSearchTable {
         results.push(...this.searchChats(db, keyword, limit));
       } else if (type === "flashcard") {
         results.push(...this.searchFlashcards(db, keyword, limit));
+      } else if (type === "ebook") {
+        results.push(...this.searchEbooks(db, keyword, limit));
       } else if (type === "video-note" || type === "audio-note") {
         results.push(...this.searchMediaNotes(db, type, keyword, limit));
       }
     }
     return results.sort((a, b) => b.updateTime - a.updateTime).slice(0, limit);
+  }
+
+  private static searchEbooks(
+    db: Database.Database,
+    keyword: string,
+    limit: number
+  ): CatalogSearchResult[] {
+    const out: CatalogSearchResult[] = [];
+    const bookRows = db
+      .prepare(
+        `SELECT id, format, title, file_name, author, publisher, summary, progress,
+                COALESCE(last_open_time, update_time) AS sort_time
+         FROM ebooks
+         WHERE instr(lower(COALESCE(title, '')), lower(@keyword)) > 0
+            OR instr(lower(file_name), lower(@keyword)) > 0
+            OR instr(lower(COALESCE(author, '')), lower(@keyword)) > 0
+            OR instr(lower(COALESCE(publisher, '')), lower(@keyword)) > 0
+            OR instr(lower(COALESCE(isbn, '')), lower(@keyword)) > 0
+            OR instr(lower(COALESCE(summary, '')), lower(@keyword)) > 0
+            OR instr(lower(COALESCE(tags, '')), lower(@keyword)) > 0
+         ORDER BY sort_time DESC
+         LIMIT @limit`
+      )
+      .all({ keyword, limit }) as Array<{
+      id: number;
+      format: string;
+      title: string | null;
+      file_name: string;
+      author: string | null;
+      publisher: string | null;
+      summary: string | null;
+      progress: number;
+      sort_time: number;
+    }>;
+
+    for (const row of bookRows) {
+      const displayTitle =
+        row.title?.trim() || row.file_name.replace(/\.[^.]+$/, "") || row.file_name;
+      const pct = Math.round(Math.max(0, Math.min(1, Number(row.progress) || 0)) * 100);
+      out.push({
+        type: "ebook",
+        id: row.id,
+        title: displayTitle,
+        snippet: clampText(row.summary || "", 140),
+        meta: [row.format.toUpperCase(), row.author, row.publisher, pct > 0 ? `${pct}%` : ""]
+          .filter(Boolean)
+          .join(" · "),
+        updateTime: row.sort_time,
+      });
+    }
+
+    const annLimit = Math.max(4, Math.floor(limit / 2));
+    const annRows = db
+      .prepare(
+        `SELECT a.id AS ann_id, a.book_id, a.chapter_title, a.quote_text, a.notes, a.update_time,
+                e.title AS book_title, e.file_name
+         FROM ebook_annotations a
+         JOIN ebooks e ON e.id = a.book_id
+         WHERE instr(lower(a.quote_text), lower(@keyword)) > 0
+            OR instr(lower(a.notes), lower(@keyword)) > 0
+            OR instr(lower(a.chapter_title), lower(@keyword)) > 0
+         ORDER BY a.update_time DESC
+         LIMIT @limit`
+      )
+      .all({ keyword, limit: annLimit }) as Array<{
+      ann_id: number;
+      book_id: number;
+      chapter_title: string;
+      quote_text: string;
+      notes: string;
+      update_time: number;
+      book_title: string | null;
+      file_name: string;
+    }>;
+
+    for (const row of annRows) {
+      const bookTitle =
+        row.book_title?.trim() || row.file_name.replace(/\.[^.]+$/, "") || row.file_name;
+      out.push({
+        type: "ebook",
+        id: row.book_id,
+        annotationId: row.ann_id,
+        title: bookTitle,
+        snippet: clampText(row.quote_text || "", 140),
+        meta: [row.chapter_title || "电子书标注", "标注"].filter(Boolean).join(" · "),
+        updateTime: row.update_time,
+      });
+    }
+
+    return out.sort((a, b) => b.updateTime - a.updateTime).slice(0, limit);
   }
 
   private static searchChats(

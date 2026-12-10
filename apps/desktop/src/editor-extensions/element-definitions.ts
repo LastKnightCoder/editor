@@ -18,6 +18,13 @@ export const pdfRefElementDefinition = {
   isVoid: true,
 } as const satisfies ElementContractDefinition;
 
+export const ebookRefElementDefinition = {
+  type: "ebook-ref",
+  dataVersion: 1,
+  kind: "inline",
+  isVoid: true,
+} as const satisfies ElementContractDefinition;
+
 export const chatRefElementDefinition = {
   type: "chat-ref",
   dataVersion: 1,
@@ -109,6 +116,7 @@ export const projectCardListElementDefinition = {
 export const hostElementGroups = [
   { id: "host.content-link", elements: [contentLinkElementDefinition] },
   { id: "host.pdf-ref", elements: [pdfRefElementDefinition] },
+  { id: "host.ebook-ref", elements: [ebookRefElementDefinition] },
   { id: "host.chat-ref", elements: [chatRefElementDefinition, chatQuoteElementDefinition] },
   { id: "host.vl-citation", elements: [vlCitationElementDefinition] },
   { id: "host.file-attachment", elements: [fileAttachmentElementDefinition] },

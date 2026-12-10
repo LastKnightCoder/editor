@@ -553,6 +553,7 @@ const PAGE_SCOPE_MAP: Record<string, ShortcutScopeId> = {
   "whiteboard-content": "whiteboard",
   pdfs: "pdf",
   "pdf-detail": "pdf",
+  "ebook-detail": "pdf",
   review: "flashcards",
   chat: "ai-video",
   "vibe-learning": "ai-video",

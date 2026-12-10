@@ -4,6 +4,7 @@
  */
 
 import { pdfText, pdfValue, usePdfI18n } from "../i18n";
+import { ebookText, useEbookI18n } from "@/features/ebooks/i18n";
 import { useEffect, useMemo, useState } from "react";
 import { Folder } from "lucide-react";
 import { Button, Dialog, DialogBody, Radio, RadioGroup, cn, toast } from "@tau/ui";
@@ -11,8 +12,9 @@ import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
 import { folderImportTag, type FolderImportMode } from "../model";
 import type { ScannedPdf } from "../import-scan";
 import { existingPdfHashes, hashPdfFile, useDatabaseReady, type PdfImportItem } from "../queries";
+import { existingEbookHashes } from "@/features/ebooks/queries";
 
-const PREVIEW_COMMANDS = { existingPdfHashes };
+const PREVIEW_COMMANDS = { existingPdfHashes, existingEbookHashes };
 
 export function FolderImportDialog({
   files,
@@ -28,6 +30,7 @@ export function FolderImportDialog({
   onImport(items: PdfImportItem[]): void;
 }) {
   usePdfI18n();
+  useEbookI18n();
   const { database } = useDatabaseReady();
   const { commands } = useDatabaseCommands(PREVIEW_COMMANDS, database);
   const [mode, setMode] = useState<FolderImportMode>(inherit ? "under" : "root");
@@ -46,10 +49,14 @@ export function FolderImportDialog({
         if (cancelled) return;
         list.push(await hashPdfFile(item.file));
       }
-      const found = await commands.existingPdfHashes(list);
+      const [foundPdf, foundEbook] = await Promise.all([
+        commands.existingPdfHashes(list),
+        commands.existingEbookHashes(list),
+      ]);
       if (cancelled) return;
+      const mergedFound = new Set([...foundPdf, ...foundEbook]);
       setHashes(list);
-      setExisting(found);
+      setExisting(mergedFound);
     })().catch(error => {
       if (cancelled) return;
       console.error("[pdfs] 导入预览失败", error);
@@ -115,11 +122,11 @@ export function FolderImportDialog({
               </p>
               <p className="text-tau-sm text-ink-3">
                 {folders
-                  ? pdfText("import.summaryFolders", {
-                      count: pdfValue(rows.length),
-                      folders: pdfValue(folders),
+                  ? ebookText("library.importSummaryFolders", {
+                      count: rows.length,
+                      folders,
                     })
-                  : pdfText("import.summary", { count: pdfValue(rows.length) })}
+                  : ebookText("library.importSummary", { count: rows.length })}
               </p>
             </div>
           </div>

@@ -36,7 +36,8 @@ vi.mock("@/electron", async importOriginal => ({
     boundary.listeners.set(channel, listener),
   invoke: vi.fn(),
 }));
-vi.mock("@/commands", () => ({
+vi.mock("@/commands", async () => ({
+  ...(await import("@/commands/ebook")),
   getEditorDir: async () => "/home/test/.editor",
   getSep: async () => "/",
   pathExists: async () => true,

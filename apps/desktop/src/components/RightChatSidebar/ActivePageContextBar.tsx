@@ -5,7 +5,7 @@
  */
 
 import { formatMediaTime } from "@/services/active-page-chat-context";
-import { FileText, Film, Highlighter, Mic, Plus, X } from "lucide-react";
+import { BookOpen, FileText, Film, Highlighter, Mic, Plus, X } from "lucide-react";
 import { IconButton, cn } from "@tau/ui";
 import { PICKABLE_COLORS, type AnnotationFilter } from "@/features/pdfs/reader/annotationModel";
 import type { ActivePageChatContext, PendingChatQuote } from "@/services/active-page-chat-context";
@@ -83,7 +83,14 @@ export function ActivePageComposerPills({
 }) {
   if (!context && !pendingQuote) return null;
 
-  const KindIcon = context?.kind === "video" ? Film : context?.kind === "audio" ? Mic : FileText;
+  const KindIcon =
+    context?.kind === "video"
+      ? Film
+      : context?.kind === "audio"
+        ? Mic
+        : context?.kind === "ebook"
+          ? BookOpen
+          : FileText;
   const pdfAnnTotal = context?.pdfAnnotations?.totalCount ?? 0;
   const pdfAnnMatched = context?.pdfAnnotations?.matchedCount(annotationScope) ?? 0;
 
@@ -114,7 +121,7 @@ export function ActivePageComposerPills({
             </button>
           )}
 
-          {context.kind === "pdf" && attached && pdfAnnTotal > 0 && (
+          {(context.kind === "pdf" || context.kind === "ebook") && attached && pdfAnnTotal > 0 && (
             <>
               <button
                 type="button"
@@ -175,6 +182,20 @@ export function ActivePageComposerPills({
               <>
                 <div className="text-accent-text text-[11.5px] font-medium">
                   引用第 {pendingQuote.quote.pageNumber} 页
+                  {pendingQuote.followUp ? ` · 接续「${pendingQuote.followUp.actionLabel}」` : ""}
+                </div>
+                {pendingQuote.quote.text && (
+                  <p className="text-ink-2 mt-0.5 line-clamp-2 text-[12px]">
+                    {pendingQuote.quote.text}
+                  </p>
+                )}
+              </>
+            ) : pendingQuote.kind === "ebook" ? (
+              <>
+                <div className="text-accent-text text-[11.5px] font-medium">
+                  引用{" "}
+                  {pendingQuote.quote.chapterTitle ||
+                    `第 ${pendingQuote.quote.chapterIndex + 1} 章`}
                   {pendingQuote.followUp ? ` · 接续「${pendingQuote.followUp.actionLabel}」` : ""}
                 </div>
                 {pendingQuote.quote.text && (

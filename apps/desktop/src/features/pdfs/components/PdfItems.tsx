@@ -28,12 +28,16 @@ import { SelectionCheckbox } from "@/features/shared/list/BatchControls";
 import { useListI18n } from "@/features/shared/list/i18n";
 import type { PdfReadingStatus } from "@/types";
 import {
+  entryFormat,
+  entrySelectionKey,
+  isEbookEntry,
   tagLeaf,
   type PdfEntry,
   type PdfIndexState,
   type PdfSort,
   type PdfTagNode,
 } from "../model";
+import { ebookText, useEbookI18n } from "@/features/ebooks/i18n";
 import { PdfCover } from "./PdfCover";
 import { PdfTagPicker } from "./PdfTagPicker";
 import { STATUS_DOT, tagTone } from "./pdfMetaStyles";
@@ -55,11 +59,14 @@ export interface PdfItemActions {
 /** 多选：selecting 控制常态零占位与多选态切换；onToggle 接收事件以区分 Shift 区间 */
 export interface PdfSelection {
   selecting?: boolean;
-  selected: ReadonlySet<number>;
+  selected: ReadonlySet<string | number>;
   onToggle(entry: PdfEntry, event: Pick<MouseEvent, "shiftKey">): void;
   onEnterWith?(entry: PdfEntry): void;
   onToggleAll?(): void;
 }
+
+const isEntrySelected = (selection: PdfSelection, entry: PdfEntry) =>
+  selection.selected.has(entrySelectionKey(entry)) || selection.selected.has(entry.id);
 
 const isSelectingMode = (selection: PdfSelection) =>
   Boolean(selection.selecting || selection.selected.size > 0);
@@ -93,7 +100,7 @@ function menuItems(
         </Menu.Item>
       )}
       <Menu.Item icon={<MenuIcon icon={Info} />} onSelect={() => actions.onInfo(entry)}>
-        {pdfText("info.menu")}
+        {isEbookEntry(entry) ? ebookText("info.menu") : pdfText("info.menu")}
       </Menu.Item>
       <Menu.Item icon={<MenuIcon icon={TagIcon} />} onSelect={onOpenTags}>
         {pdfText("batch.tag")}
@@ -141,9 +148,11 @@ function menuItems(
           {entry.index === "failed" ? pdfText("index.rebuild") : pdfText("index.build")}
         </Menu.Item>
       )}
-      <Menu.Item icon={<MenuIcon icon={Copy} />} onSelect={() => actions.onCopyBibtex(entry)}>
-        {pdfText("bib.copy")}
-      </Menu.Item>
+      {!isEbookEntry(entry) && (
+        <Menu.Item icon={<MenuIcon icon={Copy} />} onSelect={() => actions.onCopyBibtex(entry)}>
+          {pdfText("bib.copy")}
+        </Menu.Item>
+      )}
       {multiSelect && (
         <Menu.Item icon={<MenuIcon icon={ListChecks} />} onSelect={multiSelect.onSelect}>
           {multiSelect.label}
@@ -225,30 +234,74 @@ function activate(
   else actions.onOpen(entry);
 }
 
-const progress = (entry: PdfEntry) =>
-  entry.lastPage && entry.pageCount
+const progress = (entry: PdfEntry) => {
+  if (isEbookEntry(entry)) {
+    return typeof entry.progress === "number" && entry.progress > 0
+      ? Math.min(100, Math.round(entry.progress * 100))
+      : null;
+  }
+  return entry.lastPage && entry.pageCount
     ? Math.min(100, Math.round((entry.lastPage / entry.pageCount) * 100))
     : null;
+};
 
-/** 条目信息行：在读时给进度，否则页数 · 标注数（都没有时给添加日期）；文件丢失时给出提示 */
+/** 轻克制格式微标（PDF / EPUB） */
+function FormatMicroBadge({ entry }: { entry: PdfEntry }) {
+  const format = entryFormat(entry);
+  const ebook = isEbookEntry(entry);
+  return (
+    <span
+      className={cn(
+        "shrink-0 rounded-[4px] px-1 py-px text-[10px] leading-[1.3] font-medium tracking-[0.03em] uppercase",
+        ebook ? "bg-accent-soft text-accent-text" : "bg-tag-2-soft text-tag-2"
+      )}
+    >
+      {format}
+    </span>
+  );
+}
+
+/** 条目信息行：格式微标 + 进度或页数/章节数 · 标注数；文件丢失时给出提示 */
 export function Meta({ entry }: { entry: PdfEntry }) {
   usePdfI18n();
+  useEbookI18n();
 
   if (entry.fileMissing)
-    return <span className="text-danger">{pdfText("file.missingAction")}</span>;
+    return (
+      <>
+        <FormatMicroBadge entry={entry} />
+        <span className="text-danger truncate">{pdfText("file.missingAction")}</span>
+      </>
+    );
   const percent = entry.status === "reading" ? progress(entry) : null;
+  const ebook = isEbookEntry(entry);
+  const unitText = ebook
+    ? entry.chapterCount
+      ? ebookText("reader.chaptersUnit", { count: entry.chapterCount })
+      : null
+    : entry.pageCount
+      ? pdfText("file.pages", { count: pdfValue(entry.pageCount) })
+      : null;
+
   return (
     <>
+      <FormatMicroBadge entry={entry} />
       {percent != null ? (
-        <span>{pdfText("reading.percent", { percent: pdfValue(percent) })}</span>
-      ) : entry.pageCount ? (
-        <span>{pdfText("file.pages", { count: pdfValue(entry.pageCount) })}</span>
+        <span className="shrink-0">
+          {pdfText("reading.percent", { percent: pdfValue(percent) })}
+        </span>
+      ) : unitText ? (
+        <span className="truncate">{unitText}</span>
       ) : null}
       {entry.annotationCount > 0 && (
-        <span>{pdfText("file.annotations", { count: pdfValue(entry.annotationCount) })}</span>
+        <span className="shrink-0">
+          {pdfText("file.annotations", { count: pdfValue(entry.annotationCount) })}
+        </span>
       )}
-      {!entry.pageCount && entry.annotationCount === 0 && (
-        <span>{pdfText("file.addedAt", { date: pdfFormat.day(entry.addedAt) })}</span>
+      {percent == null && !unitText && entry.annotationCount === 0 && (
+        <span className="truncate">
+          {pdfText("file.addedAt", { date: pdfFormat.day(entry.addedAt) })}
+        </span>
       )}
     </>
   );
@@ -266,7 +319,7 @@ export function CoverTile({
   tree: PdfTagNode[];
 }) {
   usePdfI18n();
-  const selected = selection.selected.has(entry.id);
+  const selected = isEntrySelected(selection, entry);
   const selecting = isSelectingMode(selection);
 
   return (
@@ -317,7 +370,7 @@ export function CoverTile({
       >
         {entry.title}
       </span>
-      <span className="text-tau-micro text-ink-3 mt-1 flex gap-2 tabular-nums">
+      <span className="text-tau-micro text-ink-3 mt-1 flex min-w-0 items-center gap-1.5 tabular-nums">
         <Meta entry={entry} />
       </span>
     </article>
@@ -335,13 +388,23 @@ export function RecentCard({ entry, onOpen }: { entry: PdfEntry; onOpen(): void 
     >
       <PdfCover entry={entry} bare className="w-[56px] self-start" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5">
-        <span className="truncate text-[14px] font-semibold">{entry.title}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[14px] font-semibold">{entry.title}</span>
+          <FormatMicroBadge entry={entry} />
+        </span>
         <span className="text-tau-sm text-ink-3 truncate tabular-nums">
           {pdfText("file.openedAt", { date: pdfFormat.day(entry.openedAt) })}
           {entry.annotationCount > 0 &&
             pdfText("annotation.countSuffix", { count: pdfValue(entry.annotationCount) })}
         </span>
-        {entry.lastPage && entry.pageCount ? (
+        {isEbookEntry(entry) ? (
+          <span className="text-tau-micro text-ink-3 mt-auto flex items-center gap-2 tabular-nums">
+            <ProgressBar percent={progress(entry) ?? 0} />
+            <span className="max-w-[120px] truncate">
+              {entry.lastChapterTitle || `${progress(entry) ?? 0}%`}
+            </span>
+          </span>
+        ) : entry.lastPage && entry.pageCount ? (
           <span className="text-tau-micro text-ink-3 mt-auto flex items-center gap-2 tabular-nums">
             <ProgressBar percent={progress(entry) ?? 0} />
             {entry.lastPage} / {pdfText("file.pages", { count: pdfValue(entry.pageCount) })}
@@ -395,8 +458,8 @@ export function PdfList({
   const selecting = isSelectingMode(selection);
   const colsClass = selecting ? LIST_COLS_SELECT : LIST_COLS;
   const allSelected =
-    selecting && entries.length > 0 && entries.every(entry => selection.selected.has(entry.id));
-  const someSelected = selecting && entries.some(entry => selection.selected.has(entry.id));
+    selecting && entries.length > 0 && entries.every(entry => isEntrySelected(selection, entry));
+  const someSelected = selecting && entries.some(entry => isEntrySelected(selection, entry));
 
   const head = (key: PdfSort, label: string) => (
     <button
@@ -438,7 +501,13 @@ export function PdfList({
       {/* 行间保留 5px 留白，避免连续选中行底色粘连 */}
       <div className="mt-1.5 flex flex-col gap-[5px]">
         {entries.map(entry => (
-          <Row key={entry.id} entry={entry} actions={actions} selection={selection} tree={tree} />
+          <Row
+            key={entrySelectionKey(entry)}
+            entry={entry}
+            actions={actions}
+            selection={selection}
+            tree={tree}
+          />
         ))}
       </div>
     </div>
@@ -457,9 +526,11 @@ function Row({
   tree: PdfTagNode[];
 }) {
   usePdfI18n();
-  const selected = selection.selected.has(entry.id);
+  const selected = isEntrySelected(selection, entry);
   const selecting = isSelectingMode(selection);
-  const sub = [entry.author, entry.year, entry.venue].filter(Boolean).join(" · ");
+  const sub = [entry.author, entry.year, entry.publisher ?? entry.venue]
+    .filter(Boolean)
+    .join(" · ");
 
   const cell = (children: ReactNode) => (
     <span className="text-tau-sm text-ink-2 truncate tabular-nums">{children}</span>
@@ -523,11 +594,12 @@ function Row({
           <span className="truncate font-medium" title={entry.title}>
             {entry.title}
           </span>
-          <span className="text-tau-sm truncate">
+          <span className="text-tau-sm flex min-w-0 items-center gap-1.5">
+            <FormatMicroBadge entry={entry} />
             {entry.fileMissing ? (
-              <span className="text-danger">{pdfText("file.missingAction")}</span>
+              <span className="text-danger truncate">{pdfText("file.missingAction")}</span>
             ) : (
-              <span className="text-ink-3">{sub || entry.raw.fileName}</span>
+              <span className="text-ink-3 truncate">{sub || entry.raw.fileName}</span>
             )}
           </span>
         </span>

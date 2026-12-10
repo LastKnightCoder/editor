@@ -1,6 +1,17 @@
 /** PDF 列表域模型：列表条目、状态 / 标签 / 来源筛选、排序、标签树、BibTeX 与展示格式（纯函数） */
 
-import type { PdfIndexStatus, PdfLibraryItem, PdfMetaPatch, PdfReadingStatus } from "@/types";
+import type {
+  EbookFormat,
+  EbookLibraryItem,
+  PdfIndexStatus,
+  PdfLibraryItem,
+  PdfMetaPatch,
+  PdfReadingStatus,
+} from "@/types";
+
+export type BookEntryKind = "pdf" | "ebook";
+export type BookFormat = "pdf" | EbookFormat;
+export type BookFormatFilter = "all" | BookFormat;
 
 export type PdfSource = "all" | "local" | "remote" | "missing";
 /** 状态筛选：unsorted 为「没有标签且未归档」 */
@@ -33,7 +44,26 @@ export interface PdfEntry {
   index: PdfIndexState;
   /** 原始行：写操作回传给命令 */
   raw: PdfLibraryItem;
+  /** 统一电子书库扩展字段（PDF 条目可省略，默认 kind="pdf" / format="pdf"） */
+  kind?: BookEntryKind;
+  format?: BookFormat;
+  /** 跨表唯一选择键（pdf:<id> | ebook:<id>），防止 pdfs 与 ebooks 主键冲突 */
+  selectionKey?: string;
+  /** 电子书阅读进度 0..1 */
+  progress?: number;
+  lastChapterTitle?: string | null;
+  chapterCount?: number | null;
+  publisher?: string | null;
+  isbn?: string | null;
+  language?: string | null;
+  ebookRaw?: EbookLibraryItem;
 }
+
+export const entryKind = (entry: PdfEntry): BookEntryKind => entry.kind ?? "pdf";
+export const isEbookEntry = (entry: PdfEntry): boolean => entryKind(entry) === "ebook";
+export const entryFormat = (entry: PdfEntry): BookFormat => entry.format ?? "pdf";
+export const entrySelectionKey = (entry: PdfEntry): string =>
+  entry.selectionKey ?? `${entryKind(entry)}:${entry.id}`;
 
 export const PDF_SOURCES: { value: PdfSource }[] = [
   { value: "all" },
@@ -96,7 +126,15 @@ export function toEntry(
     fileMissing: item.fileMissing,
     index: toIndexState(status),
     raw: item,
+    kind: "pdf",
+    format: "pdf",
+    selectionKey: `pdf:${item.id}`,
   };
+}
+
+export function matchFormat(entry: PdfEntry, format: BookFormatFilter): boolean {
+  if (format === "all") return true;
+  return entryFormat(entry) === format;
 }
 
 export function matchSource(entry: PdfEntry, source: PdfSource): boolean {
@@ -138,6 +176,8 @@ export function matchQuery(entry: PdfEntry, query: string): boolean {
     entry.raw.fileName,
     entry.author,
     entry.venue,
+    entry.publisher,
+    entry.isbn,
     entry.summary,
     entry.doi,
     ...entry.tags,
@@ -172,7 +212,7 @@ export function coverTone(id: number): 1 | 2 | 3 | 4 | 5 {
   return ((Math.abs(id) % 5) + 1) as 1 | 2 | 3 | 4 | 5;
 }
 
-/** 从链接推断文件名：取路径末段，没有 .pdf 后缀就补上 */
+/** 从链接推断文件名：取路径末段，保留已支持的电子书后缀，否则补上 .pdf */
 export function fileNameFromUrl(url: string): string {
   let last = "";
   try {
@@ -181,7 +221,7 @@ export function fileNameFromUrl(url: string): string {
     return "";
   }
   if (!last) return "";
-  return /\.pdf$/i.test(last) ? last : `${last}.pdf`;
+  return /\.(pdf|epub)$/i.test(last) ? last : `${last}.pdf`;
 }
 
 export interface PdfTagNode {

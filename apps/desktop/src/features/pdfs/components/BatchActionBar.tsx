@@ -9,7 +9,7 @@ import { Button, Menu } from "@tau/ui";
 import { BatchDeleteBar } from "@/features/shared/list/BatchControls";
 import { useListI18n } from "@/features/shared/list/i18n";
 import type { PdfReadingStatus } from "@/types";
-import type { PdfEntry, PdfTagNode } from "../model";
+import { isEbookEntry, type PdfEntry, type PdfTagNode } from "../model";
 import { PdfTagPicker } from "./PdfTagPicker";
 
 export function BatchActionBar({
@@ -44,6 +44,7 @@ export function BatchActionBar({
   const count = entries.length;
   const disabled = count === 0;
   const allArchived = count > 0 && entries.every(e => e.status === "archived");
+  const hasPdf = entries.some(e => !isEbookEntry(e));
 
   return (
     <BatchDeleteBar
@@ -114,9 +115,17 @@ export function BatchActionBar({
           >
             {pdfText("batch.index")}
           </Button>
-          <Button variant="ghost" size="sm" icon={Copy} disabled={disabled} onClick={onCopyBibtex}>
-            {pdfText("bib.copy")}
-          </Button>
+          {hasPdf && (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={Copy}
+              disabled={disabled}
+              onClick={onCopyBibtex}
+            >
+              {pdfText("bib.copy")}
+            </Button>
+          )}
         </>
       }
     />

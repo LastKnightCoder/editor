@@ -8,6 +8,11 @@
 // 深路径：@tau/shared 根入口会带出 React 组件，主进程不能引
 import { markdownCustomDirectives } from "@tau/shared/markdown-directives";
 import { normalizeAttachmentFileSize } from "@tau/shared/file-attachment";
+import {
+  decodeEbookCfi,
+  decodeEbookReferenceAttribute,
+  formatEbookReferenceMarkdown,
+} from "./ebookCitation.ts";
 import type { MarkdownCodec, MarkdownSerializer } from "@tau/markdown";
 import {
   formatVLCitationDirective,
@@ -155,6 +160,53 @@ export const desktopMarkdownCodecs: MarkdownCodec[] = [
           attrs.push(`databaseName="${quoteAttr(String(element.databaseName))}"`);
         if (element.label) attrs.push(`label="${quoteAttr(String(element.label))}"`);
         return `:pdfref[${escapeBrackets(String(element.label || `PDF · P${element.pageNumber}`))}]{${attrs.join(" ")}}`;
+      },
+    },
+    isVoid: true,
+    normalize: element => [{ ...element, children: [{ type: "formatted", text: "" }] }],
+  },
+  {
+    type: "ebook-ref",
+    directives: {
+      ebookref: attributes => {
+        const bookId = Number(attributes.bookId);
+        const chapterIndex = Number(attributes.chapterIndex ?? 0);
+        if (
+          !Number.isSafeInteger(bookId) ||
+          bookId <= 0 ||
+          !Number.isSafeInteger(chapterIndex) ||
+          chapterIndex < 0
+        )
+          return null;
+        const annotationId = Number(attributes.annotationId);
+        return {
+          type: "ebook-ref",
+          bookId,
+          chapterIndex,
+          ...(typeof attributes.cfi === "string" && attributes.cfi
+            ? { cfi: decodeEbookCfi(attributes.cfi) }
+            : {}),
+          ...(typeof attributes.databaseName === "string"
+            ? { databaseName: decodeEbookReferenceAttribute(attributes.databaseName) }
+            : {}),
+          ...(typeof attributes.label === "string"
+            ? { label: decodeEbookReferenceAttribute(attributes.label) }
+            : {}),
+          ...(Number.isSafeInteger(annotationId) && annotationId > 0 ? { annotationId } : {}),
+          children: [{ type: "formatted", text: "" }],
+        };
+      },
+    },
+    serializer: {
+      toMarkdown: element => {
+        return formatEbookReferenceMarkdown({
+          bookId: Number(element.bookId),
+          chapterIndex: Number(element.chapterIndex),
+          cfi: typeof element.cfi === "string" ? element.cfi : undefined,
+          annotationId: typeof element.annotationId === "number" ? element.annotationId : undefined,
+          databaseName: typeof element.databaseName === "string" ? element.databaseName : undefined,
+          label: String(element.label || `EPUB · Ch.${Number(element.chapterIndex) + 1}`),
+        });
       },
     },
     isVoid: true,

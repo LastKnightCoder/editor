@@ -35,6 +35,7 @@ const BUILTIN_ICONS: Record<string, LucideIcon> = {
   "content-edit-tools": PenLine,
   "context-tools": Locate,
   "diary-tools": PenLine,
+  "ebook-tools": BookMarked,
   "fetch-tools": Globe,
   "filesystem-tools": FolderOpen,
   "flashcard-tools": Repeat,

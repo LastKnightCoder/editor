@@ -150,6 +150,12 @@ CREATE TEMP TRIGGER IF NOT EXISTS tau_de_tags_${table} AFTER UPDATE OF tags ON m
     id: row => `'pdf-annotation:' || ${row}.id`,
   }),
   rowTriggers({
+    name: "ebook_annotations",
+    table: "ebook_annotations",
+    entity: "material",
+    id: row => `'ebook-annotation:' || ${row}.id`,
+  }),
+  rowTriggers({
     name: "clips",
     table: "web_clip",
     entity: "material",

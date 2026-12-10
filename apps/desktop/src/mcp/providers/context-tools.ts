@@ -2,6 +2,7 @@ import type { ToolExecutionContext, ToolParameterSchema } from "@/types";
 import { getVersions } from "@/commands/extra";
 import { getDatabaseItem, listDatabaseItems } from "@/commands/database-item";
 import { getPdfById } from "@/commands/pdf";
+import { getEbookById } from "@/commands/ebook";
 import { getProjectById, getProjectItemByRef } from "@/commands/project";
 import { getVibeLearningProject } from "@/commands/vibe-learning-project";
 import { getWhiteboardById } from "@/commands/white-board";
@@ -99,6 +100,7 @@ const assertActiveDatabaseForUi = (context?: ToolExecutionContext) => {
 const navigationCommands = {
   getWhiteboardById,
   getPdfById,
+  getEbookById,
   getProjectById,
   getProjectItemByRef,
   getDatabaseItem,
@@ -163,7 +165,7 @@ export const contextToolsProvider: MCPProviderDefinition = {
       name: "get_current_context",
       risk: "read",
       description:
-        "获取用户当前的上下文：正在查看的页面（key/名称/参数，插件页面还包含作者提供的任意 JSON 上下文 pluginContext）、聚焦的编辑器（正文 contentId、选中文本、光标所在块及前后文）、以及当前打开的详情（待办、日程、项目、数据表、闪卡、番茄、PDF、白板、Notebook 等）。" +
+        "获取用户当前的上下文：正在查看的页面（key/名称/参数，插件页面还包含作者提供的任意 JSON 上下文 pluginContext）、聚焦的编辑器（正文 contentId、选中文本、光标所在块及前后文）、以及当前打开的详情（待办、日程、项目、数据表、闪卡、番茄、PDF、电子书、白板、Notebook 等）。" +
         "当用户说「修改当前页面 / 这段话 / 光标处」等指代性请求时，先调用本工具定位目标：返回的 contentId 可直接传给 get_content_markdown、" +
         "apply_content_edit_operations 等内容编辑工具；选区为空时操作目标默认是光标所在块或全文。",
       parameters: {
@@ -188,7 +190,7 @@ export const contextToolsProvider: MCPProviderDefinition = {
       displayName: "打开应用页面或内容",
       risk: "read",
       description:
-        "在主窗口导航到指定页面、内容实体、白板、PDF、项目、数据表、Notebook 或设置分区。" +
+        "在主窗口导航到指定页面、内容实体、白板、PDF、电子书（EPUB 等）、项目、数据表、Notebook 或设置分区。" +
         "新建白板后可调用本工具打开白板（waitForHost 默认 true，最长等待 3 秒至画布宿主就绪），再调用 get_whiteboard_context 进行编辑。" +
         "打开文章或项目文档时可传 compose=true 进入创作模式。",
       parameters: {
@@ -201,6 +203,7 @@ export const contextToolsProvider: MCPProviderDefinition = {
               "entity",
               "whiteboard",
               "pdf",
+              "ebook",
               "project",
               "database",
               "notebook",
@@ -228,7 +231,7 @@ export const contextToolsProvider: MCPProviderDefinition = {
             type: "integer",
             minimum: 1,
             description:
-              "目标实体 ID（entityId / whiteboardId / pdfId / projectId / databaseItemId / notebookId）。",
+              "目标实体 ID（entityId / whiteboardId / pdfId / bookId / projectId / databaseItemId / notebookId）。",
           },
           dataTableId: {
             type: "integer",
@@ -251,10 +254,19 @@ export const contextToolsProvider: MCPProviderDefinition = {
             minimum: 1,
             description: "targetType=pdf 时可选，跳转到指定页码（从 1 开始）。",
           },
+          chapterIndex: {
+            type: "integer",
+            minimum: 0,
+            description: "targetType=ebook 时可选，跳转到指定章节索引（从 0 开始）。",
+          },
+          cfi: {
+            type: "string",
+            description: "targetType=ebook 时可选，跳转到指定 EPUB CFI 位置。",
+          },
           annotationId: {
             type: "integer",
             minimum: 1,
-            description: "targetType=pdf 时可选，定位到指定标注 ID。",
+            description: "targetType=pdf 或 ebook 时可选，定位到指定标注 ID。",
           },
           resourceId: {
             type: "integer",
@@ -474,6 +486,54 @@ export const contextToolsProvider: MCPProviderDefinition = {
                   pdfId: id,
                   fileName: pdf.fileName,
                   ...(pageNumber ? { pageNumber } : {}),
+                  ...(annotationId ? { annotationId } : {}),
+                }),
+              };
+            }
+
+            case "ebook": {
+              const id = parsePositiveInt(args.id);
+              if (!id) {
+                return {
+                  content: JSON.stringify({
+                    ok: false,
+                    error: "targetType=ebook 必须提供正整数 id（bookId）",
+                  }),
+                  isParameterError: true,
+                };
+              }
+              const book = await commands.getEbookById(id);
+              if (!book) {
+                return {
+                  content: JSON.stringify({ ok: false, error: `电子书 ${id} 不存在或已删除` }),
+                };
+              }
+              const chapterIndex =
+                typeof args.chapterIndex === "number" &&
+                Number.isSafeInteger(args.chapterIndex) &&
+                args.chapterIndex >= 0
+                  ? args.chapterIndex
+                  : undefined;
+              const cfi =
+                typeof args.cfi === "string" && args.cfi.trim() ? args.cfi.trim() : undefined;
+              const annotationId = parsePositiveInt(args.annotationId);
+              useSettingsStore.getState().closeSettings();
+              openPage("ebook-detail", {
+                bookId: id,
+                ...(chapterIndex !== undefined ? { chapter: chapterIndex } : {}),
+                ...(cfi ? { cfi } : {}),
+                ...(annotationId ? { annotation: annotationId } : {}),
+              });
+              return {
+                content: JSON.stringify({
+                  ok: true,
+                  opened: true,
+                  targetType: "ebook",
+                  bookId: id,
+                  format: book.format,
+                  title: book.title || book.fileName,
+                  ...(chapterIndex !== undefined ? { chapterIndex } : {}),
+                  ...(cfi ? { cfi } : {}),
                   ...(annotationId ? { annotationId } : {}),
                 }),
               };

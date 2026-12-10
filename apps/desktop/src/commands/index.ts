@@ -10,6 +10,7 @@ export * from "./project";
 export * from "./database";
 export * from "./file";
 export * from "./pdf";
+export * from "./ebook";
 export * from "./epub-export";
 export * from "./pdf-export";
 export * from "./white-board";

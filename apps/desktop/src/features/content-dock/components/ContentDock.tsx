@@ -32,6 +32,7 @@ import { openEntity } from "@/services/open-content";
 import {
   useActiveDockTarget,
   type ActiveContentDockTarget,
+  type EbookDockExcerptPayload,
   type PdfDockExcerptPayload,
 } from "@/services/active-dock-target";
 import { recordLineage } from "@/commands/lineage";
@@ -41,7 +42,9 @@ import {
   isMaterialActionActive,
 } from "@/services/material-action-scope";
 import { commitPdfExcerpt } from "../pdfExcerpt";
+import { commitEbookExcerpt } from "../ebookExcerpt";
 import { invalidatePdfRelated } from "@/features/pdfs/reader/pdfRelated";
+import { invalidateEbookRelated } from "@/features/ebooks/reader/ebookRelated";
 import useSettingStore from "@/stores/useSettingStore";
 import { cardTitle } from "@/utils/card-title";
 import {
@@ -265,6 +268,58 @@ function DockDocument({
     [kind, doc.id, databaseName, readyEditor, collab.binding]
   );
 
+  const insertEbookExcerpt = useCallback(
+    async (payload: EbookDockExcerptPayload) => {
+      const editor = editorRef.current?.getEditor();
+      if (!editor || editor !== readyEditor || !writableRef.current) return false;
+      const scope = captureMaterialActionScope({ databaseName });
+      const commands = bindDatabaseCommands({ recordLineage }, scope);
+      const requestActivation = activationRef.current;
+      try {
+        const committed = await commitEbookExcerpt(
+          editor,
+          payload,
+          databaseName,
+          () =>
+            writableRef.current &&
+            activationRef.current === requestActivation &&
+            isMaterialActionActive(scope) &&
+            editorRef.current?.getEditor() === editor,
+          collab.binding?.prepareResource
+        );
+        if (!committed) return false;
+        editorRef.current?.focus();
+        void Promise.all([
+          commands.recordLineage({
+            src: { kind: "ebook", id: payload.bookId },
+            dst: { kind, id: doc.id },
+            relation: "derived",
+          }),
+          ...(payload.annotationId
+            ? [
+                commands.recordLineage({
+                  src: { kind: "ebook-annotation", id: payload.annotationId },
+                  dst: { kind, id: doc.id },
+                  relation: "excerpt_of",
+                }),
+              ]
+            : []),
+        ])
+          .then(() => invalidateEbookRelated(databaseName, payload.bookId))
+          .catch(error => {
+            if (isMaterialActionActive(scope))
+              toast.error(error instanceof Error ? error.message : "关联摘录来源失败");
+          });
+        return true;
+      } catch (error) {
+        if (isMaterialActionActive(scope))
+          toast.error(error instanceof Error ? error.message : "摘入文档失败");
+        return false;
+      }
+    },
+    [kind, doc.id, databaseName, readyEditor, collab.binding]
+  );
+
   const dockTarget = useMemo<ActiveContentDockTarget>(
     () => ({
       kind: "content",
@@ -273,8 +328,9 @@ function DockDocument({
       title: shownTitle,
       databaseName,
       insertPdfExcerpt,
+      insertEbookExcerpt,
     }),
-    [kind, doc.id, shownTitle, databaseName, insertPdfExcerpt]
+    [kind, doc.id, shownTitle, databaseName, insertPdfExcerpt, insertEbookExcerpt]
   );
   useActiveDockTarget(dockTarget, writable);
 

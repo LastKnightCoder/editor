@@ -11,6 +11,7 @@ export const CATALOG_SEARCH_TYPES = [
   "whiteboard",
   "notebook",
   "pdf",
+  "ebook",
   "video-note",
   "audio-note",
   "chat-session",
@@ -29,6 +30,7 @@ export interface CatalogSearchResult {
   sessionId?: string;
   chatScope?: "main-chat" | "pdf-chat" | "vibe-learning-chat";
   domainId?: number;
+  annotationId?: number;
 }
 
 export interface DocumentTaskSearchResult {

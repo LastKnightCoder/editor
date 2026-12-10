@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>统一「电子书」入口与 EPUB 阅读 · 交互设计稿</title>
+  <link rel="stylesheet" href="./mockup/base.css" />
+  <link rel="stylesheet" href="./mockup/library.css" />
+  <link rel="stylesheet" href="./mockup/reader.css" />
+</head>
+<body>
+  <header class="doc-head">
+    <div class="doc-title">
+      <h1>统一「电子书」入口与 EPUB 阅读 · 交互设计稿</h1>
+      <p>PDF + EPUB + 后续格式统一入口 · foliate-js 流式重排 · 五色四样式划线 · 复用 PDF 关联文档/白板与 AI 对话体系</p>
+    </div>
+    <div class="doc-controls">
+      <nav class="scenes" id="scenes" aria-label="交互场景">
+        <button data-scene="library" class="on" type="button">1. 统一电子书库</button>
+        <button data-scene="reader" type="button">2. EPUB 阅读与批注</button>
+        <button data-scene="typography" type="button">3. 排版 Aa</button>
+        <button data-scene="epub-native" type="button">4. 脚注·插图·检索</button>
+        <button data-scene="companion" type="button">5. 关联文档</button>
+        <button data-scene="ai" type="button">6. 问 AI 与对话</button>
+      </nav>
+      <div class="doc-btns">
+        <button class="mode-btn" id="btn-mode" type="button">深色</button>
+        <button class="mode-btn" id="btn-reset" type="button">重置</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="doc">
+    <div class="scene-banner" id="scene-banner"></div>
+    <div class="win" id="win">
+      <div id="app" class="app"></div>
+      <div id="layer">
+        <div id="dlg"></div>
+        <div id="pop"></div>
+        <div id="toast"></div>
+      </div>
+    </div>
+
+    <section class="notes" aria-label="设计要点">
+      <article class="note">
+        <h3>统一「电子书」入口，底层分表投影</h3>
+        <p>原侧栏「PDF」就地升级为「电子书」（聚合 PDF、EPUB 及后续 MOBI/AZW3/CBZ 等），共享同一棵层级标签树与格式筛选分段；底层 <code>pdfs*</code> 零破坏保留，新表 <code>ebooks*</code> 以 <code>format</code> 字段面向多格式扩展。</p>
+      </article>
+      <article class="note">
+        <h3>流式重排与原生暖纸排版</h3>
+        <p>依托 <code>foliate-js</code> 直接注入 Tau 暖纸主题 CSS，无需反色妥协；<code>Aa</code> 面板实时调节字体、字号、行距、栏宽，并在「单页翻页 / 双栏对页 / 连续滚动」间无感切换，CFI 锚定不跳位。</p>
+      </article>
+      <article class="note">
+        <h3>五色四样式与三层记笔记</h3>
+        <p>保留 PDF 的 5 色 × 4 样式（高亮/下划线/波浪线/删除线）与连续划线 <kbd>A</kbd>；常态在正文边缘留彩色图钉（悬停预览、点击弹 <code>NoteCard</code>），按 <kbd>M</kbd> 展开页边栏，长笔记交右侧 <code>ContentDock</code> 双向回跳。</p>
+      </article>
+      <article class="note">
+        <h3>EPUB 原生阅读增强</h3>
+        <p>左面板精简为「目录 / 标注 / 书签 / 关联」4 签；点击或悬停脚注上标即弹不透明暖纸预读卡（可钉住对照），跳转后 HUD 左侧附着「返回」胶囊；插图点击进灯箱，支持摘录与 AI 识图解读。</p>
+      </article>
+      <article class="note">
+        <h3>复用 PDF 关联文档与白板</h3>
+        <p>与 PDF 完全同一套概念与入口：底部 HUD 末尾提供「关联文档」「关联白板」图标菜单（带关联数角标），右侧打开后浮条出现「摘入『标题』」/「直落右侧白板」，插入的出处胶囊携带 <code>bookId + CFI</code> 点击回跳闪烁。</p>
+      </article>
+      <article class="note">
+        <h3>复用 PDF「问 AI」与「AI 对话」</h3>
+        <p>选区点「问 AI」流式输出解释/翻译/概括要点并可一键「存为页边批注」或「转入右侧深聊」；右侧「AI 对话」支持「带入我的标注」与章节引用跳回。底层表名用 <code>ebooks*</code> 避开退役的 <code>epubs*</code>，且不动 <code>update_time</code>。</p>
+      </article>
+    </section>
+  </main>
+
+  <script src="./mockup/icons.js"></script>
+  <script src="./mockup/data.js"></script>
+  <script src="./mockup/library.js"></script>
+  <script src="./mockup/reader.js"></script>
+  <script src="./mockup/overlays.js"></script>
+  <script src="./mockup/docks.js"></script>
+  <script src="./mockup/main.js"></script>
+</body>
+</html>

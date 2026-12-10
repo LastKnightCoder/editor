@@ -4,6 +4,7 @@
  */
 
 import { pdfText, usePdfI18n } from "../i18n";
+import { ebookText, useEbookI18n } from "@/features/ebooks/i18n";
 import { useEffect, useRef, useState } from "react";
 import { FileUp, FolderOpen } from "lucide-react";
 import { Button, Checkbox, Dialog, DialogBody, FileDropZone, Input, Tabs, toast } from "@tau/ui";
@@ -37,6 +38,7 @@ export function AddPdfDialog({
   onAddRemote(url: string, fileName: string): Promise<void>;
 }) {
   usePdfI18n();
+  useEbookI18n();
 
   const [tab, setTab] = useState<AddTab>(initialTab);
   const [url, setUrl] = useState("");
@@ -62,7 +64,8 @@ export function AddPdfDialog({
   const submitRemote = () => {
     if (!validUrl || !fileName || saving) return;
     setSaving(true);
-    onAddRemote(url.trim(), /\.pdf$/i.test(fileName) ? fileName : `${fileName}.pdf`)
+    const normalizedName = /\.(pdf|epub)$/i.test(fileName) ? fileName : `${fileName}.pdf`;
+    onAddRemote(url.trim(), normalizedName)
       .then(onClose)
       .catch(() => toast.error(pdfText("feedback.addFailed")))
       .finally(() => setSaving(false));
@@ -73,7 +76,7 @@ export function AddPdfDialog({
       open={open}
       onOpenChange={next => !next && onClose()}
       onAfterClose={reset}
-      title={pdfText("file.addPdf")}
+      title={ebookText("library.add")}
       locked={saving}
       footer={
         tab === "remote" ? (
@@ -107,7 +110,7 @@ export function AddPdfDialog({
               children: (
                 <div className="flex flex-col gap-3 pt-3">
                   <FileDropZone
-                    accept="application/pdf,.pdf"
+                    accept="application/pdf,application/epub+zip,.pdf,.epub"
                     onFiles={files => {
                       onFiles(files);
                       onClose();
@@ -116,7 +119,7 @@ export function AddPdfDialog({
                   >
                     <FileUp className="text-ink-3 size-6" strokeWidth={1.5} />
                     <span className="text-tau-meta text-ink-2">
-                      {pdfText("upload.dropPrefix")}{" "}
+                      {ebookText("library.dropPrefix")}{" "}
                       <span className="text-accent-text">{pdfText("file.choose")}</span>
                     </span>
                     <span className="text-tau-sm text-ink-3">{pdfText("upload.multipleHint")}</span>
@@ -176,7 +179,7 @@ export function AddPdfDialog({
                       onKeyDown={e => {
                         if (e.key === "Enter" && !e.nativeEvent.isComposing) submitRemote();
                       }}
-                      placeholder="https://example.com/paper.pdf"
+                      placeholder="https://example.com/book.epub"
                     />
                   </label>
                   <label className="flex flex-col gap-1.5">
@@ -193,7 +196,7 @@ export function AddPdfDialog({
                       onKeyDown={e => {
                         if (e.key === "Enter" && !e.nativeEvent.isComposing) submitRemote();
                       }}
-                      placeholder={pdfText("file.namePlaceholder")}
+                      placeholder={ebookText("library.namePlaceholder")}
                     />
                   </label>
                 </div>
