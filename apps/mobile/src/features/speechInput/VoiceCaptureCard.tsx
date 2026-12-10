@@ -14,8 +14,7 @@ export type VoiceCaptureCardProps = {
   cancelArmed: boolean;
   /** ✕ 节点：手势层据此计算命中区 */
   cancelTargetRef?: Ref<HTMLDivElement>;
-  /** 卡片底边离屏幕底的距离（Dock 之上） */
-  bottom: string;
+  position: { top: string } | { bottom: string };
 };
 
 function useElapsed(startedAt: number | null, running: boolean) {
@@ -29,10 +28,11 @@ function useElapsed(startedAt: number | null, running: boolean) {
   return startedAt === null ? 0 : Math.max(0, now - startedAt);
 }
 
-/** 首页长按 ＋ 直接说：Dock 上方浮出的识别卡片，✕ 在卡片上方供上滑取消 */
+/** 取消靶区朝向触发按钮远离的一侧，顶栏下滑取消，底栏上滑取消。 */
 export function VoiceCaptureCard(props: VoiceCaptureCardProps) {
   const { t, locale } = useVoiceCaptureI18n();
-  const { open, connecting, startedAt, preview, cancelArmed, cancelTargetRef, bottom } = props;
+  const { open, connecting, startedAt, preview, cancelArmed, cancelTargetRef, position } = props;
+  const fromTop = "top" in position;
   const elapsed = useElapsed(startedAt, open);
   if (!open) return null;
   const seconds = Math.floor(elapsed / 1000);
@@ -40,17 +40,25 @@ export function VoiceCaptureCard(props: VoiceCaptureCardProps) {
   return createPortal(
     <div
       data-voice-capture=""
+      data-no-tab-swipe
       aria-live="polite"
       className="pointer-events-none fixed inset-0"
       style={{ zIndex: Z_INDEX.POPOVER }}
     >
       <div className="dictation-scrim absolute inset-0" aria-hidden />
-      <div className="absolute inset-x-4 flex flex-col items-center" style={{ bottom }}>
+      <div
+        className={cn(
+          "absolute inset-x-4 flex items-center",
+          fromTop ? "flex-col-reverse" : "flex-col"
+        )}
+        style={position}
+      >
         <div
           ref={cancelTargetRef}
-          aria-label={t("cancelTarget")}
+          aria-label={t(fromTop ? "cancelTarget.down" : "cancelTarget")}
           className={cn(
-            "shadow-float mb-4 flex items-center justify-center rounded-full transition-all duration-150 ease-tau-out",
+            "shadow-float flex items-center justify-center rounded-full transition-all duration-150 ease-tau-out",
+            fromTop ? "mt-4" : "mb-4",
             cancelArmed
               ? "bg-danger h-[64px] w-[64px] text-white"
               : "bg-surface text-ink-2 h-12 w-12"
@@ -79,6 +87,7 @@ export function VoiceCaptureCard(props: VoiceCaptureCardProps) {
           <p
             className={cn(
               "mt-2 min-h-[1.6em] text-[15px] leading-relaxed",
+              fromTop && "line-clamp-4",
               cancelArmed && "line-through opacity-40"
             )}
           >
@@ -97,7 +106,7 @@ export function VoiceCaptureCard(props: VoiceCaptureCardProps) {
               cancelArmed ? "text-danger font-semibold" : "text-ink-3"
             )}
           >
-            {t(cancelArmed ? "cancel" : "saveHint")}
+            {t(cancelArmed ? "cancel" : fromTop ? "saveHint.down" : "saveHint")}
           </div>
         </div>
       </div>

@@ -3,21 +3,27 @@ import { Role } from "@tau/shared/chat-core";
 import {
   buildMessage,
   createChat,
+  listRecentChats,
   regenerateLast,
   releaseChatLibrary,
   sendMessage,
   useChatStore,
 } from "../chatController";
+import { selectActiveChatActivity, type ChatState } from "../chatStore";
+import { getQueryClient } from "../../../router/query/PageQueryProvider";
+import type { MobileAiService } from "../../ai";
 
 const service = vi.hoisted(() => ({
   tools: { list: vi.fn() },
   sessions: {
     create: vi.fn(async () => ({ row: { title: "已有对话" }, messages: [], revision: "r1" })),
     editHistory: vi.fn(async () => ({ revision: "r2" })),
+    list: vi.fn(),
+    get: vi.fn(),
   },
   runs: {
     start: vi.fn(async () => undefined),
-    subscribe: vi.fn(() => () => undefined),
+    subscribe: vi.fn<MobileAiService["runs"]["subscribe"]>(() => () => undefined),
   },
 }));
 vi.mock("../../ai", () => ({ getMobileAiService: () => service }));
@@ -30,7 +36,85 @@ beforeEach(async () => {
   vi.clearAllMocks();
   service.tools.list.mockReturnValue([]);
   useChatStore.setState({ chats: {} });
+  getQueryClient().clear();
   await createChat("one.db", "chat-1", { providerId: "provider", modelId: "model" });
+});
+
+it("最近对话跨过其他作用域的记录，凑满所需条目后停止分页", async () => {
+  service.sessions.list
+    .mockResolvedValueOnce({
+      items: [{ id: "plugin-1", scope: "plugin:notes" }],
+      nextOffset: 30,
+      hasMore: true,
+    })
+    .mockResolvedValueOnce({
+      items: [
+        { id: "main-1", scope: "main-chat" },
+        { id: "plugin-2", scope: "plugin:notes" },
+        { id: "content-1", scope: "content-chat" },
+      ],
+      nextOffset: 60,
+      hasMore: true,
+    })
+    .mockResolvedValueOnce({
+      items: [
+        { id: "main-2", scope: "main-chat" },
+        { id: "main-3", scope: "main-chat" },
+      ],
+      nextOffset: 90,
+      hasMore: true,
+    });
+
+  expect((await listRecentChats("one.db")).map(item => item.id)).toEqual([
+    "main-1",
+    "content-1",
+    "main-2",
+  ]);
+  expect(service.sessions.list.mock.calls.map(([, filter]) => filter.offset)).toEqual([0, 30, 60]);
+});
+
+it("目录分页游标未前进时明确失败，避免空页无限循环", async () => {
+  service.sessions.list.mockResolvedValue({ items: [], nextOffset: 0, hasMore: true });
+  await expect(listRecentChats("one.db")).rejects.toThrow("对话记录分页未前进");
+});
+
+it("后台生成落盘后使当前库列表失效，保留其他库缓存", async () => {
+  const client = getQueryClient();
+  const recentKey = ["aiChat", "recent", "one.db"];
+  const historyKey = ["aiChat", "history", "one.db"];
+  const otherKey = ["aiChat", "recent", "two.db"];
+  client.setQueryData(recentKey, []);
+  client.setQueryData(historyKey, []);
+  client.setQueryData(otherKey, []);
+  service.sessions.get.mockResolvedValue({
+    row: { title: "已有对话" },
+    messages: [],
+    revision: "r2",
+  });
+
+  await sendMessage("chat-1", "查找笔记");
+  const subscription = service.runs.subscribe.mock.calls.at(-1);
+  if (!subscription) throw new Error("运行未登记订阅");
+  const [runId, notify] = subscription;
+  notify({
+    runId,
+    seq: 1,
+    session: { databaseName: "one.db", sessionId: "chat-1" },
+    event: {
+      type: "settled",
+      result: {
+        runId,
+        session: { databaseName: "one.db", sessionId: "chat-1" },
+        outcome: "completed",
+        messages: [],
+        committedRevision: "r2",
+      },
+    },
+  });
+
+  expect(client.getQueryState(recentKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(historyKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(otherKey)?.isInvalidated).toBe(false);
 });
 
 it("每轮读取本库当前工具，插件新增和停用立即反映到聊天请求", async () => {
@@ -96,4 +180,59 @@ it("内置 Skill 的历史标识与桌面一致，运行时恢复来源限定", 
       skillIds: ["internal:database-schema"],
     })
   );
+});
+
+it("活跃对话摘要只看当前库并按待审批 > 提问 > 生成中排序", () => {
+  const base = (overrides: Partial<ChatState>): ChatState => ({
+    sessionId: "s",
+    databaseName: "one.db",
+    title: "对话",
+    revision: "r1",
+    messages: [],
+    runId: null,
+    status: "idle",
+    approvals: [],
+    questions: [],
+    error: null,
+    model: null,
+    ...overrides,
+  });
+  const chats: Record<string, ChatState> = {
+    other: base({ sessionId: "other", databaseName: "two.db", runId: "r0", title: "其他库" }),
+    idle: base({ sessionId: "idle", title: "空闲" }),
+    running: base({ sessionId: "running", runId: "r1", title: "生成中" }),
+    question: base({
+      sessionId: "question",
+      runId: "r2",
+      title: "提问中",
+      questions: [{} as ChatState["questions"][number]],
+    }),
+    approval: base({
+      sessionId: "approval",
+      runId: "r3",
+      title: "待审批",
+      approvals: [{} as ChatState["approvals"][number]],
+    }),
+  };
+  expect(selectActiveChatActivity(chats, "one.db")).toEqual({
+    sessionId: "approval",
+    title: "待审批",
+    kind: "approval",
+    activeCount: 3,
+  });
+  const withoutApproval = { ...chats };
+  delete withoutApproval.approval;
+  expect(selectActiveChatActivity(withoutApproval, "one.db")).toEqual({
+    sessionId: "question",
+    title: "提问中",
+    kind: "question",
+    activeCount: 2,
+  });
+  expect(selectActiveChatActivity(chats, "two.db")).toEqual({
+    sessionId: "other",
+    title: "其他库",
+    kind: "running",
+    activeCount: 1,
+  });
+  expect(selectActiveChatActivity(chats, "")).toBeNull();
 });

@@ -5,9 +5,8 @@ import { useMobileHomeI18n } from "../features/home/i18n";
 import { useMemo, useRef } from "react";
 import { useMemoizedFn } from "ahooks";
 import { Search } from "lucide-react";
+import { HeaderQuickCreateButton } from "../components/HeaderQuickCreateButton";
 import { HomeDashboard } from "../features/home/HomeDashboard";
-import { AskBar } from "../features/aiChat/AskBar";
-import { MOBILE_AI_ENABLED } from "../config/aiFeature";
 import { PluginHomePanels } from "../features/home/PluginHomePanels";
 import { useTodayAgenda } from "../features/home/useTodayAgenda";
 import { useTodoStore } from "../features/todo/store/useTodoStore";
@@ -140,15 +139,18 @@ export function HomeScreen() {
             {agendaHint}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onOpenSearch}
-          aria-label={t("header.search")}
-          // 中等与宽档由左导航条底部的搜索承担
-          className="medium:hidden bg-surface text-ink-2 shadow-card grid h-[42px] w-[42px] place-items-center rounded-[15px] transition-transform duration-200 active:scale-88"
-        >
-          <Search size={20} strokeWidth={1.9} aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            aria-label={t("header.search")}
+            // 中等与宽档由左导航条底部的搜索承担
+            className="medium:hidden bg-surface text-ink-2 shadow-card grid h-[42px] w-[42px] place-items-center rounded-[15px] transition-transform duration-200 active:scale-88"
+          >
+            <Search size={20} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+          <HeaderQuickCreateButton />
+        </div>
       </header>
       <div
         ref={scrollRef}
@@ -156,7 +158,6 @@ export function HomeScreen() {
       >
         {/* 宽屏仍是一列，顺序同手机；多出的宽度只给插件卡片按宽度多排 */}
         <div className="mx-auto w-full max-w-[960px]">
-          {MOBILE_AI_ENABLED && <AskBar />}
           <PluginHomePanels />
           <HomeDashboard
             cardsTotal={cards?.total ?? 0}

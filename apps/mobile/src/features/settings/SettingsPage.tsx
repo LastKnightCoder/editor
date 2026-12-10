@@ -5,6 +5,7 @@ import { useSettingsShellI18n } from "./shell.i18n";
 import type { ReactNode } from "react";
 import { useRef } from "react";
 import { Search } from "lucide-react";
+import { HeaderQuickCreateButton } from "../../components/HeaderQuickCreateButton";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import { OverviewSection } from "./components/OverviewSection";
 import type { SettingModuleKey, SettingsPageProps } from "./components/types";
@@ -29,15 +30,18 @@ export function SettingsPage(props: SettingsScreenProps) {
     <div className="mobile-kb-screen bg-page fixed inset-0 z-50 flex flex-col">
       <header className="mx-auto flex w-full max-w-[1120px] items-center justify-between px-[18px] pt-[calc(20px+var(--mobile-safe-top))]">
         <h1 className="text-ink-1 text-2xl font-extrabold tracking-tight">{t("me")}</h1>
-        <button
-          type="button"
-          onClick={props.onOpenSearch ?? (() => {})}
-          aria-label={t("search")}
-          // 中等与宽档由左导航条底部的搜索承担
-          className="medium:hidden bg-surface text-ink-2 shadow-card grid h-[42px] w-[42px] place-items-center rounded-[15px] transition-transform duration-200 active:scale-88"
-        >
-          <Search size={20} strokeWidth={1.9} aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={props.onOpenSearch ?? (() => {})}
+            aria-label={t("search")}
+            // 中等与宽档由左导航条底部的搜索承担
+            className="medium:hidden bg-surface text-ink-2 shadow-card grid h-[42px] w-[42px] place-items-center rounded-[15px] transition-transform duration-200 active:scale-88"
+          >
+            <Search size={20} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+          <HeaderQuickCreateButton />
+        </div>
       </header>
 
       <div ref={scrollRef} className="edge-fade-scroll dock-pad flex-1 overflow-y-auto px-4">

@@ -1,12 +1,14 @@
 /**
  * 手机端：「我的 › 同步」页。云端有其他设备上传的新版本时主按钮是「下载更新」，
- * 下载完成后变成「已是最新」；底部是四个页签与中间的新建按钮。
+ * 下载完成后变成「已是最新」；顶栏 ＋ 展开新建菜单，底栏 ✦ 打开新对话。
  * 结构按 apps/mobile 的 SyncCenterSection（状态球、同步到、内容）、syncState 与 AppDock 重建。
  */
 import { useEffect, useState, type ReactNode } from "react";
 import {
   BookOpen,
   CalendarPlus,
+  CheckSquare,
+  ChevronLeft,
   ChevronRight,
   CircleCheck,
   CloudDownload,
@@ -19,6 +21,7 @@ import {
   NotebookPen,
   Plus,
   RefreshCw,
+  Sparkles,
   User,
 } from "lucide-react";
 import { cn } from "@tau/ui";
@@ -46,12 +49,13 @@ const HERO: Record<State, { title: string; description: string; button: string; 
   },
 };
 
-const FAB = [
-  { icon: Layers, label: "新卡片", tone: "bg-tag-2-soft text-tag-2" },
-  { icon: FileText, label: "新文章", tone: "bg-accent-soft text-accent-text" },
-  { icon: Mic, label: "说一段", tone: "bg-tag-5-soft text-tag-5" },
-  { icon: CalendarPlus, label: "新日程", tone: "bg-tag-3-soft text-tag-3" },
-  { icon: BookOpen, label: "写日记", tone: "bg-tag-1-soft text-tag-1" },
+const CREATE_ACTIONS = [
+  { icon: BookOpen, label: "写日记" },
+  { icon: CheckSquare, label: "新待办" },
+  { icon: CalendarPlus, label: "新日程" },
+  { icon: FileText, label: "新文章" },
+  { icon: Layers, label: "新卡片" },
+  { icon: Mic, label: "说一段" },
 ];
 
 function Row({ tile, title, detail }: { tile: ReactNode; title: string; detail: string }) {
@@ -69,7 +73,8 @@ function Row({ tile, title, detail }: { tile: ReactNode; title: string; detail: 
 
 export default function MobileDemo() {
   const [state, setState] = useState<State>("behind");
-  const [fab, setFab] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const hero = HERO[state];
 
   useEffect(() => {
@@ -87,7 +92,18 @@ export default function MobileDemo() {
           <span>100%</span>
         </div>
         <div className="flex-1 overflow-hidden px-3.5 pt-2">
-          <p className="text-tau-title px-1 font-semibold">同步</p>
+          <div className="flex items-center justify-between px-1">
+            <p className="text-tau-title font-semibold">同步</p>
+            <button
+              type="button"
+              aria-label="新建"
+              aria-expanded={createOpen}
+              onClick={() => setCreateOpen(open => !open)}
+              className="bg-surface text-ink-2 shadow-card grid size-8 place-items-center rounded-[11px]"
+            >
+              <Plus className="size-[18px]" strokeWidth={2} />
+            </button>
+          </div>
           <div className="bg-surface shadow-card mt-3 flex flex-col items-center rounded-[20px] px-4 pt-5 pb-4 text-center">
             <span
               className={cn(
@@ -165,22 +181,27 @@ export default function MobileDemo() {
           </div>
         </div>
 
-        {fab && (
-          <div className="animate-doc-in bg-page/70 absolute inset-x-0 top-0 bottom-[78px] flex items-end justify-center gap-2.5 pb-4 backdrop-blur-[2px]">
-            {FAB.map(item => (
-              <span key={item.label} className="flex flex-col items-center gap-1">
+        {createOpen && (
+          <>
+            <button
+              type="button"
+              aria-label="关闭新建菜单"
+              onClick={() => setCreateOpen(false)}
+              className="absolute inset-0 z-10"
+              style={{ background: "var(--tau-overlay)" }}
+            />
+            <div className="bg-surface shadow-float animate-doc-in absolute top-[82px] right-3 z-10 w-[190px] rounded-[16px] p-1.5">
+              {CREATE_ACTIONS.map(item => (
                 <span
-                  className={cn(
-                    "shadow-float grid size-11 place-items-center rounded-full",
-                    item.tone
-                  )}
+                  key={item.label}
+                  className="text-ink-1 flex h-10 items-center gap-3 px-3 text-[13px] font-semibold"
                 >
-                  <item.icon className="size-[18px]" strokeWidth={1.75} />
+                  <item.icon className="text-ink-2 size-[18px]" strokeWidth={1.75} />
+                  {item.label}
                 </span>
-                <span className="text-[10.5px] font-medium">{item.label}</span>
-              </span>
-            ))}
-          </div>
+              ))}
+            </div>
+          </>
         )}
         <div className="bg-surface shadow-float mx-3 mb-3 flex h-[62px] shrink-0 items-center justify-around rounded-[22px] px-2">
           {[
@@ -197,14 +218,11 @@ export default function MobileDemo() {
           ))}
           <button
             type="button"
-            aria-label="新建"
-            onClick={() => setFab(open => !open)}
-            className="bg-accent text-ink-inverse -mt-6 grid size-12 place-items-center rounded-full shadow-[0_6px_16px_color-mix(in_srgb,var(--tau-accent)_40%,transparent)]"
+            aria-label="开始 AI 对话"
+            onClick={() => setChatOpen(true)}
+            className="bg-accent text-ink-inverse shadow-lift grid size-12 place-items-center rounded-[17px]"
           >
-            <Plus
-              className={cn("size-6 transition-transform duration-200", fab && "rotate-45")}
-              strokeWidth={2}
-            />
+            <Sparkles className="size-6" strokeWidth={2} />
           </button>
           {[
             { icon: NotebookPen, label: "日记" },
@@ -222,6 +240,25 @@ export default function MobileDemo() {
             </span>
           ))}
         </div>
+        {chatOpen && (
+          <div className="bg-page absolute inset-0 z-20 flex flex-col px-4 pt-10 pb-5">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label="返回"
+                onClick={() => setChatOpen(false)}
+                className="text-ink-2 grid size-8 place-items-center"
+              >
+                <ChevronLeft className="size-5" />
+              </button>
+              <span className="text-tau-body font-semibold">新对话</span>
+            </div>
+            <h3 className="text-ink-1 mt-10 text-xl font-bold">今天想整理点什么？</h3>
+            <p className="text-ink-3 text-tau-sm mt-3 leading-relaxed">
+              可以问笔记里的内容，也能帮你查日程、排待办。
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );

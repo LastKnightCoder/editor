@@ -42,6 +42,8 @@ import { EditorConfirmHost, EditorPromptHost } from "../services/editorNotifier"
 import { KeyboardViewportProvider } from "../components/KeyboardViewportProvider";
 import { AppDock } from "../components/AppDock";
 import { AppRail } from "../components/AppRail";
+import { ChatActivityBar } from "../components/ChatActivityBar";
+import { MOBILE_AI_ENABLED } from "../config/aiFeature";
 import { useWindowClass } from "../router/windowClass";
 import { toast } from "../components/toast";
 import {
@@ -574,6 +576,7 @@ function AppShellInner() {
                     <CollaborationBackground />
                     <main className="bg-page min-h-dvh">
                       <PageHost rootContent={<HomeScreen />} />
+                      {MOBILE_AI_ENABLED && <ChatActivityBar />}
                       {windowClass === "compact" ? <AppDock /> : <AppRail />}
                       <OverlayHost />
                       <EditorConfirmHost />

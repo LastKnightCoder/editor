@@ -8,7 +8,7 @@ const schema = createPageSchema({
   sessionId: paramString(),
   /** 新对话：首条消息发出时才建会话 */
   isNew: paramOptional(paramString()),
-  /** 从首页问答条带来的问题，进入后自动发出 */
+  /** 预设问题：进入后自动发出 */
   prompt: paramOptional(paramString()),
 });
 type Params = typeof schema.type;

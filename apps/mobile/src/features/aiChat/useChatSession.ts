@@ -15,13 +15,14 @@ import {
 import { ensureChatInteractions } from "./interactions";
 import { WorkspaceError } from "./workspace-errors";
 import { useThinkingLevel } from "./useThinkingLevel";
+import type { ContentChatTarget } from "../../services/aiChat/chatStore";
 
 export function useChatSession(options: {
   sessionId: string;
   /** 会话尚未建：首条消息发出时才建 */
   isNew: boolean;
   /** 就近对话的来源内容；建会话时记入作用域 */
-  domain?: { contentId: number; title: string };
+  domain?: ContentChatTarget;
 }) {
   const setting = useAppContext().syncSettings.safeSetting;
   const databaseName = setting?.database?.active ?? "";
@@ -47,10 +48,11 @@ export function useChatSession(options: {
     ensureChatInteractions();
   }, []);
   useEffect(() => {
-    setCreated(!options.isNew);
+    const existing = useChatStore.getState().chats[options.sessionId];
+    setCreated(!options.isNew || existing?.databaseName === databaseName);
     setLoadError(null);
     if (options.isNew || !databaseName) return;
-    openChat(databaseName, options.sessionId, defaultModel).catch(error =>
+    openChat(databaseName, options.sessionId, defaultModel, options.domain).catch(error =>
       setLoadError(
         error instanceof Error ? error : new WorkspaceError("error.load", "对话读取失败")
       )

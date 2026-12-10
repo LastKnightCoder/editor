@@ -1,9 +1,11 @@
 {
   "cancelTarget": "Slide up here to cancel",
+  "cancelTarget.down": "Slide down here to cancel",
   "connecting": "Connecting…",
   "listening": "Go ahead, I’m listening",
   "cancel": "Release to cancel",
   "saveHint": "Release to save a note · Slide up to cancel",
+  "saveHint.down": "Release to save a note · Slide down to cancel",
   "saved": "Saved as a note",
   "open": "Open",
   "saveFailed": "Could not save note",

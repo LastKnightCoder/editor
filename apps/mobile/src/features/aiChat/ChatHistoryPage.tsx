@@ -4,7 +4,7 @@ import { useWorkspaceI18n } from "./workspace.i18n";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pencil, SquarePen, Trash2 } from "lucide-react";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { ActionSheet } from "../../components/ActionSheet";
 import { BottomSheet } from "../../components/BottomSheet";
 import { GroupLabel } from "../../components/GroupLabel";
@@ -172,7 +172,6 @@ export function ChatHistoryPage() {
   const { t, locale } = useWorkspaceI18n();
   const number = (value: number) => new Intl.NumberFormat(locale).format(value);
   const navigator = useNavigator();
-  const queryClient = useQueryClient();
   const databaseName = useAppContext().syncSettings.safeSetting?.database?.active ?? "";
   const running = useChatStore(state => state.chats);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -214,7 +213,6 @@ export function ChatHistoryPage() {
     if (!removing) return;
     try {
       await removeChat(databaseName, removing.id);
-      await queryClient.invalidateQueries({ queryKey: ["aiChat", "history", databaseName] });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("history.deleteFailed"));
     } finally {
@@ -228,7 +226,6 @@ export function ChatHistoryPage() {
     if (!row || !title.trim() || title.trim() === row.title) return;
     try {
       await renameChat(databaseName, row.id, title.trim());
-      await queryClient.invalidateQueries({ queryKey: ["aiChat", "history", databaseName] });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("history.renameFailed"));
     }

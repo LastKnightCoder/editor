@@ -22,6 +22,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { CalendarDays, ChevronLeft, ChevronRight, PenLine, Settings2 } from "lucide-react";
 import type { DiaryEntry, DiarySegment, DiaryType } from "../../types";
 import { BottomSheet } from "../../components/BottomSheet";
+import { HeaderQuickCreateButton } from "../../components/HeaderQuickCreateButton";
 import { MobileConfirmDialog } from "../../components/MobileConfirmDialog";
 import { toast } from "../../components/toast";
 import * as tauri from "../../services/tauri";
@@ -391,14 +392,17 @@ export function DiaryHomePage({
             {streak > 0 ? t("streak", { amount: streak.toLocaleString(locale) }) : t("start")}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setCalendarOpen(true)}
-          aria-label={t("calendar.title")}
-          className="bg-surface text-ink-2 shadow-card grid h-[42px] w-[42px] place-items-center rounded-[15px] transition-transform duration-200 active:scale-88"
-        >
-          <CalendarDays size={20} strokeWidth={1.9} aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setCalendarOpen(true)}
+            aria-label={t("calendar.title")}
+            className="bg-surface text-ink-2 shadow-card grid h-[42px] w-[42px] place-items-center rounded-[15px] transition-transform duration-200 active:scale-88"
+          >
+            <CalendarDays size={20} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+          <HeaderQuickCreateButton />
+        </div>
       </header>
 
       <div

@@ -198,6 +198,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   service.tools.list.mockReturnValue([]);
   service.skills.list.mockResolvedValue([]);
+  service.sessions.list.mockResolvedValue({ items: [], nextOffset: 0, hasMore: false });
   service.listeners.clear();
   useChatStore.setState({ chats: {} });
   window.history.replaceState(null, "");

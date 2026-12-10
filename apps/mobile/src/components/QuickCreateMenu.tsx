@@ -60,6 +60,7 @@ export function QuickCreateMenu({ onSelect, className, style }: QuickCreateMenuP
   return (
     <div
       role="menu"
+      data-no-tab-swipe
       aria-label={t("menu.title")}
       className={`bg-surface shadow-float w-[232px] rounded-[20px] p-1.5 ${className ?? ""}`}
       style={style}

@@ -1,9 +1,11 @@
 {
   "cancelTarget": "上滑到此处取消",
+  "cancelTarget.down": "下滑到此处取消",
   "connecting": "正在连接…",
   "listening": "说吧，我在听",
   "cancel": "松手取消",
   "saveHint": "松手存进速记 · 上滑取消",
+  "saveHint.down": "松手存进速记 · 下滑取消",
   "saved": "已存进速记",
   "open": "打开",
   "saveFailed": "速记保存失败",

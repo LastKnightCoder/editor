@@ -52,7 +52,7 @@ export function ChatPage(props: {
     sessionId: props.sessionId,
     isNew: props.isNew,
     ...(content && {
-      domain: { contentId: content.contentId, title: content.title || "未命名" },
+      domain: { ...content, title: content.title || "未命名" },
     }),
   });
   const [mentions, setMentions] = useState<MentionRef[]>(() =>
@@ -61,7 +61,7 @@ export function ChatPage(props: {
   const [picking, setPicking] = useState(false);
   const actions = useMessageActions(props.sessionId, thinking.level);
 
-  // 从首页问答条带着问题进来：自动发出
+  // 带着预设问题进来时自动发出
   const [promptSent, setPromptSent] = useState(false);
   useEffect(() => {
     if (props.prompt && model && !promptSent && props.isNew) {
@@ -142,7 +142,12 @@ export function ChatPage(props: {
                       {content.quote ? t("content.quoteHint") : t("content.wholeHint")}
                     </p>
                   ) : (
-                    <ChatEmpty onPick={text => void send(text)} />
+                    <ChatEmpty
+                      databaseName={databaseName}
+                      onPick={text => void send(text)}
+                      onOpenSession={sessionId => navigator.replace("aiChat", { sessionId })}
+                      onOpenHistory={() => navigator.push("aiChatHistory", {})}
+                    />
                   )
                 }
                 onAction={actions.onAction}

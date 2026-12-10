@@ -22,6 +22,7 @@ const schema = createPageSchema({
   title: paramString(),
   /** 选中的原文；缺省表示整篇提问 */
   quote: paramOptional(paramString()),
+  sessionId: paramOptional(paramString()),
 });
 type Params = typeof schema.type;
 
@@ -32,8 +33,9 @@ function AiContentChatScreen() {
   const { params } = usePage<Params>();
   const databaseName = useAppContext().syncSettings.safeSetting?.database?.active ?? "";
   const { data: session } = useQuery({
-    queryKey: ["ai-content-chat-session", databaseName, params.contentId],
+    queryKey: ["ai-content-chat-session", databaseName, params.contentId, params.sessionId],
     queryFn: async () => {
+      if (params.sessionId) return { id: params.sessionId, isNew: false };
       const { findContentChat } = await import("../../../services/aiChat/chatController");
       const found = await findContentChat(databaseName, params.contentId).catch(
         (error: unknown) => {

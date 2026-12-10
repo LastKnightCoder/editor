@@ -5,8 +5,9 @@ import { useMobileI18n } from "../services/i18n-react";
 // 宽度即 --screen-inset-left：页面层从导航条右缘起铺。
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Ellipsis, Mic, Plus, Search } from "lucide-react";
+import { Ellipsis, Mic, Plus, Search, Sparkles } from "lucide-react";
 import { cn } from "@tau/ui";
+import { MOBILE_AI_ENABLED } from "../config/aiFeature";
 import { useRouterContext, switchTabScreen, isTabRoot, type Navigator } from "../router";
 import { QuickCreateMenu } from "./QuickCreateMenu";
 import { useQuickCreate, type QuickCreateKey } from "./useQuickCreate";
@@ -15,6 +16,9 @@ import { useFeedbackUnread } from "../features/settings/feedback/inboxStore";
 import { setScreenInsetLeft } from "../router/screenInset";
 import { useFeatureEntries, type FeatureEntry } from "../features/featureEntries/useFeatureEntries";
 import { fitRailPins, type RailFit } from "./railFit";
+import { useActiveChatActivity } from "./useActiveChatActivity";
+
+const AI_PAGE_KEYS = new Set(["aiChat", "aiChatHistory", "aiContentChat"]);
 
 /** 栈里离顶部最近的一页若属于某个自选入口，该入口高亮；Tab 根在它之上时以 Tab 为准 */
 function resolveActivePin(
@@ -53,10 +57,12 @@ export function AppRail() {
   const [fit, setFit] = useState<RailFit>({ count: 0, more: false });
   const moreRef = useRef<HTMLDivElement | null>(null);
   const [moreBottom, setMoreBottom] = useState(0);
-  const activePin = resolveActivePin(entries, features, isTabRoot);
-  // 自选入口打开的页面不归属任何 Tab，此时 Tab 不高亮
+  const topKey = entries[entries.length - 1]?.key ?? "home";
+  const inAiScreen = MOBILE_AI_ENABLED && AI_PAGE_KEYS.has(topKey);
+  const activePin = inAiScreen ? null : resolveActivePin(entries, features, isTabRoot);
+  // AI 页面或自选入口打开的页面不归属任何 Tab，此时 Tab 不高亮
   const tabActive = useActiveTab();
-  const activeTab = activePin ? null : tabActive;
+  const activeTab = inAiScreen || activePin ? null : tabActive;
   const feedbackUnread = useFeedbackUnread();
   const topEntryId = entries[entries.length - 1]?.id;
   const navRef = useRef<HTMLElement | null>(null);
@@ -105,7 +111,7 @@ export function AppRail() {
   const quickCreate = useQuickCreate({
     onTap: () => setMenuOpen(open => !open),
     onHoldStart: () => setMenuOpen(false),
-    captureBottom: "calc(var(--mobile-safe-bottom) + 24px)",
+    capturePosition: { bottom: "calc(var(--mobile-safe-bottom) + 24px)" },
   });
 
   const closeMenus = () => {
@@ -198,7 +204,33 @@ export function AppRail() {
           ) : null}
         </div>
 
-        {NAV_TABS.map(tab => {
+        {NAV_TABS.slice(0, 2).map(tab => {
+          const Icon = tab.icon;
+          return (
+            <RailItem
+              key={tab.key}
+              label={tab.label}
+              active={activeTab === tab.key}
+              dot={tab.key === "settings" && feedbackUnread > 0}
+              icon={active => (
+                <Icon size={21} strokeWidth={active ? 2.3 : 1.9} aria-hidden="true" />
+              )}
+              onClick={() => switchTab(tab.key)}
+            />
+          );
+        })}
+        {MOBILE_AI_ENABLED ? (
+          <RailAiItem
+            active={inAiScreen}
+            onClick={() => {
+              closeMenus();
+              if (topKey !== "aiChat") {
+                navigator.push("aiChat", { sessionId: crypto.randomUUID(), isNew: "1" });
+              }
+            }}
+          />
+        ) : null}
+        {NAV_TABS.slice(2).map(tab => {
           const Icon = tab.icon;
           return (
             <RailItem
@@ -299,11 +331,32 @@ export function AppRail() {
   );
 }
 
+function RailAiItem({ active, onClick }: { active: boolean; onClick: () => void }) {
+  const { t } = useMobileI18n();
+  const activity = useActiveChatActivity();
+  const urgent = activity?.kind === "approval" || activity?.kind === "question";
+  return (
+    <RailItem
+      label={t("nav.ai")}
+      active={active}
+      dot={!!activity}
+      dotTone={urgent ? "danger" : "accent"}
+      dotPulse={activity?.kind === "running"}
+      icon={isActive => (
+        <Sparkles size={21} strokeWidth={isActive ? 2.3 : 1.9} aria-hidden="true" />
+      )}
+      onClick={onClick}
+    />
+  );
+}
+
 function RailItem(props: {
   label: string;
   active: boolean;
-  /** 右上角红点（「我的」有未读的反馈回复时） */
+  /** 右上角圆点（「我的」未读反馈或 AI 后台状态） */
   dot?: boolean;
+  dotTone?: "accent" | "danger";
+  dotPulse?: boolean;
   expanded?: boolean;
   icon: (active: boolean) => ReactNode;
   onClick: () => void;
@@ -329,7 +382,11 @@ function RailItem(props: {
         {props.dot && (
           <span
             aria-hidden="true"
-            className="bg-accent absolute top-0 right-[7px] size-[7px] rounded-full"
+            className={cn(
+              "absolute top-0 right-[7px] size-[7px] rounded-full",
+              props.dotTone === "danger" ? "bg-danger" : "bg-accent",
+              props.dotPulse && "pulse-soft"
+            )}
           />
         )}
         {props.icon(props.active)}

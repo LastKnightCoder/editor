@@ -2,18 +2,31 @@
 // 同一篇再次进入续上最近一次会话；原文条展开正文并高亮选中片段。
 
 import { act } from "react";
-import { mobileLocaleSource } from "../../../services/i18n";
+import { mobileLocaleSource, mobileTranslator } from "../../../services/i18n";
 import { workspaceT } from "../workspace.binding";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { PageHost, RouterProvider, getNavigator } from "../../../router";
-import { PageQueryProvider } from "../../../router/query/PageQueryProvider";
+import {
+  PageHost,
+  RouterProvider,
+  createPageSchema,
+  definePage,
+  getNavigator,
+} from "../../../router";
+import { PageQueryProvider, getQueryClient } from "../../../router/query/PageQueryProvider";
+import { ChatActivityBar } from "../../../components/ChatActivityBar";
 import { AppContext, type AppContextValue } from "../../../app/AppContext";
 import { useChatStore } from "../../../services/aiChat/chatController";
 import type { SettingCompat } from "../../../types";
 import "../../cards/pages/home.page";
 import "../pages/aiChat.page";
 import "../pages/aiContentChat.page";
+
+definePage({
+  key: "chatActivityTest",
+  params: createPageSchema({}).schema,
+  component: () => <div />,
+});
 
 type Listener = (notification: unknown) => void;
 const service = vi.hoisted(() => {
@@ -106,6 +119,7 @@ function mount() {
         <RouterProvider rootKey="home">
           <AppContext.Provider value={app}>
             <PageHost rootContent={<div />} />
+            <ChatActivityBar />
           </AppContext.Provider>
         </RouterProvider>
       </PageQueryProvider>
@@ -155,6 +169,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   useChatStore.setState({ chats: {} });
+  getQueryClient().clear();
   window.history.replaceState(null, "");
   setting = makeSetting(true);
   host = document.createElement("div");
@@ -250,4 +265,54 @@ it("原文条：点「看原文」展开正文并高亮选中片段，再点收�
   expect(text()).toContain("遗忘曲线告诉我们");
   await click(pressable("间隔重复为什么有效"));
   expect(activePage().querySelector("mark")).toBeNull();
+});
+
+it("后台内容会话从回返条回到原实例，不另开主对话", async () => {
+  service.sessions.list.mockResolvedValue({
+    items: [{ id: "active-content", scope: "content-chat", domainRef: "content:12" }],
+    hasMore: false,
+    nextOffset: 1,
+  });
+  service.sessions.get.mockResolvedValue(
+    session("active-content", [{ role: "user", content: "问题" }])
+  );
+  mount();
+  await open("aiContentChat", target);
+  await vi.waitFor(() =>
+    expect(useChatStore.getState().chats["active-content"]?.content).toMatchObject(target)
+  );
+  const navigator = getNavigator();
+  const originalId = navigator.getActiveScreen()?.id;
+  act(() => useChatStore.getState().patch("active-content", { runId: "running" }));
+  await open("chatActivityTest", {});
+
+  await click(pressable(mobileTranslator.t("chatBar.running"), document));
+  await vi.waitFor(() => expect(navigator.getActiveScreen()?.id).toBe(originalId));
+  expect(navigator.getActiveScreen()?.params).toMatchObject(target);
+  expect(navigator.getScreenStack().entries.some(entry => entry.key === "aiChat")).toBe(false);
+});
+
+it("原内容页已退栈时回返仍保留来源与确切会话，不改选其他历史", async () => {
+  service.sessions.get.mockResolvedValue(
+    session("active-content", [{ role: "user", content: "问题" }])
+  );
+  mount();
+  await open("aiContentChat", { ...target, sessionId: "active-content" });
+  await vi.waitFor(() =>
+    expect(useChatStore.getState().chats["active-content"]?.content).toMatchObject(target)
+  );
+  act(() => useChatStore.getState().patch("active-content", { runId: "running" }));
+  const navigator = getNavigator();
+  await act(async () => {
+    await navigator.goBack("ui");
+  });
+  await vi.waitFor(() => expect(navigator.getActiveScreen()?.key).toBe("home"));
+
+  await click(pressable(mobileTranslator.t("chatBar.running"), document));
+  await vi.waitFor(() => expect(navigator.getActiveScreen()?.key).toBe("aiContentChat"));
+  expect(navigator.getActiveScreen()?.params).toMatchObject({
+    ...target,
+    sessionId: "active-content",
+  });
+  expect(service.sessions.list).not.toHaveBeenCalled();
 });

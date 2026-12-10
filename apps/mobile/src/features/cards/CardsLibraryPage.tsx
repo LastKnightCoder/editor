@@ -5,6 +5,9 @@ import { useMobileCardsI18n } from "./i18n";
 import { useRef } from "react";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import { Plus, Search } from "lucide-react";
+import { MOBILE_AI_ENABLED } from "../../config/aiFeature";
+import { useWindowClass } from "../../router/windowClass";
+import { HeaderQuickCreateButton } from "../../components/HeaderQuickCreateButton";
 import { CardsPage } from "./CardsPage";
 
 type CardsLibraryPageProps = {
@@ -22,6 +25,8 @@ type CardsLibraryPageProps = {
 
 export function CardsLibraryPage(props: CardsLibraryPageProps) {
   const { t, locale } = useMobileCardsI18n();
+  const windowClass = useWindowClass();
+  const useGlobalHeaderCreate = MOBILE_AI_ENABLED && windowClass === "compact";
   const scrollRef = useRef<HTMLDivElement | null>(null);
   useEdgeFade(scrollRef);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -49,14 +54,18 @@ export function CardsLibraryPage(props: CardsLibraryPageProps) {
           >
             <Search size={20} strokeWidth={1.9} aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            onClick={props.onCreateCard}
-            aria-label={t("create")}
-            className="bg-surface text-ink-2 shadow-card grid h-[42px] w-[42px] place-items-center rounded-[15px] transition-transform duration-200 active:scale-88"
-          >
-            <Plus size={21} strokeWidth={2} aria-hidden="true" />
-          </button>
+          {useGlobalHeaderCreate ? (
+            <HeaderQuickCreateButton />
+          ) : (
+            <button
+              type="button"
+              onClick={props.onCreateCard}
+              aria-label={t("create")}
+              className="bg-surface text-ink-2 shadow-card grid h-[42px] w-[42px] place-items-center rounded-[15px] transition-transform duration-200 active:scale-88"
+            >
+              <Plus size={21} strokeWidth={2} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </header>
 

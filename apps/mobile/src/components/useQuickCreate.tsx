@@ -1,5 +1,4 @@
-// 全局新建入口的动作与「长按直接说」：底部 Dock 与左侧导航条共用，
-// 两处只负责各自的按钮与菜单形态。
+// 全局新建入口的动作与「长按直接说」：底部 Dock、顶栏与左侧导航条共用。
 
 import { quickCreateTranslator } from "./quick-create/i18n";
 import { diaryTranslator } from "../features/diary/i18n";
@@ -22,8 +21,7 @@ type QuickCreateOptions = {
   onTap: () => void;
   /** 长按开始录音前收起菜单 */
   onHoldStart: () => void;
-  /** 识别卡片距屏幕底的位置 */
-  captureBottom: string;
+  capturePosition: { top: string } | { bottom: string };
 };
 
 export function useQuickCreate(options: QuickCreateOptions) {
@@ -121,7 +119,7 @@ export function useQuickCreate(options: QuickCreateOptions) {
       preview={capture.preview}
       cancelArmed={capture.cancelArmed}
       cancelTargetRef={cancelTargetRef}
-      bottom={options.captureBottom}
+      position={options.capturePosition}
     />
   );
 
