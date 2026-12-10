@@ -359,8 +359,9 @@ const init = async (): Promise<void> => {
   const gpuDeadline = setTimeout(() => {
     graphicsInfo = { status: "failed", reason: "gpu-info-timeout" };
   }, 5000);
+  // 完整查询会在部分 Windows 驱动上阻塞 GPU 合成，常态仅采集基础信息。
   void app
-    .getGPUInfo("complete")
+    .getGPUInfo("basic")
     .then(
       info => {
         graphicsInfo = graphicsEnvironment(info);

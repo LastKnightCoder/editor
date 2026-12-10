@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { PerfDiagnostics } from "../perf-diagnostics";
 import { PerfIncidentStore } from "../perf-incident-store";
+import { selectPerfIncidents } from "../perf-incident-selection";
 
 let directory: string;
 beforeEach(async () => {
@@ -109,4 +110,87 @@ it("同一片段的密集更新合并写盘，最终状态不会被较早状态�
   await Promise.all(writes);
   expect(store.failures).toBe(0);
   expect((await store.readRecent("previous")).incidents[0].status).toBe("complete");
+});
+
+it("跨会话反馈优先保留无响应、异常和长阻塞，不被近期启动采样挤掉", async () => {
+  // 事故反馈曾只带回三次重启的短卡顿，较早的严重现场仅剩目录。
+  const store = new PerfIncidentStore(directory);
+  const first = incident();
+  const unresponsive = {
+    ...first,
+    id: `${first.id}-unresponsive`,
+    reasons: [{ reason: "window-unresponsive", pid: 1, count: 1 }],
+  };
+  const exception = {
+    ...first,
+    id: `${first.id}-exception`,
+    startedAt: first.startedAt + 1,
+    reasons: [{ reason: "exception", pid: 1, count: 1 }],
+  };
+  const blocked = {
+    ...first,
+    id: `${first.id}-blocked`,
+    startedAt: first.startedAt + 2,
+    events: [{ ...first.events[0], receivedAt: first.startedAt + 2, ms: 9000 }],
+  };
+  for (const value of [unresponsive, exception, blocked]) await store.save(value);
+  for (let i = 0; i < 4; i++)
+    await store.save({
+      ...first,
+      sessionId: "current",
+      id: `${first.id}-startup-${i}`,
+      startedAt: first.startedAt + 100 + i,
+      events: [
+        { ...first.events[0], t: first.startedAt + 100 + i, receivedAt: first.startedAt + 100 + i },
+      ],
+      cpu: {
+        buildId: "build",
+        pid: 1,
+        type: "renderer",
+        status: "complete",
+        startedAt: first.startedAt + 100 + i,
+        intervalUs: 10000,
+        durationMs: 5000,
+        profile: { nodes: [], startTime: 0, endTime: 5000 },
+      },
+    });
+
+  const result = await store.readRecent("current");
+  expect(result.incidents.map(row => row.id)).toEqual(
+    expect.arrayContaining([unresponsive.id, exception.id, blocked.id])
+  );
+  expect(result.index).toContainEqual(
+    expect.objectContaining({ id: blocked.id, maxUiBlockedMs: 9000, included: true })
+  );
+  expect(result.index).toContainEqual(
+    expect.objectContaining({ id: `${first.id}-startup-3`, maxUiBlockedMs: 600, included: false })
+  );
+});
+
+it("严重现场超出反馈字节预算时仍报告省略，并继续选择可容纳的严重现场", async () => {
+  const store = new PerfIncidentStore(directory);
+  const first = incident();
+  const severe = {
+    ...first,
+    id: `${first.id}-severe`,
+    status: "complete" as const,
+    reasons: [{ reason: "window-unresponsive", pid: 1, count: 1 }],
+  };
+  const oversized = {
+    ...first,
+    id: `${first.id}-large`,
+    startedAt: first.startedAt + 1,
+    reasons: [{ reason: "exception", pid: 1, count: 1 }],
+    events: Array.from({ length: 100 }, () => first.events[0]),
+  };
+  await store.save(severe);
+  await store.save(oversized);
+  const budget = Buffer.byteLength(JSON.stringify(severe));
+  const selected = selectPerfIncidents([severe, oversized], "current", budget);
+  expect(selected.map(row => row.id)).toEqual([severe.id]);
+  expect(Buffer.byteLength(JSON.stringify(selected[0]))).toBeLessThanOrEqual(budget);
+
+  const result = await store.readRecent("current", budget);
+  expect(result.incidents.map(row => row.id)).toEqual([severe.id]);
+  expect(result.omitted).toBe(1);
 });

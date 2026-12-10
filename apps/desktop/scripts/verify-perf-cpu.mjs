@@ -107,7 +107,7 @@ try {
       setTimeout(() => controller.abort(), 100);
       await assert.rejects(cancel, /cancelled/);
       assert(!win.webContents.debugger.isAttached(), '取消后未释放调试会话');
-      const environment = graphicsEnvironment(await app.getGPUInfo('complete'));
+      const environment = graphicsEnvironment(await app.getGPUInfo('basic'));
       assert.equal(environment.status, 'available', '缺少显卡环境');
       let graphicsRecorder;
       const graphics = await new Promise((resolve, reject) => {

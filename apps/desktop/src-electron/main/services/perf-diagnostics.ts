@@ -1,6 +1,11 @@
 import type { VideoDiagnosticsSnapshot } from "../../../shared/video-playback-diagnostics";
 import type { PerfCpuCapture } from "../../../shared/perf-cpu";
 import {
+  comparePerfIncidents,
+  incidentSeverity,
+  perfEventSeverity,
+} from "./perf-incident-selection";
+import {
   PERF_EVENT_BYTES,
   PERF_TIMELINE_BYTES,
   PERF_TIMELINE_MS,
@@ -128,7 +133,7 @@ export class PerfDiagnostics {
   private bytes = 0;
   private sequence = 0;
   private started: number;
-  private pending?: { incident: PerfIncident; bytes: number };
+  private pending?: { incident: PerfIncident; bytes: number; severity: number; notifiedAt: number };
   private recent: PerfIncident[] = [];
   private cooldown = new Map<string, number>();
   private cpu = new Map<number, { since: number; last: number }>();
@@ -320,6 +325,7 @@ export class PerfDiagnostics {
 
   private trigger(event: PerfEvent, reason: string, now: number) {
     if (this.pending) {
+      const severity = perfEventSeverity(event);
       const reasons = this.pending.incident.reasons;
       const match = reasons.find(
         row =>
@@ -327,16 +333,34 @@ export class PerfDiagnostics {
           row.pid === event.source.pid &&
           row.mediaSessionId === event.context?.mediaSessionId
       );
+      let changed = false;
       if (match) match.count++;
-      else if (reasons.length < 16) {
-        reasons.push({
-          reason,
-          pid: event.source.pid,
-          count: 1,
-          ...(event.context?.mediaSessionId
-            ? { mediaSessionId: event.context.mediaSessionId }
-            : {}),
-        });
+      else {
+        if (reasons.length >= 16 && severity > 0) {
+          const index = reasons.findLastIndex(
+            row => incidentSeverity({ events: [], reasons: [row], startedAt: now }) < severity
+          );
+          if (index >= 0) reasons.splice(index, 1);
+        }
+        if (reasons.length < 16) {
+          reasons.push({
+            reason,
+            pid: event.source.pid,
+            count: 1,
+            ...(event.context?.mediaSessionId
+              ? { mediaSessionId: event.context.mediaSessionId }
+              : {}),
+          });
+          changed = true;
+        }
+      }
+      if (severity > 0) this.retainTriggerEvent(event, severity);
+      if (
+        changed ||
+        severity > this.pending.severity ||
+        (severity > 0 && now - this.pending.notifiedAt >= 1000)
+      ) {
+        this.pending.incident.summary = summarizePerf(this.pending.incident.events);
         this.notifyIncident(this.pending.incident);
       }
       return;
@@ -377,11 +401,39 @@ export class PerfDiagnostics {
       dropped: 0,
       beforeAvailableMs: Math.min(now - this.started, now - (events[0]?.event.receivedAt ?? now)),
     };
-    this.pending = { incident, bytes: events.reduce((sum, row) => sum + row.bytes, 0) };
+    this.pending = {
+      incident,
+      bytes: events.reduce((sum, row) => sum + row.bytes, 0),
+      severity: 0,
+      notifiedAt: now,
+    };
     this.notifyIncident(incident);
   }
 
+  private retainTriggerEvent(event: PerfEvent, severity: number) {
+    if (!this.pending) return;
+    const { incident } = this.pending;
+    if (incident.events.some(row => row.id === event.id)) return;
+    const bytes = Buffer.byteLength(JSON.stringify(event));
+    if (bytes > this.maxBytes) return;
+    while (this.pending.bytes + bytes > this.maxBytes) {
+      let index = incident.events.findLastIndex(row => perfEventSeverity(row) < severity);
+      if (index < 0) index = incident.events.findIndex(row => perfEventSeverity(row) === severity);
+      if (index < 0) return;
+      const [removed] = incident.events.splice(index, 1);
+      this.pending.bytes -= Buffer.byteLength(JSON.stringify(removed));
+      incident.dropped++;
+    }
+    incident.events.push(event);
+    this.pending.bytes += bytes;
+    incident.dropped--;
+  }
+
   private notifyIncident(incident: PerfIncident) {
+    if (this.pending?.incident === incident) {
+      this.pending.severity = incidentSeverity(incident);
+      this.pending.notifiedAt = this.now();
+    }
     try {
       this.options.onIncident?.(structuredClone(incident));
     } catch {
@@ -411,7 +463,10 @@ export class PerfDiagnostics {
     incident.summary = summarizePerf(incident.events);
     this.pending = undefined;
     this.recent.push(incident);
-    this.recent = this.recent.slice(-3);
+    this.recent = this.recent
+      .sort(comparePerfIncidents)
+      .slice(0, 3)
+      .sort((a, b) => a.startedAt - b.startedAt);
     for (const row of incident.reasons)
       this.cooldown.set(
         `${row.pid}:${row.reason}${row.mediaSessionId ? ":" + row.mediaSessionId : ""}`,

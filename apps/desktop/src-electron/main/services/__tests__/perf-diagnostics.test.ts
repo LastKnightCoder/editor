@@ -175,6 +175,100 @@ describe("异常片段状态机", () => {
     expect(after.incidents[0].events[0].kind).toBe("longtask");
   });
 
+  it("采集预算耗尽后出现长时间阻塞，仍立即保存触发事件和最新摘要", () => {
+    let now = 1000;
+    const saved: PerfIncident[] = [];
+    const recorder = new PerfDiagnostics("blocked", {
+      now: () => now,
+      maxBytes: 1200,
+      onIncident: incident => saved.push(incident),
+    });
+    recorder.record({ t: now, kind: "longtask", ms: 600 }, source);
+    for (let i = 0; i < 30; i++)
+      recorder.record({ t: now, kind: "stage", label: "work", ms: 1 }, source);
+    now += 10_000;
+    recorder.record({ t: now, kind: "longtask", ms: 9000 }, source);
+
+    const latest = saved.at(-1);
+    expect(latest?.status).toBe("recording");
+    expect(latest?.events).toContainEqual(
+      expect.objectContaining({ t: now, kind: "longtask", ms: 9000 })
+    );
+    expect(latest?.summary.to).toBe(now);
+    expect(latest?.dropped).toBeGreaterThan(0);
+    expect(Buffer.byteLength(JSON.stringify(latest?.events))).toBeLessThanOrEqual(1200);
+  });
+
+  it("普通原因占满采集名额时，窗口无响应仍立即留档", () => {
+    const saved: PerfIncident[] = [];
+    const recorder = new PerfDiagnostics("unresponsive", {
+      now: () => 1000,
+      onIncident: incident => saved.push(incident),
+    });
+    for (let pid = 1; pid <= 32; pid++)
+      recorder.record({ t: 1000, kind: "longtask", ms: 600 }, { ...source, pid });
+    recorder.record({ t: 1000, kind: "unresponsive" }, { ...source, pid: 99 });
+
+    expect(saved.at(-1)?.reasons).toContainEqual({
+      reason: "window-unresponsive",
+      pid: 99,
+      count: 1,
+    });
+    expect(saved.at(-1)?.events).toContainEqual(
+      expect.objectContaining({
+        kind: "unresponsive",
+        source: expect.objectContaining({ pid: 99 }),
+      })
+    );
+  });
+
+  it.each([
+    { kind: "unresponsive", ms: undefined, reason: "window-unresponsive" },
+    { kind: "longtask", ms: 9000, reason: "ui-blocked" },
+  ] as const)("后续短卡顿不会因回看前文而挤掉真正的严重现场（$reason）", ({ kind, ms, reason }) => {
+    let now = 1000;
+    const recorder = new PerfDiagnostics("retained", { now: () => now, cooldownMs: 0 });
+    recorder.record({ t: now, kind, ms }, source);
+    const severeId = recorder.snapshot().incidents[0].id;
+    recorder.finish(false);
+    for (let i = 0; i < 4; i++) {
+      now += 1000;
+      recorder.record({ t: now, kind: "frame", ms: 600 }, source);
+      recorder.finish(false);
+    }
+
+    expect(recorder.snapshot().incidents).toContainEqual(
+      expect.objectContaining({
+        id: severeId,
+        reasons: [{ reason, pid: 10, count: 1 }],
+      })
+    );
+  });
+
+  it("重复严重信号合并写盘，严重程度升级时仍立即保存", () => {
+    let now = 1000;
+    const saved: PerfIncident[] = [];
+    const recorder = new PerfDiagnostics("coalesced", {
+      now: () => now,
+      onIncident: incident => saved.push(incident),
+    });
+    recorder.record({ t: now, kind: "longtask", ms: 9000 }, source);
+    const initialWrites = saved.length;
+    now += 100;
+    for (let i = 0; i < 30; i++) recorder.record({ t: now, kind: "longtask", ms: 9000 }, source);
+    expect(saved).toHaveLength(initialWrites);
+
+    recorder.record({ t: now, kind: "unresponsive" }, source);
+    expect(saved.at(-1)?.reasons).toContainEqual({
+      reason: "window-unresponsive",
+      pid: source.pid,
+      count: 1,
+    });
+    now += 1000;
+    recorder.record({ t: now, kind: "unresponsive" }, source);
+    expect(saved.at(-1)?.summary.to).toBe(now);
+  });
+
   it("采样缺口不被当成持续高 CPU，异常期间的新进程独立判定", () => {
     let now = 1000;
     const recorder = new PerfDiagnostics("test", { now: () => now });

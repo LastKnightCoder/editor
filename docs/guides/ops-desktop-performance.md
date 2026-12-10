@@ -21,7 +21,9 @@
 - 阶段汇总保留调用数量、平均/最大同步耗时；用最慢调用的时间与上下文关联输入。并发后台工作只在时间上相关，不能仅凭相邻事件判断因果。
 - 连续慢输入会触发现有异常片段及 CPU/渲染轨迹采样。检查采样状态和覆盖时间；若输入已经结束，后续空闲 CPU 栈不能否定刚才的卡顿。
 
-显卡问题先看 graphics.environment、featureStatus 与 counters 的能力状态。Windows 的 gpuPercent 是按进程最繁忙物理引擎聚合的系统计数；resource 中 cpuMachinePercent/cpuCorePercent 始终是 CPU。计数失败或平台不支持不能解释成显卡空闲。异常片段 graphics 记录短时布局、绘制、栅格化与合成阶段聚合；它不覆盖触发前的 GPU 工作，也不提供原生推理调用栈。
+显卡问题先看 graphics.environment、featureStatus 与 counters 的能力状态。自动采集仅查询基础显卡信息；渲染后端、驱动等缺失字段不能解释成硬件加速关闭，也不要在启动链路补做完整显卡查询。Windows 的 gpuPercent 是按进程最繁忙物理引擎聚合的系统计数；resource 中 cpuMachinePercent/cpuCorePercent 始终是 CPU。计数失败或平台不支持不能解释成显卡空闲。异常片段 graphics 记录短时布局、绘制、栅格化与合成阶段聚合；它不覆盖触发前的 GPU 工作，也不提供原生推理调用栈。
+
+排查反复启动后的卡死反馈时，同时检查 `incidentIndex` 与 `incidents`：详情优先保留跨会话的无响应、异常和至少 5 秒的 UI 阻塞，其余名额兼顾近期现场与有效采样。索引中的 `maxUiBlockedMs` 只统计本次触发及后续采集的 UI 信号；`included: false` 表示详情未选入，不能解释成没有发生故障。仍需核对片段的版本、发生时间、采样覆盖区间及省略数量。
 
 旧快照没有 schemaVersion 2 时按原 renderer/main 数组阅读，不假设它具备操作关联或持久异常证据。
 
