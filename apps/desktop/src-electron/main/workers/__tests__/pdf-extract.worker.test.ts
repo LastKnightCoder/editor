@@ -12,8 +12,12 @@ import {
 } from "@/features/pdfs/reader/__tests__/pdfEncryptedFixture";
 import type { PdfExtractWorkerMessage } from "../../modules/pdf-extract-protocol";
 
-it("索引 worker 按请求解锁加密文件，未提供密码的任务失败后仍可重新抽取", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "tau-pdf-unlock-"));
+// 中文安装路径曾触发 WASM 程序名的字符断言，阻止所有 PDF 索引。
+it.each([
+  { location: "英文", prefix: "tau-pdf-unlock-" },
+  { location: "中文", prefix: "tau-pdf-中文安装-" },
+])("$location路径的索引 worker 解锁失败后仍可按密码重新抽取", async ({ prefix }) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
   let worker: Worker | undefined;
   try {
     const entry = path.resolve(__dirname, "../pdf-extract.worker.ts");

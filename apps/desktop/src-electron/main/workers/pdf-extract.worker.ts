@@ -48,6 +48,8 @@ function getWorkerEngine(): LocalEngine {
       runtime: {
         prefer: "wasm",
         wasmBinary,
+        // 程序名会按单字节写入 WASM 环境变量，不能沿用可能含中文的安装路径。
+        wasm: { thisProgram: "tau-pdf-extract-worker" },
       },
     });
   }
