@@ -249,31 +249,58 @@ export default class PdfTable {
   }
 
   static removePdf(db: Database.Database, id: number): number {
-    const removeAnnotations = db.prepare("DELETE FROM pdf_annotations WHERE pdf_id = ?");
-    const removeBookmarks = db.prepare("DELETE FROM pdf_bookmarks WHERE pdf_id = ?");
-    const removePdf = db.prepare("DELETE FROM pdfs WHERE id = ?");
-    const tx = db.transaction(() => {
-      removeAnnotations.run(id);
-      removeBookmarks.run(id);
-      const result = removePdf.run(id);
-      if (result.changes > 0) {
-        Operation.insertOperation(db, "pdf", "delete", id, Date.now());
+    const startedAt = Date.now();
+    const context = { databaseName: basename(db.name), pdfId: id };
+    let stage = "database";
+    let changes = 0;
+    log.info("[pdf-delete] database.start", context);
+    try {
+      const removeAnnotations = db.prepare("DELETE FROM pdf_annotations WHERE pdf_id = ?");
+      const removeBookmarks = db.prepare("DELETE FROM pdf_bookmarks WHERE pdf_id = ?");
+      const removePdf = db.prepare("DELETE FROM pdfs WHERE id = ?");
+      const tx = db.transaction(() => {
+        removeAnnotations.run(id);
+        removeBookmarks.run(id);
+        const result = removePdf.run(id);
+        if (result.changes > 0) {
+          Operation.insertOperation(db, "pdf", "delete", id, Date.now());
+        }
+        return result.changes;
+      });
+      changes = tx();
+      log.info("[pdf-delete] database.committed", {
+        ...context,
+        changes,
+        elapsedMs: Date.now() - startedAt,
+      });
+      if (changes > 0) {
+        stage = "index-cleanup";
+        pdfIndexDBManager.deleteDatabase(basename(db.name), id);
+        // 清理遗留旧 pdf-chat 桶与谱系关联（跨文档的 main-chat 会话本体不删除）
+        stage = "chat-cleanup";
+        ChatSessionTable.removeByDomain(db, "pdf-chat", String(id));
+        stage = "lineage-cleanup";
+        EntityLineageTable.removeFromSrc(db, { kind: "pdf", id }, "discussed_in");
+        try {
+          rmSync(this.getThumbnailPath(db, id), { force: true });
+        } catch (error) {
+          log.error("[pdf-delete] thumbnail.cleanup.failed", context, error);
+        }
       }
-      return result.changes;
-    });
-    const changes = tx();
-    if (changes > 0) {
-      pdfIndexDBManager.deleteDatabase(basename(db.name), id);
-      // 清理遗留旧 pdf-chat 桶与谱系关联（跨文档的 main-chat 会话本体不删除）
-      ChatSessionTable.removeByDomain(db, "pdf-chat", String(id));
-      EntityLineageTable.removeFromSrc(db, { kind: "pdf", id }, "discussed_in");
-      try {
-        rmSync(this.getThumbnailPath(db, id), { force: true });
-      } catch (error) {
-        log.error(`[PdfTable] 删除缩略图失败: id=${id}, ${error}`);
-      }
+      log.info("[pdf-delete] database.done", {
+        ...context,
+        changes,
+        elapsedMs: Date.now() - startedAt,
+      });
+      return changes;
+    } catch (error) {
+      log.error(
+        "[pdf-delete] database.failed",
+        { ...context, stage, changes, elapsedMs: Date.now() - startedAt },
+        error
+      );
+      throw error;
     }
-    return changes;
   }
 
   static getPdfAnnotationById(db: Database.Database, id: number): PdfAnnotation {

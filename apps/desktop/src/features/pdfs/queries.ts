@@ -517,13 +517,46 @@ export function usePdfActions() {
     },
 
     async remove(entry: PdfEntry) {
-      // 先释放这个 PDF 下对话的宿主会话：主进程删 PDF 时连对话文件一起删
-      const { default: useChatSessionStore } = await import("@/stores/useChatSessionStore");
-      await useChatSessionStore
-        .getState()
-        .releaseBucket({ scope: "pdf-chat", domainRef: String(entry.id) });
-      await commands.removePdf(entry.id);
-      await invalidate();
+      const startedAt = Date.now();
+      const context = {
+        databaseName: mainDbName,
+        pdfId: entry.id,
+        isLocal: entry.isLocal,
+        fileMissing: entry.fileMissing,
+      };
+      let stage = "release-chat";
+      console.info("[pdf-delete] start", context);
+      try {
+        // 先释放这个 PDF 下对话的宿主会话：主进程删 PDF 时连对话文件一起删
+        const { default: useChatSessionStore } = await import("@/stores/useChatSessionStore");
+        await useChatSessionStore
+          .getState()
+          .releaseBucket({ scope: "pdf-chat", domainRef: String(entry.id) });
+        console.info("[pdf-delete] chat.released", {
+          ...context,
+          elapsedMs: Date.now() - startedAt,
+        });
+        stage = "delete-record";
+        const changes = await commands.removePdf(entry.id);
+        console.info("[pdf-delete] record.deleted", {
+          ...context,
+          changes,
+          elapsedMs: Date.now() - startedAt,
+        });
+        stage = "refresh-library";
+        await invalidate();
+        console.info("[pdf-delete] completed", {
+          ...context,
+          elapsedMs: Date.now() - startedAt,
+        });
+      } catch (error) {
+        console.error(
+          "[pdf-delete] failed",
+          { ...context, stage, elapsedMs: Date.now() - startedAt },
+          error
+        );
+        throw error;
+      }
     },
   };
 }

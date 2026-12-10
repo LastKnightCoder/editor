@@ -1,7 +1,10 @@
 import log from "electron-log";
 import { promises as fs } from "node:fs";
+import { resolveLibraryResourcePath, type LibraryResourceContext } from "@tau/shared/resource-path";
 import type { Pdf } from "@/types";
 import type { Module } from "../types/module";
+import { libraryRegistry } from "../services/library-storage/host";
+import { resourceContextForLocation } from "../services/library-storage/resource-context";
 import databaseModule, { DatabaseConnectReason } from "./database";
 import pdfIndexQueue from "./pdf-index-queue";
 import PdfTable from "./tables/pdf";
@@ -90,12 +93,13 @@ class PdfIndexOrchestrator implements Module {
     }
 
     const pdfs = PdfTable.getPdfList(db);
+    const resourceContext = resourceContextForLocation(libraryRegistry.location(mainDbName));
     let ready = 0;
     let skipped = 0;
     let failed = 0;
 
     for (const pdf of pdfs) {
-      const resolvedPath = await this.resolvePdfPath(pdf);
+      const resolvedPath = await this.resolvePdfPath(pdf, resourceContext);
       if (!resolvedPath) {
         skipped += 1;
         continue;
@@ -127,7 +131,7 @@ class PdfIndexOrchestrator implements Module {
     );
   }
 
-  private async resolvePdfPath(pdf: Pdf): Promise<string | null> {
+  private async resolvePdfPath(pdf: Pdf, context: LibraryResourceContext): Promise<string | null> {
     const candidatePath = String(pdf.filePath || "").trim();
     if (!candidatePath) {
       if (!pdf.isLocal && pdf.remoteUrl) {
@@ -140,18 +144,16 @@ class PdfIndexOrchestrator implements Module {
     }
 
     try {
-      await fs.access(candidatePath);
-      return candidatePath;
-    } catch {
+      const resolvedPath = resolveLibraryResourcePath(candidatePath, context);
+      await fs.access(resolvedPath);
+      return resolvedPath;
+    } catch (error) {
+      const details = { pdfId: pdf.id, error };
       if (!pdf.isLocal && pdf.remoteUrl) {
-        log.info(
-          `[PdfIndexOrchestrator] Skip remote PDF because cache path is missing: pdfId=${pdf.id}, fileName=${pdf.fileName}, path=${candidatePath}`
-        );
+        log.info("[PdfIndexOrchestrator] Remote PDF cache unavailable", details);
         return null;
       }
-      log.warn(
-        `[PdfIndexOrchestrator] Skip PDF because local file is missing: pdfId=${pdf.id}, fileName=${pdf.fileName}, path=${candidatePath}`
-      );
+      log.warn("[PdfIndexOrchestrator] Local PDF path unavailable", details);
       return null;
     }
   }

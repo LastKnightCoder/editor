@@ -154,11 +154,21 @@ export function PdfsView() {
   );
   const visibleKeys = useMemo(() => visible.map(entrySelectionKey), [visible]);
   const selectedEntriesRef = useRef<PdfEntry[]>([]);
+  const requestDelete = (targets: PdfEntry[], source: "item-menu" | "batch-bar" | "keyboard") => {
+    if (targets.length === 0) return;
+    console.info("[pdf-delete] request", {
+      databaseName: activeDb,
+      source,
+      count: targets.length,
+      targetIds: targets.slice(0, 20).map(entrySelectionKey),
+    });
+    setPendingDelete(targets);
+  };
   const selection = useBatchSelection<string>(visibleKeys, {
     scopeKey: activeDb,
     shortcutsEnabled: !editing && !pendingDelete && !adding && !folderImport,
     onRequestDelete: () => {
-      if (selectedEntriesRef.current.length > 0) setPendingDelete(selectedEntriesRef.current);
+      requestDelete(selectedEntriesRef.current, "keyboard");
     },
   });
   const selectedEntries = useMemo(
@@ -304,7 +314,7 @@ export function PdfsView() {
       void (isEbookEntry(e) ? ebookActions.buildIndex(e) : pdfActions.buildIndex(e));
     },
     onRelocate: e => void (isEbookEntry(e) ? ebookActions.relocate(e) : pdfActions.relocate(e)),
-    onDelete: e => setPendingDelete([e]),
+    onDelete: e => requestDelete([e], "item-menu"),
     onSetStatus: (e, next) => void setStatusFor([e], next),
     onToggleTag: (e, tagPath, add) => void toggleTagFor([e], tagPath, add),
     onCopyBibtex: e => void copyBibtex([e]),
@@ -568,7 +578,7 @@ export function PdfsView() {
                 onSetStatus={next => void setStatusFor(selectedEntries, next)}
                 onBuildIndex={() => buildIndexFor(selectedEntries)}
                 onCopyBibtex={() => void copyBibtex(selectedEntries.filter(e => !isEbookEntry(e)))}
-                onDelete={() => setPendingDelete(selectedEntries)}
+                onDelete={() => requestDelete(selectedEntries, "batch-bar")}
                 onCancel={selection.clear}
               />
             </>
@@ -737,7 +747,13 @@ export function PdfsView() {
       <BatchDeleteDialog
         open={pendingDelete !== null && pendingDelete.length > 0}
         onOpenChange={open => {
-          if (!open) setPendingDelete(null);
+          if (!open) {
+            console.info("[pdf-delete] confirmation.closed", {
+              databaseName: activeDb,
+              count: pendingDelete?.length ?? 0,
+            });
+            setPendingDelete(null);
+          }
         }}
         title={
           pendingDelete && pendingDelete.length > 1
@@ -764,6 +780,13 @@ export function PdfsView() {
           const safePoints: string[] = [];
           if (hasLocal) safePoints.push(pdfText("file.keepLocalCopy"));
           if (hasRemote) safePoints.push(pdfText("file.keepRemote"));
+          console.info("[pdf-delete] confirmation.ready", {
+            databaseName: activeDb,
+            count: targets.length,
+            annotationCount: totalAnnotations,
+            localCount: targets.filter(entry => entry.isLocal).length,
+            missingCount: targets.filter(entry => entry.fileMissing).length,
+          });
           return {
             dangerPoints,
             safeTitle: pdfText("batch.safeTitle"),
@@ -772,9 +795,16 @@ export function PdfsView() {
           };
         }}
         onExecute={async (onProgress, retryIds) => {
+          const startedAt = Date.now();
           const targets = (pendingDelete ?? []).filter(entry =>
             retryIds ? retryIds.includes(entrySelectionKey(entry)) : true
           );
+          console.info("[pdf-delete] execute.start", {
+            databaseName: activeDb,
+            count: targets.length,
+            retry: retryIds !== undefined,
+            targetIds: targets.slice(0, 20).map(entrySelectionKey),
+          });
           let succeededCount = 0;
           const failed: BatchDeleteFailure[] = [];
           let done = 0;
@@ -784,7 +814,11 @@ export function PdfsView() {
               else await pdfActions.remove(entry);
               succeededCount += 1;
             } catch (error) {
-              console.error("[pdfs] 删除失败", error);
+              console.error(
+                "[pdf-delete] item.failed",
+                { databaseName: activeDb, targetId: entrySelectionKey(entry) },
+                error
+              );
               failed.push({
                 id: entrySelectionKey(entry),
                 title: entry.title,
@@ -802,6 +836,13 @@ export function PdfsView() {
           } else if (selection.selecting) {
             selection.clear();
           }
+          console.info("[pdf-delete] execute.done", {
+            databaseName: activeDb,
+            succeededCount,
+            failedCount: failed.length,
+            failedIds: failed.slice(0, 20).map(item => item.id),
+            elapsedMs: Date.now() - startedAt,
+          });
           return { succeededCount, failed };
         }}
         onCompleted={succeededCount => {
