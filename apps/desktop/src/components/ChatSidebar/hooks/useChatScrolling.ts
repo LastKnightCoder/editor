@@ -20,6 +20,8 @@ interface ChatScrollingOptions {
   messagesRef: RefObject<HTMLDivElement | null>;
   coreRef: RefObject<ChatContainerCoreHandle | null>;
   entry?: string;
+  transcriptReady: boolean;
+  isVisible: boolean;
   chatScope: string;
   currentChat: ChatMessage;
   preserveScrollPosition: boolean;
@@ -37,6 +39,8 @@ export function useChatScrolling({
   messagesRef,
   coreRef,
   entry,
+  transcriptReady,
+  isVisible,
   chatScope,
   currentChat,
   preserveScrollPosition,
@@ -73,12 +77,17 @@ export function useChatScrolling({
     setMessagesContainerRef(node);
     setMessagesEl(node);
   });
-  const forceScrollToBottomSoon = useMemoizedFn(() => {
-    forceScrollToBottom();
+  const forceScrollToBottomSoon = useMemoizedFn((signal?: AbortSignal) => {
+    if (signal?.aborted) return false;
+    const scrolled = forceScrollToBottom();
     requestAnimationFrame(() => {
+      if (signal?.aborted) return;
       forceScrollToBottom();
-      requestAnimationFrame(forceScrollToBottom);
+      requestAnimationFrame(() => {
+        if (!signal?.aborted) forceScrollToBottom();
+      });
     });
+    return scrolled;
   });
 
   const getScrollPositionKey = useMemoizedFn((chatId: string) => {
@@ -93,11 +102,24 @@ export function useChatScrolling({
     (message: ChatMessage["messages"][number], index: number) =>
       message.clientId || `${actualChatRef.current.id}-${index}-${message.role}`
   );
+  const getScrollAnchorIndex = useMemoizedFn((anchor: ChatScrollAnchor) =>
+    anchor.messageId
+      ? visibleMessages.findIndex(
+          (message, index) => getVisibleMessageId(message, index) === anchor.messageId
+        )
+      : anchor.index
+  );
 
   const saveScrollPosition = useMemoizedFn(() => {
     const key = getScrollPositionKey(actualChatRef.current.id);
     const container = messagesRef.current;
-    if (!key || !container || isRestoringScrollPositionRef.current) {
+    if (
+      !key ||
+      !container ||
+      !transcriptReady ||
+      !hasRestoredScrollPositionRef.current ||
+      isRestoringScrollPositionRef.current
+    ) {
       return;
     }
 
@@ -129,57 +151,60 @@ export function useChatScrolling({
     });
   });
 
-  const restoreScrollAnchor = useMemoizedFn((anchor: ChatScrollAnchor, attempt = 0) => {
-    const container = messagesRef.current;
-    if (!container) {
-      isRestoringScrollPositionRef.current = false;
-      return;
-    }
-
-    const targetIndex = anchor.messageId
-      ? visibleMessages.findIndex(
-          (message, index) => getVisibleMessageId(message, index) === anchor.messageId
-        )
-      : anchor.index;
-
-    if (targetIndex < 0 || targetIndex >= visibleMessages.length) {
-      const key = getScrollPositionKey(actualChatRef.current.id);
-      if (key) {
-        CHAT_SCROLL_POSITION_CACHE.delete(key);
+  const restoreScrollAnchor = useMemoizedFn(
+    (anchor: ChatScrollAnchor, signal: AbortSignal, attempt = 0) => {
+      if (signal.aborted) return;
+      const container = messagesRef.current;
+      if (!container) {
+        isRestoringScrollPositionRef.current = false;
+        return;
       }
-      isRestoringScrollPositionRef.current = false;
-      return;
-    }
 
-    coreRef.current?.scrollToItemOffset(targetIndex, anchor.offset);
-    requestAnimationFrame(() => {
-      const targetElement = container.querySelector<HTMLElement>(
-        `[data-virtual-message-item][data-index="${targetIndex}"]`
-      );
-      if (!targetElement) {
-        if (attempt < 12) {
-          restoreScrollAnchor(anchor, attempt + 1);
-          return;
+      const targetIndex = getScrollAnchorIndex(anchor);
+
+      if (targetIndex < 0 || targetIndex >= visibleMessages.length) {
+        const key = getScrollPositionKey(actualChatRef.current.id);
+        if (key) {
+          CHAT_SCROLL_POSITION_CACHE.delete(key);
         }
         isRestoringScrollPositionRef.current = false;
         return;
       }
 
-      const containerRect = container.getBoundingClientRect();
-      const targetRect = targetElement.getBoundingClientRect();
-      const currentOffset = containerRect.top - targetRect.top;
-      const delta = currentOffset - anchor.offset;
+      coreRef.current?.scrollToItemOffset(targetIndex, anchor.offset);
+      requestAnimationFrame(() => {
+        if (signal.aborted) return;
+        const targetElement = container.querySelector<HTMLElement>(
+          `[data-virtual-message-item][data-index="${targetIndex}"]`
+        );
+        if (!targetElement) {
+          if (attempt < 12) {
+            restoreScrollAnchor(anchor, signal, attempt + 1);
+            return;
+          }
+          isRestoringScrollPositionRef.current = false;
+          return;
+        }
 
-      if (Math.abs(delta) > 1 && attempt < 12) {
-        container.scrollTop -= delta;
-        restoreScrollAnchor(anchor, attempt + 1);
-        return;
-      }
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = targetElement.getBoundingClientRect();
+        const currentOffset = containerRect.top - targetRect.top;
+        const delta = currentOffset - anchor.offset;
 
-      isRestoringScrollPositionRef.current = false;
-      saveScrollPosition();
-    });
-  });
+        if (Math.abs(delta) > 1 && attempt < 12) {
+          container.scrollTop -= delta;
+          restoreScrollAnchor(anchor, signal, attempt + 1);
+          return;
+        }
+
+        isRestoringScrollPositionRef.current = false;
+        hasRestoredScrollPositionRef.current = true;
+        if (isScrolledToBottom()) enableAutoScroll();
+        else setAutoScrollEnabled(false);
+        saveScrollPosition();
+      });
+    }
+  );
 
   useEffect(() => {
     const container = messagesRef.current;
@@ -187,12 +212,23 @@ export function useChatScrolling({
       return;
     }
 
-    container.addEventListener("scroll", saveScrollPosition);
-    return () => {
-      saveScrollPosition();
-      container.removeEventListener("scroll", saveScrollPosition);
+    const chatId = currentChat.id;
+    const save = () => {
+      if (actualChatRef.current.id === chatId) saveScrollPosition();
     };
-  }, [currentChat.id, preserveScrollPosition, saveScrollPosition]);
+    container.addEventListener("scroll", save);
+    return () => {
+      save();
+      container.removeEventListener("scroll", save);
+    };
+  }, [
+    actualChatRef,
+    currentChat.id,
+    messagesEl,
+    messagesRef,
+    preserveScrollPosition,
+    saveScrollPosition,
+  ]);
 
   // 初始加载时恢复滚动位置；没有历史位置时才滚动到底部
   useEffect(() => {
@@ -200,68 +236,76 @@ export function useChatScrolling({
       hasRestoredScrollPositionRef.current = true;
       return;
     }
+    if (
+      !transcriptReady ||
+      !isVisible ||
+      visibleMessages.length === 0 ||
+      hasRestoredScrollPositionRef.current
+    ) {
+      return;
+    }
+    const controller = new AbortController();
     const key = getScrollPositionKey(currentChat.id);
     const savedAnchor = key !== null ? CHAT_SCROLL_POSITION_CACHE.get(key) : undefined;
 
-    if (savedAnchor && !hasRestoredScrollPositionRef.current) {
-      const savedAnchorIndex = savedAnchor.messageId
-        ? visibleMessages.findIndex(
-            (message, index) => getVisibleMessageId(message, index) === savedAnchor.messageId
-          )
-        : savedAnchor.index;
+    if (savedAnchor) {
+      const savedAnchorIndex = getScrollAnchorIndex(savedAnchor);
 
       if (savedAnchorIndex < 0 || savedAnchorIndex >= visibleMessages.length) {
         if (key) {
           CHAT_SCROLL_POSITION_CACHE.delete(key);
         }
-      } else if (savedAnchor.wasAtBottom) {
-        hasRestoredScrollPositionRef.current = true;
-        const timer = setTimeout(forceScrollToBottomSoon, 100);
-        return () => clearTimeout(timer);
-      } else {
+      } else if (!savedAnchor.wasAtBottom) {
         setAutoScrollEnabled(false);
         isRestoringScrollPositionRef.current = true;
-        hasRestoredScrollPositionRef.current = true;
         const timer = setTimeout(() => {
-          restoreScrollAnchor(savedAnchor);
-          requestAnimationFrame(() => {
-            if (isScrolledToBottom()) {
-              enableAutoScroll();
-              return;
-            }
-            setAutoScrollEnabled(false);
-          });
+          restoreScrollAnchor(savedAnchor, controller.signal);
         }, 100);
         return () => {
+          controller.abort();
           isRestoringScrollPositionRef.current = false;
           clearTimeout(timer);
         };
       }
     }
 
-    if (!hasRestoredScrollPositionRef.current) {
-      hasRestoredScrollPositionRef.current = true;
-      const timer = setTimeout(forceScrollToBottomSoon, 100);
-      return () => clearTimeout(timer);
-    }
+    const timer = setTimeout(() => {
+      if (forceScrollToBottomSoon(controller.signal)) {
+        hasRestoredScrollPositionRef.current = true;
+      }
+    }, 100);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [
     currentChat.id,
     entry,
-    enableAutoScroll,
-    forceScrollToBottom,
+    transcriptReady,
+    isVisible,
+    forceScrollToBottomSoon,
+    getScrollAnchorIndex,
     getScrollPositionKey,
-    isScrolledToBottom,
+    hasRestoredScrollPositionRef,
+    isRestoringScrollPositionRef,
     restoreScrollAnchor,
     setAutoScrollEnabled,
     visibleMessages.length,
   ]);
 
-  const hasEntryLocation = useMemoizedFn(() => Boolean(entry));
+  const canAutoScroll = useMemoizedFn(
+    () =>
+      !entry &&
+      transcriptReady &&
+      isVisible &&
+      hasRestoredScrollPositionRef.current &&
+      !isRestoringScrollPositionRef.current
+  );
   // 在消息列表变化时滚动到底部（仅在自动滚动启用时）
   useEffect(() => {
-    if (!hasEntryLocation() && visibleMessages.length > 0) {
+    if (canAutoScroll() && visibleMessages.length > 0) {
       const timer = setTimeout(() => {
-        if (hasEntryLocation()) return;
+        if (!canAutoScroll()) return;
         if (sendLoading || lastVisibleMessageRole === Role.User) {
           forceScrollToBottomSoon();
           return;
@@ -272,7 +316,9 @@ export function useChatScrolling({
     }
   }, [
     forceScrollToBottomSoon,
-    hasEntryLocation,
+    canAutoScroll,
+    transcriptReady,
+    isVisible,
     lastVisibleMessageRole,
     scrollToBottom,
     sendLoading,
@@ -281,13 +327,13 @@ export function useChatScrolling({
 
   // 监听消息内容变化（仅在自动滚动启用时）
   useEffect(() => {
-    if (!hasEntryLocation() && visibleMessages.length > 0) {
+    if (canAutoScroll() && visibleMessages.length > 0) {
       const lastMessage = visibleMessages[visibleMessages.length - 1];
       if (lastMessage && lastMessage.role === Role.Assistant) {
         scrollToBottom();
       }
     }
-  }, [hasEntryLocation, visibleMessages, scrollToBottom]);
+  }, [canAutoScroll, transcriptReady, isVisible, visibleMessages, scrollToBottom]);
 
   return {
     setMessagesContainer,

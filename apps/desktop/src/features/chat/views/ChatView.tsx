@@ -10,7 +10,7 @@ import { useChatWorkspaceI18n } from "../workspace.i18n";
  * 收回因预览而打开的停靠栏。
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Minimize2 } from "lucide-react";
 import { IconButton } from "@tau/ui";
 import { usePage, usePageParams } from "@/page/PageProvider";
@@ -19,7 +19,7 @@ import {
   openBlockPreviewFromChatPage,
   releaseDockOpenedForPreview,
 } from "@/features/previews/openBlock";
-import ChatArea, { type ChatAreaHandle } from "../components/ChatArea";
+import ChatArea from "../components/ChatArea";
 import { parseChatId } from "../model";
 import { ChatLibraryDialog } from "../components/ChatLibraryDialog";
 import { useChatLibraryStore } from "../libraryStore";
@@ -45,14 +45,12 @@ function ChatPaper() {
   }>();
   // 会话删除后参数失效由 useScopedChat 处理（列表加载完查不到就退回新对话草稿）
   const chatId = parseChatId(id);
-  const chatAreaRef = useRef<ChatAreaHandle>(null);
   const openLibrary = useChatLibraryStore(s => s.setOpen);
   const [sendLoading, setSendLoading] = useState(false);
 
   const select = useCallback(
     (next: string | null) => {
       navigator.push("chat", next === null ? undefined : { id: next });
-      chatAreaRef.current?.scrollToTop();
     },
     [navigator]
   );
@@ -79,7 +77,6 @@ function ChatPaper() {
         className={`bg-surface rounded-tau-lg shadow-card flex min-h-0 flex-1 flex-col overflow-hidden ${ASSIST_MORPH_CLASS}`}
       >
         <ChatArea
-          ref={chatAreaRef}
           selectedChatId={chatId}
           entry={entry}
           onEntryLocated={() => navigator.push("chat", { id })}

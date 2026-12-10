@@ -135,7 +135,6 @@ interface ChatContainerProps {
 }
 
 export type ChatContainerHandle = {
-  scrollToTop: () => void;
   focusInput: () => void;
   setInputValue: (value: string) => void;
   /** 在输入框末尾插入引用（与拖入内容相同） */
@@ -275,6 +274,8 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       messagesRef,
       coreRef,
       entry,
+      transcriptReady,
+      isVisible,
       chatScope,
       currentChat,
       preserveScrollPosition,
@@ -350,13 +351,6 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
     });
 
     useImperativeHandle(ref, () => ({
-      scrollToTop: () => {
-        if (messagesRef.current) {
-          if ("scrollTo" in messagesRef.current) {
-            messagesRef.current.scrollTo({ top: 0, behavior: "smooth" });
-          }
-        }
-      },
       focusInput: () => {
         editTextRef.current?.focusEnd();
       },

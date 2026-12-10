@@ -556,10 +556,11 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
     () => ({ scope: "vibe-learning-chat" as const, domainRef: String(projectId) }),
     [projectId]
   );
-  const { rows, loaded, currentChat, select, newChat, rename, remove } = useScopedChat(bucket, {
-    draftSlot: "vibe-learning",
-    autoLoad: isConnected,
-  });
+  const { rows, loaded, currentChat, transcriptReady, select, newChat, rename, remove } =
+    useScopedChat(bucket, {
+      draftSlot: "vibe-learning",
+      autoLoad: isConnected,
+    });
 
   const [sendLoading, setSendLoading] = useState(false);
   const [savingMessageIndex, setSavingMessageIndex] = useState<number | null>(null);
@@ -688,11 +689,6 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
       toast.error(t("chat.titleFailed"));
       console.error(error);
     }
-  });
-
-  const handleChatSelect = useMemoizedFn((chatId: string) => {
-    chatContainerRef.current?.scrollToTop();
-    select(chatId);
   });
 
   const handleChatDelete = useMemoizedFn(async (chatId: string) => {
@@ -957,7 +953,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
                 <ChatDropdownSelector
                   chats={rows}
                   currentChat={currentChat}
-                  onChatSelect={handleChatSelect}
+                  onChatSelect={select}
                   onTitleChange={onTitleChange}
                   onChatDelete={handleChatDelete}
                   titleRef={editTitleRef}
@@ -982,6 +978,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
               <ChatContainer
                 ref={chatContainerRef}
                 currentChat={currentChat}
+                transcriptReady={transcriptReady}
                 isDark={isDark}
                 markdownComponents={markdownComponents}
                 isVisible={isVisible}

@@ -215,11 +215,6 @@ export const RightChatPanel = memo(
       }
     });
 
-    const handleChatSelect = useMemoizedFn((chatId: string) => {
-      chatContainerRef.current?.scrollToTop();
-      select(chatId);
-    });
-
     const handleChatDelete = useMemoizedFn((chatId: string) => remove(chatId));
 
     const handleOpenInTab = useMemoizedFn((block: BlockData) => {
@@ -272,7 +267,7 @@ export const RightChatPanel = memo(
               <ChatDropdownSelector
                 chats={rows}
                 currentChat={currentChat}
-                onChatSelect={handleChatSelect}
+                onChatSelect={select}
                 onTitleChange={onTitleChange}
                 onChatDelete={handleChatDelete}
                 titleRef={editTitleRef}
@@ -296,7 +291,7 @@ export const RightChatPanel = memo(
           {showLinkedHint && entityKey && relatedRows[0] && (
             <LinkedChatHintBar
               count={relatedRows.length}
-              onJumpLatest={() => handleChatSelect(relatedRows[0].id)}
+              onJumpLatest={() => select(relatedRows[0].id)}
               onOpenAll={() => setDropdownOpen(true)}
               onDismiss={() => setDismissedHints(prev => ({ ...prev, [entityKey]: true }))}
             />
