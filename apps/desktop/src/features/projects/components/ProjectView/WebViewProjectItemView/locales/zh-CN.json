@@ -25,6 +25,7 @@
   "parse.smart": "剪藏网页",
   "page.reload": "刷新网页",
   "page.browser": "在浏览器中打开",
+  "page.openFailed": "打开失败，请重试",
   "page.app": "在应用内打开",
   "note.rename": "重命名笔记",
   "note.delete": "删除笔记",

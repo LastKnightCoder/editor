@@ -25,6 +25,7 @@
   "parse.smart": "Clip page",
   "page.reload": "Reload page",
   "page.browser": "Open in browser",
+  "page.openFailed": "Unable to open. Try again.",
   "page.app": "Open in app",
   "note.rename": "Rename note",
   "note.delete": "Delete note",

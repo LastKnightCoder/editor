@@ -25,6 +25,7 @@
   "parse.smart": "擷取網頁",
   "page.reload": "重新整理網頁",
   "page.browser": "在瀏覽器中開啟",
+  "page.openFailed": "開啟失敗，請重試",
   "page.app": "在應用程式中開啟",
   "note.rename": "重新命名筆記",
   "note.delete": "刪除筆記",

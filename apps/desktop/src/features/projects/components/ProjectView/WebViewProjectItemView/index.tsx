@@ -70,6 +70,7 @@ import { FadeScroll } from "@tau/ui";
 import {
   getProjectItemById,
   openExternal,
+  openFileWithDefaultApp,
   updateProjectItem,
   updateWebLink,
   getWebClipById,
@@ -634,10 +635,19 @@ const WebViewProjectItemView = (props: WebViewProjectItemViewProps) => {
     webviewRef.current?.reload();
   });
 
-  // 浏览器打开
-  const handleOpenInBrowser = useMemoizedFn(() => {
-    if (currentUrl) {
-      openExternal(currentUrl);
+  const handleOpenInBrowser = useMemoizedFn(async () => {
+    if (!currentUrl) return;
+    try {
+      if (meta.sourceType === "local") {
+        const localPath = await remoteResourceToLocal(currentUrl);
+        const failure = await openFileWithDefaultApp(localPath);
+        if (failure) throw new Error(failure);
+      } else {
+        await openExternal(currentUrl);
+      }
+    } catch (error) {
+      console.error("Failed to open web link:", error);
+      toast.error(projectWebT("page.openFailed"));
     }
   });
 
@@ -762,7 +772,7 @@ const WebViewProjectItemView = (props: WebViewProjectItemViewProps) => {
     } else if (key === "refresh") {
       handleRefresh();
     } else if (key === "browser") {
-      handleOpenInBrowser();
+      void handleOpenInBrowser();
     } else if (key === "new-tab") {
       handleOpenInNewTab();
     }
