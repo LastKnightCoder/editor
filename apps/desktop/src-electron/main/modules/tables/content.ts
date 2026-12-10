@@ -62,6 +62,7 @@ export default class ContentTable {
       "content:create-pending": this.createPendingContent.bind(this),
       "content:get-by-id": asynchronousDatabaseCommand(this.readContent.bind(this)),
       "content:delete": this.deleteContent.bind(this),
+      "content:delete-safety": this.deleteSafety.bind(this),
       "content:increment-ref-count": this.incrementRefCount.bind(this),
       "content:decrement-ref-count": this.decrementRefCount.bind(this),
     };
@@ -80,6 +81,20 @@ export default class ContentTable {
             revision: content.revision as string,
           }
         : {}),
+    };
+  }
+
+  static deleteSafety(db: Database.Database, contentIds: number[]) {
+    if (
+      !Array.isArray(contentIds) ||
+      contentIds.length > 50_000 ||
+      contentIds.some(id => !Number.isSafeInteger(id) || id <= 0)
+    )
+      throw new Error("正文范围无效");
+    return {
+      collaborativeContentIds: [...new Set(contentIds)].filter(id =>
+        findCollaborationBinding(db, id)
+      ),
     };
   }
 

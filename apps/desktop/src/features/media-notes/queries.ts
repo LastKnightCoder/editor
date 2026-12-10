@@ -127,6 +127,7 @@ export function useMediaNoteMutations() {
     () => ({
       isCurrent,
       commands,
+      invalidate: () => invalidateMediaNotes(db),
       patchMeta: async (ref: MediaNoteRef, patch: MediaNoteMetaPatch) => {
         const res = await commands.patchMediaNoteMeta(ref, patch);
         invalidateMediaNotes(db);

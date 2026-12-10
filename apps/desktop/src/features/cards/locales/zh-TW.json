@@ -108,5 +108,13 @@
   "detail.generate": "產生",
   "detail.aiFlashcard": "AI 製卡（閃卡）",
   "detail.manualFlashcard": "手動製卡（閃卡）",
-  "detail.deleteConfirm": "確定刪除「{{title}}」嗎？"
+  "detail.deleteConfirm": "確定刪除「{{title}}」嗎？",
+  "batch.selected": "已選 {{count}} 張",
+  "batch.summaryWords": "· {{words}} 字",
+  "batch.summaryPinned": "· 含 {{count}} 張置頂",
+  "batch.deleteTitle": "刪除 {{count}} 張卡片",
+  "batch.impactMain": "共 {{count}} 張卡片、合計 {{words}} 字正文將被永久移除，刪除後不可恢復",
+  "batch.impactPinned": "包含 {{count}} 張已置頂卡片",
+  "batch.impactLinks": "相關 {{count}} 條雙向連結將不再可存取",
+  "batch.deleted": "已刪除 {{count}} 張卡片"
 }

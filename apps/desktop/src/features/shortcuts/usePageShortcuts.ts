@@ -1,15 +1,5 @@
-import { useEffect, useRef } from "react";
-import { isEditableTarget } from "@tau/ui";
 import { usePage } from "@/page/PageProvider";
-
-const BLOCKING_OVERLAY_SELECTOR =
-  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
-
-export function hasBlockingOverlay(): boolean {
-  return [...document.querySelectorAll<HTMLElement>(BLOCKING_OVERLAY_SELECTOR)].some(
-    element => !element.closest('[inert], [hidden], [aria-hidden="true"], [data-open="false"]')
-  );
-}
+import { usePageKeydown } from "@/page/usePageKeydown";
 
 /**
  * 页面级单键快捷键守卫：
@@ -21,25 +11,9 @@ export function usePageShortcuts(
   enabled = true
 ) {
   const { navigator } = usePage();
-  const handlerRef = useRef(handler);
-  handlerRef.current = handler;
-
-  useEffect(() => {
-    if (!enabled) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      if (navigator.current()?.key !== pageKey) return;
-      if (isEditableTarget(event.target)) return;
-      if (
-        event.target instanceof Element &&
-        event.target.closest('[contenteditable]:not([contenteditable="false"])')
-      )
-        return;
-      if (hasBlockingOverlay()) return;
-      handlerRef.current(event);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enabled, navigator, pageKey]);
+  usePageKeydown(event => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (navigator.current()?.key !== pageKey) return;
+    handler(event);
+  }, enabled);
 }

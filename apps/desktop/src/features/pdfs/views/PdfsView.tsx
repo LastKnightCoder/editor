@@ -1,3 +1,4 @@
+import type { BatchDeleteFailure } from "../../../../shared/batch-deletion";
 /**
  * PDF 列表：一整张纸——页头（标题 / 标签路径 · 统计 · 搜索 · 添加）→ 阅读状态 chips
  * → 来源 / 排序下拉 + 封面⇄列表 → 多选工具条 →「最近打开」续读行 → 全部文件。
@@ -17,25 +18,17 @@ import {
   LayoutGrid,
   Link2,
   List,
+  ListChecks,
   Plus,
   Search,
   SearchX,
 } from "lucide-react";
-import {
-  Button,
-  Checkbox,
-  ConfirmDialog,
-  FilterPill,
-  IconButton,
-  Input,
-  Loading,
-  Menu,
-  cn,
-  isEditableTarget,
-  toast,
-} from "@tau/ui";
+import { Button, Checkbox, FilterPill, IconButton, Input, Loading, Menu, cn, toast } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
-import { useOverlayDismiss, usePage, usePageParams } from "@/page/PageProvider";
+import { usePage, usePageParams } from "@/page/PageProvider";
+import { BatchDeleteDialog } from "@/features/shared/list/BatchControls";
+import { useListI18n } from "@/features/shared/list/i18n";
+import { useBatchSelection } from "@/features/shared/list/useBatchSelection";
 import useSettingStore from "@/stores/useSettingStore";
 import { hasRemoteUploadTarget } from "@/services/resource-upload";
 import type { PdfReadingStatus } from "@/types";
@@ -60,21 +53,28 @@ import { usePdfActions, usePdfLibrary, usePdfTagTree } from "../queries";
 import { usePdfPrefs } from "../prefs";
 import { enqueueThumbnail } from "../thumbnails";
 import { scanDataTransfer, scanDirectoryInput, type ScannedPdf } from "../import-scan";
-import { CoverTile, PdfList, RecentCard, type PdfItemActions } from "../components/PdfItems";
+import {
+  CoverTile,
+  PdfList,
+  RecentCard,
+  type PdfItemActions,
+  type PdfSelection,
+} from "../components/PdfItems";
 import { AddPdfDialog } from "../components/AddPdfDialog";
 import { PdfInfoDialog } from "../components/PdfInfoDialog";
 import { BatchActionBar } from "../components/BatchActionBar";
 import { FolderImportDialog } from "../components/FolderImportDialog";
-import { usePdfSelection } from "./usePdfSelection";
 
 const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
 
 export function PdfsView() {
   usePdfI18n();
+  const { t: tList } = useListI18n();
 
   const { navigator } = usePage();
   const params = usePageParams<{ id?: string }>();
   const tag = params.id || null;
+  const activeDb = useSettingStore(state => state.setting.database.active);
   const { entries, loading } = usePdfLibrary();
   const { tree } = usePdfTagTree();
   const actions = usePdfActions();
@@ -90,7 +90,6 @@ export function PdfsView() {
   const [folderImport, setFolderImport] = useState<ScannedPdf[] | null>(null);
   const [editing, setEditing] = useState<PdfEntry | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PdfEntry[] | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const [dragging, setDragging] = useState(false);
   // dragenter/leave 在子元素间穿梭时成对触发，计数到 0 才算真正离开
   const dragDepth = useRef(0);
@@ -115,11 +114,20 @@ export function PdfsView() {
       ),
     [scoped, status, tag, includeArchived, sort]
   );
-  const selection = usePdfSelection(visible);
+  const visibleIds = useMemo(() => visible.map(e => e.id), [visible]);
+  const selectedEntriesRef = useRef<PdfEntry[]>([]);
+  const selection = useBatchSelection(visibleIds, {
+    scopeKey: activeDb,
+    shortcutsEnabled: !editing && !pendingDelete && !adding && !folderImport,
+    onRequestDelete: () => {
+      if (selectedEntriesRef.current.length > 0) setPendingDelete(selectedEntriesRef.current);
+    },
+  });
   const selectedEntries = useMemo(
     () => visible.filter(e => selection.selected.has(e.id)),
     [visible, selection.selected]
   );
+  selectedEntriesRef.current = selectedEntries;
   const recent = useMemo(() => recentEntries(all.filter(e => e.status !== "archived")), [all]);
   const readingCount = useMemo(() => all.filter(e => e.status === "reading").length, [all]);
   const unsortedCount = useMemo(() => all.filter(e => matchStatus(e, "unsorted")).length, [all]);
@@ -130,20 +138,6 @@ export function PdfsView() {
       if (e.isLocal && !e.fileMissing && !e.thumbnailUrl) enqueueThumbnail(e.id, e.raw.filePath);
     }
   }, [all]);
-
-  // Esc 先退多选（经退场仲裁，不退出页面）；⌘A 全选当前筛选结果
-  useOverlayDismiss(selection.clear, selection.selected.size > 0);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "a") return;
-      if (isEditableTarget(e.target) || editing || pendingDelete || adding || folderImport) return;
-      if (!visible.length) return;
-      e.preventDefault();
-      selection.selectAll();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [visible, selection, editing, pendingDelete, adding, folderImport]);
 
   const inheritTags = tag ? [tag] : [];
   const importFiles = (files: File[]) =>
@@ -243,7 +237,13 @@ export function PdfsView() {
     onToggleTag: (e, tagPath, add) => void toggleTagFor([e], tagPath, add),
     onCopyBibtex: e => void copyBibtex([e]),
   };
-  const selectionProps = { selected: selection.selected, onToggle: selection.toggle };
+  const selectionProps: PdfSelection = {
+    selecting: selection.selecting,
+    selected: selection.selected,
+    onToggle: (entry, event) => selection.toggle(entry.id, event.shiftKey),
+    onEnterWith: entry => selection.enterWith(entry.id),
+    onToggleAll: selection.toggleAll,
+  };
 
   if (loading) return <Loading />;
 
@@ -254,7 +254,8 @@ export function PdfsView() {
     tag && status === "all" && !includeArchived
       ? scoped.filter(e => e.status === "archived").length
       : 0;
-  const deleteAnnotations = (pendingDelete ?? []).reduce((sum, e) => sum + e.annotationCount, 0);
+  const allVisibleSelected =
+    visible.length > 0 && visible.every(entry => selection.selected.has(entry.id));
   const clearFilters = () => {
     setQuery("");
     setSource("all");
@@ -355,6 +356,18 @@ export function PdfsView() {
                   wrapperClassName="w-auto max-w-[260px] flex-[0_1_260px]"
                 />
                 <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={ListChecks}
+                  onClick={selection.toggleMode}
+                  className={cn(
+                    "shrink-0 whitespace-nowrap",
+                    selection.selecting && "bg-selected text-accent-text hover:bg-selected"
+                  )}
+                >
+                  {tList("batch.toggle")}
+                </Button>
+                <Button
                   variant="primary"
                   size="sm"
                   icon={Plus}
@@ -374,10 +387,7 @@ export function PdfsView() {
                   <FilterPill
                     key={s.value}
                     active={status === s.value}
-                    onClick={() => {
-                      setStatus(s.value);
-                      selection.clear();
-                    }}
+                    onClick={() => setStatus(s.value)}
                     label={pdfText(`status.${s.value}`)}
                     count={statusCount(s.value)}
                   />
@@ -450,8 +460,12 @@ export function PdfsView() {
                 </div>
               </div>
               <BatchActionBar
+                open={selection.selecting}
                 entries={selectedEntries}
+                totalVisible={visible.length}
+                allSelected={allVisibleSelected}
                 tree={tree}
+                onToggleAll={selection.toggleAll}
                 onToggleTag={(tagPath, add) => void toggleTagFor(selectedEntries, tagPath, add)}
                 onSetStatus={next => void setStatusFor(selectedEntries, next)}
                 onBuildIndex={() => buildIndexFor(selectedEntries)}
@@ -486,18 +500,27 @@ export function PdfsView() {
                 </div>
               )}
               {!filtering && layout === "cover" && recent.length > 0 && (
-                <section className="mb-6">
-                  <SectionTitle title={pdfText("sort.opened")} hint={pdfText("recent.hint")} />
-                  <div className="-mx-3.5 grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-1">
-                    {recent.map(entry => (
-                      <RecentCard
-                        key={entry.id}
-                        entry={entry}
-                        onOpen={() => itemActions.onOpen(entry)}
-                      />
-                    ))}
+                <div
+                  className="ease-tau-out grid transition-[grid-template-rows] duration-200"
+                  style={{ gridTemplateRows: selection.selecting ? "0fr" : "1fr" }}
+                  aria-hidden={selection.selecting}
+                  inert={selection.selecting}
+                >
+                  <div className="min-h-0 overflow-hidden">
+                    <section className="mb-6">
+                      <SectionTitle title={pdfText("sort.opened")} hint={pdfText("recent.hint")} />
+                      <div className="-mx-3.5 grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-1">
+                        {recent.map(entry => (
+                          <RecentCard
+                            key={entry.id}
+                            entry={entry}
+                            onOpen={() => itemActions.onOpen(entry)}
+                          />
+                        ))}
+                      </div>
+                    </section>
                   </div>
-                </section>
+                </div>
               )}
               {visible.length === 0 ? (
                 archivedInTag > 0 ? null : (
@@ -600,8 +623,8 @@ export function PdfsView() {
         }}
       />
       <PdfInfoDialog entry={editing} tree={tree} onClose={() => setEditing(null)} />
-      <ConfirmDialog
-        open={pendingDelete !== null}
+      <BatchDeleteDialog
+        open={pendingDelete !== null && pendingDelete.length > 0}
         onOpenChange={open => {
           if (!open) setPendingDelete(null);
         }}
@@ -610,40 +633,71 @@ export function PdfsView() {
             ? pdfText("batch.deleteTitle", { count: pdfValue(pendingDelete.length) })
             : pdfText("file.deleteTitle")
         }
-        context={pendingDelete?.length === 1 ? pendingDelete[0].title : undefined}
-        description={
-          pendingDelete?.every(e => !e.isLocal)
-            ? pdfText("file.keepRemote")
-            : pdfText("file.keepLocalCopy")
-        }
-        impact={
-          pendingDelete
-            ? pdfText(deleteAnnotations ? "file.deleteImpactCount" : "file.deleteImpact", {
-                count: pdfValue(deleteAnnotations),
-              })
-            : undefined
-        }
-        danger
-        confirmText={pdfText("action.delete")}
-        loading={deleting}
-        onConfirm={async () => {
-          if (!pendingDelete) return;
-          setDeleting(true);
-          let removed = 0;
-          try {
-            for (const entry of pendingDelete) {
+        context={tag ? tag : undefined}
+        previewTitles={(pendingDelete ?? []).map(entry => entry.title)}
+        totalCount={pendingDelete?.length ?? 0}
+        loadImpact={async () => {
+          const targets = pendingDelete ?? [];
+          const totalAnnotations = targets.reduce((sum, e) => sum + e.annotationCount, 0);
+          const hasLocal = targets.some(e => e.isLocal);
+          const hasRemote = targets.some(e => !e.isLocal);
+          const dangerPoints: string[] = [];
+          if (targets.length > 1) {
+            dangerPoints.push(
+              pdfText("batch.deleteImpactItems", { count: pdfValue(targets.length) })
+            );
+          }
+          dangerPoints.push(
+            pdfText(totalAnnotations > 0 ? "file.deleteImpactCount" : "file.deleteImpact", {
+              count: pdfValue(totalAnnotations),
+            })
+          );
+          const safePoints: string[] = [];
+          if (hasLocal) safePoints.push(pdfText("file.keepLocalCopy"));
+          if (hasRemote) safePoints.push(pdfText("file.keepRemote"));
+          return {
+            dangerPoints,
+            safeTitle: pdfText("batch.safeTitle"),
+            safePoints,
+            isDanger: true,
+          };
+        }}
+        onExecute={async (onProgress, retryIds) => {
+          const targets = (pendingDelete ?? []).filter(entry =>
+            retryIds ? retryIds.includes(entry.id) : true
+          );
+          let succeededCount = 0;
+          const failed: BatchDeleteFailure[] = [];
+          let done = 0;
+          for (const entry of targets) {
+            try {
               await actions.remove(entry);
-              removed += 1;
+              succeededCount += 1;
+            } catch (error) {
+              console.error("[pdfs] 删除失败", error);
+              failed.push({
+                id: entry.id,
+                title: entry.title,
+                reason: error instanceof Error ? error.message : pdfText("feedback.deleteFailed"),
+              });
             }
-            if (pendingDelete.length > 1)
-              toast.success(pdfText("batch.deleted", { count: pdfValue(removed) }));
-            setPendingDelete(null);
+            done += 1;
+            onProgress(done, targets.length);
+          }
+          if (failed.length > 0) {
+            selection.replaceSelected(
+              failed.map(item => Number(item.id)),
+              true
+            );
+          } else if (selection.selecting) {
             selection.clear();
-          } catch (error) {
-            console.error("[pdfs] 删除失败", error);
-            toast.error(pdfText("feedback.deleteFailed"));
-          } finally {
-            setDeleting(false);
+          }
+          return { succeededCount, failed };
+        }}
+        onCompleted={succeededCount => {
+          setPendingDelete(null);
+          if (succeededCount > 1) {
+            toast.success(pdfText("batch.deleted", { count: pdfValue(succeededCount) }));
           }
         }}
       />

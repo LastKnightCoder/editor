@@ -34,6 +34,7 @@ import { EProjectItemType } from "@/types";
 import sharp from "sharp";
 import { executeDatabaseCommand } from "../../database-command";
 import { mediaSourceFingerprint } from "@/utils/mediaNoteSource";
+import { BATCH_DELETE_PROGRESS } from "../../../../../shared/batch-deletion";
 
 vi.mock("electron");
 vi.mock("../../video-note-index-queue");
@@ -59,6 +60,67 @@ describe("音视频笔记库核心契约", () => {
       rmSync(tempDir, { recursive: true, force: true });
       tempDir = null;
     }
+  });
+
+  it("逐项删除在一个命令内提交独立事务，失败项可重试且进度覆盖成功与失败", async () => {
+    const first = await MediaNoteLibraryTable.createItem(db, {
+      kind: "video",
+      metaInfo: { type: "remote", url: "https://example.invalid/a.mp4" },
+      title: "A",
+      tags: [],
+    });
+    const second = await MediaNoteLibraryTable.createItem(db, {
+      kind: "video",
+      metaInfo: { type: "remote", url: "https://example.invalid/b.mp4" },
+      title: "B",
+      tags: [],
+    });
+    db.exec(
+      `CREATE TRIGGER refuse_media BEFORE DELETE ON video_notes WHEN old.id=${second.id} BEGIN SELECT RAISE(ABORT,'暂不可用'); END`
+    );
+    const progress: Array<[number, number]> = [];
+    const ctx = {
+      broadcastOthers: () => undefined,
+      broadcastAll: (channel: string, payload: unknown) => {
+        if (channel === BATCH_DELETE_PROGRESS) {
+          const step = payload as { done: number; total: number };
+          progress.push([step.done, step.total]);
+        }
+      },
+    };
+    const handler = MediaNoteLibraryTable.getListenEvents()["media-note:delete-selected"];
+    const result = await executeDatabaseCommand(
+      db,
+      handler,
+      db,
+      [
+        { kind: "video", id: first.id },
+        { kind: "video", id: second.id },
+      ],
+      "media-operation",
+      ctx
+    );
+    expect(result).toMatchObject({
+      succeededCount: 1,
+      failed: [{ id: `video:${second.id}`, reason: "暂不可用" }],
+    });
+    expect(MediaNoteLibraryTable.getOne(db, { kind: "video", id: first.id })).toBeNull();
+    expect(MediaNoteLibraryTable.getOne(db, { kind: "video", id: second.id })?.id).toBe(second.id);
+    expect(progress).toEqual([
+      [1, 2],
+      [2, 2],
+    ]);
+    db.exec("DROP TRIGGER refuse_media");
+    expect(
+      await executeDatabaseCommand(
+        db,
+        handler,
+        db,
+        [{ kind: "video", id: second.id }],
+        "media-retry",
+        ctx
+      )
+    ).toMatchObject({ succeededCount: 1, failed: [] });
   });
 
   it("旧库升级幂等补列并从项目条目回填标题，有笔记条目回填为在看/在听", () => {

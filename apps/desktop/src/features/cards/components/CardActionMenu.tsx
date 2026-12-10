@@ -14,6 +14,7 @@ import {
   FileType,
   FileText,
   Image as ImageIcon,
+  ListChecks,
   Maximize2,
   Pin,
   Play,
@@ -22,6 +23,7 @@ import {
 import type { ReactElement } from "react";
 import type { ICard } from "@/types";
 import { Menu } from "@tau/ui";
+import { useListI18n } from "@/features/shared/list/i18n";
 import type { CardItemActions } from "../types";
 import { PluginActionMenuItems } from "@/app/plugins/action-menu";
 
@@ -48,6 +50,7 @@ export function CardActionMenu({
   onBeforePresent,
 }: CardActionMenuProps) {
   const { t } = useCardsI18n();
+  const { t: tList } = useListI18n();
   return (
     <Menu align="end" trigger={trigger}>
       {actions.onOpenWindow && (
@@ -101,6 +104,11 @@ export function CardActionMenu({
         </Menu.Item>
       </Menu.Submenu>
       <PluginActionMenuItems target={{ kind: "card", id: String(card.id) }} />
+      {actions.onSelect && (
+        <Menu.Item onSelect={() => actions.onSelect?.(card)} icon={<MenuIcon icon={ListChecks} />}>
+          {tList("batch.multiSelect")}
+        </Menu.Item>
+      )}
       <Menu.Separator />
       <Menu.Item danger onSelect={() => actions.onDelete(card)} icon={<MenuIcon icon={Trash2} />}>
         {t("action.delete")}

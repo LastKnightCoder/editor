@@ -111,5 +111,13 @@
   "detail.generate": "Generate",
   "detail.aiFlashcard": "AI flashcards",
   "detail.manualFlashcard": "Manual flashcards",
-  "detail.deleteConfirm": "Delete \"{{title}}\"?"
+  "detail.deleteConfirm": "Delete \"{{title}}\"?",
+  "batch.selected": "{{count}} selected",
+  "batch.summaryWords": "· {{words}} chars",
+  "batch.summaryPinned": "· {{count}} pinned",
+  "batch.deleteTitle": "Delete {{count}} cards",
+  "batch.impactMain": "{{count}} cards ({{words}} chars total) will be permanently deleted and cannot be recovered",
+  "batch.impactPinned": "Includes {{count}} pinned card(s)",
+  "batch.impactLinks": "{{count}} linked reference(s) will no longer be accessible",
+  "batch.deleted": "Deleted {{count}} cards"
 }

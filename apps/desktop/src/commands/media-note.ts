@@ -1,4 +1,5 @@
 import { invoke } from "@/electron";
+import type { BatchDeleteExecutionResult } from "../../shared/batch-deletion";
 import type {
   MediaCreatePayload,
   MediaCreateResult,
@@ -70,6 +71,11 @@ export const getMediaNoteDeleteImpact = async (
 export const deleteMediaNoteBatch = async (refs: MediaNoteRef[]): Promise<{ deleted: number }> => {
   return await invoke("media-note:delete-batch", refs);
 };
+
+export const deleteSelectedMediaNotes = (
+  refs: MediaNoteRef[],
+  operationId: string
+): Promise<BatchDeleteExecutionResult> => invoke("media-note:delete-selected", refs, operationId);
 
 export const linkMediaNotesToProject = async (
   refs: MediaNoteRef[],

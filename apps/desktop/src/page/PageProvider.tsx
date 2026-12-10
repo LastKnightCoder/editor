@@ -30,6 +30,7 @@ import * as sm from "./core/stackMachine";
 import { getPageMeta } from "./core/pageMeta";
 import { sanitizeParams } from "./core/paramsSchema";
 import { findPageMorphPair, morph } from "./morph";
+import { PageViewportContext } from "./viewport";
 
 export interface Navigator {
   push(key: string, params?: Record<string, unknown>): void;
@@ -272,12 +273,14 @@ export function PageProvider({
  */
 export function useOverlayDismiss(dismiss: () => void, active = true) {
   const { registerOverlayDismiss } = usePage();
+  const viewport = useContext(PageViewportContext);
+  const enabled = active && (!viewport || (viewport.active && !viewport.restoring));
   const dismissRef = useRef(dismiss);
   dismissRef.current = dismiss;
   useEffect(() => {
-    if (!active) return;
+    if (!enabled) return;
     return registerOverlayDismiss(() => dismissRef.current());
-  }, [active, registerOverlayDismiss]);
+  }, [enabled, registerOverlayDismiss]);
 }
 
 /**

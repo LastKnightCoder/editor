@@ -12,6 +12,7 @@ import {
   Globe,
   Image as ImageIcon,
   Info,
+  ListChecks,
   Mic,
   MoreHorizontal,
   Play,
@@ -20,7 +21,9 @@ import {
   Trash2,
   Video,
 } from "lucide-react";
-import { Button, Checkbox, Menu, cn, toast } from "@tau/ui";
+import { Button, Menu, cn, toast } from "@tau/ui";
+import { SelectionCheckbox } from "@/features/shared/list/BatchControls";
+import { useListI18n } from "@/features/shared/list/i18n";
 import type { MediaNoteEntry, MediaWatchStatus } from "@/types/media-note";
 import {
   formatMediaDuration,
@@ -150,6 +153,7 @@ function ItemRowMenu({
   onLinkProject,
   onStatus,
   onDelete,
+  onMultiSelect,
   onReextractCover,
   className,
 }: {
@@ -160,10 +164,12 @@ function ItemRowMenu({
   onLinkProject: () => void;
   onStatus: (status: MediaWatchStatus | "unarchive") => void;
   onDelete: () => void;
+  onMultiSelect?: () => void;
   onReextractCover?: () => void;
   className?: string;
 }) {
   useMediaNoteI18n();
+  const { t: tList } = useListI18n();
   const archived = entry.watchStatus === "archived";
   return (
     <Menu
@@ -216,6 +222,11 @@ function ItemRowMenu({
       >
         {archived ? mediaNoteT("library.status.unarchive") : mediaNoteT("library.status.archived")}
       </Menu.Item>
+      {onMultiSelect && (
+        <Menu.Item icon={<ListChecks className="size-3.5" />} onSelect={onMultiSelect}>
+          {tList("batch.multiSelect")}
+        </Menu.Item>
+      )}
       <Menu.Separator />
       <Menu.Item icon={<Trash2 className="size-3.5" />} danger onSelect={onDelete}>
         {mediaNoteT("library.delete.menu")}
@@ -287,10 +298,12 @@ export function ContinueStrip({
 
 export function MediaCardGrid({
   items,
+  selecting,
   selectedKeys,
   transcribeTasks = {},
   disabledPluginKeys,
   onToggleSelect,
+  onEnterSelect,
   onOpen,
   onInfo,
   onTags,
@@ -302,10 +315,12 @@ export function MediaCardGrid({
   onOpenPlugins,
 }: {
   items: MediaNoteEntry[];
-  selectedKeys: Set<string>;
+  selecting: boolean;
+  selectedKeys: ReadonlySet<string>;
   transcribeTasks?: Record<string, MediaTranscribeTask>;
   disabledPluginKeys?: ReadonlySet<string>;
   onToggleSelect: (key: string, shiftKey: boolean) => void;
+  onEnterSelect?: (key: string) => void;
   onOpen: (entry: MediaNoteEntry) => void;
   onInfo: (entry: MediaNoteEntry) => void;
   onTags: (entry: MediaNoteEntry, anchor: HTMLElement) => void;
@@ -317,7 +332,6 @@ export function MediaCardGrid({
   onOpenPlugins?: () => void;
 }) {
   useMediaNoteI18n();
-  const selecting = selectedKeys.size > 0;
   const { databaseName, connectionId } = useMediaNoteCommands();
 
   return (
@@ -331,7 +345,8 @@ export function MediaCardGrid({
         const pluginDisabled = Boolean(disabledPluginKeys?.has(item.key));
 
         const handleCardClick = (e: MouseEvent) => {
-          if (selecting) {
+          if (selecting || e.metaKey || e.ctrlKey || e.shiftKey) {
+            e.preventDefault();
             onToggleSelect(item.key, e.shiftKey);
             return;
           }
@@ -341,17 +356,29 @@ export function MediaCardGrid({
         return (
           <article
             key={item.key}
-            draggable
+            tabIndex={0}
+            aria-selected={selecting ? selected : undefined}
+            draggable={!selecting}
             onDragStart={e => {
+              if (selecting) {
+                e.preventDefault();
+                return;
+              }
               e.dataTransfer.setData(
                 MEDIA_DRAG_MIME,
                 JSON.stringify({ kind: item.kind, id: item.id, databaseName, connectionId })
               );
             }}
             onClick={handleCardClick}
+            onKeyDown={e => {
+              if (e.key === "Enter" && e.target === e.currentTarget) {
+                if (selecting) onToggleSelect(item.key, false);
+                else onOpen(item);
+              }
+            }}
             className={cn(
-              "group border-line-1 bg-surface hover:border-line-2 relative cursor-pointer overflow-hidden rounded-tau-lg border transition-all",
-              selected && "border-accent ring-2 ring-accent/20"
+              "group border-line-1 bg-surface hover:border-line-2 relative cursor-pointer overflow-hidden rounded-tau-lg border outline-none transition-all focus-visible:shadow-[var(--tau-focus-ring)]",
+              selected && "border-accent shadow-[0_0_0_1px_var(--tau-accent)]"
             )}
           >
             <div className="relative aspect-video overflow-hidden">
@@ -454,37 +481,38 @@ export function MediaCardGrid({
                 {formatMediaDuration(item.durationMs)}
               </span>
 
-              <div
-                onClick={e => {
-                  e.stopPropagation();
-                  onToggleSelect(item.key, e.shiftKey);
-                }}
-                className={cn(
-                  "absolute top-2 left-2 z-10 transition-opacity",
-                  selected || selecting ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-                )}
-              >
-                <Checkbox checked={selected} readOnly tabIndex={-1} className="bg-surface" />
-              </div>
-
-              <div className="absolute top-1.5 right-1.5 z-10">
-                <ItemRowMenu
-                  entry={item}
-                  onOpen={() => onOpen(item)}
-                  onInfo={() => onInfo(item)}
-                  onTags={anchor => onTags(item, anchor)}
-                  onLinkProject={() => onLinkProject(item)}
-                  onStatus={st => onStatus(item, st)}
-                  onDelete={() => onDelete(item)}
-                  onReextractCover={() => {
-                    requestVideoCoverExtraction(item, {
-                      force: true,
-                      onDone: () => toast.success(mediaNoteT("library.cover.updated")),
-                    });
+              {selecting ? (
+                <SelectionCheckbox
+                  checked={selected}
+                  onCover
+                  label={item.title}
+                  onClick={e => {
+                    e.stopPropagation();
+                    onToggleSelect(item.key, e.shiftKey);
                   }}
-                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                  className="absolute top-1.5 right-1.5 z-30"
                 />
-              </div>
+              ) : (
+                <div className="absolute top-1.5 right-1.5 z-10">
+                  <ItemRowMenu
+                    entry={item}
+                    onOpen={() => onOpen(item)}
+                    onInfo={() => onInfo(item)}
+                    onTags={anchor => onTags(item, anchor)}
+                    onLinkProject={() => onLinkProject(item)}
+                    onStatus={st => onStatus(item, st)}
+                    onDelete={() => onDelete(item)}
+                    onMultiSelect={onEnterSelect ? () => onEnterSelect(item.key) : undefined}
+                    onReextractCover={() => {
+                      requestVideoCoverExtraction(item, {
+                        force: true,
+                        onDone: () => toast.success(mediaNoteT("library.cover.updated")),
+                      });
+                    }}
+                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 has-[[aria-expanded=true]]:opacity-100"
+                  />
+                </div>
+              )}
 
               {pct > 0 && (
                 <div className="bg-track absolute right-0 bottom-0 left-0 h-[3px]">
@@ -552,13 +580,20 @@ export function MediaCardGrid({
   );
 }
 
+const MEDIA_COLS =
+  "grid grid-cols-[minmax(220px,2.4fr)_86px_68px_88px_minmax(100px,1.2fr)_78px_46px_32px] items-center gap-3";
+const MEDIA_COLS_SELECT =
+  "grid grid-cols-[24px_minmax(220px,2.4fr)_86px_68px_88px_minmax(100px,1.2fr)_78px_46px_32px] items-center gap-3";
+
 export function MediaListTable({
   items,
+  selecting,
   selectedKeys,
   transcribeTasks = {},
   disabledPluginKeys,
   onToggleAll,
   onToggleSelect,
+  onEnterSelect,
   onOpen,
   onInfo,
   onTags,
@@ -569,11 +604,13 @@ export function MediaListTable({
   onCancelTranscribe,
 }: {
   items: MediaNoteEntry[];
-  selectedKeys: Set<string>;
+  selecting: boolean;
+  selectedKeys: ReadonlySet<string>;
   transcribeTasks?: Record<string, MediaTranscribeTask>;
   disabledPluginKeys?: ReadonlySet<string>;
   onToggleAll: () => void;
   onToggleSelect: (key: string, shiftKey: boolean) => void;
+  onEnterSelect?: (key: string) => void;
   onOpen: (entry: MediaNoteEntry) => void;
   onInfo: (entry: MediaNoteEntry) => void;
   onTags: (entry: MediaNoteEntry, anchor: HTMLElement) => void;
@@ -584,143 +621,171 @@ export function MediaListTable({
   onCancelTranscribe?: (key: string) => void;
 }) {
   useMediaNoteI18n();
-  const allSelected = items.length > 0 && items.every(i => selectedKeys.has(i.key));
-  const someSelected = !allSelected && items.some(i => selectedKeys.has(i.key));
+  const colsClass = selecting ? MEDIA_COLS_SELECT : MEDIA_COLS;
+  const allSelected = selecting && items.length > 0 && items.every(i => selectedKeys.has(i.key));
+  const someSelected = selecting && !allSelected && items.some(i => selectedKeys.has(i.key));
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-xs">
-        <thead>
-          <tr className="border-line-1 text-ink-3 border-b text-left text-[11.5px] font-medium">
-            <th className="w-8 px-2 py-2">
-              <Checkbox checked={allSelected} indeterminate={someSelected} onChange={onToggleAll} />
-            </th>
-            <th className="px-2 py-2">{mediaNoteT("library.info.name")}</th>
-            <th className="px-2 py-2">{mediaNoteT("library.source.label")}</th>
-            <th className="px-2 py-2">{mediaNoteT("library.duration.label")}</th>
-            <th className="w-24 px-2 py-2">{mediaNoteT("library.progress.label")}</th>
-            <th className="px-2 py-2">{mediaNoteT("library.tags.label")}</th>
-            <th className="px-2 py-2">{mediaNoteT("library.status.label")}</th>
-            <th className="px-2 py-2">{mediaNoteT("library.notes.label")}</th>
-            <th className="w-9 px-2 py-2" />
-          </tr>
-        </thead>
-        <tbody className="divide-line-1 divide-y">
+    <div className="-mx-3 overflow-x-auto">
+      <div className="min-w-[740px]">
+        <div
+          className={cn(
+            colsClass,
+            "bg-surface text-ink-3 sticky top-0 z-[2] h-8 px-3 text-[11.5px] font-medium shadow-[0_1px_0_var(--tau-line-2)]"
+          )}
+        >
+          {selecting && (
+            <SelectionCheckbox
+              checked={allSelected}
+              indeterminate={someSelected}
+              onClick={onToggleAll}
+              className="-ml-1"
+            />
+          )}
+          <span>{mediaNoteT("library.info.name")}</span>
+          <span>{mediaNoteT("library.source.label")}</span>
+          <span>{mediaNoteT("library.duration.label")}</span>
+          <span>{mediaNoteT("library.progress.label")}</span>
+          <span>{mediaNoteT("library.tags.label")}</span>
+          <span>{mediaNoteT("library.status.label")}</span>
+          <span>{mediaNoteT("library.notes.label")}</span>
+          <span />
+        </div>
+        {/* 行间保留 5px 留白，避免连续选中行底色粘连 */}
+        <div className="mt-1.5 flex flex-col gap-[5px]">
           {items.map(item => {
             const selected = selectedKeys.has(item.key);
             const pct = Math.round(mediaProgressRatio(item) * 100);
             const trTask = transcribeTasks[item.key];
             const pluginDisabled = Boolean(disabledPluginKeys?.has(item.key));
             return (
-              <tr
+              <div
                 key={item.key}
-                onClick={() => onOpen(item)}
+                tabIndex={0}
+                aria-selected={selecting ? selected : undefined}
+                onClick={e => {
+                  if (selecting || e.metaKey || e.ctrlKey || e.shiftKey) {
+                    e.preventDefault();
+                    onToggleSelect(item.key, e.shiftKey);
+                    return;
+                  }
+                  onOpen(item);
+                }}
+                onKeyDown={e => {
+                  if (e.key === "Enter" && e.target === e.currentTarget) {
+                    if (selecting) onToggleSelect(item.key, false);
+                    else onOpen(item);
+                  }
+                }}
                 className={cn(
-                  "hover:bg-hover cursor-pointer transition-colors",
-                  selected && "bg-selected"
+                  colsClass,
+                  "group cursor-pointer rounded-[var(--tau-radius-md)] px-3 py-2 text-xs outline-none transition-[background-color,box-shadow] duration-150 focus-visible:shadow-[var(--tau-focus-ring)]",
+                  selected
+                    ? "bg-selected shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--tau-accent)_22%,transparent)]"
+                    : "hover:bg-hover"
                 )}
               >
-                <td
-                  className="px-2 py-2"
-                  onClick={e => {
-                    e.stopPropagation();
-                    onToggleSelect(item.key, e.shiftKey);
-                  }}
-                >
-                  <Checkbox checked={selected} readOnly tabIndex={-1} />
-                </td>
-                <td className="max-w-[320px] px-2 py-2">
-                  <div className="flex items-center gap-2">
-                    <span className="border-line-1 bg-surface text-ink-2 grid size-6 shrink-0 place-items-center rounded-[6px] border">
-                      {item.kind === "video" ? (
-                        <Video className="size-3.5" />
+                {selecting && (
+                  <SelectionCheckbox
+                    checked={selected}
+                    label={item.title}
+                    onClick={e => {
+                      e.stopPropagation();
+                      onToggleSelect(item.key, e.shiftKey);
+                    }}
+                    className="-ml-1"
+                  />
+                )}
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="border-line-1 bg-surface text-ink-2 grid size-6 shrink-0 place-items-center rounded-[6px] border">
+                    {item.kind === "video" ? (
+                      <Video className="size-3.5" />
+                    ) : (
+                      <AudioLines className="size-3.5" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-ink-1 truncate font-medium">{item.title}</div>
+                    <div className="text-ink-3 truncate text-[11px]">
+                      {trTask?.status === "running" ? (
+                        <span className="text-info font-medium">
+                          {mediaNoteT("library.transcribe.runningPct", { pct: trTask.progress })}
+                        </span>
+                      ) : trTask?.status === "queued" ? (
+                        <span className="text-ink-2">
+                          {mediaNoteT("library.transcribe.queued")}
+                        </span>
+                      ) : trTask?.status === "failed" ? (
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            onRetryTranscribe?.(item);
+                          }}
+                          className="text-danger cursor-pointer font-medium underline"
+                        >
+                          {mediaNoteT("library.transcribe.failed")} ·{" "}
+                          {mediaNoteT("library.transcribe.retry")}
+                        </button>
+                      ) : item.sourceMissing ? (
+                        <span className="text-danger font-medium">
+                          {mediaNoteT("library.info.missingBadge")}
+                        </span>
+                      ) : pluginDisabled ? (
+                        <span className="text-warn font-medium">
+                          {mediaNoteT("library.plugin.disabledBadge")}
+                        </span>
                       ) : (
-                        <AudioLines className="size-3.5" />
+                        item.author || item.venue || "—"
                       )}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-ink-1 truncate font-medium">{item.title}</div>
-                      <div className="text-ink-3 truncate text-[11px]">
-                        {trTask?.status === "running" ? (
-                          <span className="text-info font-medium">
-                            {mediaNoteT("library.transcribe.runningPct", { pct: trTask.progress })}
-                          </span>
-                        ) : trTask?.status === "queued" ? (
-                          <span className="text-ink-2">
-                            {mediaNoteT("library.transcribe.queued")}
-                          </span>
-                        ) : trTask?.status === "failed" ? (
-                          <button
-                            type="button"
-                            onClick={e => {
-                              e.stopPropagation();
-                              onRetryTranscribe?.(item);
-                            }}
-                            className="text-danger cursor-pointer font-medium underline"
-                          >
-                            {mediaNoteT("library.transcribe.failed")} ·{" "}
-                            {mediaNoteT("library.transcribe.retry")}
-                          </button>
-                        ) : item.sourceMissing ? (
-                          <span className="text-danger font-medium">
-                            {mediaNoteT("library.info.missingBadge")}
-                          </span>
-                        ) : pluginDisabled ? (
-                          <span className="text-warn font-medium">
-                            {mediaNoteT("library.plugin.disabledBadge")}
-                          </span>
-                        ) : (
-                          item.author || item.venue || "—"
-                        )}
-                        {trTask && trTask.status !== "failed" && (
-                          <button
-                            type="button"
-                            onClick={event => {
-                              event.stopPropagation();
-                              onCancelTranscribe?.(trTask.key);
-                            }}
-                            className="text-ink-3 hover:text-ink-1 ml-2 cursor-pointer"
-                          >
-                            {mediaNoteT("library.transcribe.cancel")}
-                          </button>
-                        )}
-                        {item.linkedProjects.length > 0 &&
-                          mediaNoteT("library.link.projectCount", {
-                            value1: item.linkedProjects.length,
-                          })}
-                      </div>
+                      {trTask && trTask.status !== "failed" && (
+                        <button
+                          type="button"
+                          onClick={event => {
+                            event.stopPropagation();
+                            onCancelTranscribe?.(trTask.key);
+                          }}
+                          className="text-ink-3 hover:text-ink-1 ml-2 cursor-pointer"
+                        >
+                          {mediaNoteT("library.transcribe.cancel")}
+                        </button>
+                      )}
+                      {item.linkedProjects.length > 0 &&
+                        mediaNoteT("library.link.projectCount", {
+                          value1: item.linkedProjects.length,
+                        })}
                     </div>
                   </div>
-                </td>
-                <td className="text-ink-2 px-2 py-2 whitespace-nowrap">{mediaSourceLabel(item)}</td>
-                <td className="text-ink-2 px-2 py-2 whitespace-nowrap tabular-nums">
+                </div>
+                <span className="text-ink-2 truncate whitespace-nowrap">
+                  {mediaSourceLabel(item)}
+                </span>
+                <span className="text-ink-2 whitespace-nowrap tabular-nums">
                   {formatMediaDuration(item.durationMs)}
-                </td>
-                <td className="px-2 py-2">
+                </span>
+                <div>
                   <div className="text-ink-3 text-[11px] tabular-nums">{pct}%</div>
                   <div className="bg-track mt-0.5 h-[3px] overflow-hidden rounded-full">
                     <div className="bg-accent h-full rounded-full" style={{ width: `${pct}%` }} />
                   </div>
-                </td>
-                <td className="px-2 py-2">
-                  <div className="flex items-center gap-1">
-                    {item.tags.slice(0, 2).map(tag => (
-                      <span
-                        key={tag}
-                        className="bg-hover text-ink-2 max-w-[110px] truncate rounded-[5px] px-1.5 py-0.5 text-[11px]"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                    {item.tags.length > 2 && (
-                      <span className="bg-hover text-ink-3 rounded-[5px] px-1.5 py-0.5 text-[11px]">
-                        +{item.tags.length - 2}
-                      </span>
-                    )}
-                    {item.tags.length === 0 && <span className="text-ink-3">—</span>}
-                  </div>
-                </td>
-                <td className="px-2 py-2 whitespace-nowrap">
+                </div>
+                <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+                  {item.tags.slice(0, 2).map(tag => (
+                    <span
+                      key={tag}
+                      className="bg-hover text-ink-2 max-w-[110px] truncate rounded-[5px] px-1.5 py-0.5 text-[11px]"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                  {item.tags.length > 2 && (
+                    <span className="bg-hover text-ink-3 shrink-0 rounded-[5px] px-1.5 py-0.5 text-[11px]">
+                      +{item.tags.length - 2}
+                    </span>
+                  )}
+                  {item.tags.length === 0 && <span className="text-ink-3">—</span>}
+                </div>
+                <div className="whitespace-nowrap">
                   <span
                     className={cn(
                       "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
@@ -729,24 +794,28 @@ export function MediaListTable({
                   >
                     {watchStatusLabel(item.watchStatus, item.kind)}
                   </span>
-                </td>
-                <td className="text-ink-2 px-2 py-2 tabular-nums">{item.noteCount}</td>
-                <td className="px-2 py-2">
-                  <ItemRowMenu
-                    entry={item}
-                    onOpen={() => onOpen(item)}
-                    onInfo={() => onInfo(item)}
-                    onTags={anchor => onTags(item, anchor)}
-                    onLinkProject={() => onLinkProject(item)}
-                    onStatus={st => onStatus(item, st)}
-                    onDelete={() => onDelete(item)}
-                  />
-                </td>
-              </tr>
+                </div>
+                <span className="text-ink-2 tabular-nums">{item.noteCount}</span>
+                <div className="flex justify-end">
+                  {!selecting && (
+                    <ItemRowMenu
+                      entry={item}
+                      onOpen={() => onOpen(item)}
+                      onInfo={() => onInfo(item)}
+                      onTags={anchor => onTags(item, anchor)}
+                      onLinkProject={() => onLinkProject(item)}
+                      onStatus={st => onStatus(item, st)}
+                      onDelete={() => onDelete(item)}
+                      onMultiSelect={onEnterSelect ? () => onEnterSelect(item.key) : undefined}
+                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 has-[[aria-expanded=true]]:opacity-100"
+                    />
+                  )}
+                </div>
+              </div>
             );
           })}
-        </tbody>
-      </table>
+        </div>
+      </div>
     </div>
   );
 }

@@ -49,6 +49,8 @@ import Operation from "./operation";
 import ProjectTable from "./project";
 import VideoNoteTable from "./video-note";
 import AudioNoteTable from "./audio-note";
+import { executeBatchDeletion } from "../batch-deletion";
+import { assertContentIsLocal, findCollaborationBinding } from "../collaboration-guard";
 
 const WATCH_STATUSES: readonly MediaWatchStatus[] = ["unwatched", "watching", "done", "archived"];
 const ACTIVE_STATUSES = new Set<Exclude<MediaWatchStatus, "archived">>([
@@ -403,6 +405,14 @@ export default class MediaNoteLibraryTable {
       "media-note:delete-batch": asynchronousDatabaseCommand(
         async (db: Database.Database, refs: MediaNoteRef[], ctx: CommandContext) =>
           this.deleteBatch(db, refs, ctx)
+      ),
+      "media-note:delete-selected": asynchronousDatabaseCommand(
+        async (
+          db: Database.Database,
+          refs: MediaNoteRef[],
+          operationId: string,
+          ctx: CommandContext
+        ) => this.deleteSelected(db, refs, operationId, ctx)
       ),
       "media-note:link-to-project": this.linkToProject.bind(this),
       "media-note:relink-local": asynchronousDatabaseCommand(this.relinkLocal.bind(this)),
@@ -947,10 +957,51 @@ export default class MediaNoteLibraryTable {
       noteCount: contentList.length,
       sharedNotes,
       references: refDocs.size,
+      collaborativeNotes: contentList.filter(id => findCollaborationBinding(db, id)).length,
     };
   }
 
   /** 库内彻底删除：先清理指向它们的项目引用条目，再删除底层音视频与无他处引用的正文 */
+  static deleteSelected(
+    db: Database.Database,
+    refs: MediaNoteRef[],
+    operationId: string,
+    ctx: CommandContext
+  ) {
+    if (!Array.isArray(refs) || refs.length === 0 || refs.length > 50_000)
+      throw new Error("删除范围无效");
+    const unique = [...new Map(refs.map(ref => [`${ref.kind}:${ref.id}`, ref])).values()];
+    for (const ref of unique) {
+      if (
+        !Number.isSafeInteger(ref.id) ||
+        ref.id <= 0 ||
+        (ref.kind !== "video" && ref.kind !== "audio")
+      )
+        throw new Error("音视频条目无效");
+      const rows =
+        ref.kind === "video"
+          ? db.prepare("SELECT content_id FROM video_note_item WHERE video_note_id=?").all(ref.id)
+          : db.prepare("SELECT content_id FROM audio_note_entries WHERE source_id=?").all(ref.id);
+      for (const row of rows as Array<{ content_id: number }>)
+        assertContentIsLocal(db, row.content_id);
+    }
+    const titles = new Map(
+      unique.map(ref => [`${ref.kind}:${ref.id}`, this.getOne(db, ref)?.title ?? String(ref.id)])
+    );
+    return executeBatchDeletion(
+      unique,
+      operationId,
+      ctx,
+      ref => ({
+        id: `${ref.kind}:${ref.id}`,
+        title: titles.get(`${ref.kind}:${ref.id}`) ?? String(ref.id),
+      }),
+      ref => {
+        this.deleteBatch(db, [ref], ctx);
+      }
+    );
+  }
+
   static deleteBatch(
     db: Database.Database,
     refs: MediaNoteRef[],

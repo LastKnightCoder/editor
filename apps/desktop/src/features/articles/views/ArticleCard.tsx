@@ -10,10 +10,15 @@ import { useArticlesI18n } from "../i18n";
 import { Star } from "lucide-react";
 import LocalImage from "@/components/LocalImage";
 import { cn } from "@tau/ui";
+import { SelectionCheckbox } from "@/features/shared/list/BatchControls";
 import { articleExcerpt } from "../queries";
 import { coverGradientOf } from "@/utils/cover";
 import type { ArticlePageItem } from "@/types";
-import { ArticleItemOps, type ArticleItemActions } from "../components/ArticleItemOps";
+import {
+  ArticleItemOps,
+  type ArticleItemActions,
+  type ArticleSelection,
+} from "../components/ArticleItemOps";
 import { useArticleBanner } from "../components/useArticleBanner";
 import { formatListDate, formatCompactCount } from "@/features/shared/list/format";
 import { articleMorphKey } from "../morph";
@@ -24,11 +29,14 @@ const QUOTE_ON_COVER = "rgba(255,248,239,0.6)";
 
 export interface ArticleCardProps extends ArticleItemActions {
   article: ArticlePageItem;
+  selection?: ArticleSelection;
 }
 
 export function ArticleCard(props: ArticleCardProps) {
   const { t, locale } = useArticlesI18n();
-  const { article } = props;
+  const { article, selection } = props;
+  const selecting = Boolean(selection?.selecting);
+  const selected = Boolean(selection?.selected.has(article.id));
   const excerpt = articleExcerpt(article.excerpt);
   const gradient = coverGradientOf(article.id);
   const { banner, onBannerError } = useArticleBanner(article);
@@ -36,14 +44,25 @@ export function ArticleCard(props: ArticleCardProps) {
   return (
     <article
       tabIndex={0}
+      aria-selected={selecting ? selected : undefined}
       data-morph-key={articleMorphKey(article.id)}
-      onClick={() => props.onOpen(article)}
+      onClick={e => {
+        if (selection && (selecting || e.metaKey || e.ctrlKey || e.shiftKey)) {
+          e.preventDefault();
+          selection.onToggle(article.id, e.shiftKey);
+          return;
+        }
+        props.onOpen(article);
+      }}
       className={cn(
         "bg-surface border-line-1 ease-tau-out group relative flex cursor-pointer flex-col overflow-hidden rounded-[var(--tau-radius-md)] border",
         // 落在文章页那张纸上：细描边分隔，纸上再叠阴影卡会糊成一片。
         // hover 无位移（「反馈是光的」）：translateY 上浮会在卡片下缘制造 hover 进出循环。
         // 反馈 = lift 轻抬阴影 + 描边隐去（同 Skill / 项目页卡片）
-        "hover:shadow-lift transition-[box-shadow,border-color] duration-200 hover:border-transparent"
+        "transition-[box-shadow,border-color] duration-200",
+        selected
+          ? "border-accent shadow-[var(--tau-focus-ring)]"
+          : "hover:shadow-lift hover:border-transparent"
       )}
     >
       {/* 封面 */}
@@ -82,12 +101,24 @@ export function ArticleCard(props: ArticleCardProps) {
             <Star className="fill-accent size-[13px]" strokeWidth={1.75} />
           </span>
         )}
-        <ArticleItemOps
-          article={article}
-          actions={props}
-          className="absolute top-2 right-2 z-[1]"
-          buttonClassName="bg-surface-hover shadow-card enabled:hover:bg-surface-hover"
-        />
+        {selecting ? (
+          <div
+            className="absolute top-2 right-2 z-[2]"
+            onClick={e => {
+              e.stopPropagation();
+              selection?.onToggle(article.id, e.shiftKey);
+            }}
+          >
+            <SelectionCheckbox checked={selected} onCover />
+          </div>
+        ) : (
+          <ArticleItemOps
+            article={article}
+            actions={props}
+            className="absolute top-2 right-2 z-[1]"
+            buttonClassName="bg-surface-hover shadow-card enabled:hover:bg-surface-hover"
+          />
+        )}
       </div>
 
       {/* 主体 */}

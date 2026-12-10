@@ -3,7 +3,12 @@ import {
   type CreateProjectItem,
   type Project,
   type ProjectItem,
+  type ProjectItemRemovalTarget,
+  type ProjectItemRemovalImpact,
+  type ProjectRemovalItem,
 } from "@/types/project";
+import { createHash } from "node:crypto";
+import { projectItemPlacementKey } from "../../../../shared/project-item-removal";
 
 type ProjectItemContentReference = "content" | "card" | "article";
 type ReleaseMode = "immediate" | "deferred";
@@ -13,6 +18,7 @@ type ReadItem = (id: number) => ProjectItem | null;
 interface ProjectItemStore {
   transaction<T>(apply: () => T): T;
   readProject(id: number): Project;
+  readProjectOrNull(id: number): Project | null;
   readItem: ReadItem;
   writeProject(project: Project): void;
   writeDirectoryItem(item: ProjectItem): ProjectItem | null;
@@ -20,7 +26,6 @@ interface ProjectItemStore {
   removeItemRow(id: number): boolean;
   cleanupDeletedItem(item: ProjectItem): void;
   recordMount(id: number): void;
-  updateSubtreeMembership(id: number, sourceProjects: number[], targetProjects: number[]): void;
   findReferencedContent(type: ProjectItemContentReference, id: number): number | undefined;
   createContent(item: CreateProjectItem): number;
   addReference(contentId: number): void;
@@ -44,6 +49,145 @@ export function collectProjectItemSubtreeIds(rootId: number, readItem: ReadItem)
 
 export class ProjectItemOwnership {
   constructor(private readonly store: ProjectItemStore) {}
+
+  /** 在影子目录上执行相同的所有权释放，只读取真实存储，不写正文或发通知。 */
+  previewRemoval(
+    projectId: number,
+    requested: readonly ProjectItemRemovalTarget[]
+  ): ProjectItemRemovalImpact {
+    const originalItems = new Map<number, ProjectItem | null>();
+    const originalProjects = new Map<number, Project | null>();
+    const items = new Map<number, ProjectItem | null>();
+    const projects = new Map<number, Project | null>();
+    const readItem = (id: number): ProjectItem | null => {
+      if (!originalItems.has(id)) originalItems.set(id, this.store.readItem(id));
+      if (!items.has(id)) items.set(id, structuredClone(originalItems.get(id) ?? null));
+      return items.get(id) ?? null;
+    };
+    const readProjectOrNull = (id: number): Project | null => {
+      if (!originalProjects.has(id)) originalProjects.set(id, this.store.readProjectOrNull(id));
+      if (!projects.has(id)) projects.set(id, structuredClone(originalProjects.get(id) ?? null));
+      return projects.get(id) ?? null;
+    };
+    const readProject = (id: number): Project => {
+      readProjectOrNull(id);
+      const project = projects.get(id);
+      if (!project) throw new Error("项目已不存在");
+      return project;
+    };
+    const affected = new Set<number>();
+    const affectedProjects = new Set<number>([projectId]);
+    const unique = [
+      ...new Map(requested.map(target => [projectItemPlacementKey(target), target])).values(),
+    ];
+    const project = readProject(projectId);
+    for (const target of unique) {
+      if (
+        !Number.isSafeInteger(target.itemId) ||
+        target.itemId <= 0 ||
+        !Number.isSafeInteger(target.parentId) ||
+        target.parentId < 0
+      )
+        throw new Error("移除位置无效");
+      const item = readItem(target.itemId);
+      const parent = target.parentId === 0 ? null : readItem(target.parentId);
+      if (
+        !item ||
+        !item.projects.includes(projectId) ||
+        (target.parentId === 0
+          ? !project.children.includes(item.id)
+          : !parent?.projects.includes(projectId) || !parent.children.includes(item.id))
+      ) {
+        throw new Error("项目目录已变化，请重新选择");
+      }
+      for (const id of collectProjectItemSubtreeIds(item.id, readItem)) affected.add(id);
+      for (const id of parent?.projects ?? [projectId]) affectedProjects.add(id);
+    }
+    const shadow = new ProjectItemOwnership({
+      ...this.store,
+      transaction: apply => apply(),
+      readItem,
+      readProject,
+      readProjectOrNull,
+      writeProject: next => {
+        projects.set(next.id, structuredClone(next));
+      },
+      writeDirectoryItem: next => {
+        items.set(next.id, structuredClone(next));
+        return next;
+      },
+      removeItemRow: id => {
+        const exists = readItem(id) !== null;
+        items.set(id, null);
+        return exists;
+      },
+      cleanupDeletedItem: () => undefined,
+      releaseReference: () => undefined,
+    });
+    const targets: ProjectItemRemovalTarget[] = [];
+    for (const target of unique) {
+      const item = readItem(target.itemId);
+      const children =
+        target.parentId === 0
+          ? readProject(projectId).children
+          : readItem(target.parentId)?.children;
+      if (!item || !children?.includes(item.id)) continue;
+      targets.push(target);
+      if (target.parentId === 0) shadow.removeRoot(projectId, target.itemId);
+      else shadow.removeChild(projectId, target.parentId, target.itemId);
+    }
+    const summary = (item: ProjectItem): ProjectRemovalItem => ({
+      id: item.id,
+      title: item.title,
+      contentId: item.contentId,
+      projectItemType: item.projectItemType,
+      refType: item.refType,
+      refId: item.refId,
+      projects: item.projects,
+    });
+    const removedItems: ProjectRemovalItem[] = [];
+    const retainedItems: ProjectRemovalItem[] = [];
+    for (const id of affected) {
+      const original = originalItems.get(id);
+      if (!original) continue;
+      (readItem(id) ? retainedItems : removedItems).push(summary(original));
+    }
+    const revision = createHash("sha256")
+      .update(
+        JSON.stringify({
+          targets: unique,
+          projects: [...originalProjects]
+            .sort(([a], [b]) => a - b)
+            .map(([id, p]) => [id, p?.children ?? null]),
+          items: [...originalItems]
+            .sort(([a], [b]) => a - b)
+            .map(([id, item]) =>
+              item
+                ? [
+                    id,
+                    item.createTime,
+                    item.contentId,
+                    item.projectItemType,
+                    item.whiteboardContentId,
+                    item.children,
+                    item.parents,
+                    item.projects,
+                    item.refType,
+                    item.refId,
+                  ]
+                : [id, null]
+            ),
+        })
+      )
+      .digest("hex");
+    return {
+      targets,
+      revision,
+      removedItems,
+      retainedItems,
+      affectedProjectIds: [...affectedProjects],
+    };
+  }
 
   addRoot(projectId: number, input: CreateProjectItem): [Project, ProjectItem | null] {
     return this.store.transaction(() => {
@@ -91,7 +235,7 @@ export class ProjectItemOwnership {
       this.store.writeProject(project);
       item.projects = [...new Set([...item.projects, projectId])];
       this.store.writeDirectoryItem(item);
-      this.store.updateSubtreeMembership(itemId, [], [projectId]);
+      this.updateSubtreeMembership(itemId, [], [projectId]);
       this.store.recordMount(itemId);
       return [project, item];
     });
@@ -108,7 +252,7 @@ export class ProjectItemOwnership {
       item.parents = [...new Set([...item.parents, parentId])];
       item.projects = [...new Set([...item.projects, ...parent.projects])];
       this.store.writeDirectoryItem(item);
-      this.store.updateSubtreeMembership(itemId, [], item.projects);
+      this.updateSubtreeMembership(itemId, [], item.projects);
       this.store.recordMount(itemId);
       return [parent, item];
     });
@@ -187,8 +331,76 @@ export class ProjectItemOwnership {
     return true;
   }
 
+  updateSubtreeMembership(rootItemId: number, sourceProjects: number[], targetProjects: number[]) {
+    const subtreeIds = collectProjectItemSubtreeIds(rootItemId, id => this.store.readItem(id));
+    const subtreeIdSet = new Set(subtreeIds);
+    const retainedSourceByItem = new Map<number, Set<number>>(
+      subtreeIds.map(id => [id, new Set<number>()])
+    );
+
+    subtreeIds.forEach(projectItemId => {
+      const projectItem = this.store.readItem(projectItemId);
+      if (!projectItem) return;
+      projectItem.parents
+        .filter(parentId => !subtreeIdSet.has(parentId))
+        .forEach(parentId => {
+          const parent = this.store.readItem(parentId);
+          if (!parent?.children.includes(projectItemId)) return;
+          parent.projects.forEach(projectId => {
+            retainedSourceByItem.get(projectItemId)?.add(projectId);
+          });
+        });
+      sourceProjects.forEach(sourceProjectId => {
+        const sourceProject = this.store.readProjectOrNull(sourceProjectId);
+        if (sourceProject?.children.includes(projectItemId)) {
+          retainedSourceByItem.get(projectItemId)?.add(sourceProjectId);
+        }
+      });
+    });
+
+    let changed = true;
+    while (changed) {
+      changed = false;
+      subtreeIds.forEach(projectItemId => {
+        const projectItem = this.store.readItem(projectItemId);
+        const parentRetainedProjects = retainedSourceByItem.get(projectItemId);
+        if (!projectItem || !parentRetainedProjects) return;
+        projectItem.children
+          .filter(childId => subtreeIdSet.has(childId))
+          .forEach(childId => {
+            const childRetainedProjects = retainedSourceByItem.get(childId);
+            if (!childRetainedProjects) return;
+            parentRetainedProjects.forEach(projectId => {
+              if (childRetainedProjects.has(projectId)) return;
+              childRetainedProjects.add(projectId);
+              changed = true;
+            });
+          });
+      });
+    }
+
+    subtreeIds.forEach(projectItemId => {
+      const projectItem = this.store.readItem(projectItemId);
+      if (!projectItem) return;
+      const retained = retainedSourceByItem.get(projectItemId) ?? new Set<number>();
+      const nextProjects = [
+        ...new Set([
+          ...projectItem.projects.filter(id => !sourceProjects.includes(id) || retained.has(id)),
+          ...targetProjects,
+        ]),
+      ];
+      if (JSON.stringify(nextProjects) === JSON.stringify(projectItem.projects)) {
+        return;
+      }
+      this.store.writeDirectoryItem({
+        ...projectItem,
+        projects: nextProjects,
+      });
+    });
+  }
+
   private releasePlacement(itemId: number, sourceProjects: number[]) {
-    this.store.updateSubtreeMembership(itemId, sourceProjects, []);
+    this.updateSubtreeMembership(itemId, sourceProjects, []);
     const subtreeIds = collectProjectItemSubtreeIds(itemId, this.store.readItem);
     const deleted = new Set<number>();
     for (const id of [...subtreeIds].reverse()) {

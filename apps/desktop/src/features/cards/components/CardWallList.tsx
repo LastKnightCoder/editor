@@ -11,17 +11,19 @@
 import { useCardsI18n } from "../i18n";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowUp, Pin } from "lucide-react";
+import { ArrowUp, Maximize2, MoreHorizontal, Pin } from "lucide-react";
 import type { ICard } from "@/types";
 import { ContentPreview } from "@/components/ContentPreview";
 import { cn, useEdgeFade, IconButton, Tag } from "@tau/ui";
+import { SelectionCheckbox } from "@/features/shared/list/BatchControls";
+import { useListI18n } from "@/features/shared/list/i18n";
 import { bucketByTimeGroups } from "../queries";
+import { CardActionMenu } from "./CardActionMenu";
 import { CardItemView } from "./CardItemView";
 import { FadeWhenOverflow } from "./FadeWhenOverflow";
 import { useScrollTopOnChange } from "@/hooks/useScrollTopOnChange";
-import type { CardItemActions } from "../types";
+import type { CardItemActions, CardSelection, CardTimeGroupKey } from "../types";
 import { formatListDate } from "@/features/shared/list/format";
-import type { CardTimeGroupKey } from "../types";
 import { cardMorphKey } from "../morph";
 
 const MIN_CARD_WIDTH = 288;
@@ -32,15 +34,16 @@ const FEATURED_ESTIMATE = 150;
 const CARD_ESTIMATE = 170;
 
 type WallRow =
-  | { kind: "search-head"; count: number }
-  | { kind: "pin-head"; count: number }
+  | { kind: "search-head"; count: number; ids: number[] }
+  | { kind: "pin-head"; count: number; ids: number[] }
   | { kind: "featured"; cards: ICard[] }
-  | { kind: "group-head"; group: CardTimeGroupKey; count: number }
+  | { kind: "group-head"; group: CardTimeGroupKey; count: number; ids: number[] }
   | { kind: "cards"; cards: ICard[] };
 
 export interface CardWallListProps {
   cards: ICard[];
   actions: CardItemActions;
+  selection?: CardSelection;
   resetScrollKey?: string;
   /** 搜索态：按相关性平铺展示，不拆置顶与时间分组 */
   flat?: boolean;
@@ -51,6 +54,7 @@ export interface CardWallListProps {
 export function CardWallList({
   cards,
   actions,
+  selection,
   resetScrollKey,
   flat = false,
   searchQuery,
@@ -100,7 +104,7 @@ export function CardWallList({
     const list: WallRow[] = [];
     if (flat) {
       if (cards.length > 0) {
-        list.push({ kind: "search-head", count: cards.length });
+        list.push({ kind: "search-head", count: cards.length, ids: cards.map(c => c.id) });
         for (let i = 0; i < cards.length; i += cols) {
           list.push({ kind: "cards", cards: cards.slice(i, i + cols) });
         }
@@ -109,13 +113,18 @@ export function CardWallList({
     }
     const tops = cards.filter(card => card.isTop);
     if (tops.length > 0) {
-      list.push({ kind: "pin-head", count: tops.length });
+      list.push({ kind: "pin-head", count: tops.length, ids: tops.map(c => c.id) });
       for (let i = 0; i < tops.length; i += featuredCols) {
         list.push({ kind: "featured", cards: tops.slice(i, i + featuredCols) });
       }
     }
     for (const group of bucketByTimeGroups(cards)) {
-      list.push({ kind: "group-head", group: group.key, count: group.cards.length });
+      list.push({
+        kind: "group-head",
+        group: group.key,
+        count: group.cards.length,
+        ids: group.cards.map(c => c.id),
+      });
       for (let i = 0; i < group.cards.length; i += cols) {
         list.push({ kind: "cards", cards: group.cards.slice(i, i + cols) });
       }
@@ -177,6 +186,8 @@ export function CardWallList({
                       first={item.index === 0}
                       label={t("group.searchResults")}
                       count={row.count}
+                      ids={row.ids}
+                      selection={selection}
                     />
                   )}
                   {row.kind === "pin-head" && (
@@ -184,6 +195,8 @@ export function CardWallList({
                       first={item.index === 0}
                       label={t("group.pinned")}
                       count={row.count}
+                      ids={row.ids}
+                      selection={selection}
                     />
                   )}
                   {row.kind === "group-head" && (
@@ -191,6 +204,8 @@ export function CardWallList({
                       first={item.index === 0}
                       label={t(`group.${row.group}`)}
                       count={row.count}
+                      ids={row.ids}
+                      selection={selection}
                     />
                   )}
                   {row.kind === "featured" && (
@@ -205,6 +220,7 @@ export function CardWallList({
                           key={card.id}
                           card={card}
                           actions={actions}
+                          selection={selection}
                           previewMaxHeight={featuredMaxH}
                         />
                       ))}
@@ -220,6 +236,7 @@ export function CardWallList({
                           key={card.id}
                           card={card}
                           actions={actions}
+                          selection={selection}
                           previewMaxHeight={previewMaxH}
                           highlight={searchQuery}
                           matchSnippet={matchSnippets?.get(card.id)}
@@ -253,20 +270,38 @@ export function CardWallList({
 function SectionHead({
   label,
   count,
+  ids,
+  selection,
   first = false,
 }: {
   label: string;
   count: number;
+  ids: readonly number[];
+  selection?: CardSelection;
   first?: boolean;
 }) {
   const { t, locale } = useCardsI18n();
+  const { t: tList } = useListI18n();
+  const showGroupToggle = Boolean(
+    selection?.selecting && selection.onToggleGroup && ids.length > 0
+  );
+  const allInGroup = showGroupToggle && ids.every(id => selection?.selected.has(id));
   return (
-    <header className={cn("flex items-baseline gap-2 pb-2", first ? "pt-2" : "pt-4")}>
+    <header className={cn("flex items-center gap-2 pb-2", first ? "pt-2" : "pt-4")}>
       <b className="text-ink-2 text-[13px] font-semibold">{label}</b>
       <span className="text-ink-3 text-[11px] tabular-nums">
         {t("meta.cards", { count, amount: count.toLocaleString(locale) })}
       </span>
-      <span className="bg-line-1 ml-1 h-px flex-1 self-center" />
+      <span className="bg-line-1 ml-1 h-px flex-1" />
+      {showGroupToggle && (
+        <button
+          type="button"
+          onClick={() => selection?.onToggleGroup?.(ids)}
+          className="text-accent-text hover:bg-accent-soft rounded-[6px] px-2 py-0.5 text-[11.5px] font-medium transition-colors"
+        >
+          {tList(allInGroup ? "batch.deselectGroup" : "batch.selectGroup")}
+        </button>
+      )}
     </header>
   );
 }
@@ -275,33 +310,81 @@ function SectionHead({
 function FeaturedCard({
   card,
   actions,
+  selection,
   previewMaxHeight,
 }: {
   card: ICard;
   actions: CardItemActions;
+  selection?: CardSelection;
   previewMaxHeight: number;
 }) {
   const { t, locale } = useCardsI18n();
+  const selecting = Boolean(selection?.selecting);
+  const selected = Boolean(selection?.selected.has(card.id));
   return (
     <article
       tabIndex={0}
+      aria-selected={selecting ? selected : undefined}
       data-morph-key={cardMorphKey(card.id)}
       onPointerEnter={() => actions.onPrefetch?.(card)}
-      onClick={() => actions.onOpen(card)}
+      onClick={e => {
+        if (selection && (selecting || e.metaKey || e.ctrlKey || e.shiftKey)) {
+          e.preventDefault();
+          selection.onToggle(card.id, e.shiftKey);
+          return;
+        }
+        actions.onOpen(card);
+      }}
       className={cn(
         "bg-surface border-line-1 ease-tau-out group relative flex cursor-pointer overflow-hidden rounded-[var(--tau-radius-lg)] border py-4 pl-[18px] pr-5",
-        "hover:border-line-2 transition-[border-color] duration-200"
+        "transition-[border-color,background-color] duration-200",
+        selected ? "border-accent bg-selected" : "hover:border-line-2"
       )}
     >
       <span className="absolute inset-y-0 left-0 w-1" style={{ background: "var(--tau-accent)" }} />
-      <span
-        className="bg-accent-soft text-accent absolute top-3 right-3.5 grid size-[22px] place-items-center rounded-full"
-        title={t("pinned")}
-      >
-        <Pin className="size-3" strokeWidth={1.75} />
-      </span>
+      {selecting ? (
+        <div
+          className="absolute top-2.5 right-3 z-[2]"
+          onClick={e => {
+            e.stopPropagation();
+            selection?.onToggle(card.id, e.shiftKey);
+          }}
+        >
+          <SelectionCheckbox checked={selected} />
+        </div>
+      ) : (
+        <>
+          <span
+            className="bg-accent-soft text-accent absolute top-3 right-3.5 grid size-[22px] place-items-center rounded-full transition-opacity duration-150 group-focus-within:opacity-0 group-hover:opacity-0 has-[[aria-expanded=true]]:opacity-0"
+            title={t("pinned")}
+          >
+            <Pin className="size-3" strokeWidth={1.75} />
+          </span>
+          <div
+            className="bg-surface absolute top-2.5 right-3 z-[2] flex gap-0.5 rounded-[8px] opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100"
+            onClick={e => e.stopPropagation()}
+          >
+            <IconButton
+              title={t("action.detail")}
+              className="size-[22px] rounded-[7px]"
+              onClick={() => actions.onOpenDetail(card)}
+            >
+              <Maximize2 className="size-[13px]" strokeWidth={1.75} />
+            </IconButton>
+            <CardActionMenu
+              card={card}
+              actions={actions}
+              trigger={
+                <IconButton title={t("action.more")} className="size-[22px] rounded-[7px]">
+                  <MoreHorizontal className="size-[13px]" strokeWidth={1.75} />
+                </IconButton>
+              }
+            />
+          </div>
+        </>
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden pr-7">
           <FadeWhenOverflow style={{ maxHeight: previewMaxHeight }}>
             <ContentPreview content={card.content} />
           </FadeWhenOverflow>

@@ -91,5 +91,14 @@
   "meta.words_other": "{{amount}} characters",
   "loaded_one": "All loaded · {{amount}} article",
   "loaded_other": "All loaded · {{amount}} articles",
-  "cover.imageType": "Image"
+  "cover.imageType": "Image",
+  "batch.selected": "{{count}} selected",
+  "batch.summaryWords": "· {{words}} chars",
+  "batch.summaryPinned": "· {{count}} pinned",
+  "batch.summaryLoadedScope": "· {{loaded}} of {{total}} loaded (select all covers loaded only)",
+  "batch.selectAllLoadedToast": "Selected all {{loaded}} loaded articles ({{unloaded}} unloaded not affected)",
+  "batch.deleteTitle": "Delete {{count}} articles",
+  "batch.impactMain": "{{count}} articles ({{words}} chars total) will be permanently deleted and cannot be recovered",
+  "batch.impactPinned": "Includes {{count}} pinned article(s)",
+  "batch.deleted": "Deleted {{count}} articles"
 }

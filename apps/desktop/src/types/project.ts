@@ -93,6 +93,25 @@ export interface ProjectItemMetadataPatch {
   tags?: string[];
 }
 
+export interface ProjectItemRemovalTarget {
+  /** 0 表示当前项目根目录，其他值表示真实父条目。 */
+  parentId: number;
+  itemId: number;
+}
+
+export type ProjectRemovalItem = Pick<
+  ProjectTreeItem,
+  "id" | "title" | "contentId" | "projectItemType" | "refType" | "refId" | "projects"
+>;
+
+export interface ProjectItemRemovalImpact {
+  targets: ProjectItemRemovalTarget[];
+  revision: string;
+  removedItems: ProjectRemovalItem[];
+  retainedItems: ProjectRemovalItem[];
+  affectedProjectIds: number[];
+}
+
 export interface ProjectDocumentPosition {
   projectId: number;
   /** 0 表示项目根目录。 */

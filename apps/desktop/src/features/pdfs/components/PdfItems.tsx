@@ -1,6 +1,6 @@
 /**
  * PDF 列表条目：封面格、「最近打开」续读卡、列表排布（行式，点列头排序），以及共用的操作菜单。
- * 多选：悬停露出左上角勾选框；⌘/Ctrl 或 Shift 点击、已在多选中时点击都只切换勾选，不打开。
+ * 多选：常态零占位（无勾选框与空列）；显式进入或 ⌘/Ctrl、Shift 点选后切入多选态，封面右上角与列表左侧显示无白底勾选框。
  */
 
 import { pdfText, pdfValue, pdfFormat, usePdfI18n } from "../i18n";
@@ -16,13 +16,16 @@ import {
   FolderSearch,
   Info,
   Link2,
+  ListChecks,
   MoreHorizontal,
   Sparkles,
   Tag as TagIcon,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
-import { Checkbox, IconButton, Menu, cn } from "@tau/ui";
+import { IconButton, Menu, cn } from "@tau/ui";
+import { SelectionCheckbox } from "@/features/shared/list/BatchControls";
+import { useListI18n } from "@/features/shared/list/i18n";
 import type { PdfReadingStatus } from "@/types";
 import {
   tagLeaf,
@@ -49,11 +52,17 @@ export interface PdfItemActions {
   onCopyBibtex(entry: PdfEntry): void;
 }
 
-/** 多选：selected 为当前勾选集合；onToggle 收到点击事件以便区分 Shift 区间 */
+/** 多选：selecting 控制常态零占位与多选态切换；onToggle 接收事件以区分 Shift 区间 */
 export interface PdfSelection {
+  selecting?: boolean;
   selected: ReadonlySet<number>;
-  onToggle(entry: PdfEntry, event: MouseEvent): void;
+  onToggle(entry: PdfEntry, event: Pick<MouseEvent, "shiftKey">): void;
+  onEnterWith?(entry: PdfEntry): void;
+  onToggleAll?(): void;
 }
+
+const isSelectingMode = (selection: PdfSelection) =>
+  Boolean(selection.selecting || selection.selected.size > 0);
 
 const MANUAL_STATUSES = ["unread", "reading", "done"] as const;
 
@@ -62,7 +71,12 @@ function MenuIcon({ icon: Icon }: { icon: LucideIcon }) {
 }
 
 /** 菜单项按渲染函数直接返回 Menu 子项（组件库按声明树解析键盘导航） */
-function menuItems(entry: PdfEntry, actions: PdfItemActions, onOpenTags: () => void) {
+function menuItems(
+  entry: PdfEntry,
+  actions: PdfItemActions,
+  onOpenTags: () => void,
+  multiSelect?: { label: string; onSelect(): void }
+) {
   const archived = entry.status === "archived";
   return (
     <>
@@ -130,6 +144,11 @@ function menuItems(entry: PdfEntry, actions: PdfItemActions, onOpenTags: () => v
       <Menu.Item icon={<MenuIcon icon={Copy} />} onSelect={() => actions.onCopyBibtex(entry)}>
         {pdfText("bib.copy")}
       </Menu.Item>
+      {multiSelect && (
+        <Menu.Item icon={<MenuIcon icon={ListChecks} />} onSelect={multiSelect.onSelect}>
+          {multiSelect.label}
+        </Menu.Item>
+      )}
       <Menu.Separator />
       <Menu.Item danger icon={<MenuIcon icon={Trash2} />} onSelect={() => actions.onDelete(entry)}>
         {pdfText("action.delete")}
@@ -142,14 +161,17 @@ function MoreMenu({
   entry,
   actions,
   tree,
+  onMultiSelect,
   className,
 }: {
   entry: PdfEntry;
   actions: PdfItemActions;
   tree: PdfTagNode[];
+  onMultiSelect?: () => void;
   className?: string;
 }) {
   usePdfI18n();
+  const { t: tList } = useListI18n();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [tagsOpen, setTagsOpen] = useState(false);
 
@@ -167,7 +189,12 @@ function MoreMenu({
           </IconButton>
         }
       >
-        {menuItems(entry, actions, () => setTagsOpen(true))}
+        {menuItems(
+          entry,
+          actions,
+          () => setTagsOpen(true),
+          onMultiSelect ? { label: tList("batch.multiSelect"), onSelect: onMultiSelect } : undefined
+        )}
       </Menu>
       <PdfTagPicker
         anchor={anchor}
@@ -189,41 +216,13 @@ function activate(
   selection: PdfSelection,
   event: MouseEvent
 ) {
-  if (selection.selected.size > 0 || event.metaKey || event.ctrlKey || event.shiftKey) {
+  if (isSelectingMode(selection) || event.metaKey || event.ctrlKey || event.shiftKey) {
+    event.preventDefault();
     selection.onToggle(entry, event);
     return;
   }
   if (entry.fileMissing) actions.onRelocate(entry);
   else actions.onOpen(entry);
-}
-
-function SelectBox({
-  entry,
-  selection,
-  className,
-}: {
-  entry: PdfEntry;
-  selection: PdfSelection;
-  className?: string;
-}) {
-  const checked = selection.selected.has(entry.id);
-  return (
-    <span
-      className={className}
-      onClick={e => {
-        e.stopPropagation();
-        e.preventDefault();
-        selection.onToggle(entry, e);
-      }}
-    >
-      <Checkbox
-        checked={checked}
-        readOnly
-        tabIndex={-1}
-        aria-label={pdfText("select.item", { title: entry.title })}
-      />
-    </span>
-  );
 }
 
 const progress = (entry: PdfEntry) =>
@@ -255,9 +254,6 @@ export function Meta({ entry }: { entry: PdfEntry }) {
   );
 }
 
-const SELECT_REVEAL =
-  "ease-tau-out opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100";
-
 export function CoverTile({
   entry,
   actions,
@@ -271,7 +267,7 @@ export function CoverTile({
 }) {
   usePdfI18n();
   const selected = selection.selected.has(entry.id);
-  const selecting = selection.selected.size > 0;
+  const selecting = isSelectingMode(selection);
 
   return (
     <article
@@ -279,7 +275,11 @@ export function CoverTile({
       aria-selected={selecting ? selected : undefined}
       onClick={e => activate(entry, actions, selection, e)}
       onKeyDown={e => {
-        if (e.key === "Enter" && e.target === e.currentTarget) actions.onOpen(entry);
+        if (e.key === "Enter" && e.target === e.currentTarget) {
+          if (selecting) selection.onToggle(entry, { shiftKey: false });
+          else if (entry.fileMissing) actions.onRelocate(entry);
+          else actions.onOpen(entry);
+        }
       }}
       className="group relative min-w-0 cursor-pointer outline-none"
     >
@@ -287,22 +287,26 @@ export function CoverTile({
         entry={entry}
         className={cn(
           "ease-tau-out group-hover:shadow-lift w-full transition-shadow duration-150 group-focus-visible:shadow-[var(--tau-focus-ring)]",
-          selected && "shadow-[var(--tau-focus-ring)]"
+          selected && "shadow-[0_0_0_2px_var(--tau-accent),var(--tau-shadow-card)]"
         )}
       />
-      <SelectBox
-        entry={entry}
-        selection={selection}
-        className={cn(
-          "bg-surface/90 absolute top-1.5 left-1.5 z-[1] rounded-[7px]",
-          selecting || selected ? "opacity-100" : SELECT_REVEAL
-        )}
-      />
-      {!selecting && (
+      {selecting ? (
+        <SelectionCheckbox
+          checked={selected}
+          onCover
+          label={pdfText("select.item", { title: entry.title })}
+          onClick={e => {
+            e.stopPropagation();
+            selection.onToggle(entry, e);
+          }}
+          className="absolute top-1.5 right-1.5 z-[1]"
+        />
+      ) : (
         <MoreMenu
           entry={entry}
           actions={actions}
           tree={tree}
+          onMultiSelect={selection.onEnterWith ? () => selection.onEnterWith?.(entry) : undefined}
           className="ease-tau-out absolute top-2 right-2 z-[1] opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100"
         />
       )}
@@ -361,6 +365,8 @@ function ProgressBar({ percent, className }: { percent: number; className?: stri
 }
 
 const LIST_COLS =
+  "grid grid-cols-[minmax(220px,2.6fr)_minmax(120px,1.2fr)_96px_56px_40px_minmax(72px,0.8fr)_28px] items-center gap-3";
+const LIST_COLS_SELECT =
   "grid grid-cols-[24px_minmax(220px,2.6fr)_minmax(120px,1.2fr)_96px_56px_40px_minmax(72px,0.8fr)_28px] items-center gap-3";
 
 const INDEX_DOT: Record<PdfIndexState, string> = {
@@ -386,6 +392,11 @@ export function PdfList({
   tree: PdfTagNode[];
 }) {
   usePdfI18n();
+  const selecting = isSelectingMode(selection);
+  const colsClass = selecting ? LIST_COLS_SELECT : LIST_COLS;
+  const allSelected =
+    selecting && entries.length > 0 && entries.every(entry => selection.selected.has(entry.id));
+  const someSelected = selecting && entries.some(entry => selection.selected.has(entry.id));
 
   const head = (key: PdfSort, label: string) => (
     <button
@@ -402,8 +413,20 @@ export function PdfList({
   );
   return (
     <div className="-mx-3">
-      <div className={cn(LIST_COLS, "text-tau-sm text-ink-3 px-3 py-2")}>
-        <span />
+      <div
+        className={cn(
+          colsClass,
+          "bg-surface text-tau-sm text-ink-3 sticky top-0 z-[2] h-8 px-3 shadow-[0_1px_0_var(--tau-line-2)]"
+        )}
+      >
+        {selecting && (
+          <SelectionCheckbox
+            checked={allSelected}
+            indeterminate={!allSelected && someSelected}
+            onClick={() => selection.onToggleAll?.()}
+            className="-ml-1"
+          />
+        )}
         {head("name", pdfText("field.title"))}
         <span>{pdfText("field.tags")}</span>
         <span>{pdfText("field.status")}</span>
@@ -412,9 +435,12 @@ export function PdfList({
         {head("opened", pdfText("sort.opened"))}
         <span />
       </div>
-      {entries.map(entry => (
-        <Row key={entry.id} entry={entry} actions={actions} selection={selection} tree={tree} />
-      ))}
+      {/* 行间保留 5px 留白，避免连续选中行底色粘连 */}
+      <div className="mt-1.5 flex flex-col gap-[5px]">
+        {entries.map(entry => (
+          <Row key={entry.id} entry={entry} actions={actions} selection={selection} tree={tree} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -432,31 +458,65 @@ function Row({
 }) {
   usePdfI18n();
   const selected = selection.selected.has(entry.id);
-  const selecting = selection.selected.size > 0;
+  const selecting = isSelectingMode(selection);
   const sub = [entry.author, entry.year, entry.venue].filter(Boolean).join(" · ");
 
   const cell = (children: ReactNode) => (
     <span className="text-tau-sm text-ink-2 truncate tabular-nums">{children}</span>
   );
+  const tagPills = (
+    <>
+      {entry.tags.slice(0, 2).map(tag => (
+        <span
+          key={tag}
+          title={tag}
+          className={cn(
+            "text-tau-micro max-w-[96px] shrink truncate rounded-full px-2 py-px font-medium",
+            tagTone(tag)
+          )}
+        >
+          {tagLeaf(tag)}
+        </span>
+      ))}
+      {entry.tags.length > 2 && (
+        <span className="text-tau-micro text-ink-3 shrink-0 tabular-nums">
+          +{pdfValue(entry.tags.length - 2)}
+        </span>
+      )}
+    </>
+  );
+
   return (
     <div
       tabIndex={0}
       aria-selected={selecting ? selected : undefined}
       onClick={e => activate(entry, actions, selection, e)}
       onKeyDown={e => {
-        if (e.key === "Enter" && e.target === e.currentTarget) actions.onOpen(entry);
+        if (e.key === "Enter" && e.target === e.currentTarget) {
+          if (selecting) selection.onToggle(entry, { shiftKey: false });
+          else if (entry.fileMissing) actions.onRelocate(entry);
+          else actions.onOpen(entry);
+        }
       }}
       className={cn(
-        LIST_COLS,
-        "group w-full cursor-pointer rounded-[var(--tau-radius-md)] px-3 py-2 outline-none focus-visible:shadow-[var(--tau-focus-ring)]",
-        selected ? "bg-selected" : "hover:bg-hover"
+        selecting ? LIST_COLS_SELECT : LIST_COLS,
+        "group w-full cursor-pointer rounded-[var(--tau-radius-md)] px-3 py-2 outline-none transition-[background-color,box-shadow] duration-150 focus-visible:shadow-[var(--tau-focus-ring)]",
+        selected
+          ? "bg-selected shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--tau-accent)_22%,transparent)]"
+          : "hover:bg-hover"
       )}
     >
-      <SelectBox
-        entry={entry}
-        selection={selection}
-        className={cn("-ml-1", selecting || selected ? "opacity-100" : SELECT_REVEAL)}
-      />
+      {selecting && (
+        <SelectionCheckbox
+          checked={selected}
+          label={pdfText("select.item", { title: entry.title })}
+          onClick={e => {
+            e.stopPropagation();
+            selection.onToggle(entry, e);
+          }}
+          className="-ml-1"
+        />
+      )}
       <span className="flex min-w-0 items-center gap-3">
         <PdfCover entry={entry} bare className="w-[28px] rounded-[2px]" />
         <span className="flex min-w-0 flex-col">
@@ -472,43 +532,31 @@ function Row({
           </span>
         </span>
       </span>
-      <span className="min-w-0" onClick={e => e.stopPropagation()}>
-        <PdfTagPicker
-          entries={[entry]}
-          tree={tree}
-          onToggle={(tag, add) => actions.onToggleTag(entry, tag, add)}
-          trigger={
-            <button
-              type="button"
-              aria-label={pdfText("tags.edit")}
-              className="hover:bg-hover flex h-7 max-w-full min-w-0 items-center gap-1 rounded-[7px] px-1 text-left"
-            >
-              {entry.tags.slice(0, 2).map(tag => (
-                <span
-                  key={tag}
-                  title={tag}
-                  className={cn(
-                    "text-tau-micro max-w-[96px] shrink truncate rounded-full px-2 py-px font-medium",
-                    tagTone(tag)
-                  )}
-                >
-                  {tagLeaf(tag)}
-                </span>
-              ))}
-              {entry.tags.length > 2 && (
-                <span className="text-tau-micro text-ink-3 shrink-0 tabular-nums">
-                  +{pdfValue(entry.tags.length - 2)}
-                </span>
-              )}
-              {entry.tags.length === 0 && (
-                <span className="text-tau-sm text-ink-3 opacity-0 group-hover:opacity-100">
-                  {pdfText("tags.add")}
-                </span>
-              )}
-            </button>
-          }
-        />
-      </span>
+      {selecting ? (
+        <span className="flex h-7 max-w-full min-w-0 items-center gap-1 px-1">{tagPills}</span>
+      ) : (
+        <span className="min-w-0" onClick={e => e.stopPropagation()}>
+          <PdfTagPicker
+            entries={[entry]}
+            tree={tree}
+            onToggle={(tag, add) => actions.onToggleTag(entry, tag, add)}
+            trigger={
+              <button
+                type="button"
+                aria-label={pdfText("tags.edit")}
+                className="hover:bg-hover flex h-7 max-w-full min-w-0 items-center gap-1 rounded-[7px] px-1 text-left"
+              >
+                {tagPills}
+                {entry.tags.length === 0 && (
+                  <span className="text-tau-sm text-ink-3 opacity-0 group-hover:opacity-100">
+                    {pdfText("tags.add")}
+                  </span>
+                )}
+              </button>
+            }
+          />
+        </span>
+      )}
       <StatusCell entry={entry} />
       {cell(entry.annotationCount || "—")}
       <span
@@ -522,6 +570,7 @@ function Row({
           entry={entry}
           actions={actions}
           tree={tree}
+          onMultiSelect={selection.onEnterWith ? () => selection.onEnterWith?.(entry) : undefined}
           className="ease-tau-out opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100"
         />
       ) : (

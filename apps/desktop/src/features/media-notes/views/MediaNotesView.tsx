@@ -1,10 +1,21 @@
 import { useMediaNoteI18n } from "@/components/MediaNote/i18n";
 import { mediaNoteT } from "@/components/MediaNote/binding";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocalStorageState } from "ahooks";
-import { Clapperboard, LayoutGrid, List, Mic, Plus, Search, Sparkles } from "lucide-react";
+import {
+  Clapperboard,
+  LayoutGrid,
+  List,
+  ListChecks,
+  Mic,
+  Plus,
+  Search,
+  Sparkles,
+} from "lucide-react";
 import { Button, Input, Loading, Popover, Select, cn, toast } from "@tau/ui";
 import { usePageParams } from "@/page/PageProvider";
+import { useListI18n } from "@/features/shared/list/i18n";
+import { useBatchSelection } from "@/features/shared/list/useBatchSelection";
 import { openPage } from "@/services/page-navigation";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { useAudioProviders } from "@/hooks/useAudioProviders";
@@ -59,6 +70,7 @@ const SORT_OPTIONS = (): Array<{ value: MediaSortBy; label: string }> => [
 
 export function MediaNotesView() {
   const { locale } = useMediaNoteI18n();
+  const { t: tList } = useListI18n();
   const params = usePageParams<{ id?: string }>();
   const activeTag = params.id ?? "";
   const activeDb = useSettingStore(s => s.setting.database.active);
@@ -118,9 +130,6 @@ export function MediaNotesView() {
     sort: DEFAULT_MEDIA_FILTER.sort,
   });
 
-  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
-  const [lastSelectedKey, setLastSelectedKey] = useState<string | null>(null);
-
   // 弹窗与按需锚定浮层态
   const [addOpen, setAddOpen] = useState(false);
   const [infoTarget, setInfoTarget] = useState<MediaNoteEntry | null>(null);
@@ -129,7 +138,6 @@ export function MediaNotesView() {
   const [transcribeTargets, setTranscribeTargets] = useState<MediaNoteEntry[]>([]);
   useEffect(() => {
     setTranscribeTargets([]);
-    setSelectedKeys(new Set());
   }, [activeDb, connectionId]);
   const [singleTagTarget, setSingleTagTarget] = useState<{
     entry: MediaNoteEntry;
@@ -144,6 +152,22 @@ export function MediaNotesView() {
     () => filterAndSortMediaNotes(items, fullFilter),
     [items, fullFilter]
   );
+  const visibleKeys = useMemo(() => visibleItems.map(i => i.key), [visibleItems]);
+  const selectedEntriesRef = useRef<MediaNoteEntry[]>([]);
+  const batchSelection = useBatchSelection(visibleKeys, {
+    scopeKey: `${activeDb}:${connectionId}`,
+    shortcutsEnabled:
+      !addOpen &&
+      !infoTarget &&
+      deleteTargets.length === 0 &&
+      linkTargets.length === 0 &&
+      transcribeTargets.length === 0 &&
+      !singleTagTarget,
+    onRequestDelete: () => {
+      if (selectedEntriesRef.current.length > 0) setDeleteTargets(selectedEntriesRef.current);
+    },
+  });
+
   const statusCounts = useMemo(() => {
     const scoped = activeTag ? items.filter(i => matchesTagPrefix(i.tags, activeTag)) : items;
     return countMediaStatuses(scoped);
@@ -155,46 +179,17 @@ export function MediaNotesView() {
       filter.status === "all" &&
       filter.kind === "all" &&
       !filter.onlyNoNotes &&
-      !filter.query.trim() &&
-      selectedKeys.size === 0;
+      !filter.query.trim();
     return isOverview ? pickContinueItems(items, 3) : [];
-  }, [items, activeTag, filter, selectedKeys.size]);
-
-  // 切换标签或列表缩水时清理不存在的勾选
-  useEffect(() => {
-    setSelectedKeys(prev => {
-      if (prev.size === 0) return prev;
-      const valid = new Set(visibleItems.map(i => i.key));
-      const next = new Set(Array.from(prev).filter(k => valid.has(k)));
-      return next.size === prev.size ? prev : next;
-    });
-  }, [visibleItems]);
+  }, [items, activeTag, filter]);
 
   const selectedEntries = useMemo(
-    () => visibleItems.filter(i => selectedKeys.has(i.key)),
-    [visibleItems, selectedKeys]
+    () => visibleItems.filter(i => batchSelection.selected.has(i.key)),
+    [visibleItems, batchSelection.selected]
   );
-
-  // 快捷键：⌘A 全选当前，Esc 清空勾选
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const typing =
-        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
-      if (e.key === "Escape" && selectedKeys.size > 0) {
-        setSelectedKeys(new Set());
-        return;
-      }
-      if (!typing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
-        if (visibleItems.length > 0) {
-          e.preventDefault();
-          setSelectedKeys(new Set(visibleItems.map(i => i.key)));
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visibleItems, selectedKeys.size]);
+  selectedEntriesRef.current = selectedEntries;
+  const allVisibleSelected =
+    visibleItems.length > 0 && visibleItems.every(i => batchSelection.selected.has(i.key));
 
   const openEntryDetail = useCallback((entry: MediaNoteEntry) => {
     if (entry.kind === "video") {
@@ -214,37 +209,7 @@ export function MediaNotesView() {
     }
   }, []);
 
-  const handleToggleSelect = useCallback(
-    (key: string, shiftKey: boolean) => {
-      setSelectedKeys(prev => {
-        const next = new Set(prev);
-        if (shiftKey && lastSelectedKey) {
-          const keys = visibleItems.map(i => i.key);
-          const a = keys.indexOf(lastSelectedKey);
-          const b = keys.indexOf(key);
-          if (a >= 0 && b >= 0) {
-            for (const k of keys.slice(Math.min(a, b), Math.max(a, b) + 1)) {
-              next.add(k);
-            }
-            return next;
-          }
-        }
-        if (next.has(key)) next.delete(key);
-        else next.add(key);
-        return next;
-      });
-      setLastSelectedKey(key);
-    },
-    [lastSelectedKey, visibleItems]
-  );
-
-  const handleToggleAll = useCallback(() => {
-    setSelectedKeys(prev => {
-      const allSelected = visibleItems.length > 0 && visibleItems.every(i => prev.has(i.key));
-      return allSelected ? new Set() : new Set(visibleItems.map(i => i.key));
-    });
-  }, [visibleItems]);
-
+  const { clear: clearSelection } = batchSelection;
   const handleStatusChange = useCallback(
     async (targets: MediaNoteEntry[], status: MediaWatchStatus | "unarchive") => {
       if (targets.length === 0) return;
@@ -257,7 +222,7 @@ export function MediaNotesView() {
           refs: snapshot.map(s => s.ref),
           watchStatus: status,
         });
-        setSelectedKeys(new Set());
+        clearSelection();
         const msg =
           status === "unarchive"
             ? mediaNoteT("library.status.batchUnarchived", { value1: targets.length })
@@ -279,7 +244,7 @@ export function MediaNotesView() {
         toast.error(mediaNoteT("library.status.failed"));
       }
     },
-    [mutations]
+    [mutations, clearSelection]
   );
 
   const handleStartRecording = useCallback(
@@ -402,6 +367,20 @@ export function MediaNotesView() {
               </div>
             </Popover>
           )}
+          {items.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={ListChecks}
+              onClick={batchSelection.toggleMode}
+              className={cn(
+                "shrink-0 whitespace-nowrap",
+                batchSelection.selecting && "bg-selected text-accent-text hover:bg-selected"
+              )}
+            >
+              {tList("batch.toggle")}
+            </Button>
+          )}
           <Button size="sm" onClick={() => void handleStartRecording()}>
             <Mic className="size-3.5" />
             {mediaNoteT("library.recording.immediate")}
@@ -413,144 +392,144 @@ export function MediaNotesView() {
         </div>
       </header>
 
-      {/* 筛选栏 / 原地切换批量栏 */}
-      <div className="border-line-1 flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b px-6 pb-3">
-        {selectedEntries.length > 0 ? (
-          <MediaBatchBar
-            selectedEntries={selectedEntries}
-            totalVisible={visibleItems.length}
-            tree={tree}
-            onClear={() => setSelectedKeys(new Set())}
-            onSelectAll={handleToggleAll}
-            onToggleTag={(tag, add) => {
-              void mutations
-                .batchUpdate({
-                  refs: selectedEntries.map(e => ({ kind: e.kind, id: e.id })),
-                  ...(add ? { addTags: [tag] } : { removeTags: [tag] }),
-                })
-                .then(() =>
-                  toast.success(
-                    mediaNoteT("library.tags.updated", {
-                      value1: add
-                        ? mediaNoteT("library.add.action")
-                        : mediaNoteT("library.tags.remove"),
-                      value2: tag,
-                    })
-                  )
-                );
-            }}
-            onChangeStatus={st => void handleStatusChange(selectedEntries, st)}
-            onTranscribe={() => setTranscribeTargets(selectedEntries)}
-            onLinkProject={() => setLinkTargets(selectedEntries)}
-            onDelete={() => setDeleteTargets(selectedEntries)}
-          />
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="border-line-1 bg-surface rounded-tau-sm inline-flex border p-0.5">
-                {KIND_TABS().map(tab => (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setFilter(prev => ({ ...prev, kind: tab.key }))}
-                    className={cn(
-                      "h-6 cursor-pointer rounded-[6px] px-2.5 text-xs transition-colors",
-                      filter.kind === tab.key
-                        ? "bg-selected text-accent-text font-medium"
-                        : "text-ink-2 hover:text-ink-1"
-                    )}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              {STATUS_CHIPS().map(chip => (
+      {/* 筛选栏 + 下方原位展开批量栏 */}
+      <div className="border-line-1 flex shrink-0 flex-col border-b px-6 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="border-line-1 bg-surface rounded-tau-sm inline-flex border p-0.5">
+              {KIND_TABS().map(tab => (
                 <button
-                  key={chip.key}
+                  key={tab.key}
                   type="button"
-                  onClick={() => setFilter(prev => ({ ...prev, status: chip.key }))}
+                  onClick={() => setFilter(prev => ({ ...prev, kind: tab.key }))}
                   className={cn(
-                    "inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
-                    filter.status === chip.key
-                      ? "bg-accent-soft text-accent-text font-medium"
-                      : "text-ink-2 hover:bg-hover hover:text-ink-1"
+                    "h-6 cursor-pointer rounded-[6px] px-2.5 text-xs transition-colors",
+                    filter.kind === tab.key
+                      ? "bg-selected text-accent-text font-medium"
+                      : "text-ink-2 hover:text-ink-1"
                   )}
                 >
-                  <span>{chip.label}</span>
-                  <span className="text-[11px] tabular-nums opacity-75">
-                    {statusCounts[chip.key]}
-                  </span>
+                  {tab.label}
                 </button>
               ))}
+            </div>
 
+            {STATUS_CHIPS().map(chip => (
               <button
+                key={chip.key}
                 type="button"
-                onClick={() => setFilter(prev => ({ ...prev, onlyNoNotes: !prev.onlyNoNotes }))}
+                onClick={() => setFilter(prev => ({ ...prev, status: chip.key }))}
                 className={cn(
-                  "h-6.5 cursor-pointer rounded-full px-2.5 text-xs transition-colors",
-                  filter.onlyNoNotes
+                  "inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
+                  filter.status === chip.key
                     ? "bg-accent-soft text-accent-text font-medium"
                     : "text-ink-2 hover:bg-hover hover:text-ink-1"
                 )}
               >
-                {mediaNoteT("library.filter.noNotes")}
+                <span>{chip.label}</span>
+                <span className="text-[11px] tabular-nums opacity-75">
+                  {statusCounts[chip.key]}
+                </span>
+              </button>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => setFilter(prev => ({ ...prev, onlyNoNotes: !prev.onlyNoNotes }))}
+              className={cn(
+                "h-6.5 cursor-pointer rounded-full px-2.5 text-xs transition-colors",
+                filter.onlyNoNotes
+                  ? "bg-accent-soft text-accent-text font-medium"
+                  : "text-ink-2 hover:bg-hover hover:text-ink-1"
+              )}
+            >
+              {mediaNoteT("library.filter.noNotes")}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="relative flex items-center">
+              <Search className="text-ink-3 pointer-events-none absolute left-2.5 size-3.5" />
+              <Input
+                size="sm"
+                className="w-[188px] pl-7"
+                value={filter.query}
+                onChange={e => setFilter(prev => ({ ...prev, query: e.target.value }))}
+                placeholder={mediaNoteT("library.search.placeholder")}
+              />
+            </div>
+
+            <Select<MediaSortBy>
+              size="sm"
+              aria-label={mediaNoteT("library.sort.aria")}
+              value={filter.sort}
+              options={SORT_OPTIONS()}
+              onValueChange={sort => setFilter(prev => ({ ...prev, sort }))}
+            />
+
+            <div className="border-line-1 bg-surface rounded-tau-sm inline-flex border p-0.5">
+              <button
+                type="button"
+                title={mediaNoteT("library.view.grid")}
+                aria-label={mediaNoteT("library.view.grid")}
+                onClick={() => setViewMode("grid")}
+                className={cn(
+                  "grid size-6 cursor-pointer place-items-center rounded-[5px] transition-colors",
+                  viewMode === "grid"
+                    ? "bg-selected text-accent-text"
+                    : "text-ink-2 hover:text-ink-1"
+                )}
+              >
+                <LayoutGrid className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                title={mediaNoteT("library.view.list")}
+                aria-label={mediaNoteT("library.view.list")}
+                onClick={() => setViewMode("list")}
+                className={cn(
+                  "grid size-6 cursor-pointer place-items-center rounded-[5px] transition-colors",
+                  viewMode === "list"
+                    ? "bg-selected text-accent-text"
+                    : "text-ink-2 hover:text-ink-1"
+                )}
+              >
+                <List className="size-3.5" />
               </button>
             </div>
+          </div>
+        </div>
 
-            <div className="flex items-center gap-2">
-              <div className="relative flex items-center">
-                <Search className="text-ink-3 pointer-events-none absolute left-2.5 size-3.5" />
-                <Input
-                  size="sm"
-                  className="w-[188px] pl-7"
-                  value={filter.query}
-                  onChange={e => setFilter(prev => ({ ...prev, query: e.target.value }))}
-                  placeholder={mediaNoteT("library.search.placeholder")}
-                />
-              </div>
-
-              <Select<MediaSortBy>
-                size="sm"
-                aria-label={mediaNoteT("library.sort.aria")}
-                value={filter.sort}
-                options={SORT_OPTIONS()}
-                onValueChange={sort => setFilter(prev => ({ ...prev, sort }))}
-              />
-
-              <div className="border-line-1 bg-surface rounded-tau-sm inline-flex border p-0.5">
-                <button
-                  type="button"
-                  title={mediaNoteT("library.view.grid")}
-                  aria-label={mediaNoteT("library.view.grid")}
-                  onClick={() => setViewMode("grid")}
-                  className={cn(
-                    "grid size-6 cursor-pointer place-items-center rounded-[5px] transition-colors",
-                    viewMode === "grid"
-                      ? "bg-selected text-accent-text"
-                      : "text-ink-2 hover:text-ink-1"
-                  )}
-                >
-                  <LayoutGrid className="size-3.5" />
-                </button>
-                <button
-                  type="button"
-                  title={mediaNoteT("library.view.list")}
-                  aria-label={mediaNoteT("library.view.list")}
-                  onClick={() => setViewMode("list")}
-                  className={cn(
-                    "grid size-6 cursor-pointer place-items-center rounded-[5px] transition-colors",
-                    viewMode === "list"
-                      ? "bg-selected text-accent-text"
-                      : "text-ink-2 hover:text-ink-1"
-                  )}
-                >
-                  <List className="size-3.5" />
-                </button>
-              </div>
-            </div>
-          </>
-        )}
+        <MediaBatchBar
+          open={batchSelection.selecting}
+          selectedEntries={selectedEntries}
+          totalVisible={visibleItems.length}
+          allSelected={allVisibleSelected}
+          tree={tree}
+          onClear={batchSelection.clear}
+          onSelectAll={batchSelection.toggleAll}
+          onToggleTag={(tag, add) => {
+            void mutations
+              .batchUpdate({
+                refs: selectedEntries.map(e => ({ kind: e.kind, id: e.id })),
+                ...(add ? { addTags: [tag] } : { removeTags: [tag] }),
+              })
+              .then(() =>
+                toast.success(
+                  mediaNoteT("library.tags.updated", {
+                    value1: add
+                      ? mediaNoteT("library.add.action")
+                      : mediaNoteT("library.tags.remove"),
+                    value2: tag,
+                  })
+                )
+              );
+          }}
+          onChangeStatus={st => void handleStatusChange(selectedEntries, st)}
+          onTranscribe={() => setTranscribeTargets(selectedEntries)}
+          onLinkProject={() => setLinkTargets(selectedEntries)}
+          onDelete={() => setDeleteTargets(selectedEntries)}
+        />
       </div>
 
       {/* 主体内容区 */}
@@ -614,14 +593,27 @@ export function MediaNotesView() {
           </div>
         ) : (
           <>
-            <ContinueStrip items={continueItems} onOpen={openEntryDetail} />
+            {continueItems.length > 0 && (
+              <div
+                className="ease-tau-out grid transition-[grid-template-rows] duration-200"
+                style={{ gridTemplateRows: batchSelection.selecting ? "0fr" : "1fr" }}
+                aria-hidden={batchSelection.selecting}
+                inert={batchSelection.selecting}
+              >
+                <div className="min-h-0 overflow-hidden">
+                  <ContinueStrip items={continueItems} onOpen={openEntryDetail} />
+                </div>
+              </div>
+            )}
             {viewMode === "grid" ? (
               <MediaCardGrid
                 items={visibleItems}
-                selectedKeys={selectedKeys}
+                selecting={batchSelection.selecting}
+                selectedKeys={batchSelection.selected}
                 transcribeTasks={transcribeTasks}
                 disabledPluginKeys={disabledPluginKeys}
-                onToggleSelect={handleToggleSelect}
+                onToggleSelect={batchSelection.toggle}
+                onEnterSelect={batchSelection.enterWith}
                 onOpen={openEntryDetail}
                 onInfo={setInfoTarget}
                 onTags={(entry, anchor) => setSingleTagTarget({ entry, anchor })}
@@ -635,11 +627,13 @@ export function MediaNotesView() {
             ) : (
               <MediaListTable
                 items={visibleItems}
-                selectedKeys={selectedKeys}
+                selecting={batchSelection.selecting}
+                selectedKeys={batchSelection.selected}
                 transcribeTasks={transcribeTasks}
                 disabledPluginKeys={disabledPluginKeys}
-                onToggleAll={handleToggleAll}
-                onToggleSelect={handleToggleSelect}
+                onToggleAll={batchSelection.toggleAll}
+                onToggleSelect={batchSelection.toggle}
+                onEnterSelect={batchSelection.enterWith}
                 onOpen={openEntryDetail}
                 onInfo={setInfoTarget}
                 onTags={(entry, anchor) => setSingleTagTarget({ entry, anchor })}
@@ -674,8 +668,12 @@ export function MediaNotesView() {
       <MediaDeleteDialog
         entries={deleteTargets}
         open={deleteTargets.length > 0}
+        context={activeTag || undefined}
         onOpenChange={open => !open && setDeleteTargets([])}
-        onDeleted={() => setSelectedKeys(new Set())}
+        onDeleted={batchSelection.clear}
+        onPartialFailure={failedKeys => {
+          batchSelection.replaceSelected(failedKeys, true);
+        }}
       />
 
       <LinkToProjectDialog
@@ -683,14 +681,14 @@ export function MediaNotesView() {
         projects={projects}
         open={linkTargets.length > 0}
         onOpenChange={open => !open && setLinkTargets([])}
-        onLinked={() => setSelectedKeys(new Set())}
+        onLinked={batchSelection.clear}
       />
 
       <MediaBatchTranscribeDialog
         entries={transcribeTargets}
         open={transcribeTargets.length > 0}
         onOpenChange={open => !open && setTranscribeTargets([])}
-        onStarted={() => setSelectedKeys(new Set())}
+        onStarted={batchSelection.clear}
       />
 
       {singleTagTarget && (

@@ -89,5 +89,14 @@
   "tags.label": "文章标签",
   "tags.all": "再点一次回到全部",
   "tags.only": "只看「{{tag}}」",
-  "cover.imageType": "图片"
+  "cover.imageType": "图片",
+  "batch.selected": "已选 {{count}} 篇",
+  "batch.summaryWords": "· {{words}} 字",
+  "batch.summaryPinned": "· 含 {{count}} 篇置顶",
+  "batch.summaryLoadedScope": "· 已加载 {{loaded}} / 共 {{total}} 篇（全选仅含已加载）",
+  "batch.selectAllLoadedToast": "已全选当前已加载的 {{loaded}} 篇（未加载的 {{unloaded}} 篇不受影响）",
+  "batch.deleteTitle": "删除 {{count}} 篇文章",
+  "batch.impactMain": "共 {{count}} 篇文章、合计 {{words}} 字正文将被永久删除，不可恢复",
+  "batch.impactPinned": "包含 {{count}} 篇已置顶文章",
+  "batch.deleted": "已删除 {{count}} 篇文章"
 }

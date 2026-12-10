@@ -23,6 +23,7 @@ import {
   renameScopedArticleTag,
   removeScopedArticleTag,
 } from "@/commands/article";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
 import useSettingStore from "@/stores/useSettingStore";
 import { defaultArticleEventBus } from "@/utils/event-bus/article-event-bus";
 import { DEFAULT_ARTICLE_CONTENT } from "@/constants";
@@ -149,12 +150,19 @@ export function useArticleTagMutations() {
   };
 }
 
+const ARTICLE_MUTATION_COMMANDS = { deleteArticle };
+
 /** 文章域变更：置顶/删除/新建后整域失效（feed + 标签计数一并重拉） */
 export function useArticleMutations(): {
   toggleTop(id: number, isTop: boolean): Promise<void>;
   remove(id: number): Promise<void>;
+  /** 批量删除单步（绑定资料库作用域，不逐条失效；批末由调用方统一 invalidate） */
+  removeOne(id: number): Promise<void>;
+  invalidate(): void;
   createDefault(): Promise<ArticlePageItem | null>;
 } {
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const { commands } = useDatabaseCommands(ARTICLE_MUTATION_COMMANDS, databaseName);
   const queryClient = useQueryClient();
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ["articles"] });
 
@@ -164,9 +172,13 @@ export function useArticleMutations(): {
       invalidate();
     },
     async remove(id) {
-      await deleteArticle(id);
+      await commands.deleteArticle(id);
       invalidate();
     },
+    async removeOne(id) {
+      await commands.deleteArticle(id);
+    },
+    invalidate,
     async createDefault() {
       const article = await createArticle({
         title: "默认文章标题",

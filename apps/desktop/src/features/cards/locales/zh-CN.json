@@ -108,5 +108,13 @@
   "detail.generate": "生成",
   "detail.aiFlashcard": "AI 制卡（闪卡）",
   "detail.manualFlashcard": "手动制卡（闪卡）",
-  "detail.deleteConfirm": "确定删除「{{title}}」吗？"
+  "detail.deleteConfirm": "确定删除「{{title}}」吗？",
+  "batch.selected": "已选 {{count}} 张",
+  "batch.summaryWords": "· {{words}} 字",
+  "batch.summaryPinned": "· 含 {{count}} 张置顶",
+  "batch.deleteTitle": "删除 {{count}} 张卡片",
+  "batch.impactMain": "共 {{count}} 张卡片、合计 {{words}} 字正文将被永久移除，删除后不可恢复",
+  "batch.impactPinned": "包含 {{count}} 张已置顶卡片",
+  "batch.impactLinks": "相关 {{count}} 条双向链接将不再可访问",
+  "batch.deleted": "已删除 {{count}} 张卡片"
 }

@@ -14,13 +14,26 @@
  * 卡面 / 列表行 ⇄ 预览弹窗 ⇄ 详情页的纸走共享元素形变；表格视图不形变。
  */
 
+import { getContentDeleteSafety } from "@/commands/content";
+import { getPublicShareContentStatus } from "@/commands/public-share";
+import { loadDeleteSafety, assertDeleteSafety } from "@/features/shared/list/deleteSafety";
+import type { BatchDeleteFailure } from "../../../../shared/batch-deletion";
 import { useCardsI18n } from "../i18n";
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePage, usePageBreadcrumb, usePageParams } from "@/page/PageProvider";
 import { morph, queryActivePageMorph } from "@/page/morph";
 import { useFindOwner } from "@/components/GlobalFindBar/findOwner";
-import { Import, Layers, Loader2, Plus, Search, X, type LucideProps } from "lucide-react";
+import {
+  Import,
+  Layers,
+  ListChecks,
+  Loader2,
+  Plus,
+  Search,
+  X,
+  type LucideProps,
+} from "lucide-react";
 import type { Descendant } from "slate";
 import type { ContentSessionTarget } from "@tau/collaboration";
 import "../cards.css";
@@ -33,9 +46,15 @@ import { ContentDocumentImageExportModal } from "@/components/ContentExportModal
 import EpubExportModal from "@/components/EpubExportModal";
 import { PdfExportModal } from "@/components/PdfExportModal";
 import { getScopedCard, openCardInNewWindow } from "@/commands/card";
-import { Button, ConfirmDialog, Input, Loading, Spinner, cn, toast } from "@tau/ui";
-import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
+import { getVideoDeleteImpact } from "@/commands/video-source";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { Button, Input, Loading, Spinner, cn, toast } from "@tau/ui";
+import { videoNoteShareTranslator } from "@/features/video-note-share/i18n";
+import { BatchDeleteBar, BatchDeleteDialog } from "@/features/shared/list/BatchControls";
+import { useBatchSelection } from "@/features/shared/list/useBatchSelection";
+import { useListI18n } from "@/features/shared/list/i18n";
 import {
+  bucketByTimeGroups,
   cardDetailKey,
   filterCards,
   sortCards,
@@ -50,8 +69,8 @@ import { CardListView } from "../components/CardListView";
 import { CardPreviewDialog } from "../components/CardPreviewDialog";
 import { CardViewSwitcher } from "../components/CardViewSwitcher";
 import { CreateCardDialog } from "../components/CreateCardDialog";
-import type { CardFilter, CardItemActions } from "../types";
-import type { CardListSort } from "../listModel";
+import type { CardFilter, CardItemActions, CardSelection } from "../types";
+import { useCardListOrder } from "../useCardListOrder";
 import { cardMorphKey } from "../morph";
 import {
   DEFAULT_CARDS_PREFERENCES,
@@ -65,6 +84,11 @@ import { useImportDrop } from "@/features/transfer/useImportDrop";
 
 /** 悬停预取的新鲜期：鼠标在墙上来回划过时不重复读取 */
 const PREFETCH_STALE_MS = 30_000;
+const BATCH_IMPACT_COMMANDS = {
+  getVideoDeleteImpact,
+  getContentDeleteSafety,
+  getPublicShareContentStatus,
+};
 
 const SearchSpinner = forwardRef<SVGSVGElement, Omit<LucideProps, "ref">>(
   ({ className, ...props }, ref) => (
@@ -75,6 +99,7 @@ SearchSpinner.displayName = "SearchSpinner";
 
 export function CardsView() {
   const { t, locale } = useCardsI18n();
+  const { t: tList } = useListI18n();
   const { navigator } = usePage();
   const params = usePageParams<{ id?: string }>();
   const tag = params.id ?? "";
@@ -82,6 +107,7 @@ export function CardsView() {
   const mutations = useCardsMutations();
   const queryClient = useQueryClient();
   const databaseName = useSettingStore(state => state.setting.database.active);
+  const { commands: impactCommands } = useDatabaseCommands(BATCH_IMPACT_COMMANDS, databaseName);
 
   const [search, setSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -100,16 +126,13 @@ export function CardsView() {
     (next: CardsViewMode) => updatePreferences(databaseName, { view: next }),
     [updatePreferences, databaseName]
   );
-  const setListSort = (next: CardListSort) => updatePreferences(databaseName, { listSort: next });
   const clearTag = () => navigator.push("cards", { id: "" });
   const resetScrollKey = `${tag}\n${trimmedSearch}`;
   const [previewCardId, setPreviewCardId] = useState<number | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const [creating, setCreating] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<ICard | null>(null);
-  const videoDelete = useVideoDeleteImpact(
-    pendingDelete ? { kind: "content", id: pendingDelete.contentId } : null
-  );
+  const [batchDeleteTargets, setBatchDeleteTargets] = useState<ICard[] | null>(null);
+  const deleteCards = batchDeleteTargets ?? [];
   const [presenting, setPresenting] = useState<ICard | null>(null);
   const [exportingImage, setExportingImage] = useState<ContentSessionTarget | null>(null);
   const [exportingEpub, setExportingEpub] = useState<ICard | null>(null);
@@ -134,6 +157,7 @@ export function CardsView() {
   );
   const filtered = searchResult.cards;
   const searchActive = Boolean(trimmedSearch);
+  const listOrder = useCardListOrder(filtered, listSort, trimmedSearch);
   const filtering = Boolean(tag || searchActive);
   const searchCardIds = useMemo(
     () => (searchActive ? filtered.map(card => card.id) : null),
@@ -144,6 +168,57 @@ export function CardsView() {
   const totalWords = useMemo(
     () => summaryCards.reduce((sum, card) => sum + card.count, 0),
     [summaryCards]
+  );
+
+  /* Shift 区间连选按当前视图的视觉呈现顺序排列 */
+  const orderedVisibleIds = useMemo(() => {
+    if (view === "list") {
+      return listOrder.rows.map(c => c.id);
+    }
+    if (searchActive) return filtered.map(c => c.id);
+    const tops = filtered.filter(c => c.isTop);
+    const grouped = bucketByTimeGroups(filtered).flatMap(g => g.cards);
+    return [...tops, ...grouped].map(c => c.id);
+  }, [view, searchActive, filtered, listOrder.rows]);
+
+  const batchSelection = useBatchSelection(orderedVisibleIds, {
+    shortcutsEnabled:
+      view !== "database" &&
+      previewCardId === null &&
+      !creating &&
+      presenting === null &&
+      batchDeleteTargets === null,
+    scopeKey: databaseName,
+    onRequestDelete: (): void => setBatchDeleteTargets(selectedCards),
+  });
+
+  const selectedCards = useMemo(
+    () => filtered.filter(card => batchSelection.selected.has(card.id)),
+    [filtered, batchSelection.selected]
+  );
+  const selectedWords = useMemo(
+    () => selectedCards.reduce((sum, card) => sum + card.count, 0),
+    [selectedCards]
+  );
+  const selectedPinnedCount = useMemo(
+    () => selectedCards.filter(card => card.isTop).length,
+    [selectedCards]
+  );
+  const cardSelection = useMemo<CardSelection>(
+    () => ({
+      selecting: batchSelection.selecting,
+      selected: batchSelection.selected,
+      onToggle: batchSelection.toggle,
+      onToggleGroup: batchSelection.toggleGroup,
+      onToggleAll: batchSelection.toggleAll,
+    }),
+    [
+      batchSelection.selecting,
+      batchSelection.selected,
+      batchSelection.toggle,
+      batchSelection.toggleGroup,
+      batchSelection.toggleAll,
+    ]
   );
   /* 弹窗基准卡 = 单卡全量按需拉取（列表缓存只有预览块，弹窗可编辑需全文） */
   const previewCardQuery = useCardDetail(previewCardId);
@@ -229,7 +304,8 @@ export function CardsView() {
     onPresent: card => {
       void requireFullCard(card).then(full => full && setPresenting(full));
     },
-    onDelete: card => setPendingDelete(card),
+    onDelete: card => setBatchDeleteTargets([card]),
+    onSelect: card => batchSelection.enterWith(card.id),
     onExportWord: card => {
       void requireFullCard(card).then(
         full =>
@@ -342,6 +418,21 @@ export function CardsView() {
             className="w-0"
             wrapperClassName="w-auto max-w-[240px] flex-[0_1_240px]"
           />
+          {/* 批量选择切换：常态不占卡片内空间，点此或 ⌘/Shift 点击卡片进入多选 */}
+          {view !== "database" && filtered.length > 0 && (
+            <Button
+              onClick={batchSelection.toggleMode}
+              variant="ghost"
+              size="sm"
+              icon={ListChecks}
+              className={cn(
+                "shrink-0 whitespace-nowrap",
+                batchSelection.selecting && "bg-selected text-accent-text hover:bg-selected"
+              )}
+            >
+              {tList("batch.toggle")}
+            </Button>
+          )}
           {/* 导入：带文字的次要按钮（同文章页），不用「下载」语义的裸图标 */}
           <Button
             onClick={() => void handleImport()}
@@ -363,6 +454,31 @@ export function CardsView() {
             {t("create")}
           </Button>
         </div>
+
+        {view !== "database" && (
+          <BatchDeleteBar
+            open={batchSelection.selecting}
+            count={selectedCards.length}
+            selectedLabel={t("batch.selected", { count: selectedCards.length })}
+            summary={
+              <>
+                {t("batch.summaryWords", { words: selectedWords.toLocaleString(locale) })}
+                {selectedPinnedCount > 0 && (
+                  <> {t("batch.summaryPinned", { count: selectedPinnedCount })}</>
+                )}
+              </>
+            }
+            allSelected={
+              orderedVisibleIds.length > 0 &&
+              orderedVisibleIds.every(id => batchSelection.selected.has(id))
+            }
+            selectAllLabel={tList("batch.selectAll", { count: orderedVisibleIds.length })}
+            onToggleAll={batchSelection.toggleAll}
+            onDelete={() => setBatchDeleteTargets(selectedCards)}
+            onExit={batchSelection.clear}
+            className="px-8"
+          />
+        )}
 
         {/* 主体三视图：卡片墙与列表共用空态 */}
         {(view === "wall" || view === "list") && (
@@ -392,10 +508,15 @@ export function CardsView() {
               )
             ) : view === "list" ? (
               <CardListView
-                cards={filtered}
+                cards={listOrder.rows}
                 sort={listSort}
-                onSortChange={setListSort}
+                relevanceOrder={listOrder.relevanceOrder}
+                onSortChange={next => {
+                  listOrder.overrideSort();
+                  updatePreferences(databaseName, { listSort: next });
+                }}
                 actions={actions}
+                selection={cardSelection}
                 resetScrollKey={resetScrollKey}
                 searchQuery={trimmedSearch || undefined}
                 matchSnippets={searchActive ? searchResult.snippets : undefined}
@@ -404,6 +525,7 @@ export function CardsView() {
               <CardWallList
                 cards={filtered}
                 actions={actions}
+                selection={cardSelection}
                 resetScrollKey={resetScrollKey}
                 flat={searchActive}
                 searchQuery={trimmedSearch || undefined}
@@ -442,38 +564,109 @@ export function CardsView() {
         }}
       />
       <CreateCardDialog open={creating} onClose={() => setCreating(false)} />
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        onOpenChange={open => {
-          if (open) return;
-          setPendingDelete(null);
-        }}
-        title={t("action.delete")}
-        description={
-          <>
-            {t("delete.description")}
-            {videoDelete.description}
-          </>
+      <BatchDeleteDialog
+        open={batchDeleteTargets !== null}
+        onOpenChange={open => !open && setBatchDeleteTargets(null)}
+        title={
+          deleteCards.length > 1
+            ? t("batch.deleteTitle", { count: deleteCards.length })
+            : t("action.delete")
         }
-        confirmDisabled={!videoDelete.ready}
-        impact={t("delete.impact")}
-        danger
-        confirmText={t("delete.confirm")}
-        loading={mutations.remove.isPending}
-        onConfirm={async () => {
-          if (!pendingDelete) return;
-          try {
-            await mutations.remove.mutateAsync(pendingDelete.id);
-            /* 删除的是正在预览的卡片时直接收起预览（不走关闭落盘，卡片已不存在） */
-            if (previewCardId === pendingDelete.id) setPreviewCardId(null);
-            toast.success(t("delete.success"));
-          } catch {
-            toast.error(t("delete.failed"));
-          } finally {
-            setPendingDelete(null);
+        context={t("title")}
+        previewTitles={deleteCards.map(card => cardTitle(card))}
+        totalCount={deleteCards.length}
+        loadImpact={async () => {
+          const safety = await loadDeleteSafety(
+            impactCommands,
+            deleteCards.map(item => ({ kind: "card", id: item.id, contentId: item.contentId ?? 0 }))
+          );
+          const contentIds = [...new Set(deleteCards.map(card => card.contentId).filter(Boolean))];
+          const impacts = await Promise.all(
+            contentIds.map(id => impactCommands.getVideoDeleteImpact({ kind: "content", id }))
+          );
+          const videoTotal = impacts.reduce(
+            (sum, item) => ({
+              retainedContents: sum.retainedContents + item.retainedContents,
+              sharedNotes: sum.sharedNotes + item.sharedNotes,
+              references: sum.references + item.references,
+            }),
+            { retainedContents: 0, sharedNotes: 0, references: 0 }
+          );
+          const linkTotal = deleteCards.reduce((sum, card) => sum + card.linkCount, 0);
+          const dangerPoints = [
+            t("batch.impactMain", {
+              count: deleteCards.length,
+              words: deleteCards.reduce((sum, item) => sum + item.count, 0).toLocaleString(locale),
+            }),
+          ];
+          if (deleteCards.some(item => item.isTop)) {
+            dangerPoints.push(
+              t("batch.impactPinned", { count: deleteCards.filter(item => item.isTop).length })
+            );
           }
+          if (linkTotal > 0) {
+            dangerPoints.push(t("batch.impactLinks", { count: linkTotal }));
+          }
+          if (videoTotal.retainedContents > 0) {
+            dangerPoints.push(videoNoteShareTranslator.t("delete.videoKeepsBody"));
+          }
+          if (videoTotal.sharedNotes > 0) {
+            dangerPoints.push(
+              videoNoteShareTranslator.t("delete.sharedNotes", { count: videoTotal.sharedNotes })
+            );
+          }
+          if (videoTotal.references > 0) {
+            dangerPoints.push(
+              videoNoteShareTranslator.t("delete.videoReferences", { count: videoTotal.references })
+            );
+          }
+          return {
+            dangerPoints,
+            ...safety,
+            safeTitle: tList("batch.unaffectedTitle"),
+            isDanger: true,
+          };
+        }}
+        onExecute={async (onProgress, retryIds) => {
+          const targets = retryIds
+            ? deleteCards.filter(card => retryIds.includes(card.id))
+            : deleteCards;
+          await assertDeleteSafety(
+            impactCommands,
+            targets.map(item => item.contentId ?? 0)
+          );
+          const succeededIds = new Set<number>();
+          const failed: BatchDeleteFailure[] = [];
+          for (let index = 0; index < targets.length; index++) {
+            const card = targets[index];
+            try {
+              await mutations.remove.mutateAsync(card.id);
+              succeededIds.add(card.id);
+              if (previewCardId === card.id) setPreviewCardId(null);
+            } catch (error) {
+              failed.push({
+                id: card.id,
+                title: cardTitle(card),
+                reason: error instanceof Error ? error.message : t("delete.failed"),
+              });
+            }
+            onProgress(index + 1, targets.length);
+          }
+          if (failed.length > 0) {
+            batchSelection.replaceSelected(
+              failed.map(item => Number(item.id)),
+              true
+            );
+          } else {
+            batchSelection.clear();
+          }
+          return { succeededCount: succeededIds.size, failed };
+        }}
+        onCompleted={count => {
+          toast.success(count > 1 ? t("batch.deleted", { count }) : t("delete.success"));
         }}
       />
+
       {presenting && (
         <PresentationMode
           content={presenting.content as Descendant[]}

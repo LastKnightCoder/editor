@@ -93,6 +93,7 @@ import { getDatabaseConnection } from "@/services/command-context";
 
 import { preparedProjectTreeItem } from "../projectTreeItem";
 import { toast, Tooltip, Menu } from "@tau/ui";
+import { SelectionCheckbox } from "@/features/shared/list/BatchControls";
 import { useTransferStore } from "@/app/transferStore";
 
 const metadataCommands = { updateProjectItemMetadata };
@@ -153,6 +154,7 @@ interface IProjectItemProps {
   projectItem: ProjectItem;
   metadata: ProjectTreeItem;
   mountKey: string;
+  selectionKey?: string;
   isActive: boolean;
   getActiveItemId: () => number | undefined;
   onInteractionChange: (key: string, active: boolean) => void;
@@ -166,6 +168,12 @@ interface IProjectItemProps {
   parentChildren: number[];
   whiteboards: Whiteboard[];
   refreshProject?: () => void;
+  selecting?: boolean;
+  isRootSelected?: boolean;
+  isInherited?: boolean;
+  descendantCount?: number;
+  onToggleSelect?: (selectionKey: string, shiftKey: boolean) => void;
+  onStartMultiSelect?: (selectionKey: string) => void;
 }
 
 const ProjectItem = memo((props: IProjectItemProps) => {
@@ -188,6 +196,13 @@ const ProjectItem = memo((props: IProjectItemProps) => {
     parentChildren,
     whiteboards,
     refreshProject,
+    selectionKey,
+    selecting = false,
+    isRootSelected = false,
+    isInherited = false,
+    descendantCount = 0,
+    onToggleSelect,
+    onStartMultiSelect,
   } = props;
   const projectItem = useMemo(
     () => preparedProjectTreeItem(metadata, preparedItem),
@@ -405,7 +420,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   }, [projectItem?.title, titleEditable]);
 
   const onDrop = useMemoizedFn(async (dragItem: IDragItem, dragPosition: EDragPosition) => {
-    if (!projectItem || !projectId) return;
+    if (selecting || !projectItem || !projectId) return;
     const cleanDragItem: IDragItem = {
       itemId: dragItem.itemId,
       parentId: dragItem.parentId,
@@ -515,6 +530,8 @@ const ProjectItem = memo((props: IProjectItemProps) => {
     isRoot,
     onProjectItemChange: setProjectItem,
     refreshProject,
+    onStartMultiSelect:
+      selectionKey && onStartMultiSelect ? () => onStartMultiSelect(selectionKey) : undefined,
     getTitleHandle: () => titleRef.current,
     onRequestInlineTitleEdit: () => {
       setTitleEditable(true);
@@ -757,37 +774,72 @@ const ProjectItem = memo((props: IProjectItemProps) => {
       <div
         data-project-tree-item={projectItemId}
         ref={node => {
-          drag(node);
+          drag(selecting ? null : node);
         }}
         style={{ paddingLeft: (path.length - 1) * 12 }}
         className={classnames("relative transition-opacity", {
-          "opacity-50": isDragging,
+          "opacity-50": !selecting && isDragging,
         })}
       >
         <div
           ref={node => {
             dropContainerRef.current = node;
-            drop(node);
+            drop(selecting ? null : node);
           }}
           className={classnames(
             "group/row relative flex min-w-0 cursor-pointer items-center justify-between rounded-[6px] border border-transparent pl-[4px] pr-[2px] transition-all duration-200",
             {
-              [activeClass]: isActive,
-              [hoverClass]: !isActive,
-              [TOP_DROP_INDICATOR_CLASS]: isOver && canDrop && dragPosition === EDragPosition.Top,
+              "bg-selected text-ink-1 font-medium shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--tau-accent)_22%,transparent)]":
+                selecting && isRootSelected,
+              "bg-accent-soft/45 text-ink-2": selecting && !isRootSelected && isInherited,
+              [activeClass]: !selecting && isActive,
+              [hoverClass]:
+                (!selecting && !isActive) || (selecting && !isRootSelected && !isInherited),
+              [TOP_DROP_INDICATOR_CLASS]:
+                !selecting && isOver && canDrop && dragPosition === EDragPosition.Top,
               [BOTTOM_DROP_INDICATOR_CLASS]:
-                isOver && canDrop && dragPosition === EDragPosition.Bottom,
+                !selecting && isOver && canDrop && dragPosition === EDragPosition.Bottom,
               [INSIDE_DROP_INDICATOR_CLASS]:
-                isOver && canDrop && dragPosition === EDragPosition.Inside,
+                !selecting && isOver && canDrop && dragPosition === EDragPosition.Inside,
             }
           )}
-          onClick={() => onOpenItem(projectItem.id)}
+          onClick={e => {
+            if (
+              selectionKey &&
+              onToggleSelect &&
+              (selecting || e.metaKey || e.ctrlKey || e.shiftKey)
+            ) {
+              e.preventDefault();
+              if (isInherited) {
+                toast.info(t("batch.inheritedToast"));
+                return;
+              }
+              onToggleSelect(selectionKey, e.shiftKey);
+              return;
+            }
+            onOpenItem(projectItem.id);
+          }}
           role="treeitem"
-          aria-selected={isActive}
+          aria-selected={selecting ? isRootSelected || isInherited : isActive}
           aria-level={depth + 1}
           aria-expanded={hasChildren ? folderOpen : undefined}
         >
           <div className="flex min-h-[30px] min-w-0 flex-1 items-center gap-[6px] overflow-hidden">
+            {selecting && selectionKey && onToggleSelect && (
+              <span
+                className="-ml-0.5 flex flex-none items-center"
+                onClick={e => {
+                  e.stopPropagation();
+                  if (isInherited) {
+                    toast.info(t("batch.inheritedToast"));
+                    return;
+                  }
+                  onToggleSelect(selectionKey, e.shiftKey);
+                }}
+              >
+                <SelectionCheckbox checked={isRootSelected} inherited={isInherited} />
+              </span>
+            )}
             {hasChildren ? (
               <button
                 type="button"
@@ -896,40 +948,53 @@ const ProjectItem = memo((props: IProjectItemProps) => {
               </Tooltip>
             </div>
           </div>
-          <div
-            onClick={e => {
-              e.stopPropagation();
-            }}
-            className={[
-              "text-ink-2 pointer-events-none flex flex-none items-center opacity-0 transition-opacity",
-              "group-hover/row:pointer-events-auto group-hover/row:opacity-100",
-              // 菜单展开期间鼠标已离开行，靠触发器的 aria-expanded 保持可见，避免锚点消失
-              "has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100",
-            ].join(" ")}
-          >
-            <Menu
-              align="end"
-              onOpenChange={more => setOpenMenus(current => ({ ...current, more }))}
-              trigger={
-                <div className={actionButtonClass}>
-                  <MoreHorizontal className="size-[14px]" strokeWidth={1.75} />
-                </div>
-              }
+          {selecting ? (
+            <div className="flex flex-none items-center pr-1.5">
+              {isRootSelected && !folderOpen && descendantCount > 0 && (
+                <span className="bg-danger-soft text-danger rounded-[4px] px-1.5 py-px text-[10px] font-semibold tabular-nums">
+                  {t("batch.collapsedChildren", { count: descendantCount })}
+                </span>
+              )}
+              {!isRootSelected && isInherited && (
+                <span className="text-ink-3 text-[10.5px]">{t("batch.inheritedBadge")}</span>
+              )}
+            </div>
+          ) : (
+            <div
+              onClick={e => {
+                e.stopPropagation();
+              }}
+              className={[
+                "text-ink-2 pointer-events-none flex flex-none items-center opacity-0 transition-opacity",
+                "group-hover/row:pointer-events-auto group-hover/row:opacity-100",
+                // 菜单展开期间鼠标已离开行，靠触发器的 aria-expanded 保持可见，避免锚点消失
+                "has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100",
+              ].join(" ")}
             >
-              {renderMenuEntries(moreMenuItems, key => void handleMoreMenuClick(key))}
-            </Menu>
-            <Menu
-              align="end"
-              onOpenChange={add => setOpenMenus(current => ({ ...current, add }))}
-              trigger={
-                <div className={actionButtonClass}>
-                  <Plus className="size-[14px]" strokeWidth={1.75} />
-                </div>
-              }
-            >
-              {renderMenuEntries(addMenuItems, key => void handleAddMenuClick(key))}
-            </Menu>
-          </div>
+              <Menu
+                align="end"
+                onOpenChange={more => setOpenMenus(current => ({ ...current, more }))}
+                trigger={
+                  <div className={actionButtonClass}>
+                    <MoreHorizontal className="size-[14px]" strokeWidth={1.75} />
+                  </div>
+                }
+              >
+                {renderMenuEntries(moreMenuItems, key => void handleMoreMenuClick(key))}
+              </Menu>
+              <Menu
+                align="end"
+                onOpenChange={add => setOpenMenus(current => ({ ...current, add }))}
+                trigger={
+                  <div className={actionButtonClass}>
+                    <Plus className="size-[14px]" strokeWidth={1.75} />
+                  </div>
+                }
+              >
+                {renderMenuEntries(addMenuItems, key => void handleAddMenuClick(key))}
+              </Menu>
+            </div>
+          )}
         </div>
       </div>
       <ProjectItemDialog open={selectWhiteboardModalOpen}>

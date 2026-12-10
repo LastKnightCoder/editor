@@ -12,15 +12,24 @@
  * 网格卡 / 列表行 ⇄ 详情页的纸走共享元素形变。
  */
 
+import { getContentDeleteSafety } from "@/commands/content";
+import { getPublicShareContentStatus } from "@/commands/public-share";
+import { loadDeleteSafety, assertDeleteSafety } from "@/features/shared/list/deleteSafety";
+import type { BatchDeleteFailure } from "../../../../shared/batch-deletion";
 import { useArticlesI18n } from "../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FileText, Import, PanelsLeftRight, Plus, Search, X } from "lucide-react";
+import { FileText, Import, ListChecks, PanelsLeftRight, Plus, Search, X } from "lucide-react";
 import { FadeScroll } from "@tau/ui";
 import { usePage, usePageParams } from "@/page/PageProvider";
 import { morph, queryActivePageMorph } from "@/page/morph";
 import { useScrollTopOnChange } from "@/hooks/useScrollTopOnChange";
-import { Button, ConfirmDialog, Input, Loading, Menu, Spinner, cn, toast } from "@tau/ui";
-import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
+import { Button, Input, Loading, Menu, Spinner, cn, toast } from "@tau/ui";
+import { videoNoteShareTranslator } from "@/features/video-note-share/i18n";
+import { getVideoDeleteImpact } from "@/commands/video-source";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { BatchDeleteBar, BatchDeleteDialog } from "@/features/shared/list/BatchControls";
+import { useBatchSelection } from "@/features/shared/list/useBatchSelection";
+import { useListI18n } from "@/features/shared/list/i18n";
 import useUploadResource from "@/hooks/useUploadResource";
 import useSettingStore from "@/stores/useSettingStore";
 import PresentationMode from "@/components/PresentationMode";
@@ -34,7 +43,7 @@ import { ARTICLE_PAGE_SIZE, useArticleFeed, useArticleMutations, bucketByMonths 
 import { useArticlesPreferencesStore } from "../preferences";
 import { ArticleListRows } from "../components/ArticleListRows";
 import { ArticlesEmpty, ArticlesNoMatch } from "../components/ArticlesEmpty";
-import type { ArticleItemActions } from "../components/ArticleItemOps";
+import type { ArticleItemActions, ArticleSelection } from "../components/ArticleItemOps";
 import { ArticleCard } from "./ArticleCard";
 import { formatCompactCount } from "@/features/shared/list/format";
 import { ArticleMonthLabel } from "../components/ArticleMonthLabel";
@@ -46,9 +55,15 @@ import { useImportDrop } from "@/features/transfer/useImportDrop";
 const LOAD_MORE_THRESHOLD = 700;
 /** 搜索框停顿多久再查询（逐字下推会每键一次 IPC） */
 const SEARCH_DEBOUNCE_MS = 250;
+const BATCH_IMPACT_COMMANDS = {
+  getVideoDeleteImpact,
+  getContentDeleteSafety,
+  getPublicShareContentStatus,
+};
 
 export function ArticlesView() {
   const { t, locale } = useArticlesI18n();
+  const { t: tList } = useListI18n();
   const { navigator } = usePage();
   const params = usePageParams<{ id?: string }>();
   const tag = params.id ?? "";
@@ -66,26 +81,75 @@ export function ArticlesView() {
     sort: listLayout ? listSort : "updated",
     pageSize: ARTICLE_PAGE_SIZE[layout],
   });
-  const { toggleTop, remove, createDefault } = useArticleMutations();
+  const { toggleTop, removeOne, invalidate, createDefault } = useArticleMutations();
   const uploadResource = useUploadResource();
   const databaseName = useSettingStore(state => state.setting.database.active);
+  const { commands: impactCommands } = useDatabaseCommands(BATCH_IMPACT_COMMANDS, databaseName);
 
   /* 滚动容器：无限滚动监听挂在 FadeScroll 的滚动元素上 */
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
 
-  /* 浮层状态：删除确认 / 演示模式；busy=工具栏动作、deleting=删除确认进行中 */
-  const [pendingDelete, setPendingDelete] = useState<ArticlePageItem | null>(null);
-  const videoDelete = useVideoDeleteImpact(
-    pendingDelete?.contentId ? { kind: "content", id: pendingDelete.contentId } : null
-  );
+  /* 浮层状态：删除确认 / 演示模式；busy=工具栏动作 */
+  const [batchDeleteTargets, setBatchDeleteTargets] = useState<ArticlePageItem[] | null>(null);
+  const deleteArticles = batchDeleteTargets ?? [];
   const [presenting, setPresenting] = useState<{
     content: Descendant[];
   } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [deleting, setDeleting] = useState(false);
 
   const tops = useMemo(() => feed.items.filter(item => item.isTop), [feed.items]);
   const months = useMemo(() => bucketByMonths(feed.items), [feed.items]);
+
+  /* Shift 区间连选按当前视图的视觉顺序排列；无限滚动下只涵盖当前已加载项 */
+  const orderedVisibleIds = useMemo(() => {
+    if (listLayout) return feed.items.map(item => item.id);
+    return [...tops, ...months.flatMap(month => month.items)].map(item => item.id);
+  }, [listLayout, feed.items, tops, months]);
+
+  const batchSelection = useBatchSelection(orderedVisibleIds, {
+    shortcutsEnabled: !busy && batchDeleteTargets === null && presenting === null,
+    scopeKey: databaseName,
+    onRequestDelete: (): void => setBatchDeleteTargets(selectedArticles),
+    onSelectAllShortcut: count => {
+      if (feed.hasMore && feed.total > count) {
+        toast.info(
+          t("batch.selectAllLoadedToast", {
+            loaded: count,
+            unloaded: feed.total - count,
+          })
+        );
+      }
+    },
+  });
+
+  const selectedArticles = useMemo(
+    () => feed.items.filter(item => batchSelection.selected.has(item.id)),
+    [feed.items, batchSelection.selected]
+  );
+  const selectedWords = useMemo(
+    () => selectedArticles.reduce((sum, item) => sum + item.words, 0),
+    [selectedArticles]
+  );
+  const selectedPinnedCount = useMemo(
+    () => selectedArticles.filter(item => item.isTop).length,
+    [selectedArticles]
+  );
+  const articleSelection = useMemo<ArticleSelection>(
+    () => ({
+      selecting: batchSelection.selecting,
+      selected: batchSelection.selected,
+      onToggle: batchSelection.toggle,
+      onToggleGroup: batchSelection.toggleGroup,
+      onToggleAll: batchSelection.toggleAll,
+    }),
+    [
+      batchSelection.selecting,
+      batchSelection.selected,
+      batchSelection.toggle,
+      batchSelection.toggleGroup,
+      batchSelection.toggleAll,
+    ]
+  );
 
   const openDetail = useCallback(
     (article: ArticlePageItem) => {
@@ -212,7 +276,8 @@ export function ArticlesView() {
   const cardActions: ArticleItemActions = {
     onOpen: openDetail,
     onToggleTop: article => void toggleTop(article.id, !article.isTop),
-    onDelete: setPendingDelete,
+    onDelete: article => setBatchDeleteTargets([article]),
+    onSelect: article => batchSelection.enterWith(article.id),
     onPresent: article => void handlePresent(article),
     onExportMarkdown: article => void handleExportFile(article, exportContentAsMarkdown),
     onExportWord: article => void handleExportFile(article, exportContentAsWord),
@@ -293,6 +358,21 @@ export function ArticlesView() {
             wrapperClassName="w-auto max-w-[240px] flex-[0_1_240px]"
           />
           <LayoutMenu value={layout} onChange={next => updatePreferences({ layout: next })} />
+          {feed.items.length > 0 && (
+            <Button
+              onClick={batchSelection.toggleMode}
+              variant="ghost"
+              size="sm"
+              icon={ListChecks}
+              disabled={busy}
+              className={cn(
+                "shrink-0 whitespace-nowrap",
+                batchSelection.selecting && "bg-selected text-accent-text hover:bg-selected"
+              )}
+            >
+              {tList("batch.toggle")}
+            </Button>
+          )}
           {/* 导入：带文字的次要按钮（同 Skill 页「关联目录 + 添加」），不用裸图标——
               下箭头落横线是通用的「下载 / 导出」语义，且裸图标夹在搜索框与主按钮之间分量不齐 */}
           <Button
@@ -335,6 +415,40 @@ export function ArticlesView() {
           </Menu>
         </div>
 
+        <BatchDeleteBar
+          open={batchSelection.selecting}
+          count={selectedArticles.length}
+          selectedLabel={t("batch.selected", { count: selectedArticles.length })}
+          summary={
+            <>
+              {t("batch.summaryWords", { words: selectedWords.toLocaleString(locale) })}
+              {selectedPinnedCount > 0 && (
+                <> {t("batch.summaryPinned", { count: selectedPinnedCount })}</>
+              )}
+              {feed.hasMore && (
+                <>
+                  {" "}
+                  {t("batch.summaryLoadedScope", {
+                    loaded: feed.items.length,
+                    total: feed.total,
+                  })}
+                </>
+              )}
+            </>
+          }
+          allSelected={
+            orderedVisibleIds.length > 0 &&
+            orderedVisibleIds.every(id => batchSelection.selected.has(id))
+          }
+          selectAllLabel={tList(feed.hasMore ? "batch.selectAllLoaded" : "batch.selectAll", {
+            count: orderedVisibleIds.length,
+          })}
+          onToggleAll={batchSelection.toggleAll}
+          onDelete={() => setBatchDeleteTargets(selectedArticles)}
+          onExit={batchSelection.clear}
+          className="mb-1 px-8"
+        />
+
         {/* 滚动区：FadeScroll（右侧 6px 透明边 + pr-[26px] = 左侧 pl-8），离纸底 16px；
             网格 pt-1 给首行卡片 hover 的 lift 阴影留出绘制空间；列表不留 pt，列头贴顶吸附 */}
         {feed.total === 0 ? (
@@ -368,14 +482,26 @@ export function ArticlesView() {
                 sort={listSort}
                 onSortChange={next => updatePreferences({ listSort: next })}
                 actions={cardActions}
+                selection={articleSelection}
               />
             )}
 
             {/* 置顶段 */}
             {!listLayout && tops.length > 0 && (
-              <MonthSection label={t("section.pinned")} count={tops.length} words={sumWords(tops)}>
+              <MonthSection
+                label={t("section.pinned")}
+                count={tops.length}
+                words={sumWords(tops)}
+                ids={tops.map(item => item.id)}
+                selection={articleSelection}
+              >
                 {tops.map(article => (
-                  <ArticleCard key={article.id} article={article} {...cardActions} />
+                  <ArticleCard
+                    key={article.id}
+                    article={article}
+                    selection={articleSelection}
+                    {...cardActions}
+                  />
                 ))}
               </MonthSection>
             )}
@@ -388,9 +514,16 @@ export function ArticlesView() {
                   label={<ArticleMonthLabel year={month.year} month={month.month} />}
                   count={month.items.length}
                   words={month.words}
+                  ids={month.items.map(item => item.id)}
+                  selection={articleSelection}
                 >
                   {month.items.map(article => (
-                    <ArticleCard key={article.id} article={article} {...cardActions} />
+                    <ArticleCard
+                      key={article.id}
+                      article={article}
+                      selection={articleSelection}
+                      {...cardActions}
+                    />
                   ))}
                 </MonthSection>
               ))}
@@ -421,39 +554,116 @@ export function ArticlesView() {
         )}
       </div>
 
-      {/* 删除确认 */}
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        onOpenChange={open => {
-          if (!open) setPendingDelete(null);
-        }}
-        title={t("action.delete")}
-        context={
-          pendingDelete ? pendingDelete.title || t("fallback", { id: pendingDelete.id }) : undefined
+      <BatchDeleteDialog
+        open={batchDeleteTargets !== null}
+        onOpenChange={open => !open && setBatchDeleteTargets(null)}
+        title={
+          deleteArticles.length > 1
+            ? t("batch.deleteTitle", { count: deleteArticles.length })
+            : t("action.delete")
         }
-        description={
-          <>
-            {t("delete.description")}
-            {videoDelete.description}
-          </>
-        }
-        confirmDisabled={!videoDelete.ready}
-        impact={t("delete.impact")}
-        danger
-        confirmText={t("delete.confirm")}
-        loading={deleting}
-        onConfirm={async () => {
-          if (!pendingDelete) return;
-          setDeleting(true);
-          try {
-            await remove(pendingDelete.id);
-            setPendingDelete(null);
-            toast.success(t("delete.success"));
-          } catch {
-            toast.error(t("delete.failed"));
-          } finally {
-            setDeleting(false);
+        context={t("title")}
+        previewTitles={deleteArticles.map(
+          article => article.title || t("fallback", { id: article.id })
+        )}
+        totalCount={deleteArticles.length}
+        loadImpact={async () => {
+          const safety = await loadDeleteSafety(
+            impactCommands,
+            deleteArticles.map(item => ({
+              kind: "article",
+              id: item.id,
+              contentId: item.contentId ?? 0,
+            }))
+          );
+          const contentIds = [
+            ...new Set(
+              deleteArticles
+                .map(article => article.contentId)
+                .filter((id): id is number => typeof id === "number" && id > 0)
+            ),
+          ];
+          const impacts = await Promise.all(
+            contentIds.map(id => impactCommands.getVideoDeleteImpact({ kind: "content", id }))
+          );
+          const videoTotal = impacts.reduce(
+            (sum, item) => ({
+              retainedContents: sum.retainedContents + item.retainedContents,
+              sharedNotes: sum.sharedNotes + item.sharedNotes,
+              references: sum.references + item.references,
+            }),
+            { retainedContents: 0, sharedNotes: 0, references: 0 }
+          );
+          const dangerPoints = [
+            t("batch.impactMain", {
+              count: deleteArticles.length,
+              words: deleteArticles
+                .reduce((sum, item) => sum + item.words, 0)
+                .toLocaleString(locale),
+            }),
+          ];
+          if (deleteArticles.some(item => item.isTop)) {
+            dangerPoints.push(
+              t("batch.impactPinned", { count: deleteArticles.filter(item => item.isTop).length })
+            );
           }
+          if (videoTotal.retainedContents > 0) {
+            dangerPoints.push(videoNoteShareTranslator.t("delete.videoKeepsBody"));
+          }
+          if (videoTotal.sharedNotes > 0) {
+            dangerPoints.push(
+              videoNoteShareTranslator.t("delete.sharedNotes", { count: videoTotal.sharedNotes })
+            );
+          }
+          if (videoTotal.references > 0) {
+            dangerPoints.push(
+              videoNoteShareTranslator.t("delete.videoReferences", { count: videoTotal.references })
+            );
+          }
+          return {
+            dangerPoints,
+            ...safety,
+            safeTitle: tList("batch.unaffectedTitle"),
+            isDanger: true,
+          };
+        }}
+        onExecute={async (onProgress, retryIds) => {
+          const targets = retryIds
+            ? deleteArticles.filter(article => retryIds.includes(article.id))
+            : deleteArticles;
+          await assertDeleteSafety(
+            impactCommands,
+            targets.map(item => item.contentId ?? 0)
+          );
+          const succeededIds = new Set<number>();
+          const failed: BatchDeleteFailure[] = [];
+          for (let index = 0; index < targets.length; index++) {
+            const article = targets[index];
+            try {
+              await removeOne(article.id);
+              succeededIds.add(article.id);
+            } catch (error) {
+              failed.push({
+                id: article.id,
+                title: article.title || t("fallback", { id: article.id }),
+                reason: error instanceof Error ? error.message : t("delete.failed"),
+              });
+            }
+            onProgress(index + 1, targets.length);
+          }
+          if (succeededIds.size > 0) invalidate();
+          if (failed.length > 0) {
+            batchSelection.replaceSelected(
+              failed.map(item => Number(item.id)),
+              true
+            );
+          } else {
+            batchSelection.clear();
+          }
+          return { succeededCount: succeededIds.size, failed };
+        }}
+        onCompleted={count => {
+          toast.success(count > 1 ? t("batch.deleted", { count }) : t("delete.success"));
         }}
       />
 
@@ -471,18 +681,27 @@ function MonthSection({
   label,
   count,
   words,
+  ids,
+  selection,
   children,
 }: {
   label: React.ReactNode;
   count: number;
   words: number;
+  ids: readonly number[];
+  selection?: ArticleSelection;
   children: React.ReactNode;
 }) {
   const { t, locale } = useArticlesI18n();
+  const { t: tList } = useListI18n();
+  const showGroupToggle = Boolean(
+    selection?.selecting && selection.onToggleGroup && ids.length > 0
+  );
+  const allInGroup = showGroupToggle && ids.every(id => selection?.selected.has(id));
   return (
     <section className="mb-[26px]">
       {/* sticky 月头：纸色实底、底缘 13px 渐透——卡片向上滚过时在月头下缘淡出 */}
-      <header className="sticky top-0 z-[2] flex items-baseline gap-3 bg-[linear-gradient(180deg,var(--tau-bg-surface)_calc(100%_-_13px),transparent)] pt-0.5 pb-[13px] pl-0.5">
+      <header className="sticky top-0 z-[2] flex items-center gap-3 bg-[linear-gradient(180deg,var(--tau-bg-surface)_calc(100%_-_13px),transparent)] pt-0.5 pb-[13px] pl-0.5">
         <span className="text-[16px] font-semibold tracking-[-0.01em]">{label}</span>
         <span className="text-ink-3 text-[11.5px] tabular-nums">
           {t("summary.section", {
@@ -490,6 +709,15 @@ function MonthSection({
             words: formatCompactCount(words, locale),
           })}
         </span>
+        {showGroupToggle && (
+          <button
+            type="button"
+            onClick={() => selection?.onToggleGroup?.(ids)}
+            className="text-accent-text hover:bg-accent-soft ml-auto rounded-[6px] px-2 py-0.5 text-[11.5px] font-medium transition-colors"
+          >
+            {tList(allInGroup ? "batch.deselectGroup" : "batch.selectGroup")}
+          </button>
+        )}
       </header>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">{children}</div>
     </section>

@@ -12,16 +12,18 @@ import type { ICard } from "@/types";
 import { ContentPreview } from "@/components/ContentPreview";
 import { FadeWhenOverflow } from "./FadeWhenOverflow";
 import { IconButton, cn, Tag } from "@tau/ui";
+import { SelectionCheckbox } from "@/features/shared/list/BatchControls";
 import { CardActionMenu } from "./CardActionMenu";
 import { HighlightedText } from "./HighlightedText";
 import { parseSearchTerms } from "../searchModel";
-import type { CardItemActions } from "../types";
+import type { CardItemActions, CardSelection } from "../types";
 import { formatListDate } from "@/features/shared/list/format";
 import { cardMorphKey } from "../morph";
 
 export interface CardItemViewProps {
   card: ICard;
   actions: CardItemActions;
+  selection?: CardSelection;
   /** 正文预览限高（px），由墙的列数分档决定（列少放宽、列多收紧） */
   previewMaxHeight?: number;
   highlight?: string;
@@ -31,11 +33,14 @@ export interface CardItemViewProps {
 export function CardItemView({
   card,
   actions,
+  selection,
   previewMaxHeight = 150,
   highlight,
   matchSnippet,
 }: CardItemViewProps) {
   const { t, locale } = useCardsI18n();
+  const selecting = Boolean(selection?.selecting);
+  const selected = Boolean(selection?.selected.has(card.id));
   const terms = highlight ? parseSearchTerms(highlight) : [];
   const isTagMatched = (tag: string) => {
     if (terms.length === 0) return false;
@@ -45,27 +50,39 @@ export function CardItemView({
   return (
     <article
       tabIndex={0}
+      aria-selected={selecting ? selected : undefined}
       data-morph-key={cardMorphKey(card.id)}
       onPointerEnter={() => actions.onPrefetch?.(card)}
-      onClick={() => actions.onOpen(card)}
+      onClick={e => {
+        if (selection && (selecting || e.metaKey || e.ctrlKey || e.shiftKey)) {
+          e.preventDefault();
+          selection.onToggle(card.id, e.shiftKey);
+          return;
+        }
+        actions.onOpen(card);
+      }}
       className={cn(
-        "bg-surface border-line-1 ease-tau-out group flex cursor-pointer flex-col gap-2 rounded-[var(--tau-radius-md)] border p-[13px] pb-[11px]",
+        "bg-surface border-line-1 ease-tau-out group relative flex cursor-pointer flex-col gap-2 rounded-[var(--tau-radius-md)] border p-[13px] pb-[11px]",
         // 落在卡片库那张纸上：细描边分隔，hover 只加深描边、不加阴影
-        "hover:border-line-2 transition-[border-color] duration-200"
+        "transition-[border-color,background-color] duration-200",
+        selected ? "border-accent bg-selected" : "hover:border-line-2"
       )}
-      style={card.isTop ? { borderColor: "var(--tau-accent)" } : undefined}
+      style={!selected && card.isTop ? { borderColor: "var(--tau-accent)" } : undefined}
     >
-      <div className="flex items-center gap-1.5 text-[11px]">
-        {card.isTop && (
-          <Pin
-            className="text-accent size-3 shrink-0"
-            strokeWidth={1.75}
-            aria-label={t("pinned")}
-          />
-        )}
-        <span className="flex-1" />
+      {/* 常态右上角悬停操作绝对定位，不给未多选态预留顶部空白占位；多选态原位切为勾选框 */}
+      {selecting ? (
         <div
-          className="flex gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100"
+          className="absolute top-2 right-2 z-[2]"
+          onClick={e => {
+            e.stopPropagation();
+            selection?.onToggle(card.id, e.shiftKey);
+          }}
+        >
+          <SelectionCheckbox checked={selected} />
+        </div>
+      ) : (
+        <div
+          className="bg-surface absolute top-2 right-2 z-[2] flex gap-0.5 rounded-[8px] opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100"
           onClick={e => e.stopPropagation()}
         >
           <IconButton
@@ -85,10 +102,20 @@ export function CardItemView({
             }
           />
         </div>
-      </div>
+      )}
+
+      {card.isTop && (
+        <div className="flex items-center gap-1.5 text-[11px]">
+          <Pin
+            className="text-accent size-3 shrink-0"
+            strokeWidth={1.75}
+            aria-label={t("pinned")}
+          />
+        </div>
+      )}
 
       {/* 正文预览保留格式，限高避免长内容撑开卡片；溢出时底部一行渐隐替代硬切 */}
-      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className={cn("min-h-0 min-w-0 flex-1 overflow-hidden", selecting && "pr-6")}>
         <FadeWhenOverflow style={{ maxHeight: previewMaxHeight }}>
           <ContentPreview content={card.content} highlight={highlight} />
         </FadeWhenOverflow>

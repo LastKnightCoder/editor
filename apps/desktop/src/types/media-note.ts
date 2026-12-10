@@ -91,6 +91,7 @@ export interface MediaNoteDeleteImpact {
   noteCount: number;
   sharedNotes: number;
   references: number;
+  collaborativeNotes: number;
 }
 
 export interface MediaProgressPayload {

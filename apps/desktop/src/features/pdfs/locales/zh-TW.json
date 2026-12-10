@@ -477,6 +477,8 @@
   "batch.indexSkipped": "{{count}} 份加入索引佇列 · 略過 {{skipped}} 份（已就緒或檔案遺失）",
   "batch.indexNothing": "選取的都已就緒或檔案遺失，沒有要建立的",
   "batch.deleteTitle": "刪除 {{count}} 份 PDF",
+  "batch.deleteImpactItems": "{{count}} 份 PDF 書庫條目與閱讀進度",
+  "batch.safeTitle": "以下檔案不受影響",
   "batch.deleted": "已刪除 {{count}} 份",
   "batch.failed": "操作失敗，請重試",
   "bib.copied": "已複製 {{count}} 筆 BibTeX",

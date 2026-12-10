@@ -19,7 +19,12 @@ import {
   EProjectItemType,
   CreateOnlineProjectMedia,
   OnlineProjectMediaResult,
+  ProjectItemRemovalTarget,
+  ProjectItemRemovalImpact,
 } from "@/types/project";
+import { projectItemPlacementKey } from "../../../../shared/project-item-removal";
+import { executeBatchDeletion } from "../batch-deletion";
+import { assertContentIsLocal } from "../collaboration-guard";
 import AudioNoteTable from "./audio-note";
 import VideoNoteTable from "./video-note";
 import { isOnlineVideoType } from "@/types/online-video";
@@ -126,6 +131,17 @@ export default class ProjectTable {
       "project-item:children": this.getChildren.bind(this),
       "get-project-items-by-ids": this.getProjectItemsByIds.bind(this),
       "project:tree": this.getProjectTree.bind(this),
+      "project:remove-impact": this.previewItemRemoval.bind(this),
+      "project:remove-batch": asynchronousDatabaseCommand(
+        async (
+          db: Database.Database,
+          projectId: number,
+          targets: ProjectItemRemovalTarget[],
+          revision: string,
+          operationId: string,
+          ctx: CommandContext
+        ) => this.removeItemsBatch(db, projectId, targets, revision, operationId, ctx)
+      ),
       "project-item:update-metadata": asynchronousDatabaseCommand(
         async (db: Database.Database, patch: ProjectItemMetadataPatch, ctx: CommandContext) =>
           this.updateProjectItemMetadata(db, patch, ctx)
@@ -897,11 +913,66 @@ export default class ProjectTable {
     );
   }
 
-  private static itemOwnership(db: Database.Database): ProjectItemOwnership {
+  static previewItemRemoval(
+    db: Database.Database,
+    projectId: number,
+    targets: ProjectItemRemovalTarget[]
+  ): ProjectItemRemovalImpact {
+    if (!Array.isArray(targets) || targets.length === 0 || targets.length > 50_000)
+      throw new Error("移除范围无效");
+    return this.itemOwnership(db, id => {
+      const row = db.prepare("SELECT * FROM project_item WHERE id=?").get(id) as
+        | SqliteRow
+        | undefined;
+      return row ? { ...this.parseProjectTreeItem(row), content: [], count: 0 } : null;
+    }).previewRemoval(projectId, targets);
+  }
+
+  static removeItemsBatch(
+    db: Database.Database,
+    projectId: number,
+    targets: ProjectItemRemovalTarget[],
+    revision: string,
+    operationId: string,
+    ctx: CommandContext = fallbackCommandContext
+  ) {
+    const impact = this.previewItemRemoval(db, projectId, targets);
+    if (impact.revision !== revision) throw new Error("项目目录已变化，请关闭后重新检查删除影响");
+    for (const item of impact.removedItems)
+      if (item.contentId) assertContentIsLocal(db, item.contentId);
+    const ownership = this.itemOwnership(db);
+    const result = executeBatchDeletion(
+      impact.targets,
+      operationId,
+      ctx,
+      target => ({
+        id: projectItemPlacementKey(target),
+        title: this.getProjectItem(db, target.itemId)?.title ?? String(target.itemId),
+      }),
+      target => {
+        const removed =
+          target.parentId === 0
+            ? ownership.removeRoot(projectId, target.itemId)
+            : ownership.removeChild(projectId, target.parentId, target.itemId);
+        if (!removed) throw new Error("项目条目已变化");
+      }
+    );
+    return {
+      ...result,
+      project: this.getProject(db, projectId),
+      remainingItemIds: this.getProjectTree(db, projectId).map(item => item.id),
+    };
+  }
+
+  private static itemOwnership(
+    db: Database.Database,
+    readItem: (id: number) => ProjectItem | null = id => this.getProjectItem(db, id)
+  ): ProjectItemOwnership {
     return new ProjectItemOwnership({
       transaction: apply => db.transaction(apply)(),
       readProject: id => this.getProject(db, id),
-      readItem: id => this.getProjectItem(db, id),
+      readProjectOrNull: id => this.getProjectOrNull(db, id),
+      readItem,
       writeProject: project => this.updateProject(db, project),
       writeDirectoryItem: item => this.updateProjectItemDirectory(db, item),
       insertItem: (item, contentId, placement) =>
@@ -909,8 +980,6 @@ export default class ProjectTable {
       removeItemRow: id => this.removeProjectItemRow(db, id),
       cleanupDeletedItem: item => this.cleanupDeletedItem(db, item),
       recordMount: id => Operation.insertOperation(db, "project-item", "insert", id, Date.now()),
-      updateSubtreeMembership: (id, source, target) =>
-        this.updateProjectSubtreeMembership(db, id, source, target),
       findReferencedContent: (type, id) => {
         if (type === "content") return ContentTable.getContentById(db, id)?.id;
         if (type === "card") return CardTable.getCardById(db, id)?.contentId;
@@ -1283,99 +1352,17 @@ export default class ProjectTable {
     return true;
   }
 
-  private static getMovedProjectMembership({
-    currentProjects,
-    sourceProjects,
-    targetProjects,
-    retainedSourceProjects,
-  }: {
-    currentProjects: number[];
-    sourceProjects: number[];
-    targetProjects: number[];
-    retainedSourceProjects: number[];
-  }) {
-    const retainedSourceProjectSet = new Set(retainedSourceProjects);
-    const removableSourceProjectSet = new Set(
-      sourceProjects.filter(id => !retainedSourceProjectSet.has(id))
-    );
-    return uniqueNumbers([
-      ...currentProjects.filter(id => !removableSourceProjectSet.has(id)),
-      ...targetProjects,
-    ]);
-  }
-
   private static updateProjectSubtreeMembership(
     db: Database.Database,
     rootProjectItemId: number,
     sourceProjects: number[],
     targetProjects: number[]
   ) {
-    const subtreeIds = collectProjectItemSubtreeIds(rootProjectItemId, id =>
-      this.getProjectItem(db, id)
+    this.itemOwnership(db).updateSubtreeMembership(
+      rootProjectItemId,
+      sourceProjects,
+      targetProjects
     );
-    const subtreeIdSet = new Set(subtreeIds);
-    const retainedSourceByItem = new Map<number, Set<number>>(
-      subtreeIds.map(id => [id, new Set<number>()])
-    );
-
-    subtreeIds.forEach(projectItemId => {
-      const projectItem = this.getProjectItem(db, projectItemId);
-      if (!projectItem) return;
-      projectItem.parents
-        .filter(parentId => !subtreeIdSet.has(parentId))
-        .forEach(parentId => {
-          const parent = this.getProjectItem(db, parentId);
-          if (!parent?.children.includes(projectItemId)) return;
-          parent.projects.forEach(projectId => {
-            retainedSourceByItem.get(projectItemId)?.add(projectId);
-          });
-        });
-      sourceProjects.forEach(sourceProjectId => {
-        const sourceProject = this.getProjectOrNull(db, sourceProjectId);
-        if (sourceProject?.children.includes(projectItemId)) {
-          retainedSourceByItem.get(projectItemId)?.add(sourceProjectId);
-        }
-      });
-    });
-
-    let changed = true;
-    while (changed) {
-      changed = false;
-      subtreeIds.forEach(projectItemId => {
-        const projectItem = this.getProjectItem(db, projectItemId);
-        const parentRetainedProjects = retainedSourceByItem.get(projectItemId);
-        if (!projectItem || !parentRetainedProjects) return;
-        projectItem.children
-          .filter(childId => subtreeIdSet.has(childId))
-          .forEach(childId => {
-            const childRetainedProjects = retainedSourceByItem.get(childId);
-            if (!childRetainedProjects) return;
-            parentRetainedProjects.forEach(projectId => {
-              if (childRetainedProjects.has(projectId)) return;
-              childRetainedProjects.add(projectId);
-              changed = true;
-            });
-          });
-      });
-    }
-
-    subtreeIds.forEach(projectItemId => {
-      const projectItem = this.getProjectItem(db, projectItemId);
-      if (!projectItem) return;
-      const nextProjects = this.getMovedProjectMembership({
-        currentProjects: projectItem.projects,
-        sourceProjects,
-        targetProjects,
-        retainedSourceProjects: Array.from(retainedSourceByItem.get(projectItemId) || []),
-      });
-      if (JSON.stringify(nextProjects) === JSON.stringify(projectItem.projects)) {
-        return;
-      }
-      this.updateProjectItemDirectory(db, {
-        ...projectItem,
-        projects: nextProjects,
-      });
-    });
   }
 
   static moveProjectTreeItem(

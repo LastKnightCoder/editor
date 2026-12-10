@@ -1,7 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { isEditableTarget } from "@tau/ui";
 import { isMac } from "@/platform";
-import { hasBlockingOverlay } from "./usePageShortcuts";
+import { hasBlockingOverlay } from "@/page/usePageKeydown";
 
 const INTERACTIVE_TARGET_SELECTOR =
   'button, a[href], summary, [role="button"], [role="tab"], [role="slider"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="radio"], [role="option"], [role="combobox"], [role="treeitem"]';

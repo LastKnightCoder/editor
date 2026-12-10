@@ -5,21 +5,40 @@
 
 import { useArticlesI18n } from "../i18n";
 import type { LucideIcon } from "lucide-react";
-import { Download, ImagePlus, MonitorUp, MoreHorizontal, Play, Star, Trash2 } from "lucide-react";
+import {
+  Download,
+  ImagePlus,
+  ListChecks,
+  MonitorUp,
+  MoreHorizontal,
+  Play,
+  Star,
+  Trash2,
+} from "lucide-react";
 import { IconButton, Menu, cn } from "@tau/ui";
 import type { ArticlePageItem } from "@/types";
 import { PluginActionMenuItems } from "@/app/plugins/action-menu";
+import { useListI18n } from "@/features/shared/list/i18n";
 
 export interface ArticleItemActions {
   onOpen(article: ArticlePageItem): void;
   onToggleTop(article: ArticlePageItem): void;
   onDelete(article: ArticlePageItem): void;
+  onSelect?(article: ArticlePageItem): void;
   onPresent(article: ArticlePageItem): void;
   onExportWord(article: ArticlePageItem): void;
   onExportMarkdown(article: ArticlePageItem): void;
   onChangeCover(article: ArticlePageItem): void;
   /** Electron 专属能力：未传则不渲染该菜单项（Web 端不显示入口） */
   onOpenWindow?(article: ArticlePageItem): void;
+}
+
+export interface ArticleSelection {
+  selecting: boolean;
+  selected: ReadonlySet<number>;
+  onToggle(id: number, shiftKey: boolean): void;
+  onToggleGroup?(ids: readonly number[]): void;
+  onToggleAll?(): void;
 }
 
 /* Menu.Item 的 icon 槽统一 15px lucide 线性图标 */
@@ -40,6 +59,7 @@ export function ArticleItemOps({
   buttonClassName?: string;
 }) {
   const { t } = useArticlesI18n();
+  const { t: tList } = useListI18n();
   const button = cn("size-[23px] rounded-[7px]", buttonClassName);
   return (
     <div
@@ -97,6 +117,14 @@ export function ArticleItemOps({
           </Menu.Item>
         )}
         <PluginActionMenuItems target={{ kind: "article", id: String(article.id) }} />
+        {actions.onSelect && (
+          <Menu.Item
+            onSelect={() => actions.onSelect?.(article)}
+            icon={<MenuIcon icon={ListChecks} />}
+          >
+            {tList("batch.multiSelect")}
+          </Menu.Item>
+        )}
         <Menu.Separator />
         <Menu.Item
           danger

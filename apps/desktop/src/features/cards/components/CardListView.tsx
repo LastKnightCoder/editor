@@ -7,34 +7,41 @@
  */
 
 import { useCardsI18n } from "../i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link2, Maximize2, MoreHorizontal, Star } from "lucide-react";
 import type { ICard } from "@/types";
 import { IconButton, cn, useEdgeFade } from "@tau/ui";
+import { SelectionCheckbox } from "@/features/shared/list/BatchControls";
 import { ListTags, SortHeader } from "@/features/shared/list/ListControls";
 import { formatRelativeTime, formatListDate } from "@/features/shared/list/format";
-import { cardListText, sortCardList, type CardListSort } from "../listModel";
+import { cardListText, type CardListSort } from "../listModel";
 import { parseSearchTerms } from "../searchModel";
 import { CardActionMenu } from "./CardActionMenu";
 import { HighlightedText } from "./HighlightedText";
 import { useScrollTopOnChange } from "@/hooks/useScrollTopOnChange";
-import type { CardItemActions } from "../types";
+import type { CardItemActions, CardSelection } from "../types";
 import { cardMorphKey } from "../morph";
 
-const ROW_HEIGHT = 56;
+/** 每行虚拟槽位含 6px 间距（实际行高 54px），避免多选连续行背景粘连 */
+const ROW_HEIGHT = 60;
+const ROW_INNER_HEIGHT = 54;
 const HEAD_HEIGHT = 32;
 /** 列头分隔线与首行之间的留白，避免首行悬停底色贴线 */
 const HEAD_GAP = 6;
 const ROWS_TOP = HEAD_HEIGHT + HEAD_GAP;
 const COLS =
   "grid grid-cols-[minmax(240px,1fr)_minmax(120px,200px)_52px_64px_80px_96px_56px] items-center gap-4";
+const COLS_SELECT =
+  "grid grid-cols-[24px_minmax(240px,1fr)_minmax(120px,200px)_52px_64px_80px_96px_56px] items-center gap-4";
 
 export interface CardListViewProps {
   cards: ICard[];
   sort: CardListSort;
+  relevanceOrder: boolean;
   onSortChange(sort: CardListSort): void;
   actions: CardItemActions;
+  selection?: CardSelection;
   /** 变化时滚回顶部（标签或搜索词切换） */
   resetScrollKey?: string;
   searchQuery?: string;
@@ -44,26 +51,18 @@ export interface CardListViewProps {
 export function CardListView({
   cards,
   sort,
+  relevanceOrder: useRelevanceOrder,
   onSortChange,
   actions,
+  selection,
   resetScrollKey,
   searchQuery,
   matchSnippets,
 }: CardListViewProps) {
   const { t } = useCardsI18n();
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const [sortOverridden, setSortOverridden] = useState(false);
   useEdgeFade(scrollEl, { top: false });
-
-  useEffect(() => {
-    setSortOverridden(false);
-  }, [searchQuery]);
-
-  const useRelevanceOrder = Boolean(searchQuery?.trim()) && !sortOverridden;
-  const rows = useMemo(
-    () => (useRelevanceOrder ? cards : sortCardList(cards, sort)),
-    [cards, sort, useRelevanceOrder]
-  );
+  const rows = cards;
 
   useScrollTopOnChange(
     scrollEl,
@@ -84,12 +83,17 @@ export function CardListView({
       label={label}
       active={!useRelevanceOrder && sort === key}
       onSort={() => {
-        setSortOverridden(true);
         onSortChange(key);
       }}
       className={className}
     />
   );
+
+  const selecting = Boolean(selection?.selecting);
+  const colsClass = selecting ? COLS_SELECT : COLS;
+  const allSelected =
+    selecting && rows.length > 0 && rows.every(c => selection?.selected.has(c.id));
+  const someSelected = selecting && rows.some(c => selection?.selected.has(c.id));
 
   return (
     <div
@@ -98,11 +102,19 @@ export function CardListView({
     >
       <div
         className={cn(
-          COLS,
+          colsClass,
           "bg-surface text-tau-sm text-ink-3 sticky top-0 z-[2] px-3 shadow-[0_1px_0_var(--tau-line-2)]"
         )}
         style={{ height: HEAD_HEIGHT }}
       >
+        {selecting && (
+          <SelectionCheckbox
+            checked={allSelected}
+            indeterminate={!allSelected && someSelected}
+            onClick={() => selection?.onToggleAll?.()}
+            className="-ml-1"
+          />
+        )}
         <span>{t("column.content")}</span>
         <span>{t("column.tags")}</span>
         {head("links", t("column.links"), "justify-self-end")}
@@ -119,6 +131,7 @@ export function CardListView({
             key={item.key}
             card={rows[item.index]}
             actions={actions}
+            selection={selection}
             offset={item.start - ROWS_TOP}
             searchQuery={searchQuery}
             matchSnippet={matchSnippets?.get(rows[item.index].id)}
@@ -132,17 +145,21 @@ export function CardListView({
 function CardListRow({
   card,
   actions,
+  selection,
   offset,
   searchQuery,
   matchSnippet,
 }: {
   card: ICard;
   actions: CardItemActions;
+  selection?: CardSelection;
   offset: number;
   searchQuery?: string;
   matchSnippet?: string;
 }) {
   const { t, locale } = useCardsI18n();
+  const selecting = Boolean(selection?.selecting);
+  const selected = Boolean(selection?.selected.has(card.id));
   const { title, excerpt } = cardListText(card);
   const terms = searchQuery ? parseSearchTerms(searchQuery) : [];
   const headlineMatches =
@@ -153,18 +170,43 @@ function CardListRow({
   return (
     <div
       tabIndex={0}
+      aria-selected={selecting ? selected : undefined}
       data-morph-key={cardMorphKey(card.id)}
       onPointerEnter={() => actions.onPrefetch?.(card)}
-      onClick={() => actions.onOpen(card)}
+      onClick={e => {
+        if (selection && (selecting || e.metaKey || e.ctrlKey || e.shiftKey)) {
+          e.preventDefault();
+          selection.onToggle(card.id, e.shiftKey);
+          return;
+        }
+        actions.onOpen(card);
+      }}
       onKeyDown={e => {
-        if (e.key === "Enter" && e.target === e.currentTarget) actions.onOpen(card);
+        if (e.key === "Enter" && e.target === e.currentTarget) {
+          if (selection && selecting) selection.onToggle(card.id, false);
+          else actions.onOpen(card);
+        }
       }}
       className={cn(
-        COLS,
-        "hover:bg-hover group absolute left-0 top-0 w-full cursor-pointer rounded-[var(--tau-radius-md)] px-3 outline-none focus-visible:shadow-[var(--tau-focus-ring)]"
+        selecting ? COLS_SELECT : COLS,
+        "group absolute left-0 top-0 w-full cursor-pointer rounded-[var(--tau-radius-md)] px-3 outline-none transition-[background-color,box-shadow] duration-150 focus-visible:shadow-[var(--tau-focus-ring)]",
+        selected
+          ? "bg-selected shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--tau-accent)_22%,transparent)]"
+          : "hover:bg-hover"
       )}
-      style={{ height: ROW_HEIGHT, transform: `translateY(${offset}px)` }}
+      style={{ height: ROW_INNER_HEIGHT, transform: `translateY(${offset}px)` }}
     >
+      {selecting && (
+        <span
+          className="-ml-1 flex items-center"
+          onClick={e => {
+            e.stopPropagation();
+            selection?.onToggle(card.id, e.shiftKey);
+          }}
+        >
+          <SelectionCheckbox checked={selected} />
+        </span>
+      )}
       <div className="min-w-0">
         <p className="flex min-w-0 items-center gap-1.5 text-[13.5px] font-medium">
           {card.isTop && (
@@ -199,27 +241,31 @@ function CardListRow({
       <span className={cn(cell, "text-right")}>{card.count.toLocaleString(locale)}</span>
       <span className={cell}>{formatRelativeTime(card.update_time, locale)}</span>
       <span className={cell}>{formatListDate(card.create_time, locale)}</span>
-      <div
-        className="flex justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100"
-        onClick={e => e.stopPropagation()}
-      >
-        <IconButton
-          title={t("action.detail")}
-          className="size-[23px] rounded-[7px]"
-          onClick={() => actions.onOpenDetail(card)}
+      {selecting ? (
+        <span />
+      ) : (
+        <div
+          className="flex justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100"
+          onClick={e => e.stopPropagation()}
         >
-          <Maximize2 className="size-[13px]" strokeWidth={1.75} />
-        </IconButton>
-        <CardActionMenu
-          card={card}
-          actions={actions}
-          trigger={
-            <IconButton title={t("action.more")} className="size-[23px] rounded-[7px]">
-              <MoreHorizontal className="size-[13px]" strokeWidth={1.75} />
-            </IconButton>
-          }
-        />
-      </div>
+          <IconButton
+            title={t("action.detail")}
+            className="size-[23px] rounded-[7px]"
+            onClick={() => actions.onOpenDetail(card)}
+          >
+            <Maximize2 className="size-[13px]" strokeWidth={1.75} />
+          </IconButton>
+          <CardActionMenu
+            card={card}
+            actions={actions}
+            trigger={
+              <IconButton title={t("action.more")} className="size-[23px] rounded-[7px]">
+                <MoreHorizontal className="size-[13px]" strokeWidth={1.75} />
+              </IconButton>
+            }
+          />
+        </div>
+      )}
     </div>
   );
 }

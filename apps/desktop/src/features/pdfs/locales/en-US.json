@@ -479,6 +479,8 @@
   "batch.indexSkipped": "{{count}} queued · {{skipped}} skipped (ready or missing)",
   "batch.indexNothing": "Nothing to index: all selected are ready or missing",
   "batch.deleteTitle": "Delete {{count}} PDFs",
+  "batch.deleteImpactItems": "{{count}} PDF library entries and reading progress",
+  "batch.safeTitle": "Files that will not be affected",
   "batch.deleted": "Deleted {{count}}",
   "batch.failed": "Something went wrong. Try again.",
   "bib.copied": "Copied {{count}} BibTeX entries",

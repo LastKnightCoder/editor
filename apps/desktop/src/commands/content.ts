@@ -1,6 +1,7 @@
 import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import { invoke } from "@/electron";
+
 import { Descendant } from "slate";
 import { canReconcileScopedBlocks, type ContentNode } from "@tau/collaboration";
 import { isTauMarkdown } from "@tau/markdown";
@@ -21,6 +22,10 @@ import type {
   ScopedContentResult,
   ScopedContentSubmission,
 } from "@tau/collaboration";
+
+export const getContentDeleteSafety = (
+  contentIds: number[]
+): Promise<{ collaborativeContentIds: number[] }> => invoke("content:delete-safety", contentIds);
 
 export const createContent = async (
   content: Descendant[],

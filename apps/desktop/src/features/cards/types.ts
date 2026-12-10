@@ -42,6 +42,8 @@ export interface CardItemActions {
   onToggleTop(card: ICard): void;
   onPresent(card: ICard): void;
   onDelete(card: ICard): void;
+  /** 从单卡菜单进入多选态并选中该卡片 */
+  onSelect?(card: ICard): void;
   onExportWord(card: ICard): void;
   onExportMarkdown(card: ICard): void;
   onExportImage(card: ICard): void;
@@ -49,4 +51,13 @@ export interface CardItemActions {
   onExportPdf(card: ICard): void;
   /** Electron 专属：未传则不渲染（Web 端不显示入口，同旧版 isElectron 判定） */
   onOpenWindow?(card: ICard): void;
+}
+
+/** 卡片墙 / 列表共享的多选控制契约 */
+export interface CardSelection {
+  selecting: boolean;
+  selected: ReadonlySet<number>;
+  onToggle(id: number, shiftKey: boolean): void;
+  onToggleGroup?(ids: readonly number[]): void;
+  onToggleAll?(): void;
 }

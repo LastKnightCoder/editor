@@ -1,27 +1,24 @@
 /**
- * 多选工具条：选中数 > 0 时在纸顶筛选行下方展开（推开内容而非盖住）。
- * 打标签（三态浮层）· 设状态 · 归档 / 取消归档 · 建索引 · 复制 BibTeX · 删除 · 取消（Esc）。
+ * PDF 多选工具条：基于共享 BatchDeleteBar 统一收展外壳与计数/全选/删除/完成布局，
+ * 中段保留 PDF 专属批量整理动作（打标签 · 设状态 · 归档 / 取消归档 · 建索引 · 复制 BibTeX）。
  */
 
 import { pdfText, pdfValue, usePdfI18n } from "../i18n";
-import {
-  Archive,
-  ArchiveRestore,
-  ChevronDown,
-  CircleDot,
-  Copy,
-  Sparkles,
-  Tag,
-  Trash2,
-} from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, CircleDot, Copy, Sparkles, Tag } from "lucide-react";
 import { Button, Menu } from "@tau/ui";
+import { BatchDeleteBar } from "@/features/shared/list/BatchControls";
+import { useListI18n } from "@/features/shared/list/i18n";
 import type { PdfReadingStatus } from "@/types";
 import type { PdfEntry, PdfTagNode } from "../model";
 import { PdfTagPicker } from "./PdfTagPicker";
 
 export function BatchActionBar({
+  open,
   entries,
+  totalVisible,
+  allSelected,
   tree,
+  onToggleAll,
   onToggleTag,
   onSetStatus,
   onBuildIndex,
@@ -29,8 +26,12 @@ export function BatchActionBar({
   onDelete,
   onCancel,
 }: {
+  open: boolean;
   entries: PdfEntry[];
+  totalVisible: number;
+  allSelected: boolean;
   tree: PdfTagNode[];
+  onToggleAll(): void;
   onToggleTag(tag: string, add: boolean): void;
   onSetStatus(status: PdfReadingStatus | "unarchive"): void;
   onBuildIndex(): void;
@@ -39,80 +40,85 @@ export function BatchActionBar({
   onCancel(): void;
 }) {
   usePdfI18n();
-  const open = entries.length > 0;
-  const allArchived = open && entries.every(e => e.status === "archived");
+  const { t: tList } = useListI18n();
+  const count = entries.length;
+  const disabled = count === 0;
+  const allArchived = count > 0 && entries.every(e => e.status === "archived");
 
   return (
-    <div
-      className="ease-tau-out grid transition-[grid-template-rows] duration-200"
-      style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
-      aria-hidden={!open}
-      inert={!open}
-    >
-      <div className="min-h-0 overflow-hidden">
-        <div
-          role="toolbar"
-          aria-label={pdfText("batch.label")}
-          className="border-line-1 mt-2 flex h-11 items-center gap-1.5 rounded-[12px] border px-2.5"
-        >
-          <span className="text-tau-meta text-ink-1 mr-1.5 font-semibold tabular-nums">
-            {pdfText("batch.count", { count: pdfValue(entries.length) })}
-          </span>
-          <PdfTagPicker
-            entries={entries}
-            tree={tree}
-            onToggle={onToggleTag}
-            trigger={
-              <Button variant="ghost" size="sm" icon={Tag}>
-                {pdfText("batch.tag")}
-              </Button>
-            }
-          />
-          <Menu
-            trigger={
-              <Button variant="ghost" size="sm" icon={CircleDot}>
-                {pdfText("batch.status")}
-                <ChevronDown className="text-ink-3 size-3.5" strokeWidth={1.75} />
-              </Button>
-            }
-          >
-            {(["unread", "reading", "done"] as const).map(status => (
-              <Menu.Item key={status} onSelect={() => onSetStatus(status)}>
-                {pdfText(`status.mark.${status}`)}
-              </Menu.Item>
-            ))}
-          </Menu>
+    <BatchDeleteBar
+      open={open}
+      count={count}
+      ariaLabel={pdfText("batch.label")}
+      selectedLabel={pdfText("batch.count", { count: pdfValue(count) })}
+      allSelected={allSelected}
+      selectAllLabel={tList("batch.selectAll", { count: totalVisible })}
+      selectAllDisabled={totalVisible === 0}
+      onToggleAll={onToggleAll}
+      onDelete={onDelete}
+      onExit={onCancel}
+      actions={
+        <>
+          {disabled ? (
+            <Button variant="ghost" size="sm" icon={Tag} disabled>
+              {pdfText("batch.tag")}
+            </Button>
+          ) : (
+            <PdfTagPicker
+              entries={entries}
+              tree={tree}
+              onToggle={onToggleTag}
+              trigger={
+                <Button variant="ghost" size="sm" icon={Tag}>
+                  {pdfText("batch.tag")}
+                </Button>
+              }
+            />
+          )}
+          {disabled ? (
+            <Button variant="ghost" size="sm" icon={CircleDot} disabled>
+              {pdfText("batch.status")}
+              <ChevronDown className="text-ink-3 size-3.5" strokeWidth={1.75} />
+            </Button>
+          ) : (
+            <Menu
+              trigger={
+                <Button variant="ghost" size="sm" icon={CircleDot}>
+                  {pdfText("batch.status")}
+                  <ChevronDown className="text-ink-3 size-3.5" strokeWidth={1.75} />
+                </Button>
+              }
+            >
+              {(["unread", "reading", "done"] as const).map(status => (
+                <Menu.Item key={status} onSelect={() => onSetStatus(status)}>
+                  {pdfText(`status.mark.${status}`)}
+                </Menu.Item>
+              ))}
+            </Menu>
+          )}
           <Button
             variant="ghost"
             size="sm"
             icon={allArchived ? ArchiveRestore : Archive}
+            disabled={disabled}
             onClick={() => onSetStatus(allArchived ? "unarchive" : "archived")}
           >
             {allArchived ? pdfText("status.unarchive") : pdfText("status.archive")}
           </Button>
-          <Button variant="ghost" size="sm" icon={Sparkles} onClick={onBuildIndex}>
-            {pdfText("batch.index")}
-          </Button>
-          <Button variant="ghost" size="sm" icon={Copy} onClick={onCopyBibtex}>
-            {pdfText("bib.copy")}
-          </Button>
-          <span className="bg-line-1 mx-1 h-4 w-px" />
           <Button
             variant="ghost"
             size="sm"
-            icon={Trash2}
-            className="text-danger"
-            onClick={onDelete}
+            icon={Sparkles}
+            disabled={disabled}
+            onClick={onBuildIndex}
           >
-            {pdfText("action.delete")}
+            {pdfText("batch.index")}
           </Button>
-          <span className="flex-1" />
-          <Button variant="ghost" size="sm" onClick={onCancel}>
-            {pdfText("action.cancel")}
-            <kbd className="text-tau-micro text-ink-3 font-sans">Esc</kbd>
+          <Button variant="ghost" size="sm" icon={Copy} disabled={disabled} onClick={onCopyBibtex}>
+            {pdfText("bib.copy")}
           </Button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    />
   );
 }

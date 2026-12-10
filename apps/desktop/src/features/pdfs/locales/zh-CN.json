@@ -477,6 +477,8 @@
   "batch.indexSkipped": "{{count}} 份加入索引队列 · 跳过 {{skipped}} 份（已就绪或文件丢失）",
   "batch.indexNothing": "选中的都已就绪或文件丢失，没有要建的",
   "batch.deleteTitle": "删除 {{count}} 份 PDF",
+  "batch.deleteImpactItems": "{{count}} 份 PDF 书库条目与阅读进度",
+  "batch.safeTitle": "以下文件不受影响",
   "batch.deleted": "已删除 {{count}} 份",
   "batch.failed": "操作失败，请重试",
   "bib.copied": "已复制 {{count}} 条 BibTeX",
