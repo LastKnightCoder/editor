@@ -18,12 +18,33 @@ export interface FlashcardOption {
 }
 
 import type {
+  FlashcardLeechAction,
   FlashcardScheduleConfig,
   FlashcardSrsState,
   FlashcardTodayUsage,
+  PlanCardLike,
 } from "@tau/shared/flashcard-schedule";
+import type {
+  FlashcardRetentionStats,
+  RetentionBucket,
+  RetentionWindowStats,
+} from "@tau/shared/flashcard-analytics";
 
-export type { FlashcardScheduleConfig, FlashcardSrsState, FlashcardTodayUsage };
+export type {
+  FlashcardLeechAction,
+  FlashcardRetentionStats,
+  FlashcardScheduleConfig,
+  FlashcardSrsState,
+  FlashcardTodayUsage,
+  RetentionBucket,
+  RetentionWindowStats,
+};
+
+export interface FlashcardPlanCard extends PlanCardLike {
+  tags: string[];
+  difficulty: FlashcardDifficulty;
+  data: { srs?: FlashcardSrsState };
+}
 
 export interface FlashcardCitation {
   projectId: number;
@@ -137,11 +158,24 @@ export interface FlashcardUndoReviewPayload {
   cardId: number;
   reviewId: number;
   previous: FlashcardUndoPrevious;
+  leechAutoSuspended?: boolean;
 }
 
 export interface FlashcardReviewResult extends Flashcard {
   undo: FlashcardUndoReviewPayload;
   isInSessionStep: boolean;
+  leechTriggered?: boolean;
+  leechAutoSuspended?: boolean;
+}
+
+export interface FlashcardBuryResult {
+  card: Flashcard;
+  previousBuriedUntil: number | null;
+}
+
+export interface FlashcardRescheduleResult {
+  cards: Flashcard[];
+  previous: FlashcardProgressSnapshot[];
 }
 
 export interface FlashcardProgressSnapshot {

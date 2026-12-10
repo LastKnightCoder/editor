@@ -5,6 +5,7 @@ import { DEFAULT_FLASHCARD_SCHEDULE } from "@tau/shared/flashcard-schedule";
 import type { Flashcard } from "../types";
 import type { ReviewCardFaceProps, ReviewCardBackProps } from "../ReviewCard";
 import { FlashcardReviewPage } from "../FlashcardReviewPage";
+import { getCustomReviewSession, registerCustomReviewSession } from "../customStudyStore";
 
 const harness = vi.hoisted(() => ({
   phase: "active" as "active" | "paused",
@@ -19,10 +20,19 @@ const harness = vi.hoisted(() => ({
   reset: vi.fn(),
   edit: vi.fn(),
   error: vi.fn(),
+  reschedule: vi.fn(),
+  restoreRescheduled: vi.fn(),
+  getCards: vi.fn(),
+  sessionId: undefined as string | undefined,
+  backHandler: undefined as (() => boolean) | undefined,
 }));
 vi.mock("../../../services/editorKit", () => ({ useMobileContentKit: () => ({}) }));
 vi.mock("@tau/editor", () => ({ Editor: () => null }));
-vi.mock("../../../router", () => ({ useBackHandler: () => undefined }));
+vi.mock("../../../router", () => ({
+  useBackHandler: (handler: () => boolean) => {
+    harness.backHandler = handler;
+  },
+}));
 vi.mock("../../../router/pageLifecycle", () => ({
   useOptionalPageInstanceContext: () => ({ phase: harness.phase }),
 }));
@@ -30,6 +40,10 @@ vi.mock("../../../hooks/useKeepScreenAwake", () => ({ useKeepScreenAwake: () => 
 vi.mock("../../../hooks/useScrollState", () => ({ useEdgeFade: () => undefined }));
 vi.mock("../../../components/toast", () => ({ toast: harness.toast }));
 vi.mock("../../../components/MobileConfirmDialog", () => ({ MobileConfirmDialog: () => null }));
+vi.mock("../../../components/BottomSheet", () => ({
+  BottomSheet: ({ open, children }: { open: boolean; children: import("react").ReactNode }) =>
+    open ? <div>{children}</div> : null,
+}));
 vi.mock("../../../components/SnapSheet", () => ({
   SnapSheet: Object.assign(() => null, { Handle: () => null, FixedFooterScroll: () => null }),
 }));
@@ -97,6 +111,9 @@ vi.mock("../../../services/tauri", () => ({
   flashcardUndoReview: harness.undo,
   flashcardUpdateCard: harness.update,
   flashcardGetCard: harness.get,
+  flashcardGetCards: harness.getCards,
+  flashcardRescheduleCards: harness.reschedule,
+  flashcardRestoreRescheduled: harness.restoreRescheduled,
 }));
 
 const card = (id: number): Flashcard => ({
@@ -125,6 +142,7 @@ const render = () =>
     <Activity mode={harness.phase === "paused" ? "hidden" : "visible"}>
       <FlashcardReviewPage
         deckId={-1}
+        sessionId={harness.sessionId}
         onRequestClose={() => undefined}
         onEditCard={harness.edit}
         onError={harness.error}
@@ -162,6 +180,15 @@ beforeEach(async () => {
   harness.phase = "active";
   harness.front = undefined;
   harness.back = undefined;
+  harness.sessionId = undefined;
+  harness.getCards.mockImplementation(async (ids: number[]) => ids.map(card));
+  harness.reschedule.mockImplementation(async ({ cardIds }: { cardIds: number[] }) => ({
+    cards: cardIds.map(id => ({ ...card(id), dueTime: Date.now() + 7 * 86400000 })),
+    previous: cardIds.map(id => ({ cardId: id })),
+  }));
+  harness.restoreRescheduled.mockImplementation(async (previous: Array<{ cardId: number }>) =>
+    previous.map(item => card(item.cardId))
+  );
   harness.batch.mockResolvedValue([]).mockResolvedValueOnce([card(1), card(2)]);
   harness.submit.mockImplementation(async (id: number) => ({
     ...card(id),
@@ -214,6 +241,48 @@ const repeatFirst = async () => {
 };
 
 describe("移动复习会话边界", () => {
+  it("改期移除当前卡，撤销在当前位置恢复且保留下一张", async () => {
+    await menu("ui.reschedule");
+    await act(async () => button("ui.save").click());
+    expect(harness.front?.card.id).toBe(2);
+    const action = harness.toast.mock.calls.find(call => call[0].action)?.[0].action;
+    await act(async () => action.onClick());
+    expect(harness.front?.card.id).toBe(1);
+    await rate();
+    expect(harness.front?.card.id).toBe(2);
+  });
+
+  it("改期为今天的卡重新进入续批后仍可撤销评分", async () => {
+    harness.reschedule.mockResolvedValueOnce({ cards: [card(1)], previous: [{ cardId: 1 }] });
+    await menu("ui.reschedule");
+    await act(async () => button("reschedule.today").click());
+    await act(async () => button("ui.save").click());
+    harness.batch.mockResolvedValueOnce([card(1)]);
+    await rate();
+    harness.batch.mockResolvedValueOnce([card(1)]);
+    await act(async () => button("ui.moreCardsAreDueReviewAnotherBatch").click());
+    expect(harness.front?.card.id).toBe(1);
+    await rate();
+    await act(async () => button("ui.undo").click());
+    expect(host.querySelector('[data-front="1"]')).not.toBeNull();
+  });
+
+  it("编辑保活保留自定义会话，终止返回释放会话配置", async () => {
+    const id = registerCustomReviewSession({
+      cardIds: [1, 2],
+      practiceOnly: true,
+      title: "practice",
+    });
+    harness.sessionId = id;
+    await act(async () => render());
+    harness.phase = "paused";
+    await act(async () => render());
+    expect(getCustomReviewSession(id)?.cardIds).toEqual([1, 2]);
+    harness.phase = "active";
+    await act(async () => render());
+    expect(harness.backHandler?.()).toBe(false);
+    expect(getCustomReviewSession(id)).toBeNull();
+  });
   it("全库按卡组窗口重排，末尾重考卡暂停撤销后仍可继续", async () => {
     await repeatFirst();
     await menu("ui.suspendCard");

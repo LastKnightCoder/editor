@@ -6,17 +6,24 @@ import type { FlashcardMutations } from "../queries";
 export function DeleteDeckDialog({
   deck,
   cardCount,
+  childDeckCount = 0,
   mutations,
   onClose,
   onDeleted,
 }: {
   deck: FlashcardDeck | null;
   cardCount: number;
+  childDeckCount?: number;
   mutations: FlashcardMutations;
   onClose(): void;
   onDeleted(deck: FlashcardDeck): void;
 }) {
   useFlashcardsI18n();
+  const baseImpact = flashcardsCount("deck.deleteCards", cardCount);
+  const impact =
+    childDeckCount > 0
+      ? `${baseImpact} · ${flashcardsTranslator.t("deck.deleteChildPromote", { count: childDeckCount })}`
+      : baseImpact;
   return (
     <ConfirmDialog
       open={deck !== null}
@@ -24,7 +31,7 @@ export function DeleteDeckDialog({
       title={flashcardsTranslator.t("ui.deleteDeck")}
       context={deck?.name}
       description={flashcardsTranslator.t("ui.flashcardsInThisDeckWillAlsoBePermanentlyDeleted")}
-      impact={flashcardsCount("deck.deleteCards", cardCount)}
+      impact={impact}
       confirmText={flashcardsTranslator.t("ui.delete")}
       danger
       onConfirm={async () => {

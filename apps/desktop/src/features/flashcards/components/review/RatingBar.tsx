@@ -13,12 +13,14 @@ import { RATING_HOVER, RATING_RING, RATING_TEXT } from "../../reviewStyles";
 export function RatingBar({
   card,
   schedule = DEFAULT_FLASHCARD_SCHEDULE,
+  practiceOnly = false,
   suggestion,
   busy,
   onRate,
 }: {
   card: Flashcard;
   schedule?: FlashcardScheduleConfig;
+  practiceOnly?: boolean;
   suggestion: FlashcardReviewRating | null;
   busy: boolean;
   onRate(rating: FlashcardReviewRating): void;
@@ -28,10 +30,14 @@ export function RatingBar({
   return (
     <div className="grid grid-cols-4 gap-2">
       {RATINGS.map(r => {
-        const outcome = previewSchedule(card, r.value, schedule);
-        const spanText = flashcardsTranslator.t("review.after", {
-          span: formatSpan(outcome.intervalMs, ctx),
-        });
+        const outcome = practiceOnly ? null : previewSchedule(card, r.value, schedule);
+        const subText = practiceOnly
+          ? r.value === "hard" || r.value === "struggle"
+            ? flashcardsTranslator.t("review.practiceRetry")
+            : flashcardsTranslator.t("review.practiceDone")
+          : `${flashcardsTranslator.t("review.after", {
+              span: formatSpan(outcome!.intervalMs, ctx),
+            })}${outcome!.isInSessionStep ? ` · ${flashcardsTranslator.t("review.inSession")}` : ""}`;
         return (
           <button
             key={r.value}
@@ -50,10 +56,7 @@ export function RatingBar({
             <b className={cn("text-[13.5px] font-semibold", RATING_TEXT[r.value])}>
               {flashcardsTranslator.t(r.message)}
             </b>
-            <span className="text-ink-2 text-[11.5px] tabular-nums">
-              {spanText}
-              {outcome.isInSessionStep ? ` · ${flashcardsTranslator.t("review.inSession")}` : ""}
-            </span>
+            <span className="text-ink-2 text-[11.5px] tabular-nums">{subText}</span>
           </button>
         );
       })}

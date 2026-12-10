@@ -9,6 +9,8 @@ function FlashcardStatsScreen() {
     <FlashcardStatsPage
       onBack={() => navigator.goBack("ui")}
       onOpenReview={() => navigator.push("flashcardReview", { deckId: -1 })}
+      onOpenCustomReview={sessionId => navigator.push("flashcardReview", { deckId: -2, sessionId })}
+      onEditCard={(deckId, cardId) => navigator.push("flashcardCardEdit", { deckId, cardId })}
     />
   );
 }

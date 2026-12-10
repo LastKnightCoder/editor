@@ -9,6 +9,7 @@ import { type FlashcardsMessageKey } from "./i18n";
 import {
   DEFAULT_FLASHCARD_SCHEDULE,
   extractCardSrs,
+  isCardBuried,
   scheduleCardReview,
   resumedCardStatus,
   type CardScheduleOutcome,
@@ -121,9 +122,9 @@ export function nextInterval(
 
 /* ---------- 到期与队列 ---------- */
 
-/** 暂停的卡永不到期；新卡创建即到期（主进程 createFlashcard 的 due_time = 创建时刻） */
+/** 暂停与今日搁置的卡永不到期；新卡创建即到期（主进程 createFlashcard 的 due_time = 创建时刻） */
 function isDue(card: Flashcard, now: number): boolean {
-  return card.status !== "suspended" && card.dueTime <= now;
+  return card.status !== "suspended" && !isCardBuried(card, now) && card.dueTime <= now;
 }
 
 /** 复习队列：与主进程 get-review-queue 同序（due 升序、稳定性升序、新卡在前），暂停的卡不入队 */
@@ -135,19 +136,21 @@ export function reviewQueue(cards: Flashcard[], now: number, deckId?: number | n
 
 export type DueTone = "late" | "now" | "later" | "muted";
 
-/** 卡组视图分段：待复习 / 今天稍后 / 未来 7 天 / 更晚 / 已暂停 */
-export type CardSection = "due" | "today" | "week" | "later" | "suspended";
+/** 卡组视图分段：待复习 / 今天稍后 / 未来 7 天 / 更晚 / 今日已搁置 / 已暂停 */
+export type CardSection = "due" | "today" | "week" | "later" | "buried" | "suspended";
 
 export const SECTION_MESSAGE: Record<CardSection, FlashcardsMessageKey> = {
   due: "ui.due",
   today: "ui.laterToday",
   week: "ui.next7Days",
   later: "ui.later",
+  buried: "ui.buriedToday",
   suspended: "ui.suspended",
 };
 
 export function sectionOf(card: Flashcard, now: number): CardSection {
   if (card.status === "suspended") return "suspended";
+  if (isCardBuried(card, now)) return "buried";
   if (card.dueTime <= now) return "due";
   const days = dayDiff(card.dueTime, now);
   if (days === 0) return "today";
@@ -158,12 +161,13 @@ export function sectionOf(card: Flashcard, now: number): CardSection {
 
 export interface DeckStats {
   total: number;
-  /** 现在到期（含新卡） */
+  /** 现在到期（含新卡，不含今日搁置） */
   due: number;
   fresh: number;
   learning: number;
   review: number;
   suspended: number;
+  buried: number;
   /** 今天（含已到期）到未来第 6 天逐日到期数，新卡不计 */
   forecast: number[];
   laterToday: number;
@@ -179,6 +183,7 @@ export function deckStats(cards: Flashcard[], now: number): DeckStats {
     learning: 0,
     review: 0,
     suspended: 0,
+    buried: 0,
     forecast: [0, 0, 0, 0, 0, 0, 0],
     laterToday: 0,
     lastReviewTime: null,
@@ -193,6 +198,10 @@ export function deckStats(cards: Flashcard[], now: number): DeckStats {
     if (card.lastReviewTime && card.lastReviewTime > (stats.lastReviewTime ?? 0))
       stats.lastReviewTime = card.lastReviewTime;
     if (card.status === "suspended") continue;
+    if (isCardBuried(card, now)) {
+      stats.buried++;
+      continue;
+    }
     if (card.dueTime <= now) stats.due++;
     else if (dayDiff(card.dueTime, now) === 0) stats.laterToday++;
     if (card.status === "new") continue;

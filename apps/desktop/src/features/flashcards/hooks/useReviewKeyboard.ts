@@ -14,6 +14,7 @@ export function useReviewKeyboard({
   submit,
   rate,
   undo,
+  bury,
   suspend,
   pickOption,
   onEdit,
@@ -26,13 +27,14 @@ export function useReviewKeyboard({
   submit(answer?: ReviewAnswer): void;
   rate(rating: FlashcardReviewRating): Promise<void>;
   undo(): Promise<void>;
+  bury?(): void;
   suspend(): void;
   pickOption(id: string): void;
   onEdit(card: Flashcard): void;
 }) {
   /* 键盘：浮层（编辑 Dialog / 菜单）打开时让位；输入框内只保留其自身按键 */
-  const handlers = useRef({ submit, rate, undo, suspend, pickOption, onEdit });
-  handlers.current = { submit, rate, undo, suspend, pickOption, onEdit };
+  const handlers = useRef({ submit, rate, undo, bury, suspend, pickOption, onEdit });
+  handlers.current = { submit, rate, undo, bury, suspend, pickOption, onEdit };
   useEffect(() => {
     const onKeydown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || busy || overlayOpen()) return;
@@ -65,6 +67,9 @@ export function useReviewKeyboard({
         } else if (card.type === "boolean" && (key === "a" || key === "b")) {
           e.preventDefault();
           h.submit({ bool: key === "a" });
+        } else if (key === "b" && h.bury) {
+          e.preventDefault();
+          h.bury();
         } else if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           h.submit();
@@ -74,6 +79,9 @@ export function useReviewKeyboard({
         if (rating) {
           e.preventDefault();
           void h.rate(rating.value);
+        } else if (key === "b" && h.bury) {
+          e.preventDefault();
+          h.bury();
         } else if ((e.key === " " || e.key === "Enter") && suggestion) {
           e.preventDefault();
           void h.rate(suggestion);

@@ -12,12 +12,14 @@ import {
   normalizeScheduleConfig,
   parseStepsInput,
   scheduleCardReview,
+  type FlashcardLeechAction,
   type FlashcardQueueOrder,
   type FlashcardScheduleConfig,
 } from "@tau/shared/flashcard-schedule";
 import type { FlashcardDeck } from "@/types";
 import { Button, Dialog, DialogBody, Input, Segmented, Switch, cn, toast } from "@tau/ui";
 import { SlidersHorizontal } from "lucide-react";
+import { flattenDeckTree } from "../deckTree";
 import { flashcardsDisplayContext, flashcardsTranslator, useFlashcardsI18n } from "../i18n";
 import { formatSpan } from "../format";
 import { DAY_MS } from "../model";
@@ -202,7 +204,7 @@ export function ScheduleSettingsDialog({
               >
                 {flashcardsTranslator.t("ui.globalDefault")}
               </button>
-              {decks.map(deck => (
+              {flattenDeckTree(decks).map(({ deck, path }) => (
                 <button
                   key={deck.id}
                   type="button"
@@ -215,7 +217,7 @@ export function ScheduleSettingsDialog({
                   )}
                 >
                   <DeckMark deck={deck} size="xs" />
-                  <span className="max-w-[120px] truncate">{deck.name}</span>
+                  <span className="max-w-[160px] truncate">{path}</span>
                 </button>
               ))}
             </div>
@@ -435,6 +437,57 @@ export function ScheduleSettingsDialog({
                     }
                   />
                 </label>
+              </div>
+            </section>
+
+            {/* 4. 易忘卡（Leech）诊断 */}
+            <section className="flex flex-col gap-3">
+              <h4 className="text-ink-1 text-[13px] font-semibold">
+                {flashcardsTranslator.t("ui.leechSection")}
+              </h4>
+              <div className="grid grid-cols-2 items-start gap-3">
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-ink-2 text-[12px]">
+                    {flashcardsTranslator.t("ui.leechThreshold")}
+                  </span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={99}
+                    value={String(effective.leechThreshold)}
+                    onChange={e =>
+                      setDraft(d => ({
+                        ...d,
+                        leechThreshold: Math.max(0, Number(e.target.value) || 0),
+                      }))
+                    }
+                  />
+                  <span className="text-ink-3 text-[11px]">
+                    {flashcardsTranslator.t("ui.leechThresholdHint")}
+                  </span>
+                </label>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-ink-2 text-[12px]">
+                    {flashcardsTranslator.t("ui.leechAction")}
+                  </span>
+                  <Segmented
+                    size="sm"
+                    label={flashcardsTranslator.t("ui.leechAction")}
+                    value={effective.leechAction}
+                    onValueChange={(v: FlashcardLeechAction) =>
+                      setDraft(d => ({ ...d, leechAction: v }))
+                    }
+                  >
+                    <Segmented.Item
+                      value="tag"
+                      label={flashcardsTranslator.t("ui.leechActionTag")}
+                    />
+                    <Segmented.Item
+                      value="suspend"
+                      label={flashcardsTranslator.t("ui.leechActionSuspend")}
+                    />
+                  </Segmented>
+                </div>
               </div>
             </section>
           </div>

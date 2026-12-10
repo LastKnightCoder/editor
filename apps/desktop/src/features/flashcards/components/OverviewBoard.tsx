@@ -1,6 +1,6 @@
 /**
- * 左板 · 今日总览：顶部今日块（受每日限额保护的计划数 + 构成 + 预计耗时 + 临时追加 + 开始复习，本屏唯一 primary）→
- * 卡组行（按今日可学数排序；今日配额 / 构成条 / 7 日到期柱，行尾常驻小号「复习」图标按钮）。
+ * 左板 · 今日总览：顶部今日块（受每日限额保护的计划数 + 构成 + 预计耗时 + 临时追加 + 自定义学习 + 开始复习）→
+ * 折叠卡组树（同级按今日子树可学数排序；聚合子树配额 / 构成条 / 7 日到期柱，行尾常驻新建子组与复习图标按钮）。
  */
 
 import {
@@ -11,64 +11,118 @@ import {
 } from "../i18n";
 import { dueText } from "../format";
 import {
+  MAX_DECK_DEPTH,
+  buildDeckTree,
   extractDeckScheduleOverride,
+  getDeckSubtreeIds,
+  isCardBuried,
   type DeckTodayPlan,
+  type DeckTreeNode,
   type FlashcardScheduleConfig,
   type GlobalTodayPlan,
 } from "@tau/shared/flashcard-schedule";
 import type { Flashcard, FlashcardDeck } from "@/types";
 import { Button, ContextMenu, IconButton, cn } from "@tau/ui";
-import { Play, Plus } from "lucide-react";
-import type { ReactNode } from "react";
+import { ChevronDown, ChevronRight, FolderPlus, Play, Plus, Sparkles } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { DAY_MS, estimateMinutes, type DeckStats } from "../model";
 import { DeckMark, ForecastBars, MixBar } from "./FlashcardBits";
 
 /* 名称列可收到 0（名称 / 描述自带截断）：窄窗下网格不越界撑出横向滚动 */
 const ROW_COLS =
-  "grid grid-cols-[28px_minmax(0,1fr)_150px_minmax(72px,120px)_58px_28px] items-center gap-x-4";
+  "grid grid-cols-[minmax(0,1fr)_150px_minmax(72px,120px)_58px_58px] items-center gap-x-4";
 
 export function OverviewBoard({
   decks,
-  stats,
+  subtreeStats,
   plan,
   schedule,
   queue,
   cards,
   now,
   onStart,
+  onOpenCustomStudy,
   onOpenDeck,
   onAddCard,
+  onCreateSubDeck,
   onBumpNew,
   renderDeckMenu,
 }: {
   decks: FlashcardDeck[];
-  stats: Map<number, DeckStats>;
+  subtreeStats: Map<number, DeckStats>;
   plan: GlobalTodayPlan;
   schedule: FlashcardScheduleConfig;
   queue: Flashcard[];
   cards: Flashcard[];
   now: number;
   onStart(deckId: number | null): void;
+  onOpenCustomStudy(): void;
   onOpenDeck(deckId: number): void;
   onAddCard(deckId: number): void;
+  onCreateSubDeck(parentId: number): void;
   onBumpNew(): void;
   renderDeckMenu(deck: FlashcardDeck): ReactNode;
 }) {
   useFlashcardsI18n();
-  const laterToday = [...stats.values()].reduce((sum, s) => sum + s.laterToday, 0);
-  const sorted = [...decks].sort(
-    (a, b) =>
-      (plan.byDeck.get(b.id)?.queueIds.length ?? 0) - (plan.byDeck.get(a.id)?.queueIds.length ?? 0)
-  );
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+
+  const laterToday = cards.filter(
+    c =>
+      c.status !== "suspended" &&
+      !isCardBuried(c, now) &&
+      c.dueTime > now &&
+      new Date(c.dueTime).toDateString() === new Date(now).toDateString()
+  ).length;
   const nextDay = cards.filter(
-    c => c.status !== "suspended" && c.dueTime > now && c.dueTime - now < DAY_MS
+    c =>
+      c.status !== "suspended" &&
+      !isCardBuried(c, now) &&
+      c.dueTime > now &&
+      c.dueTime - now < DAY_MS
   ).length;
   const cutoffLabel = `${String(schedule.dayCutoffHour).padStart(2, "0")}:00`;
   const reviewAndLearning = plan.reviewIds.length + plan.learningIds.length;
 
+  const visibleNodes = useMemo(() => {
+    const flatNodes = buildDeckTree(decks);
+    const byId = new Map(flatNodes.map(n => [n.deck.id, n]));
+    const childrenByParent = new Map<number | null, DeckTreeNode<FlashcardDeck>[]>();
+    for (const node of flatNodes) {
+      const list = childrenByParent.get(node.parentId) ?? [];
+      list.push(node);
+      childrenByParent.set(node.parentId, list);
+    }
+    const sortList = (list: DeckTreeNode<FlashcardDeck>[]) =>
+      [...list].sort(
+        (a, b) =>
+          (plan.bySubtree.get(b.deck.id)?.queueIds.length ?? 0) -
+          (plan.bySubtree.get(a.deck.id)?.queueIds.length ?? 0)
+      );
+    const out: DeckTreeNode<FlashcardDeck>[] = [];
+    const walk = (parentId: number | null) => {
+      for (const node of sortList(childrenByParent.get(parentId) ?? [])) {
+        out.push(node);
+        if (node.hasChildren && !collapsed.has(node.deck.id)) {
+          walk(node.deck.id);
+        }
+      }
+    };
+    walk(null);
+    return { nodes: out, byId };
+  }, [decks, plan.bySubtree, collapsed]);
+
+  const toggleCollapse = (id: number) => {
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   return (
     <div className="pr-4 pb-3 pl-[22px]">
-      <div className="flex items-center gap-[18px] px-0.5 pt-3 pb-5">
+      <div className="flex items-center gap-[14px] px-0.5 pt-3 pb-5">
         <div className="min-w-0 flex-1">
           {queue.length > 0 ? (
             <>
@@ -132,6 +186,11 @@ export function OverviewBoard({
             </>
           )}
         </div>
+        {cards.length > 0 && (
+          <Button variant="soft" icon={Sparkles} onClick={onOpenCustomStudy}>
+            {flashcardsTranslator.t("ui.customStudy")}
+          </Button>
+        )}
         {queue.length > 0 && (
           <Button variant="primary" icon={Play} onClick={() => onStart(null)}>
             {flashcardsTranslator.t("ui.startReview")}
@@ -154,19 +213,24 @@ export function OverviewBoard({
             </span>
           </div>
           <div className={cn(ROW_COLS, "text-ink-3 px-2.5 pb-1 text-[11px]")}>
-            <span />
-            <span>{flashcardsTranslator.t("ui.name")}</span>
+            <span className="pl-6">{flashcardsTranslator.t("ui.name")}</span>
             <span>{flashcardsTranslator.t("ui.due")}</span>
             <span>{flashcardsTranslator.t("ui.newLearningReview")}</span>
             <span>{flashcardsTranslator.t("ui.dueIn7Days")}</span>
             <span />
           </div>
-          {sorted.map(deck => {
-            const s = stats.get(deck.id);
-            const deckPlan = plan.byDeck.get(deck.id);
+          {visibleNodes.nodes.map(node => {
+            const { deck, depth, childIds, hasChildren, subtreeIds } = node;
+            const s = subtreeStats.get(deck.id);
+            const deckPlan = plan.bySubtree.get(deck.id) ?? plan.byDeck.get(deck.id);
             if (!s) return null;
             const override = extractDeckScheduleOverride(deck.meta);
             const deckDueToday = deckPlan?.queueIds.length ?? s.due;
+            const isCollapsed = collapsed.has(deck.id);
+            const subtreeIdSet = new Set(
+              subtreeIds.length ? subtreeIds : getDeckSubtreeIds(decks, deck.id)
+            );
+            const subtreeCards = cards.filter(c => subtreeIdSet.has(c.deckId));
             return (
               <ContextMenu key={deck.id} content={renderDeckMenu(deck)}>
                 <div
@@ -179,56 +243,97 @@ export function OverviewBoard({
                     "hover:bg-hover ease-tau-out group relative cursor-pointer rounded-[12px] px-2.5 py-[9px] outline-none transition-colors duration-150 focus-visible:shadow-[var(--tau-focus-ring)]"
                   )}
                 >
-                  <DeckMark deck={deck} />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[13.5px] font-medium">{deck.name}</span>
-                      {override?.desiredRetention != null && (
-                        <span className="bg-page text-ink-3 shrink-0 rounded-[5px] px-1.5 py-px font-mono text-[10.5px]">
-                          R {override.desiredRetention.toFixed(2)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-ink-3 truncate text-[11.5px]">
-                      {deck.description || flashcardsCount("count.cards", s.total)}
+                  <div
+                    className="flex min-w-0 items-center gap-2.5"
+                    style={{ paddingLeft: `${depth * 20}px` }}
+                  >
+                    {hasChildren ? (
+                      <button
+                        type="button"
+                        aria-label={isCollapsed ? "Expand" : "Collapse"}
+                        onClick={e => {
+                          e.stopPropagation();
+                          toggleCollapse(deck.id);
+                        }}
+                        className="text-ink-3 hover:text-ink-1 hover:bg-page -ml-1 grid size-5 shrink-0 place-items-center rounded-[5px] transition-colors"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight size={13} strokeWidth={2} />
+                        ) : (
+                          <ChevronDown size={13} strokeWidth={2} />
+                        )}
+                      </button>
+                    ) : (
+                      <span className="-ml-1 size-5 shrink-0" />
+                    )}
+                    <DeckMark deck={deck} size={depth > 0 ? "sm" : "md"} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-[13.5px] font-medium">{deck.name}</span>
+                        {hasChildren && (
+                          <span className="bg-page text-ink-3 shrink-0 rounded-[5px] px-1.5 py-px text-[10.5px] tabular-nums">
+                            {flashcardsTranslator.t("deck.subDeckCount", {
+                              count: childIds.length,
+                            })}
+                          </span>
+                        )}
+                        {override?.desiredRetention != null && (
+                          <span className="bg-page text-ink-3 shrink-0 rounded-[5px] px-1.5 py-px font-mono text-[10.5px]">
+                            R {override.desiredRetention.toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-ink-3 truncate text-[11.5px]">
+                        {deck.description || flashcardsCount("count.cards", s.total)}
+                      </div>
                     </div>
                   </div>
-                  <DeckDueCell
-                    stats={s}
-                    deckPlan={deckPlan}
-                    deckCards={cards.filter(c => c.deckId === deck.id)}
-                    now={now}
-                  />
+                  <DeckDueCell stats={s} deckPlan={deckPlan} deckCards={subtreeCards} now={now} />
                   {s.total ? <MixBar stats={s} /> : <span />}
                   {s.total ? <ForecastBars values={s.forecast} /> : <span />}
-                  {deckDueToday > 0 || s.total === 0 ? (
-                    <IconButton
-                      aria-label={
-                        deckDueToday
-                          ? flashcardsTranslator.t("ui.review2")
-                          : flashcardsTranslator.t("ui.addCard")
-                      }
-                      title={
-                        deckDueToday
-                          ? flashcardsTranslator.t("ui.review2")
-                          : flashcardsTranslator.t("ui.addCard")
-                      }
-                      className="text-accent enabled:hover:bg-accent-soft enabled:hover:text-accent size-7 rounded-full [&_svg]:size-3.5"
-                      onClick={e => {
-                        e.stopPropagation();
-                        if (deckDueToday) onStart(deck.id);
-                        else onAddCard(deck.id);
-                      }}
-                    >
-                      {deckDueToday ? (
-                        <Play fill="currentColor" strokeWidth={0} />
-                      ) : (
-                        <Plus strokeWidth={2} />
-                      )}
-                    </IconButton>
-                  ) : (
-                    <span />
-                  )}
+                  <div className="flex items-center justify-end gap-0.5">
+                    {depth + 1 < MAX_DECK_DEPTH && (
+                      <IconButton
+                        aria-label={flashcardsTranslator.t("ui.createSubDeck")}
+                        title={flashcardsTranslator.t("ui.createSubDeck")}
+                        className="text-ink-3 size-7 rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5"
+                        onClick={e => {
+                          e.stopPropagation();
+                          onCreateSubDeck(deck.id);
+                        }}
+                      >
+                        <FolderPlus strokeWidth={1.75} />
+                      </IconButton>
+                    )}
+                    {deckDueToday > 0 || s.total === 0 ? (
+                      <IconButton
+                        aria-label={
+                          deckDueToday
+                            ? flashcardsTranslator.t("ui.review2")
+                            : flashcardsTranslator.t("ui.addCard")
+                        }
+                        title={
+                          deckDueToday
+                            ? flashcardsTranslator.t("ui.review2")
+                            : flashcardsTranslator.t("ui.addCard")
+                        }
+                        className="text-accent enabled:hover:bg-accent-soft enabled:hover:text-accent size-7 rounded-full [&_svg]:size-3.5"
+                        onClick={e => {
+                          e.stopPropagation();
+                          if (deckDueToday) onStart(deck.id);
+                          else onAddCard(deck.id);
+                        }}
+                      >
+                        {deckDueToday ? (
+                          <Play fill="currentColor" strokeWidth={0} />
+                        ) : (
+                          <Plus strokeWidth={2} />
+                        )}
+                      </IconButton>
+                    ) : (
+                      <span className="size-7" />
+                    )}
+                  </div>
                 </div>
               </ContextMenu>
             );
@@ -263,7 +368,7 @@ function DeckDueCell({
   const dueToday = deckPlan ? deckPlan.queueIds.length : stats.due;
   if (!dueToday) {
     const next = deckCards
-      .filter(c => c.status !== "suspended")
+      .filter(c => c.status !== "suspended" && !isCardBuried(c, now))
       .sort((a, b) => a.dueTime - b.dueTime)[0];
     return (
       <span className="text-ink-3 text-[12px] whitespace-nowrap">
@@ -271,7 +376,9 @@ function DeckDueCell({
           ? flashcardsTranslator.t("overview.next", {
               due: dueText(next, now, flashcardsDisplayContext()).text,
             })
-          : flashcardsTranslator.t("ui.allSuspended")}
+          : stats.buried > 0
+            ? flashcardsTranslator.t("ui.buriedToday")
+            : flashcardsTranslator.t("ui.allSuspended")}
       </span>
     );
   }

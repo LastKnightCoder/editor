@@ -93,6 +93,8 @@ pub struct FlashcardSrsState {
     #[serde(default)]
     pub lapses: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buried_until: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_status: Option<String>,
@@ -113,6 +115,18 @@ pub struct FlashcardScheduleConfig {
     pub enable_fuzz: bool,
     pub max_interval_days: i64,
     pub learn_ahead_minutes: i64,
+    #[serde(default = "default_leech_threshold")]
+    pub leech_threshold: u32,
+    #[serde(default = "default_leech_action")]
+    pub leech_action: String,
+}
+
+fn default_leech_threshold() -> u32 {
+    8
+}
+
+fn default_leech_action() -> String {
+    "tag".into()
 }
 
 impl Default for FlashcardScheduleConfig {
@@ -128,6 +142,8 @@ impl Default for FlashcardScheduleConfig {
             enable_fuzz: true,
             max_interval_days: 365,
             learn_ahead_minutes: 20,
+            leech_threshold: 8,
+            leech_action: "tag".into(),
         }
     }
 }
@@ -141,6 +157,8 @@ pub struct FlashcardTodayUsage {
     pub total_reviewed: i64,
     pub new_by_deck: std::collections::HashMap<i64, i64>,
     pub reviewed_by_deck: std::collections::HashMap<i64, i64>,
+    pub new_by_subtree: std::collections::HashMap<i64, i64>,
+    pub reviewed_by_subtree: std::collections::HashMap<i64, i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -160,6 +178,8 @@ pub struct FlashcardUndoPrevious {
 pub struct FlashcardUndoReviewPayload {
     pub card_id: i64,
     pub review_id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leech_auto_suspended: Option<bool>,
     pub previous: FlashcardUndoPrevious,
 }
 
@@ -170,6 +190,50 @@ pub struct FlashcardReviewResult {
     pub card: Flashcard,
     pub undo: FlashcardUndoReviewPayload,
     pub is_in_session_step: bool,
+    pub leech_triggered: bool,
+    pub leech_auto_suspended: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardBuryResult {
+    pub card: Flashcard,
+    pub previous_buried_until: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardRescheduleResult {
+    pub cards: Vec<Flashcard>,
+    pub previous: Vec<FlashcardProgressSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetentionBucket {
+    pub pass: i64,
+    pub fail: i64,
+    pub total: i64,
+    pub rate: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetentionWindowStats {
+    pub young: RetentionBucket,
+    pub mature: RetentionBucket,
+    pub total: RetentionBucket,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardRetentionStats {
+    #[serde(rename = "7d")]
+    pub d7: RetentionWindowStats,
+    #[serde(rename = "30d")]
+    pub d30: RetentionWindowStats,
+    pub all: RetentionWindowStats,
+    pub recent_wrong_card_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -202,6 +266,9 @@ pub struct FlashcardPlanCard {
     pub due_time: i64,
     pub memory_stability: Option<f64>,
     pub create_time: i64,
+    pub tags: Vec<String>,
+    pub difficulty: String,
+    pub data: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,6 +287,7 @@ pub struct CreateFlashcardDeckPayload {
     pub cover_color: Option<String>,
     pub emoji: Option<String>,
     pub sort_order: Option<i64>,
+    pub meta: Option<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -250,7 +318,8 @@ pub struct DeleteFlashcardDeckPayload {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListFlashcardsPayload {
-    pub deck_id: i64,
+    pub deck_id: Option<i64>,
+    pub deck_ids: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -345,6 +414,40 @@ pub struct FlashcardTodayUsagePayload {
 #[serde(rename_all = "camelCase")]
 pub struct ResetFlashcardProgressPayload {
     pub id: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuryFlashcardPayload {
+    pub card_id: i64,
+    pub buried_until: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnburyFlashcardsPayload {
+    pub card_ids: Option<Vec<i64>>,
+    pub deck_ids: Option<Vec<i64>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RescheduleFlashcardsPayload {
+    pub card_ids: Vec<i64>,
+    pub days: i64,
+    pub sync_stability: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreRescheduledPayload {
+    pub snapshots: Vec<FlashcardProgressSnapshot>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetentionStatsPayload {
+    pub deck_ids: Option<Vec<i64>>,
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ import type {
   FlashcardType,
   FlashcardReferenceInput,
 } from "@/types";
-import { Button, Dialog, DialogBody, IconButton, Menu, toast } from "@tau/ui";
+import { Button, Dialog, DialogBody, IconButton, Loading, Menu, toast } from "@tau/ui";
 import { CreditCard, MoreHorizontal, Pause, Play, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Descendant } from "slate";
@@ -63,13 +63,58 @@ export function CardEditorDialog({
   useFlashcardsI18n();
   const { isDark } = useTheme();
   const [form, setForm] = useState<FormState | null>(null);
+  const [hydratedCard, setHydratedCard] = useState<Flashcard | null>(null);
   // 富文本编辑器的 initValue 只在挂载时生效：换卡 / 连续新建时递增 key 重建
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [loadingCard, setLoadingCard] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     if (!open) return;
     const deckId = defaultDeckId ?? decks[0]?.id;
+    const getCardFn = typeof mutations.getCard === "function" ? mutations.getCard : undefined;
+    setLoadFailed(false);
+
+    // 未水合的参考正文不能挂载编辑器，否则空值规范化会变成可保存的空正文。
+    if (
+      card &&
+      (card.isSummary ||
+        card.references.some(r => r.content === undefined && r.hasContent !== false))
+    ) {
+      let cancelled = false;
+      setForm(null);
+      setHydratedCard(null);
+      setLoadingCard(true);
+      void (getCardFn ? getCardFn(card.id) : Promise.reject(new Error("Missing card loader")))
+        .then(full => {
+          if (cancelled) return;
+          if (!full) {
+            toast.error(flashcardsTranslator.t("ui.thisFlashcardNoLongerExists"));
+            onClose();
+            return;
+          }
+          setHydratedCard(full);
+          setForm(formFromCard(full));
+          setRevision(r => r + 1);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            toast.error(flashcardsTranslator.t("ui.couldNotLoadFlashcards"));
+            setLoadFailed(true);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingCard(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setLoadingCard(false);
+    setHydratedCard(card);
     setForm(
       card
         ? formFromCard(card)
@@ -83,7 +128,7 @@ export function CardEditorDialog({
     );
     setRevision(r => r + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在打开 / 换卡时初始化
-  }, [open, card?.id]);
+  }, [open, card?.id, loadAttempt]);
 
   const patch = (next: Partial<FormState>) => setForm(prev => (prev ? { ...prev, ...next } : prev));
   const patchData = (next: Partial<FlashcardData>) =>
@@ -93,7 +138,7 @@ export function CardEditorDialog({
     setForm(prev => (prev ? changeFormType(prev, type) : prev));
 
   const save = async (continueNext: boolean) => {
-    if (!form || saving) return;
+    if (!form || saving || loadingCard || loadFailed) return;
     const error = validate(form);
     if (error) {
       toast.warning(flashcardsErrorText(error));
@@ -142,11 +187,12 @@ export function CardEditorDialog({
     }
   };
 
+  const activeCard = hydratedCard ?? card;
   const deck = form ? decks.find(d => d.id === form.deckId) : undefined;
 
   return (
     <Dialog
-      open={open && form !== null}
+      open={open && (form !== null || loadingCard || loadFailed)}
       onOpenChange={next => !next && onClose()}
       title={
         card
@@ -260,6 +306,7 @@ export function CardEditorDialog({
           <Button
             variant="primary"
             onClick={() => void save(false)}
+            disabled={loadFailed || loadingCard || !form}
             loading={saving}
             loadingText={flashcardsTranslator.t("ui.saving")}
           >
@@ -269,7 +316,21 @@ export function CardEditorDialog({
       }
     >
       <DialogBody>
-        {form && (
+        {loadingCard && !form ? (
+          <div className="flex min-h-[320px] items-center justify-center">
+            <Loading />
+          </div>
+        ) : loadFailed ? (
+          <div
+            role="alert"
+            className="flex min-h-[320px] flex-col items-center justify-center gap-3"
+          >
+            <p>{flashcardsTranslator.t("ui.couldNotLoadFlashcards")}</p>
+            <Button variant="secondary" onClick={() => setLoadAttempt(n => n + 1)}>
+              {flashcardsTranslator.t("ui.retry")}
+            </Button>
+          </div>
+        ) : form ? (
           <div className="grid grid-cols-[minmax(0,1fr)_236px] gap-[26px]">
             <CardEditorContent
               form={form}
@@ -283,13 +344,13 @@ export function CardEditorDialog({
             <CardEditorProperties
               key={revision}
               form={form}
-              card={card}
+              card={activeCard}
               decks={decks}
               now={now}
               patch={patch}
             />
           </div>
-        )}
+        ) : null}
       </DialogBody>
     </Dialog>
   );

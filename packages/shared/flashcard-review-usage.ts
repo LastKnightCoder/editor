@@ -1,5 +1,6 @@
 import {
   extractCardSrs,
+  getDeckAncestors,
   resolveDeckSchedule,
   studyDayBounds,
   type FlashcardScheduleConfig,
@@ -59,6 +60,10 @@ export function aggregateFlashcardTodayUsage(
   const fresh = new Set<number>();
   const reviewed = new Set<number>();
   const byDeck = new Map<number, { fresh: Set<number>; reviewed: Set<number> }>();
+  const bySubtree = new Map(
+    decks.map(deck => [deck.id, { fresh: new Set<number>(), reviewed: new Set<number>() }])
+  );
+  const ancestors = new Map(decks.map(deck => [deck.id, getDeckAncestors(decks, deck.id)]));
   const kindInDay = (row: FlashcardReviewUsageRow, startMs: number) =>
     row.usageKind === "legacy"
       ? row.firstReviewTime >= startMs
@@ -70,6 +75,15 @@ export function aggregateFlashcardTodayUsage(
       const kind = kindInDay(row, bounds.global.startMs);
       if (kind === "new") fresh.add(row.cardId);
       if (kind === "review") reviewed.add(row.cardId);
+    }
+    for (const ancestor of ancestors.get(row.deckId) ?? []) {
+      const day = bounds.byDeck.get(ancestor.id);
+      const usage = bySubtree.get(ancestor.id);
+      if (!day || !usage || row.reviewTime < day.startMs || row.reviewTime >= day.nextStartMs)
+        continue;
+      const kind = kindInDay(row, day.startMs);
+      if (kind === "new") usage.fresh.add(row.cardId);
+      if (kind === "review") usage.reviewed.add(row.cardId);
     }
     const day = bounds.byDeck.get(row.deckId) ?? bounds.global;
     if (row.reviewTime < day.startMs || row.reviewTime >= day.nextStartMs) continue;
@@ -89,5 +103,9 @@ export function aggregateFlashcardTodayUsage(
     totalReviewed: reviewed.size,
     newByDeck: Object.fromEntries([...byDeck].map(([id, usage]) => [id, usage.fresh.size])),
     reviewedByDeck: Object.fromEntries([...byDeck].map(([id, usage]) => [id, usage.reviewed.size])),
+    newBySubtree: Object.fromEntries([...bySubtree].map(([id, usage]) => [id, usage.fresh.size])),
+    reviewedBySubtree: Object.fromEntries(
+      [...bySubtree].map(([id, usage]) => [id, usage.reviewed.size])
+    ),
   };
 }

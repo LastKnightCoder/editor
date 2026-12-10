@@ -19,6 +19,25 @@ vi.mock("../../../services/tauri", () => ({
 }));
 
 describe("移动复习预算分批", () => {
+  it("仅本组复习不水合子卡组卡片", async () => {
+    const now = Date.now();
+    transport.schedule.mockResolvedValue(DEFAULT_FLASHCARD_SCHEDULE);
+    transport.decks.mockResolvedValue([{ id: 1 }, { id: 2, meta: { parentId: 1 } }]);
+    transport.candidates.mockResolvedValue(
+      [1, 2].map(id => ({ id, deckId: id, status: "new", dueTime: now, memoryStability: null }))
+    );
+    transport.usage.mockResolvedValue({
+      totalNewStudied: 0,
+      totalReviewed: 0,
+      newByDeck: {},
+      reviewedByDeck: {},
+    });
+    transport.cards.mockImplementation(async (ids: number[]) =>
+      ids.map(id => ({ id, status: "new" }))
+    );
+    expect((await fetchPlannedReviewBatch(1, 0, 20, false)).map(card => card.id)).toEqual([1]);
+    expect((await fetchPlannedReviewBatch(1, 0, 20, true)).map(card => card.id)).toEqual([1, 2]);
+  });
   it("前两百张超过旧卡额度时仍能取到后面的新卡，并随用量续批", async () => {
     const now = Date.now();
     const reviews: PlanCardLike[] = Array.from({ length: 220 }, (_, i) => ({

@@ -3,17 +3,35 @@ import type { ContentContractDictionary } from "@tau/db-schema/content-contracts
 import type { Descendant } from "slate";
 import type { VLCitationTarget } from "@/utils/vlCitation";
 import type {
+  CustomStudyFilter,
+  CustomStudyOrder,
+  CustomStudyPreset,
+  DeckTreeNode,
   FlashcardDeckScheduleOverride,
+  FlashcardLeechAction,
   FlashcardScheduleConfig,
   FlashcardSrsState,
   FlashcardTodayUsage,
 } from "@tau/shared/flashcard-schedule";
+import type {
+  FlashcardRetentionStats,
+  RetentionBucket,
+  RetentionWindowStats,
+} from "@tau/shared/flashcard-analytics";
 
 export type {
+  CustomStudyFilter,
+  CustomStudyOrder,
+  CustomStudyPreset,
+  DeckTreeNode,
   FlashcardDeckScheduleOverride,
+  FlashcardLeechAction,
+  FlashcardRetentionStats,
   FlashcardScheduleConfig,
   FlashcardSrsState,
   FlashcardTodayUsage,
+  RetentionBucket,
+  RetentionWindowStats,
 };
 
 export type FlashcardType = "single-choice" | "multiple-choice" | "cloze" | "qa" | "boolean";
@@ -74,9 +92,10 @@ export interface FlashcardReference {
   createTime: number;
   updateTime: number;
 
-  // 查询时携带的完整内容（来自 contents 表）
-  // 如果内容被删除，此字段为 null
+  // 查询时携带的完整内容（来自 contents 表）；列表摘要态为 undefined，按需加载后填充，源内容已删为 null
   content?: IContent | null;
+  /** 列表摘要态标明源正文是否仍存在，避免预拉整篇 Slate JSON */
+  hasContent?: boolean;
 }
 
 export interface FlashcardReferenceInput {
@@ -141,6 +160,14 @@ export interface Flashcard {
   status: FlashcardStatus;
   referenceSummary?: string | null;
   references: FlashcardReference[];
+  /** 列表轻量摘要模式标记（不携带 detail/answerRich/explanationRich 与参考资料正文） */
+  isSummary?: boolean;
+  /** 摘要模式下的纯文本题干预览（填空显示为 ＿＿） */
+  promptPreview?: string;
+  /** 摘要模式下的纯文本答案预览 */
+  answerPreview?: string;
+  /** 摘要模式下的参考资料数量 */
+  referenceCount?: number;
   createTime: number;
   updateTime: number;
 }
@@ -199,6 +226,8 @@ export interface FlashcardReviewPayload {
 export interface FlashcardUndoReviewPayload {
   cardId: number;
   reviewId: number;
+  /** 本次评分是否因触发水蛭卡阈值而自动暂停（撤销时允许从 suspended 还原） */
+  leechAutoSuspended?: boolean;
   previous: Pick<
     Flashcard,
     "memoryStability" | "memoryDifficulty" | "dueTime" | "lastReviewTime" | "reviewCount" | "status"
@@ -211,6 +240,20 @@ export interface FlashcardReviewResult extends Flashcard {
   undo: FlashcardUndoReviewPayload;
   /** 本次评分是否落在短时学习/重学步内（提示前端排入本轮重考） */
   isInSessionStep: boolean;
+  /** 本次遗忘是否达到水蛭卡提醒阈值 */
+  leechTriggered?: boolean;
+  /** 触发水蛭卡规则且配置为自动暂停 */
+  leechAutoSuspended?: boolean;
+}
+
+export interface FlashcardBuryResult {
+  card: Flashcard;
+  previousBuriedUntil: number | null;
+}
+
+export interface FlashcardRescheduleResult {
+  cards: Flashcard[];
+  previous: FlashcardProgressSnapshot[];
 }
 
 export interface FlashcardProgressSnapshot {

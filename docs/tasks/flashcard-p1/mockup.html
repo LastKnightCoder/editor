@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tau 闪卡 P1 专业管理与诊断 · 交互设计稿</title>
+<link rel="stylesheet" href="mockup/base.css" />
+<link rel="stylesheet" href="mockup/views.css" />
+</head>
+<body>
+<header class="doc-head">
+  <div class="doc-title">
+    <h1>闪卡 P1 专业管理与诊断 <span class="head-badge">交互设计稿</span></h1>
+    <p>自定义学习 / 搁置 / 改期 · 真实保留率与水蛭卡 · 大卡库按需虚拟列表 · 层级卡组</p>
+  </div>
+  <nav class="scenes" id="scenes" aria-label="设计稿场景切换">
+    <button type="button" data-scene="hierarchy" class="on">1. 层级卡组</button>
+    <button type="button" data-scene="custom">2. 自定义学习</button>
+    <button type="button" data-scene="session">3. 搁置 / 改期 / 水蛭</button>
+    <button type="button" data-scene="analytics">4. 保留率与诊断</button>
+    <button type="button" data-scene="virtual">5. 大卡库按需加载</button>
+    <button type="button" data-scene="mobile">6. 移动端对齐</button>
+  </nav>
+  <div class="head-actions">
+    <button type="button" class="mode-btn" id="resetBtn" title="重置示例状态">重置</button>
+    <button type="button" class="mode-btn" id="modeBtn">深色</button>
+  </div>
+</header>
+
+<main class="doc">
+  <div class="scene-banner" id="sceneBanner"></div>
+  <div id="stage"></div>
+
+  <section class="notes" aria-label="P1 核心交互要点">
+    <div class="note">
+      <h3>层级卡组（不加第二条侧栏）</h3>
+      <p>总览以可折叠树形行承载父子卡组（建议最多 3 层），父行聚合全子树今日计划；顶栏仍保持顶层卡组 pills，进入子卡组用页内面包屑与子组 chips 钻取，不破坏一整张纸的简洁结构。</p>
+    </div>
+    <div class="note">
+      <h3>自定义学习 + 练习模式不脏排期</h3>
+      <p>预设「考前突击 / 近期错题 / 易忘卡 / 按标签 / 提前复习」一键起队；默认开启「练习模式（不改 FSRS 排期）」，复习顶栏常驻清晰提示，可按需切为「计入排期」。</p>
+    </div>
+    <div class="note">
+      <h3>今日搁置（Bury）与手动改期</h3>
+      <p>复习中按 <b>B</b> 搁置至下一学习日切点自动恢复（Toast 可撤销），区别于永久暂停；卡组列表与编辑窗支持按天数/日期手动改期，可选是否同步调整稳定度。</p>
+    </div>
+    <div class="note">
+      <h3>真实保留率与水蛭卡诊断</h3>
+      <p>排除同轮学习步，拆分幼年卡（&lt;21d）与成熟卡（≥21d）真实保留率并与目标值对照；累计遗忘达阈值触发水蛭提醒，可一键筛出或专练；未来预测扩展至 7 / 30 / 90 天。</p>
+    </div>
+    <div class="note">
+      <h3>大卡库摘要查询 + 虚拟列表</h3>
+      <p>列表只拉轻量摘要、不再预加载参考资料正文；长列表接入虚拟滚动保持恒定 DOM 数量，仅在打开编辑或翻面点开参考抽屉时按需加载单卡完整内容。</p>
+    </div>
+    <div class="note">
+      <h3>移动端 P1 同步</h3>
+      <p>移动主页支持折叠层级卡组与自定义学习 BottomSheet，复习页 ⋯ 菜单补齐今日搁置与改期，统计页补齐真实保留率与 30/90 天预测。</p>
+    </div>
+  </section>
+</main>
+
+<div id="modalRoot"></div>
+<div id="toastRoot" class="toast-stack" aria-live="polite"></div>
+
+<script src="mockup/data.js"></script>
+<script src="mockup/scene-hierarchy.js"></script>
+<script src="mockup/scene-custom-study.js"></script>
+<script src="mockup/scene-analytics.js"></script>
+<script src="mockup/scene-virtual.js"></script>
+<script src="mockup/scene-mobile.js"></script>
+<script src="mockup/main.js"></script>
+</body>
+</html>

@@ -269,6 +269,11 @@ fn aligned_due_in<Tz: TimeZone>(now_ms: i64, days: u64, hour: i64, timezone: &Tz
     Some(local_cutoff(date, hour, timezone)?.max(now_ms + MINUTE_MS))
 }
 
+pub(crate) fn align_due_to_study_day(now_ms: i64, days: u64, hour: i64) -> i64 {
+    aligned_due_in(now_ms, days.max(1), hour, &Local)
+        .unwrap_or(now_ms + (days.max(1) as i64) * DAY_MS)
+}
+
 fn finalize_day_schedule(
     stability: f64,
     difficulty: f64,
@@ -297,6 +302,7 @@ fn finalize_day_schedule(
                 reset_token: None,
                 suspended_status: None,
                 suspension_token: None,
+                buried_until: None,
                 learning: None,
                 lapses,
             },
@@ -314,6 +320,7 @@ fn finalize_day_schedule(
             reset_token: None,
             suspended_status: None,
             suspension_token: None,
+            buried_until: None,
             learning: None,
             lapses,
         },
@@ -387,6 +394,7 @@ pub(crate) fn calculate_schedule_with_config(
                         reset_token: None,
                         suspended_status: None,
                         suspension_token: None,
+                        buried_until: None,
                         learning: Some(FlashcardLearningState {
                             kind: "new".into(),
                             step_index: 0,
@@ -408,6 +416,7 @@ pub(crate) fn calculate_schedule_with_config(
                         reset_token: None,
                         suspended_status: None,
                         suspension_token: None,
+                        buried_until: None,
                         learning: Some(FlashcardLearningState {
                             kind: "new".into(),
                             step_index: lr.step_index,
@@ -431,6 +440,7 @@ pub(crate) fn calculate_schedule_with_config(
                             reset_token: None,
                             suspended_status: None,
                             suspension_token: None,
+                            buried_until: None,
                             learning: Some(FlashcardLearningState {
                                 kind: "new".into(),
                                 step_index: next_step,
@@ -481,6 +491,7 @@ pub(crate) fn calculate_schedule_with_config(
                         reset_token: None,
                         suspended_status: None,
                         suspension_token: None,
+                        buried_until: None,
                         learning: Some(FlashcardLearningState {
                             kind: "relearn".into(),
                             step_index: 0,
@@ -502,6 +513,7 @@ pub(crate) fn calculate_schedule_with_config(
                         reset_token: None,
                         suspended_status: None,
                         suspension_token: None,
+                        buried_until: None,
                         learning: Some(FlashcardLearningState {
                             kind: "relearn".into(),
                             step_index: lr.step_index,
@@ -525,6 +537,7 @@ pub(crate) fn calculate_schedule_with_config(
                             reset_token: None,
                             suspended_status: None,
                             suspension_token: None,
+                            buried_until: None,
                             learning: Some(FlashcardLearningState {
                                 kind: "relearn".into(),
                                 step_index: next_step,
@@ -569,6 +582,7 @@ pub(crate) fn calculate_schedule_with_config(
                     reset_token: None,
                     suspended_status: None,
                     suspension_token: None,
+                    buried_until: None,
                     learning: Some(FlashcardLearningState {
                         kind: "relearn".into(),
                         step_index: 0,

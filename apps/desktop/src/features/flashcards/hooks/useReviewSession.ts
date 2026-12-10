@@ -12,7 +12,10 @@ import type {
 import {
   DEFAULT_FLASHCARD_SCHEDULE,
   MINUTE_MS,
+  extractCardSrs,
+  isCardBuried,
   orderReviewSessionCards,
+  studyDayBounds,
 } from "@tau/shared/flashcard-schedule";
 import {
   readClozeModePreference,
@@ -40,31 +43,48 @@ interface HistoryEntry {
   prevRelearnCounts: Record<number, number>;
   cardId: number;
   rating: FlashcardReviewRating;
-  receipt: FlashcardUndoReviewPayload;
+  receipt: FlashcardUndoReviewPayload | null;
 }
 
 type SubmitOutcome =
-  | { undo: FlashcardUndoReviewPayload; isInSessionStep?: boolean; card?: Flashcard }
+  | {
+      undo: FlashcardUndoReviewPayload;
+      isInSessionStep?: boolean;
+      leechTriggered?: boolean;
+      leechAutoSuspended?: boolean;
+      card?: Flashcard;
+    }
   | FlashcardUndoReviewPayload;
 
 function normalizeSubmitOutcome(raw: SubmitOutcome | undefined | null): {
   undo: FlashcardUndoReviewPayload;
   isInSessionStep: boolean;
+  leechTriggered: boolean;
+  leechAutoSuspended: boolean;
   card?: Flashcard;
 } {
   if (raw && typeof raw === "object" && "undo" in raw) {
     return {
       undo: raw.undo,
       isInSessionStep: Boolean(raw.isInSessionStep),
+      leechTriggered: Boolean(raw.leechTriggered),
+      leechAutoSuspended: Boolean(raw.leechAutoSuspended),
       card: raw.card,
     };
   }
-  return { undo: raw as FlashcardUndoReviewPayload, isInSessionStep: false };
+  return {
+    undo: raw as FlashcardUndoReviewPayload,
+    isInSessionStep: false,
+    leechTriggered: false,
+    leechAutoSuspended: false,
+  };
 }
 
 export function useReviewSession({
   queue,
   cardsById,
+  excludedCardIds,
+  mode = "scheduled",
   schedule = DEFAULT_FLASHCARD_SCHEDULE,
   scheduleForCard,
   mutations,
@@ -72,12 +92,15 @@ export function useReviewSession({
 }: {
   queue: number[];
   cardsById: Map<number, Flashcard>;
+  excludedCardIds?: ReadonlySet<number>;
+  mode?: "scheduled" | "practice";
   schedule?: FlashcardScheduleConfig;
   scheduleForCard?(card: Flashcard): FlashcardScheduleConfig;
   mutations: {
     submitReview(card: Flashcard, rating: FlashcardReviewRating): Promise<SubmitOutcome>;
     undoReview: FlashcardMutations["undoReview"];
     setSuspended: FlashcardMutations["setSuspended"];
+    buryCard?: FlashcardMutations["buryCard"];
   };
   onExit(reviewed: number): void;
 }) {
@@ -128,6 +151,30 @@ export function useReviewSession({
     ? JSON.stringify([card.type, card.prompt, card.detail, card.data])
     : "";
   const previousContent = useRef({ id: card?.id, version: contentVersion });
+  const previousExcluded = useRef<ReadonlySet<number>>(new Set());
+  useEffect(() => {
+    if (busy) return;
+    const restored = [...previousExcluded.current].filter(id => {
+      const item = cardsById.get(id);
+      return (
+        !excludedCardIds?.has(id) &&
+        item &&
+        item.status !== "suspended" &&
+        !isCardBuried(item, Date.now())
+      );
+    });
+    previousExcluded.current = new Set(excludedCardIds);
+    const pending = order.slice(index).filter(id => !excludedCardIds?.has(id));
+    const next = [
+      ...order.slice(0, index),
+      ...restored.filter(id => !pending.includes(id)),
+      ...pending,
+    ];
+    if (next.length !== order.length || next.some((id, at) => id !== order[at])) {
+      setOrder(next);
+      resetCard();
+    }
+  }, [excludedCardIds, cardsById, order, index, busy, resetCard]);
   useEffect(() => {
     if (
       previousContent.current.id === card?.id &&
@@ -175,11 +222,17 @@ export function useReviewSession({
   }, [card, cardTurn, shuffleOptions]);
 
   useEffect(() => {
-    if (!busy && index < order.length && (!card || card.status === "suspended")) {
+    const buriedSkip = mode === "scheduled" && Boolean(card && isCardBuried(card, Date.now()));
+    if (
+      !busy &&
+      index < order.length &&
+      (!card || card.status === "suspended" || buriedSkip) &&
+      !excludedCardIds?.has(order[index])
+    ) {
       setOrder(prev => prev.filter((_, i) => i !== index));
       resetCard();
     }
-  }, [card, index, order.length, busy, resetCard]);
+  }, [card, index, order, busy, resetCard, mode, excludedCardIds]);
 
   const exit = () => {
     if (!operationPending.current) onExit(history.length);
@@ -202,16 +255,37 @@ export function useReviewSession({
 
   const rate = async (rating: FlashcardReviewRating) => {
     if (!card || !revealed || operationPending.current) return;
-    operationPending.current = true;
-    setBusy(true);
     const prevOrder = order;
     const prevIndex = index;
     const prevRelearnCounts = relearnCounts;
+
+    // 练习模式（不改 FSRS 排期、不写 flashcard_reviews）：忘记/模糊本轮重练，记得/轻松过关
+    if (mode === "practice") {
+      setHistory(prev => [
+        ...prev,
+        { prevOrder, prevIndex, prevRelearnCounts, cardId: card.id, rating, receipt: null },
+      ]);
+      if (rating === "hard" || rating === "struggle") {
+        const rest = prevOrder.slice(prevIndex + 1);
+        const insertAt = Math.min(rest.length, rating === "hard" ? 2 : 4);
+        const nextRest = [...rest.slice(0, insertAt), card.id, ...rest.slice(insertAt)];
+        setOrder([...prevOrder.slice(0, prevIndex + 1), ...nextRest]);
+        setRelearnCounts(prev => ({ ...prev, [card.id]: (prev[card.id] ?? 0) + 1 }));
+      }
+      resetCard();
+      setIndex(prevIndex + 1);
+      return;
+    }
+
+    operationPending.current = true;
+    setBusy(true);
     try {
       const rawOutcome = await mutations.submitReview(card, rating);
       const {
         undo: receipt,
         isInSessionStep,
+        leechTriggered,
+        leechAutoSuspended,
         card: updatedCard,
       } = normalizeSubmitOutcome(rawOutcome);
       setHistory(prev => [
@@ -223,7 +297,20 @@ export function useReviewSession({
       const effectiveSchedule = scheduleForCard?.(card) ?? schedule;
       const learnAheadMs = effectiveSchedule.learnAheadMinutes * MINUTE_MS;
       const shouldRequeue =
-        isInSessionStep && (!updatedCard || updatedCard.dueTime <= nowMs + learnAheadMs);
+        !leechAutoSuspended &&
+        isInSessionStep &&
+        (!updatedCard || updatedCard.dueTime <= nowMs + learnAheadMs);
+
+      if (leechTriggered) {
+        const lapses = updatedCard
+          ? extractCardSrs(updatedCard.data).lapses
+          : extractCardSrs(card.data).lapses + 1;
+        toast.warning?.(
+          flashcardsTranslator.t(leechAutoSuspended ? "leech.autoSuspended" : "leech.triggered", {
+            lapses,
+          })
+        );
+      }
 
       if (shouldRequeue) {
         const pending = prevOrder
@@ -262,6 +349,19 @@ export function useReviewSession({
       if (!last) toast.info(flashcardsTranslator.t("ui.thereIsNoRatingToUndo"));
       return;
     }
+    if (!last.receipt) {
+      setHistory(prev => prev.slice(0, -1));
+      setOrder(last.prevOrder);
+      setIndex(last.prevIndex);
+      setRelearnCounts(last.prevRelearnCounts);
+      resetCard();
+      toast.info(
+        flashcardsTranslator.t("review.undoRating", {
+          rating: flashcardsTranslator.t(RATING_MESSAGE[last.rating]),
+        })
+      );
+      return;
+    }
     operationPending.current = true;
     setBusy(true);
     try {
@@ -278,6 +378,52 @@ export function useReviewSession({
       );
     } catch {
       toast.error(flashcardsTranslator.t("ui.couldNotUndo"));
+    } finally {
+      operationPending.current = false;
+      setBusy(false);
+    }
+  };
+
+  const bury = async () => {
+    if (!card || operationPending.current || !mutations.buryCard) return;
+    operationPending.current = true;
+    setBusy(true);
+    const at = index;
+    const effectiveSchedule = scheduleForCard?.(card) ?? schedule;
+    const until = studyDayBounds(Date.now(), effectiveSchedule.dayCutoffHour).nextStartMs;
+    try {
+      const res = await mutations.buryCard(card.id, until);
+      setOrder(prev => prev.filter((_, i) => i !== at));
+      resetCard();
+      toast.info(flashcardsTranslator.t("bury.cardSuccess"), {
+        action: {
+          label: flashcardsTranslator.t("ui.undo"),
+          onClick: async () => {
+            if (operationPending.current || !mutations.buryCard) return;
+            operationPending.current = true;
+            setBusy(true);
+            try {
+              await mutations.buryCard(card.id, res.previousBuriedUntil);
+              setOrder(prev => {
+                const pos = indexRef.current;
+                return [
+                  ...prev.slice(0, pos),
+                  card.id,
+                  ...prev.slice(pos).filter(id => id !== card.id),
+                ];
+              });
+              resetCard();
+            } catch {
+              toast.error(flashcardsTranslator.t("ui.couldNotUndo"));
+            } finally {
+              operationPending.current = false;
+              setBusy(false);
+            }
+          },
+        },
+      });
+    } catch {
+      toast.error(flashcardsTranslator.t("ui.couldNotSave"));
     } finally {
       operationPending.current = false;
       setBusy(false);
@@ -387,6 +533,7 @@ export function useReviewSession({
     submit,
     rate,
     undo,
+    bury,
     suspend,
     skip,
     pickOption,

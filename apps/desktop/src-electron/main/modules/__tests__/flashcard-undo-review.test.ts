@@ -35,6 +35,59 @@ describe("闪卡撤销评分", () => {
       }
     ).n;
 
+  it("改期凭据不能覆盖之后的暂停或搁置", () => {
+    const card = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "qa",
+      prompt: paragraph("问题") as never,
+      data: { answer: "答案" },
+    });
+    for (const action of ["suspend", "bury"] as const) {
+      const res = FlashcardTable.rescheduleCards(db, { cardIds: [card.id], days: 7 });
+      if (action === "suspend")
+        FlashcardTable.updateFlashcard(db, { id: card.id, status: "suspended" });
+      else FlashcardTable.buryCard(db, { cardId: card.id, buriedUntil: Date.now() + 3600000 });
+      const before = FlashcardTable.getFlashcard(db, card.id);
+      expect(FlashcardTable.restoreRescheduledCards(db, res.previous)).toEqual([]);
+      expect(FlashcardTable.getFlashcard(db, card.id)).toEqual(before);
+    }
+  });
+
+  it("显式空搁置范围不修改其他卡组，省略范围仍能取消全库搁置", () => {
+    const card = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "qa",
+      prompt: paragraph("问题") as never,
+      data: {},
+    });
+    FlashcardTable.buryCard(db, { cardId: card.id, buriedUntil: Date.now() + 3600000 });
+    const before = FlashcardTable.getFlashcard(db, card.id);
+    expect(FlashcardTable.unburyCards(db, { cardIds: [] })).toBe(0);
+    expect(FlashcardTable.unburyCards(db, { deckIds: [] })).toBe(0);
+    expect(FlashcardTable.getFlashcard(db, card.id)).toEqual(before);
+    expect(FlashcardTable.unburyCards(db, {})).toBe(1);
+  });
+
+  it("重置后的新卡首学不计入真实保留率，旧格式备注仍可读取", () => {
+    const card = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "qa",
+      prompt: paragraph("问题") as never,
+      data: {},
+    });
+    const first = must(
+      FlashcardTable.submitReview(db, { cardId: card.id, deckId, rating: "easy" }),
+      "first review"
+    );
+    db.prepare("UPDATE flashcard_reviews SET notes = ? WHERE id = ?").run(
+      "旧备注",
+      first.undo.reviewId
+    );
+    FlashcardTable.resetCardProgress(db, card.id);
+    FlashcardTable.submitReview(db, { cardId: card.id, deckId, rating: "hard" });
+    expect(FlashcardTable.getRetentionStats(db).all.total.total).toBe(0);
+  });
+
   it("删除最新一条复习记录并恢复评分前的排期", () => {
     const card = FlashcardTable.createFlashcard(db, {
       deckId,
@@ -397,5 +450,126 @@ describe("闪卡撤销评分", () => {
         suspensionToken: second.data.srs?.suspensionToken,
       })
     ).toThrow("暂停状态已变化");
+  });
+
+  it("删除父卡组时自动将直接子卡组提升到上一级且保留子组卡片", () => {
+    const parent = FlashcardTable.createDeck(db, { name: "计算机" });
+    const mid = FlashcardTable.createDeck(db, {
+      name: "操作系统",
+      meta: { parentId: parent.id },
+    });
+    const leaf = FlashcardTable.createDeck(db, {
+      name: "内存管理",
+      meta: { parentId: mid.id },
+    });
+    const leafCard = FlashcardTable.createFlashcard(db, {
+      deckId: leaf.id,
+      type: "qa",
+      prompt: paragraph("TLB") as never,
+      data: { answer: "快表" },
+    });
+    // 禁止把父组挂到子组下形成环
+    expect(() =>
+      FlashcardTable.updateDeck(db, { id: parent.id, meta: { parentId: leaf.id } })
+    ).toThrow("无效的上级卡组");
+
+    expect(FlashcardTable.deleteDeck(db, mid.id)).toBe(true);
+    const updatedLeaf = must(FlashcardTable.getDeck(db, leaf.id), "leaf kept");
+    expect(updatedLeaf.meta?.parentId).toBe(parent.id);
+    expect(FlashcardTable.getFlashcard(db, leafCard.id)?.id).toBe(leafCard.id);
+  });
+
+  it("今日搁置、手动改期及撤销、水蛭自动暂停撤销均保持原子一致", () => {
+    FlashcardTable.saveScheduleConfig(db, {
+      learningStepsMinutes: [],
+      leechThreshold: 1,
+      leechAction: "suspend",
+    });
+    const card = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "qa",
+      prompt: paragraph("难记概念") as never,
+      data: { answer: "要点" },
+    });
+    // 毕业成巩固卡
+    FlashcardTable.submitReview(db, { cardId: card.id, deckId, rating: "easy" });
+
+    // 今日搁置后排除出复习队列，取消搁置恢复
+    const buried = must(
+      FlashcardTable.buryCard(db, { cardId: card.id, buriedUntil: Date.now() + 3_600_000 }),
+      "bury"
+    );
+    expect(buried.card.data.srs?.buriedUntil).toBeGreaterThan(Date.now());
+    expect(FlashcardTable.unburyCards(db, { deckIds: [deckId] })).toBe(1);
+    expect(FlashcardTable.getFlashcard(db, card.id)?.data.srs?.buriedUntil).toBeUndefined();
+
+    // 手动改期 + 撤销改期
+    const beforeDue = must(FlashcardTable.getFlashcard(db, card.id), "before").dueTime;
+    const resched = FlashcardTable.rescheduleCards(db, {
+      cardIds: [card.id],
+      days: 10,
+      syncStability: true,
+    });
+    expect(resched.cards[0].memoryStability).toBe(10);
+    const restored = FlashcardTable.restoreRescheduledCards(db, resched.previous);
+    expect(restored[0].dueTime).toBe(beforeDue);
+
+    // 遗忘触发水蛭自动暂停后仍支持撤销评分
+    const lapsed = must(
+      FlashcardTable.submitReview(db, { cardId: card.id, deckId, rating: "hard" }),
+      "leech review"
+    );
+    expect(lapsed.leechTriggered).toBe(true);
+    expect(lapsed.leechAutoSuspended).toBe(true);
+    expect(lapsed.status).toBe("suspended");
+    const undone = must(FlashcardTable.undoReview(db, lapsed.undo), "undo leech suspend");
+    expect(undone.status).toBe("review");
+  });
+
+  it("列表摘要投影剥离重富文本与参考正文，批量水合与单卡详情按需补齐", () => {
+    const card = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "qa",
+      prompt: paragraph("带参考资料的题干") as never,
+      detail: paragraph("很长的补充说明富文本") as never,
+      data: {
+        answer: "简明答案",
+        explanationRich: paragraph("很长的解析富文本") as never,
+      },
+      references: [
+        {
+          refType: "custom",
+          title: "扩展阅读",
+          customContent: paragraph("大段参考正文内容") as never,
+        },
+      ],
+    });
+    const projected = FlashcardTable.listFlashcards(db, {
+      deckId,
+      summaryOnly: true,
+      includeReferenceContent: false,
+    });
+    const summaryCard = must(
+      projected.find(c => c.id === card.id),
+      "summary card"
+    );
+    expect(summaryCard.isSummary).toBe(true);
+    expect(summaryCard.prompt).toEqual([]);
+    expect(summaryCard.detail).toEqual([]);
+    expect(summaryCard.references).toEqual([]);
+    expect(summaryCard.data.explanationRich).toBeUndefined();
+    expect(summaryCard.promptPreview).toContain("带参考资料的题干");
+    expect(summaryCard.answerPreview).toBe("简明答案");
+    expect(summaryCard.referenceCount).toBe(1);
+
+    const batched = FlashcardTable.getFlashcardsByIds(db, { cardIds: [card.id] });
+    expect(batched).toHaveLength(1);
+    expect(batched[0].detail.length).toBeGreaterThan(0);
+    expect(batched[0].references).toHaveLength(1);
+    expect(batched[0].references[0].hasContent).toBe(true);
+    expect(batched[0].references[0].content).toBeUndefined();
+
+    const fullCard = must(FlashcardTable.getFlashcard(db, card.id), "full card");
+    expect(fullCard.references[0].content?.content).toBeTruthy();
   });
 });

@@ -1,4 +1,3 @@
-import type { PlanCardLike } from "@tau/shared/flashcard-schedule";
 import type { TodoReminderAnchor } from "@tau/shared/reminders";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import { countTextWords } from "@tau/db-schema/content-metrics";
@@ -67,10 +66,14 @@ import type {
 } from "../types";
 import type {
   Flashcard,
+  FlashcardBuryResult,
   FlashcardDeck,
   FlashcardDifficulty,
+  FlashcardPlanCard,
   FlashcardProgressSnapshot,
+  FlashcardRescheduleResult,
   FlashcardResetProgressResult,
+  FlashcardRetentionStats,
   FlashcardReviewDayStats,
   FlashcardReviewRating,
   FlashcardReviewResult,
@@ -1455,6 +1458,7 @@ export function flashcardCreateDeck(payload: {
   description?: string;
   coverColor?: string;
   emoji?: string;
+  meta?: Record<string, unknown> | null;
 }) {
   return trackedInvoke<FlashcardDeck>("flashcard_create_deck", { payload });
 }
@@ -1478,7 +1482,7 @@ export function flashcardDeleteDeck(id: number) {
   return trackedInvoke<number>("flashcard_delete_deck", { payload: { id } });
 }
 
-export function flashcardListCards(params: { deckId: number }) {
+export function flashcardListCards(params: { deckId?: number; deckIds?: number[] }) {
   return trackedInvoke<Flashcard[]>("flashcard_list_cards", { payload: params });
 }
 
@@ -1523,8 +1527,8 @@ export function flashcardDeleteCard(id: number) {
   return trackedInvoke<number>("flashcard_delete_card", { payload: { id } });
 }
 
-export function flashcardPlanCandidates() {
-  return trackedInvoke<PlanCardLike[]>("flashcard_plan_candidates");
+export function flashcardPlanCandidates(options?: { includeSuspended?: boolean }) {
+  return trackedInvoke<FlashcardPlanCard[]>("flashcard_plan_candidates", options ?? {});
 }
 
 export function flashcardGetCards(cardIds: number[]) {
@@ -1573,6 +1577,40 @@ export function flashcardResetCardProgress(id: number) {
 
 export function flashcardRestoreCardProgress(payload: FlashcardProgressSnapshot) {
   return trackedInvoke<Flashcard>("flashcard_restore_card_progress", { payload });
+}
+
+export function flashcardBuryCard(id: number, buriedUntil: number | null) {
+  return trackedInvoke<FlashcardBuryResult>("flashcard_bury_card", {
+    payload: { cardId: id, buriedUntil },
+  });
+}
+
+export function flashcardUnburyCards(params?: { deckIds?: number[]; cardIds?: number[] }) {
+  return trackedInvoke<number>("flashcard_unbury_cards", {
+    payload: params ?? {},
+  });
+}
+
+export function flashcardRescheduleCards(payload: {
+  cardIds: number[];
+  days: number;
+  syncStability?: boolean;
+}) {
+  return trackedInvoke<FlashcardRescheduleResult>("flashcard_reschedule_cards", {
+    payload,
+  });
+}
+
+export function flashcardRestoreRescheduled(previous: FlashcardProgressSnapshot[]) {
+  return trackedInvoke<Flashcard[]>("flashcard_restore_rescheduled", {
+    payload: { snapshots: previous },
+  });
+}
+
+export function flashcardRetentionStats(params?: { deckIds?: number[] }) {
+  return trackedInvoke<FlashcardRetentionStats>("flashcard_retention_stats", {
+    payload: params ?? {},
+  });
 }
 
 /* ── 日历日程 ── */

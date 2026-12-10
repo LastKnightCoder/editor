@@ -4,6 +4,7 @@ import { Layers, Plus } from "lucide-react";
 import { Button, Dialog, DialogBody, Spinner } from "@tau/ui";
 import { useFlashcardDecks } from "../../queries";
 import type { FlashcardDeck } from "@/types";
+import { flattenDeckTree } from "../../deckTree";
 import DeckFormModal from "./DeckFormModal";
 import DeckIcon from "@tau/shared/deck-icon";
 
@@ -125,20 +126,23 @@ const DeckSelectorModal = ({
 
                 {!loadingDecks &&
                   !error &&
-                  decks.map(deck => (
+                  flattenDeckTree(decks).map(({ deck, depth, path }) => (
                     <button
                       key={deck.id}
                       onClick={() => handleSelect(deck)}
                       className="border-line-1 hover:border-ink-3/50 hover:bg-hover rounded-tau-md w-full border p-4 text-left transition-colors"
                     >
-                      <div className="flex items-center gap-3">
+                      <div
+                        className="flex items-center gap-3"
+                        style={depth > 0 ? { paddingLeft: `${depth * 14}px` } : undefined}
+                      >
                         <DeckIcon
                           emoji={deck.emoji}
                           className="text-ink-2 size-6 shrink-0 text-2xl"
                         />
                         <div className="min-w-0 flex-1">
                           <h4 className="text-ink-1 text-tau-body truncate font-medium">
-                            {deck.name}
+                            {depth > 0 ? path : deck.name}
                           </h4>
                           {deck.description && (
                             <p className="text-ink-3 text-tau-sm truncate">{deck.description}</p>

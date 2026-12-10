@@ -12,13 +12,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMobileContentKit } from "../../services/editorKit";
 import type { Descendant } from "slate";
 import { Editor } from "@tau/editor";
-import { MoreHorizontal, Paperclip, Shuffle, Undo2 } from "lucide-react";
+import { Flame, MoreHorizontal, Paperclip, Shuffle, Undo2 } from "lucide-react";
 import {
   DEFAULT_FLASHCARD_SCHEDULE,
   cardSuspensionPatch,
+  extractCardSrs,
+  isCardLeech,
+  isCardBuried,
   MINUTE_MS,
   orderReviewSessionCards,
   resolveDeckSchedule,
+  studyDayBounds,
 } from "@tau/shared/flashcard-schedule";
 import {
   readClozeModePreference,
@@ -53,6 +57,8 @@ import {
   useFlashcardDecks,
   useFlashcardSchedule,
 } from "./queries";
+import { clearCustomReviewSession, getCustomReviewSession } from "./customStudyStore";
+import { RescheduleSheet } from "./RescheduleSheet";
 import type {
   Flashcard,
   FlashcardOption,
@@ -74,14 +80,17 @@ type UndoHistoryEntry = {
   prevIndex: number;
   prevRelearnCounts: Record<number, number>;
   rating: FlashcardReviewRating;
-  receipt: FlashcardUndoReviewPayload;
+  receipt: FlashcardUndoReviewPayload | null;
 };
 
 type FlashcardReviewPageProps = {
-  /** -1 表示全库队列 */
+  /** -1 表示全库队列，-2 表示自定义学习队列 */
   deckId: number;
   /** 今日临时追加的新卡配额 */
   extraNew?: number;
+  /** 自定义学习会话 ID（来自 customStudyStore） */
+  sessionId?: string;
+  includeSubdecks?: boolean;
   onRequestClose: () => void;
   onEditCard?: (card: Flashcard) => void;
   onError: (error: unknown, fallback: string) => void;
@@ -90,11 +99,18 @@ type FlashcardReviewPageProps = {
 export function FlashcardReviewPage({
   deckId,
   extraNew = 0,
+  sessionId,
+  includeSubdecks = true,
   onRequestClose,
   onEditCard,
   onError,
 }: FlashcardReviewPageProps) {
   useFlashcardI18n();
+  const customConfig = useMemo(
+    () => (sessionId ? getCustomReviewSession(sessionId) : null),
+    [sessionId]
+  );
+  const practiceOnly = Boolean(customConfig?.practiceOnly);
   const contentKit = useMobileContentKit("read");
   useKeepScreenAwake(true);
   const pageCtx = useOptionalPageInstanceContext();
@@ -113,6 +129,7 @@ export function FlashcardReviewPage({
   const [relearnCounts, setRelearnCounts] = useState<Record<number, number>>({});
   const [confirmExit, setConfirmExit] = useState(false);
   const [cardMenuOpen, setCardMenuOpen] = useState(false);
+  const [rescheduleCardId, setRescheduleCardId] = useState<number | null>(null);
   const [referenceCard, setReferenceCard] = useState<Flashcard | null>(null);
   const [shuffleOptions, setShuffleOptions] = useState(() => readShuffleOptionsPreference());
   const [clozeMode, setClozeModeState] = useState<ClozeReviewMode>(() =>
@@ -132,6 +149,7 @@ export function FlashcardReviewPage({
   const loadedScopeRef = useRef<string | null>(null);
   const queueRequestRef = useRef(0);
   const latestCardsRef = useRef(new Map<number, Flashcard | null>());
+  const rescheduledIdsRef = useRef(new Set<number>());
   const globalSchedule = scheduleQuery.data ?? DEFAULT_FLASHCARD_SCHEDULE;
 
   const decksById = useMemo(
@@ -171,9 +189,18 @@ export function FlashcardReviewPage({
 
   const fetchPlannedBatch = useCallback(
     async (batchLimit = REVIEW_BATCH_SIZE): Promise<Flashcard[]> => {
-      return fetchPlannedReviewBatch(deckId, extraNew, batchLimit);
+      if (customConfig) {
+        if (customConfig.cardIds.length === 0) return [];
+        const byId = new Map(
+          (await tauri.flashcardGetCards(customConfig.cardIds)).map(card => [card.id, card])
+        );
+        return customConfig.cardIds
+          .map(id => byId.get(id))
+          .filter((card): card is Flashcard => !!card && card.status !== "suspended");
+      }
+      return fetchPlannedReviewBatch(deckId, extraNew, batchLimit, includeSubdecks);
     },
-    [deckId, extraNew]
+    [deckId, extraNew, customConfig, includeSubdecks]
   );
 
   const loadQueue = useCallback(() => {
@@ -186,6 +213,7 @@ export function FlashcardReviewPage({
       .then(cards => {
         if (request !== queueRequestRef.current) return;
         latestCardsRef.current = new Map(cards.map(card => [card.id, card]));
+        rescheduledIdsRef.current.clear();
         setQueue(cards);
         setIndex(0);
         setHistory([]);
@@ -206,11 +234,11 @@ export function FlashcardReviewPage({
   }, [fetchPlannedBatch, resetForCard, onError]);
 
   useEffect(() => {
-    const scope = `${deckId}:${extraNew}`;
+    const scope = `${deckId}:${extraNew}:${sessionId ?? ""}:${includeSubdecks}`;
     if (loadedScopeRef.current === scope) return;
     loadedScopeRef.current = scope;
     loadQueue();
-  }, [loadQueue, deckId, extraNew]);
+  }, [loadQueue, deckId, extraNew, sessionId, includeSubdecks]);
 
   // 从编辑页返回复习页时，原地刷新被编辑的那张卡（删掉/暂停则顺移）
   useEffect(() => {
@@ -297,6 +325,10 @@ export function FlashcardReviewPage({
 
   useEffect(() => {
     if (!finished) return;
+    if (customConfig) {
+      setHasMoreDue(false);
+      return;
+    }
     let cancelled = false;
     fetchPlannedBatch(1)
       .then(cards => {
@@ -325,7 +357,10 @@ export function FlashcardReviewPage({
         setHasMoreDue(false);
         return;
       }
-      for (const card of cards) latestCardsRef.current.set(card.id, card);
+      for (const card of cards) {
+        latestCardsRef.current.set(card.id, card);
+        rescheduledIdsRef.current.delete(card.id);
+      }
       setQueue(cards);
       setIndex(0);
       setRelearnCounts({});
@@ -347,7 +382,8 @@ export function FlashcardReviewPage({
   /** 退出复习：卡片列表/统计在整个会话中被刻意不刷新，这里统一补一次全量失效 */
   const closeReview = () => {
     queueRequestRef.current += 1;
-    invalidateFlashcardQueries();
+    if (sessionId) clearCustomReviewSession(sessionId);
+    if (!practiceOnly) invalidateFlashcardQueries();
     onRequestClose();
   };
 
@@ -356,6 +392,8 @@ export function FlashcardReviewPage({
   // 已开始复习则先确认，确认后的退出走 closeReview → goBackBypassed
   useBackHandler(() => {
     if (finished || (stats?.ratings.length ?? 0) === 0) {
+      queueRequestRef.current += 1;
+      if (sessionId) clearCustomReviewSession(sessionId);
       invalidateFlashcardQueries();
       return false;
     }
@@ -368,11 +406,47 @@ export function FlashcardReviewPage({
   const submitRating = useCallback(
     async (rating: FlashcardReviewRating) => {
       if (!current || !queue || submittingRef.current) return;
-      submittingRef.current = true;
-      setSubmitting(true);
       const prevQueue = queue;
       const prevIndex = index;
       const prevRelearnCounts = relearnCounts;
+
+      if (practiceOnly) {
+        setHistory(prev => [
+          ...prev,
+          { prevQueue, prevIndex, prevRelearnCounts, rating, receipt: null },
+        ]);
+        setStats(prev =>
+          prev
+            ? {
+                ...prev,
+                ratings: [
+                  ...prev.ratings,
+                  {
+                    rating,
+                    correct: effectiveCorrect ?? (rating === "easy" || rating === "normal"),
+                  },
+                ],
+              }
+            : prev
+        );
+        if (rating === "hard" || rating === "struggle") {
+          const rest = prevQueue.slice(prevIndex + 1);
+          const insertAt = Math.min(rest.length, rating === "hard" ? 2 : 4);
+          setQueue([
+            ...prevQueue.slice(0, prevIndex + 1),
+            ...rest.slice(0, insertAt),
+            current,
+            ...rest.slice(insertAt),
+          ]);
+          setRelearnCounts(prev => ({ ...prev, [current.id]: (prev[current.id] ?? 0) + 1 }));
+        }
+        resetForCard();
+        setIndex(prevIndex + 1);
+        return;
+      }
+
+      submittingRef.current = true;
+      setSubmitting(true);
       const nowMs = Date.now();
       try {
         const result = await tauri.flashcardSubmitReview(current.id, current.deckId, rating);
@@ -398,8 +472,23 @@ export function FlashcardReviewPage({
             : prev
         );
 
+        if (result.leechTriggered) {
+          const lapses = extractCardSrs(result.data).lapses;
+          toast({
+            type: "warning",
+            text: flashcardTranslator.t(
+              result.leechAutoSuspended ? "leech.autoSuspended" : "leech.triggered",
+              { lapses }
+            ),
+            duration: 4500,
+          });
+        }
+
         const learnAheadMs = currentSchedule.learnAheadMinutes * MINUTE_MS;
-        const shouldRequeue = result.isInSessionStep && result.dueTime <= Date.now() + learnAheadMs;
+        const shouldRequeue =
+          !result.leechAutoSuspended &&
+          result.isInSessionStep &&
+          result.dueTime <= Date.now() + learnAheadMs;
         if (shouldRequeue) {
           const updatedCard: Flashcard = {
             ...current,
@@ -430,13 +519,32 @@ export function FlashcardReviewPage({
         setSubmitting(false);
       }
     },
-    [current, queue, index, relearnCounts, currentSchedule, effectiveCorrect, resetForCard, onError]
+    [
+      current,
+      queue,
+      index,
+      relearnCounts,
+      currentSchedule,
+      effectiveCorrect,
+      practiceOnly,
+      resetForCard,
+      onError,
+    ]
   );
 
   const handleUndo = useCallback(async () => {
     const last = history[history.length - 1];
     if (!last || submittingRef.current) {
       if (!last) toast({ type: "info", text: flashcardTranslator.t("ui.thereIsNoRatingToUndo") });
+      return;
+    }
+    if (!last.receipt) {
+      setHistory(prev => prev.slice(0, -1));
+      setStats(prev => (prev ? { ...prev, ratings: prev.ratings.slice(0, -1) } : prev));
+      setQueue(last.prevQueue);
+      setIndex(last.prevIndex);
+      setRelearnCounts(last.prevRelearnCounts);
+      resetForCard();
       return;
     }
     submittingRef.current = true;
@@ -452,7 +560,13 @@ export function FlashcardReviewPage({
         .map(card =>
           latestCardsRef.current.has(card.id) ? latestCardsRef.current.get(card.id) : card
         )
-        .filter((card): card is Flashcard => !!card && card.status !== "suspended");
+        .filter(
+          (card): card is Flashcard =>
+            !!card &&
+            card.status !== "suspended" &&
+            !isCardBuried(card, Date.now()) &&
+            !rescheduledIdsRef.current.has(card.id)
+        );
       setQueue([...last.prevQueue.slice(0, last.prevIndex), ...pending]);
       setIndex(last.prevIndex);
       setRelearnCounts(last.prevRelearnCounts);
@@ -471,6 +585,60 @@ export function FlashcardReviewPage({
       setSubmitting(false);
     }
   }, [history, resetForCard, onError]);
+
+  const handleBuryCurrent = useCallback(async () => {
+    if (!current || !queue || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    const buriedCard = current;
+    const at = index;
+    const until = studyDayBounds(Date.now(), currentSchedule.dayCutoffHour).nextStartMs;
+    try {
+      const res = await tauri.flashcardBuryCard(buriedCard.id, until);
+      latestCardsRef.current.set(buriedCard.id, res.card);
+      invalidateFlashcardDeckStats();
+      setQueue(prev => (prev ? prev.filter((_, i) => i !== at) : prev));
+      resetForCard();
+      toast({
+        type: "info",
+        text: flashcardTranslator.t("bury.cardSuccess"),
+        duration: 4500,
+        action: {
+          label: flashcardTranslator.t("ui.undo"),
+          onClick: () => {
+            if (submittingRef.current) return;
+            submittingRef.current = true;
+            setSubmitting(true);
+            void tauri
+              .flashcardBuryCard(buriedCard.id, res.previousBuriedUntil)
+              .then(restored => {
+                latestCardsRef.current.set(restored.card.id, restored.card);
+                invalidateFlashcardDeckStats();
+                setQueue(prev => {
+                  const pos = indexRef.current;
+                  return [
+                    ...(prev ?? []).slice(0, pos),
+                    restored.card,
+                    ...(prev ?? []).slice(pos).filter(card => card.id !== restored.card.id),
+                  ];
+                });
+                resetForCard();
+              })
+              .catch(error => onError(error, flashcardTranslator.t("ui.couldNotUndo")))
+              .finally(() => {
+                submittingRef.current = false;
+                setSubmitting(false);
+              });
+          },
+        },
+      });
+    } catch (error) {
+      onError(error, flashcardTranslator.t("ui.couldNotUpdateCardStatus"));
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }, [current, queue, index, currentSchedule.dayCutoffHour, resetForCard, onError]);
 
   const handleSuspendCurrent = useCallback(async () => {
     if (!current || !queue || submittingRef.current) return;
@@ -756,6 +924,22 @@ export function FlashcardReviewPage({
         ]
       : []),
     {
+      label: flashcardTranslator.t("ui.buryCard"),
+      icon: "⏳",
+      onClick: () => {
+        setCardMenuOpen(false);
+        void handleBuryCurrent();
+      },
+    },
+    {
+      label: flashcardTranslator.t("ui.reschedule"),
+      icon: "📅",
+      onClick: () => {
+        setCardMenuOpen(false);
+        setRescheduleCardId(current.id);
+      },
+    },
+    {
       label: flashcardTranslator.t("ui.skipForLater"),
       icon: "↷",
       onClick: () => {
@@ -805,11 +989,27 @@ export function FlashcardReviewPage({
               <Undo2 size={14} />
             </button>
           </div>
-          <span className="text-ink-2 min-w-0 truncate text-[12.5px] font-extrabold">
-            {deckId === -1
-              ? flashcardTranslator.t("ui.allDecks")
-              : flashcardTranslator.t("ui.review2")}{" "}
-            {flashcardTranslator.t("review.position", { current: index + 1, total })}
+          <span className="text-ink-2 flex min-w-0 items-center gap-1.5 truncate text-[12.5px] font-extrabold">
+            <span className="truncate">
+              {customConfig?.title
+                ? customConfig.title
+                : deckId === -1
+                  ? flashcardTranslator.t("ui.allDecks")
+                  : flashcardTranslator.t("ui.review2")}{" "}
+              {flashcardTranslator.t("review.position", { current: index + 1, total })}
+            </span>
+            {practiceOnly ? (
+              <span className="bg-accent-soft text-accent flex-none rounded-full px-2 py-0.5 text-[10px] font-extrabold">
+                {flashcardTranslator.t("review.practiceBadge")}
+              </span>
+            ) : isCardLeech(current, currentSchedule.leechThreshold) ? (
+              <span className="bg-danger-soft text-danger inline-flex flex-none items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold">
+                <Flame size={10} />
+                {flashcardTranslator.t("leech.badge", {
+                  lapses: extractCardSrs(current.data).lapses,
+                })}
+              </span>
+            ) : null}
           </span>
           <div className="flex items-center gap-1.5">
             {current.type === "cloze" ? (
@@ -875,6 +1075,43 @@ export function FlashcardReviewPage({
             style={{ width: `${((index + 1) / total) * 100}%`, background: "var(--tau-accent)" }}
           />
         </div>
+        {/* 易忘卡（水蛭）非阻塞横幅：带编辑与搁置快捷操作 */}
+        {isCardLeech(current, currentSchedule.leechThreshold) ? (
+          <div className="bg-warn-soft/80 text-warn mt-2.5 flex items-center justify-between gap-2 rounded-[14px] px-3 py-2 text-[11.5px] font-bold">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Flame size={13} className="flex-none" />
+              <span className="truncate">
+                {flashcardTranslator.t("leech.reviewBanner", {
+                  lapses: extractCardSrs(current.data).lapses,
+                })}
+              </span>
+            </span>
+            <div className="flex flex-none items-center gap-1.5">
+              {onEditCard ? (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    editingCardIdRef.current = current.id;
+                    resetForCard();
+                    onEditCard(current);
+                  }}
+                  className="bg-surface text-ink-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold active:scale-95"
+                >
+                  {flashcardTranslator.t("leech.splitEdit")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleBuryCurrent()}
+                className="bg-surface/75 text-warn rounded-full px-2.5 py-1 text-[11px] font-extrabold active:scale-95"
+              >
+                {flashcardTranslator.t("ui.bury")}
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {/* 3D 纸卡 + 堆叠余量 */}
@@ -1010,12 +1247,16 @@ export function FlashcardReviewPage({
                     {flashcardTranslator.t(item.message)}
                   </b>
                   <small className="text-[9.5px] font-bold opacity-85">
-                    {nextIntervalPreview(
-                      current,
-                      item.value,
-                      flashcardDisplayContext(),
-                      currentSchedule
-                    )}
+                    {practiceOnly
+                      ? item.value === "hard" || item.value === "struggle"
+                        ? flashcardTranslator.t("review.practiceRetry")
+                        : flashcardTranslator.t("review.practiceDone")
+                      : nextIntervalPreview(
+                          current,
+                          item.value,
+                          flashcardDisplayContext(),
+                          currentSchedule
+                        )}
                   </small>
                 </button>
               ))}
@@ -1042,6 +1283,48 @@ export function FlashcardReviewPage({
         items={cardMenuItems}
         onClose={() => setCardMenuOpen(false)}
       />
+
+      {rescheduleCardId != null ? (
+        <RescheduleSheet
+          cardIds={[rescheduleCardId]}
+          onClose={() => setRescheduleCardId(null)}
+          onDone={cards => {
+            for (const card of cards) {
+              latestCardsRef.current.set(card.id, card);
+              rescheduledIdsRef.current.add(card.id);
+            }
+            setQueue(prev =>
+              prev
+                ? prev.filter(
+                    (card, at) => at < indexRef.current || !rescheduledIdsRef.current.has(card.id)
+                  )
+                : prev
+            );
+            resetForCard();
+          }}
+          onUndo={cards => {
+            for (const card of cards) {
+              latestCardsRef.current.set(card.id, card);
+              rescheduledIdsRef.current.delete(card.id);
+            }
+            setQueue(prev => {
+              if (!prev) return prev;
+              const at = indexRef.current;
+              const restored = cards.filter(
+                card => card.status !== "suspended" && !isCardBuried(card, Date.now())
+              );
+              const ids = new Set(restored.map(card => card.id));
+              return [
+                ...prev.slice(0, at),
+                ...restored,
+                ...prev.slice(at).filter(card => !ids.has(card.id)),
+              ];
+            });
+            resetForCard();
+          }}
+          onError={onError}
+        />
+      ) : null}
 
       <MobileConfirmDialog
         open={confirmExit}

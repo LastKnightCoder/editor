@@ -202,8 +202,8 @@ pub(crate) fn query_deck_stats_map(
     let mut stmt = conn
         .prepare(
             "SELECT deck_id, COUNT(*), \
-             SUM(CASE WHEN review_count = 0 AND status != 'suspended' THEN 1 ELSE 0 END), \
-             SUM(CASE WHEN due_time <= ?1 AND status != 'suspended' THEN 1 ELSE 0 END), \
+             SUM(CASE WHEN review_count = 0 AND status != 'suspended' AND (json_extract(data, '$.srs.buriedUntil') IS NULL OR json_extract(data, '$.srs.buriedUntil') <= ?1) THEN 1 ELSE 0 END), \
+             SUM(CASE WHEN due_time <= ?1 AND status != 'suspended' AND (json_extract(data, '$.srs.buriedUntil') IS NULL OR json_extract(data, '$.srs.buriedUntil') <= ?1) THEN 1 ELSE 0 END), \
              SUM(CASE WHEN status = 'learning' THEN 1 ELSE 0 END), \
              MAX(last_review_time) \
              FROM flashcards GROUP BY deck_id",
@@ -306,6 +306,10 @@ pub(crate) fn extract_card_srs(data: &Value) -> FlashcardSrsState {
     FlashcardSrsState {
         learning,
         lapses,
+        buried_until: srs
+            .get("buriedUntil")
+            .and_then(Value::as_i64)
+            .filter(|&v| v > 0),
         suspended_status: srs
             .get("suspendedStatus")
             .and_then(Value::as_str)
@@ -399,6 +403,17 @@ pub(crate) fn normalize_schedule_value(
         .and_then(Value::as_f64)
         .map(|n| (n.round() as i64).clamp(0, 60))
         .unwrap_or(base.learn_ahead_minutes);
+    let leech_threshold = obj
+        .get("leechThreshold")
+        .and_then(Value::as_f64)
+        .map(|n| (n.round() as i64).clamp(0, 50) as u32)
+        .unwrap_or(base.leech_threshold);
+    let leech_action = obj
+        .get("leechAction")
+        .and_then(Value::as_str)
+        .filter(|s| matches!(*s, "tag" | "suspend"))
+        .map(str::to_string)
+        .unwrap_or_else(|| base.leech_action.clone());
     FlashcardScheduleConfig {
         daily_new_limit,
         daily_review_limit,
@@ -410,7 +425,110 @@ pub(crate) fn normalize_schedule_value(
         enable_fuzz,
         max_interval_days,
         learn_ahead_minutes,
+        leech_threshold,
+        leech_action,
     }
+}
+
+pub(crate) fn extract_deck_parent_id(meta: Option<&Value>) -> Option<i64> {
+    meta.and_then(Value::as_object)
+        .and_then(|obj| obj.get("parentId"))
+        .and_then(Value::as_i64)
+        .filter(|&id| id > 0)
+}
+
+pub(crate) fn with_deck_parent_id(meta: Option<&Value>, parent_id: Option<i64>) -> Option<Value> {
+    let mut map = meta.and_then(Value::as_object).cloned().unwrap_or_default();
+    if let Some(pid) = parent_id.filter(|&id| id > 0) {
+        map.insert("parentId".to_string(), Value::from(pid));
+    } else {
+        map.remove("parentId");
+    }
+    if map.is_empty() {
+        None
+    } else {
+        Some(Value::Object(map))
+    }
+}
+
+pub(crate) fn validate_deck_parent(
+    conn: &Connection,
+    deck_id: Option<i64>,
+    next_parent_id: Option<i64>,
+) -> Result<(), String> {
+    let Some(pid) = next_parent_id else {
+        return Ok(());
+    };
+    if deck_id == Some(pid) {
+        return Err("FLASHCARD_INVALID_PARENT: 不能将卡组设为自己的子卡组".into());
+    }
+    let mut stmt = conn
+        .prepare("SELECT id, meta FROM flashcard_decks")
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "load deck parents", e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            let id: i64 = row.get(0)?;
+            let meta_raw: Option<String> = row.get(1)?;
+            let meta = meta_raw.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            Ok((id, extract_deck_parent_id(meta.as_ref())))
+        })
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "query deck parents", e))?;
+    let mut parent_map = std::collections::HashMap::<i64, Option<i64>>::new();
+    let mut children_map = std::collections::HashMap::<i64, Vec<i64>>::new();
+    for row in rows {
+        let (id, p) =
+            row.map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "parse deck parent", e))?;
+        parent_map.insert(id, p);
+        if let Some(parent) = p {
+            children_map.entry(parent).or_default().push(id);
+        }
+    }
+    if !parent_map.contains_key(&pid) {
+        return Err("FLASHCARD_INVALID_PARENT: 上级卡组不存在".into());
+    }
+    // 检查环与祖先深度
+    let mut depth = 0usize;
+    let mut cur = Some(pid);
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = cur {
+        if !parent_map.contains_key(&id) {
+            break;
+        }
+        if !seen.insert(id) {
+            break;
+        }
+        if deck_id == Some(id) {
+            return Err("FLASHCARD_INVALID_PARENT: 不能移动到自身的子卡组下".into());
+        }
+        depth += 1;
+        cur = parent_map.get(&id).copied().flatten();
+    }
+    let moving_height = if let Some(did) = deck_id {
+        fn height(
+            id: i64,
+            children: &std::collections::HashMap<i64, Vec<i64>>,
+            seen: &mut std::collections::HashSet<i64>,
+        ) -> usize {
+            if !seen.insert(id) {
+                return 0;
+            }
+            let Some(list) = children.get(&id) else {
+                return 1;
+            };
+            1 + list
+                .iter()
+                .map(|&c| height(c, children, seen))
+                .max()
+                .unwrap_or(0)
+        }
+        height(did, &children_map, &mut std::collections::HashSet::new())
+    } else {
+        1
+    };
+    if depth + moving_height > 3 {
+        return Err("FLASHCARD_INVALID_PARENT: 卡组层级最多支持 3 层".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn read_schedule_config(conn: &Connection) -> Result<FlashcardScheduleConfig, String> {
@@ -461,6 +579,27 @@ pub(crate) fn resolve_deck_schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_ancestor_does_not_consume_a_level_for_new_children() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../../../packages/db-schema/schema/main.sql"
+        ))
+        .unwrap();
+        conn.execute_batch(
+            r#"
+          INSERT INTO flashcard_decks (id,name,meta,create_time,update_time) VALUES
+            (1,'orphan','{"parentId":999}',0,0),
+            (2,'child','{"parentId":1}',0,0),
+            (3,'grandchild','{"parentId":2}',0,0);
+        "#,
+        )
+        .unwrap();
+        assert!(validate_deck_parent(&conn, None, Some(2)).is_ok());
+        assert!(validate_deck_parent(&conn, None, Some(3)).is_err());
+        assert!(validate_deck_parent(&conn, Some(1), Some(2)).is_err());
+    }
 
     /// 回归：references LEFT JOIN content_snapshots 的列索引曾整体错位一位，
     /// 把 c.content(TEXT) 当 c.id(INTEGER) 读，带参考资料的卡组整个列表报

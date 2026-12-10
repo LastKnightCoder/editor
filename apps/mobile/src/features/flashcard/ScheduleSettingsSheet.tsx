@@ -1,10 +1,12 @@
 // 移动端复习计划设置（BottomSheet）：与桌面端共用 workspace_preferences 中的全局调度配置。
+// 不使用原生 <select>，日切点与易忘卡规则采用触控 pill 控件。
 
 import { useEffect, useRef, useState } from "react";
 import {
   estimateWorkloadDeltaPercent,
   formatStepsInput,
   parseStepsInput,
+  type FlashcardLeechAction,
   type FlashcardScheduleConfig,
 } from "@tau/shared/flashcard-schedule";
 import { BottomSheet } from "../../components/BottomSheet";
@@ -14,6 +16,7 @@ import { flashcardTranslator, useFlashcardI18n } from "./i18n";
 import { invalidateFlashcardQueries } from "./queries";
 
 const inputClass = "input-base w-full px-3.5 py-2.5 font-semibold placeholder:font-medium";
+const CUTOFF_HOURS = [0, 2, 3, 4, 5, 6, 8, 10, 12] as const;
 
 type ScheduleSettingsSheetProps = {
   open: boolean;
@@ -40,6 +43,8 @@ export function ScheduleSettingsSheet({
   );
   const [dayCutoffHour, setDayCutoffHour] = useState(schedule.dayCutoffHour);
   const [enableFuzz, setEnableFuzz] = useState(schedule.enableFuzz);
+  const [leechThreshold, setLeechThreshold] = useState(schedule.leechThreshold);
+  const [leechAction, setLeechAction] = useState<FlashcardLeechAction>(schedule.leechAction);
   const [saving, setSaving] = useState(false);
 
   const wasOpenRef = useRef(false);
@@ -52,6 +57,8 @@ export function ScheduleSettingsSheet({
       setRelearningSteps(formatStepsInput(schedule.relearnStepsMinutes));
       setDayCutoffHour(schedule.dayCutoffHour);
       setEnableFuzz(schedule.enableFuzz);
+      setLeechThreshold(schedule.leechThreshold);
+      setLeechAction(schedule.leechAction);
     }
     wasOpenRef.current = open;
   }, [open, schedule]);
@@ -70,6 +77,8 @@ export function ScheduleSettingsSheet({
         relearnStepsMinutes: parseStepsInput(relearningSteps),
         dayCutoffHour: Math.max(0, Math.min(12, Math.round(dayCutoffHour))),
         enableFuzz,
+        leechThreshold: Math.max(0, Math.min(99, Math.round(leechThreshold))),
+        leechAction,
       });
       invalidateFlashcardQueries();
       toast({ type: "success", text: flashcardTranslator.t("ui.scheduleSaved") });
@@ -88,7 +97,7 @@ export function ScheduleSettingsSheet({
       title={flashcardTranslator.t("ui.scheduleSettings")}
       onClose={onClose}
     >
-      <div className="flex flex-col gap-4 px-5 pb-7">
+      <div className="flex max-h-[75vh] flex-col gap-4 overflow-y-auto px-5 pb-7">
         <div className="grid grid-cols-2 gap-3">
           <div>
             <div className="text-ink-2 mb-1.5 text-[12px] font-extrabold">
@@ -172,23 +181,66 @@ export function ScheduleSettingsSheet({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex-1">
-            <div className="text-ink-2 text-[12px] font-extrabold">
-              {flashcardTranslator.t("ui.dayCutoffHour")}
+        {/* 学习日切点：横向自定义 pill 组，替代原生 select */}
+        <div>
+          <div className="text-ink-2 mb-1.5 text-[12px] font-extrabold">
+            {flashcardTranslator.t("ui.dayCutoffHour")}
+          </div>
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5" style={{ scrollbarWidth: "none" }}>
+            {CUTOFF_HOURS.map(hour => {
+              const active = dayCutoffHour === hour;
+              return (
+                <button
+                  key={hour}
+                  type="button"
+                  onClick={() => setDayCutoffHour(hour)}
+                  className={`flex-none rounded-[11px] px-3 py-1.5 text-[12.5px] font-extrabold tabular-nums transition-colors ${
+                    active ? "bg-accent text-ink-inverse" : "bg-page text-ink-2 active:bg-hover"
+                  }`}
+                >
+                  {`${String(hour).padStart(2, "0")}:00`}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 易忘卡阈值与处理动作 */}
+        <div className="grid grid-cols-2 items-end gap-3">
+          <div>
+            <div className="text-ink-2 mb-1.5 text-[12px] font-extrabold">
+              {flashcardTranslator.t("ui.leechThreshold")}
+            </div>
+            <input
+              type="number"
+              min={0}
+              max={99}
+              value={leechThreshold}
+              onChange={event => setLeechThreshold(Math.max(0, Number(event.target.value) || 0))}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <div className="text-ink-2 mb-1.5 text-[12px] font-extrabold">
+              {flashcardTranslator.t("ui.leechAction")}
+            </div>
+            <div className="bg-page grid grid-cols-2 gap-1 rounded-[12px] p-1">
+              {(["tag", "suspend"] as const).map(act => (
+                <button
+                  key={act}
+                  type="button"
+                  onClick={() => setLeechAction(act)}
+                  className={`rounded-[9px] py-2 text-[11.5px] font-extrabold transition-colors ${
+                    leechAction === act ? "bg-surface text-accent shadow-card" : "text-ink-2"
+                  }`}
+                >
+                  {flashcardTranslator.t(
+                    act === "tag" ? "ui.leechActionTag" : "ui.leechActionSuspend"
+                  )}
+                </button>
+              ))}
             </div>
           </div>
-          <select
-            value={dayCutoffHour}
-            onChange={event => setDayCutoffHour(Number(event.target.value))}
-            className="input-base px-3 py-2 text-[13px] font-bold"
-          >
-            {Array.from({ length: 13 }, (_, hour) => (
-              <option key={hour} value={hour}>
-                {`${String(hour).padStart(2, "0")}:00`}
-              </option>
-            ))}
-          </select>
         </div>
 
         <label className="bg-page flex items-center justify-between rounded-[14px] px-3.5 py-3">

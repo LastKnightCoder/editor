@@ -129,7 +129,11 @@ describe("闪卡数据库隔离", () => {
     });
     await waitFor(() => expect(host.textContent).toBe("a"));
     expect(snapshot.error).toBeNull();
-    expect(invoke).toHaveBeenCalledWith("flashcard:list-cards", {}, { toolDatabaseName: "a" });
+    expect(invoke).toHaveBeenCalledWith(
+      "flashcard:list-cards",
+      { summaryOnly: true, includeReferenceContent: false },
+      { toolDatabaseName: "a" }
+    );
   });
 
   it("选择卡组只读轻表，切库期间不展示旧库列表", async () => {

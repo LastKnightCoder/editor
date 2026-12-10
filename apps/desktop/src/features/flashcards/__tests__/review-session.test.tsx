@@ -41,6 +41,7 @@ const makeCard = (id: number): Flashcard => ({
 const first = makeCard(1);
 const receipt = { cardId: 1, reviewId: 1, previous: scheduleSnapshot(first) };
 let cards: Map<number, Flashcard>;
+let excludedCardIds: ReadonlySet<number>;
 let root: Root;
 let host: HTMLDivElement;
 let session: ReturnType<typeof useReviewSession>;
@@ -53,7 +54,13 @@ const onExit = vi.fn();
 
 function Probe() {
   useFlashcardsI18n();
-  session = useReviewSession({ queue: [1, 2], cardsById: cards, mutations, onExit });
+  session = useReviewSession({
+    queue: [1, 2],
+    cardsById: cards,
+    excludedCardIds,
+    mutations,
+    onExit,
+  });
   return null;
 }
 
@@ -75,6 +82,7 @@ beforeEach(async () => {
       : card.data,
   }));
   localStorage.clear();
+  excludedCardIds = new Set();
   cards = new Map([
     [1, first],
     [2, makeCard(2)],
@@ -91,6 +99,34 @@ afterEach(async () => {
 });
 
 describe("复习会话边界", () => {
+  it("临时删除或改期后撤销会恢复当前卡，评分撤销也不会丢失其完整数据", async () => {
+    await act(async () => session.submit());
+    await act(async () => session.rate("normal"));
+    excludedCardIds = new Set([2]);
+    await act(async () => root.render(<Probe />));
+    expect(session.order.slice(session.index)).toEqual([]);
+    excludedCardIds = new Set();
+    await act(async () => root.render(<Probe />));
+    expect(session.card?.id).toBe(2);
+    await act(async () => session.undo());
+    await act(async () => session.submit());
+    await act(async () => session.rate("normal"));
+    expect(session.card?.id).toBe(2);
+    expect(session.card?.data.answer).toBe("答案");
+  });
+
+  it("评分撤销恢复旧队列时仍排除尚未撤销改期的卡", async () => {
+    await act(async () => session.submit());
+    await act(async () => session.rate("normal"));
+    excludedCardIds = new Set([2]);
+    await act(async () => root.render(<Probe />));
+    await act(async () => session.undo());
+    expect(session.order.slice(session.index)).toEqual([1]);
+    expect(session.remainingBreakdown.fresh).toBe(1);
+    excludedCardIds = new Set();
+    await act(async () => root.render(<Probe />));
+    expect(session.order.filter(id => id === 2)).toEqual([2]);
+  });
   it("评分提交期间拒绝重复提交、跳过、暂停与退出", async () => {
     let finish!: (value: typeof receipt) => void;
     mutations.submitReview.mockImplementationOnce(
@@ -360,4 +396,60 @@ it("评分撤销后再撤销暂停不重复插入待学卡", async () => {
   await act(async () => session.undo());
   await act(async () => action.onClick());
   expect(session.order.slice(session.index)).toEqual([2, 1]);
+});
+
+describe("P1 练习模式与今日搁置", () => {
+  it("练习模式评分不落库、错题本轮重练，撤销也不调后端", async () => {
+    let practiceSession!: ReturnType<typeof useReviewSession>;
+    function PracticeProbe() {
+      useFlashcardsI18n();
+      practiceSession = useReviewSession({
+        queue: [1, 2],
+        cardsById: cards,
+        mode: "practice",
+        mutations,
+        onExit,
+      });
+      return null;
+    }
+    await act(async () => root.render(<PracticeProbe />));
+    await act(async () => practiceSession.submit());
+    await act(async () => practiceSession.rate("hard"));
+    expect(mutations.submitReview).not.toHaveBeenCalled();
+    expect(practiceSession.order).toEqual([1, 2, 1]);
+    expect(practiceSession.card?.id).toBe(2);
+
+    await act(async () => practiceSession.undo());
+    expect(mutations.undoReview).not.toHaveBeenCalled();
+    expect(practiceSession.order).toEqual([1, 2]);
+    expect(practiceSession.card?.id).toBe(1);
+  });
+
+  it("今日搁置移出当前队列，撤销恢复到当前位置", async () => {
+    const buryCard = vi.fn(async (id: number, buriedUntil: number | null) => ({
+      card: { ...makeCard(id), data: { srs: { learning: null, lapses: 0, buriedUntil } } },
+      previousBuriedUntil: null,
+    }));
+    let burySession!: ReturnType<typeof useReviewSession>;
+    function BuryProbe() {
+      useFlashcardsI18n();
+      burySession = useReviewSession({
+        queue: [1, 2],
+        cardsById: cards,
+        mutations: { ...mutations, buryCard },
+        onExit,
+      });
+      return null;
+    }
+    await act(async () => root.render(<BuryProbe />));
+    await act(async () => burySession.bury());
+    expect(buryCard).toHaveBeenCalledWith(1, expect.any(Number));
+    expect(burySession.order).toEqual([2]);
+    expect(burySession.card?.id).toBe(2);
+
+    const action = toastInfo.mock.calls.find(call => call[1]?.action)?.[1].action;
+    await act(async () => action.onClick());
+    expect(buryCard).toHaveBeenLastCalledWith(1, null);
+    expect(burySession.order).toEqual([1, 2]);
+  });
 });

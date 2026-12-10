@@ -21,6 +21,7 @@ export function KeyHints({
     ? [
         ["1–4", flashcardsTranslator.t("ui.rate")],
         ["Space", flashcardsTranslator.t("ui.useRecommendation")],
+        ["B", flashcardsTranslator.t("ui.buryCard")],
         [`${MOD}Z`, flashcardsTranslator.t("ui.undoPrevious")],
         ["E", flashcardsTranslator.t("ui.edit")],
         ["Esc", flashcardsTranslator.t("ui.finish")],

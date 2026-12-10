@@ -18,6 +18,7 @@ function FlashcardHomeScreen() {
           ...(extraNew && extraNew > 0 ? { extraNew } : {}),
         })
       }
+      onOpenCustomReview={sessionId => navigator.push("flashcardReview", { deckId: -2, sessionId })}
       onOpenStats={() => navigator.push("flashcardStats")}
       onError={(error, fallback) => app.presentError(error, fallback)}
     />

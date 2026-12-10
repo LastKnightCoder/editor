@@ -23,6 +23,7 @@
     "./task-assistant": "./task-assistant.ts",
     "./fsrs-schedule": "./fsrs-schedule.ts",
     "./flashcard-schedule": "./flashcard-schedule.ts",
+    "./flashcard-analytics": "./flashcard-analytics.ts",
     "./flashcard-review-usage": "./flashcard-review-usage.ts",
     "./flashcard-review-usage.sql": "./flashcard-review-usage.sql",
     "./flashcard-cloze": "./flashcard-cloze.ts",

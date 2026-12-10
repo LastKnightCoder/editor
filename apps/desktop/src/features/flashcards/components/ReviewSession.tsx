@@ -19,7 +19,7 @@ import type { ClozeReviewMode } from "@tau/shared/flashcard-cloze";
 import type { Flashcard, FlashcardDeck } from "@/types";
 import { Button, Segmented, cn } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
-import { Layers, Shuffle, X } from "lucide-react";
+import { Layers, Shuffle, Sparkles, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useRef } from "react";
 import { RATINGS, submitsOnPick } from "../model";
@@ -41,28 +41,38 @@ import { useReviewSession } from "../hooks/useReviewSession";
 export function ReviewSession({
   queue,
   cardsById,
+  excludedCardIds,
   decksById,
   scope,
+  mode = "scheduled",
+  sessionTitle,
   globalSchedule = DEFAULT_FLASHCARD_SCHEDULE,
   schedule = DEFAULT_FLASHCARD_SCHEDULE,
   mutations,
   onEdit,
+  onReschedule,
   onExit,
 }: {
   queue: number[];
   cardsById: Map<number, Flashcard>;
+  excludedCardIds: ReadonlySet<number>;
   decksById: Map<number, FlashcardDeck>;
   scope: FlashcardDeck | null;
+  mode?: "scheduled" | "practice";
+  sessionTitle?: string;
   globalSchedule?: FlashcardScheduleConfig;
   schedule?: FlashcardScheduleConfig;
   mutations: FlashcardMutations;
   onEdit(card: Flashcard): void;
+  onReschedule?(card: Flashcard): void;
   onExit(reviewed: number): void;
 }) {
   useFlashcardsI18n();
   const session = useReviewSession({
     queue,
     cardsById,
+    excludedCardIds,
+    mode,
     schedule,
     mutations,
     onExit,
@@ -98,6 +108,7 @@ export function ReviewSession({
     submit,
     rate,
     undo,
+    bury,
     suspend,
     skip,
     pickOption,
@@ -114,6 +125,7 @@ export function ReviewSession({
     submit,
     rate,
     undo,
+    bury: () => void bury(),
     suspend,
     pickOption,
     onEdit,
@@ -162,7 +174,12 @@ export function ReviewSession({
             {flashcardsTranslator.t("ui.finish")}
           </Button>
           <span className="text-ink-2 text-tau-meta inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-            {scope ? (
+            {sessionTitle ? (
+              <>
+                <Sparkles className="text-accent size-[14px]" strokeWidth={1.75} />
+                <span className="truncate">{sessionTitle}</span>
+              </>
+            ) : scope ? (
               <>
                 <DeckMark deck={scope} size="sm" />
                 <span className="truncate">{scope.name}</span>
@@ -174,6 +191,11 @@ export function ReviewSession({
               </>
             )}
           </span>
+          {mode === "practice" && (
+            <span className="bg-accent-soft text-accent-text shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap">
+              {flashcardsTranslator.t("review.practiceBadge")}
+            </span>
+          )}
           <span className="flex-1" />
           {card?.type === "cloze" && (
             <div className="flex items-center gap-1.5">
@@ -294,9 +316,12 @@ export function ReviewSession({
                   card={card}
                   deck={decksById.get(card.deckId)}
                   relearnCount={relearnCount}
+                  leechThreshold={cardSchedule.leechThreshold}
                   canUndo={history.length > 0}
                   busy={busy}
                   onEdit={() => onEdit(card)}
+                  onBury={() => void bury()}
+                  onReschedule={onReschedule ? () => onReschedule(card) : undefined}
                   onSuspend={suspend}
                   onUndo={() => void undo()}
                   onSkip={skip}
@@ -341,6 +366,7 @@ export function ReviewSession({
                   <RatingBar
                     card={card}
                     schedule={cardSchedule}
+                    practiceOnly={mode === "practice"}
                     suggestion={suggestion}
                     busy={busy}
                     onRate={r => void rate(r)}
@@ -359,6 +385,7 @@ export function ReviewSession({
       </div>
       <ReferenceDrawer
         reference={card?.references.find(r => r.id === refId) ?? null}
+        loadCard={mutations.getCard}
         onClose={() => setRefId(null)}
       />
     </div>

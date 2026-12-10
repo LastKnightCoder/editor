@@ -44,6 +44,11 @@ export const flashcardKeys = {
     databaseQueryKey([...flashcardKeys.root(database), "review-stats"] as const, connectionId),
   dailyStats: (database: string, days: number, connectionId?: string) =>
     databaseQueryKey([...flashcardKeys.root(database), "daily-stats", days] as const, connectionId),
+  retention: (database: string, scopeKey: string, connectionId?: string) =>
+    databaseQueryKey(
+      [...flashcardKeys.root(database), "retention", scopeKey] as const,
+      connectionId
+    ),
   due: (database: string, connectionId?: string) =>
     databaseQueryKey([...flashcardKeys.root(database), "nav-due-count"] as const, connectionId),
 };
@@ -75,7 +80,7 @@ async function fetchSnapshot(
   try {
     const [decks, cards, schedule, todayUsage] = await Promise.all([
       commands.listFlashcardDecks(),
-      commands.listFlashcards({}),
+      commands.listFlashcards({ summaryOnly: true, includeReferenceContent: false }),
       commands.getFlashcardSchedule(),
       commands.getFlashcardTodayUsage(),
     ]);
@@ -159,6 +164,20 @@ export function useDailyReviewStats(days = 26 * 7, enabled = true) {
   return query.data ?? [];
 }
 
+/** 真实保留率（7d / 30d / all，区分年轻卡与成熟卡）+ 近 7 天错题卡 ID */
+export function useRetentionStats(deckIds?: number[], enabled = true) {
+  const { database, commands, connectionId } = useFlashcardCommands();
+  const connected = useDatabaseConnected();
+  const scopeKey = deckIds?.length ? [...deckIds].sort((a, b) => a - b).join(",") : "all";
+  const query = useQuery({
+    queryKey: flashcardKeys.retention(database, scopeKey, connectionId),
+    queryFn: () => commands.getFlashcardRetentionStats(deckIds?.length ? { deckIds } : undefined),
+    enabled: enabled && connected,
+    staleTime: 60_000,
+  });
+  return query.data ?? null;
+}
+
 /** 复习页打开时由页面队列回写角标；其余场景汇总卡组 dueCount（due_time 已到且未暂停）。 */
 export function useNavDueCount() {
   const { database, commands, connectionId } = useFlashcardCommands();
@@ -186,6 +205,20 @@ function patchCard(
   queryClient.setQueryData<FlashcardSnapshot>(
     flashcardKeys.snapshot(database, connectionId),
     prev => (prev ? { ...prev, cards: prev.cards.map(c => (c.id === card.id ? card : c)) } : prev)
+  );
+}
+
+function patchCards(
+  queryClient: QueryClient,
+  database: string,
+  cards: Flashcard[],
+  connectionId?: string
+) {
+  if (!cards.length) return;
+  const byId = new Map(cards.map(c => [c.id, c]));
+  queryClient.setQueryData<FlashcardSnapshot>(
+    flashcardKeys.snapshot(database, connectionId),
+    prev => (prev ? { ...prev, cards: prev.cards.map(c => byId.get(c.id) ?? c) } : prev)
   );
 }
 
@@ -271,7 +304,17 @@ export function useFlashcardMutations() {
         throw new FlashcardsError("卡组已不存在", "ui.thisDeckNoLongerExists");
       refresh();
     },
-    /** 主进程从落库前的真实排期生成撤销凭据，同时返回更新后的卡与学习步标记。 */
+    /** 按需加载单卡完整详情（含题面/解析与参考资料富文本正文） */
+    async getCard(id: number) {
+      assertCurrentDatabase();
+      return commands.getFlashcard(id);
+    },
+    /** 按需批量加载复习队列完整卡片（不含参考资料正文，由 ReferenceDrawer 按需补齐） */
+    async getCardsByIds(cardIds: number[]) {
+      assertCurrentDatabase();
+      return commands.getFlashcardsByIds(cardIds, { includeReferenceContent: false });
+    },
+    /** 主进程从落库前的真实排期生成撤销凭据，同时返回更新后的卡与学习步/易忘卡标记。 */
     async submitReview(card: Flashcard, rating: FlashcardReviewRating) {
       assertCurrentDatabase();
       const updated = await commands.submitFlashcardReview({
@@ -280,9 +323,9 @@ export function useFlashcardMutations() {
         rating,
       });
       if (!updated) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
-      const { undo, isInSessionStep, ...updatedCard } = updated;
+      const { undo, isInSessionStep, leechTriggered, leechAutoSuspended, ...updatedCard } = updated;
       patchCard(queryClient, database, updatedCard, connectionId);
-      return { undo, isInSessionStep, card: updatedCard };
+      return { undo, isInSessionStep, leechTriggered, leechAutoSuspended, card: updatedCard };
     },
     async undoReview(payload: Parameters<typeof flashcardCommands.undoFlashcardReview>[0]) {
       assertCurrentDatabase();
@@ -314,6 +357,34 @@ export function useFlashcardMutations() {
       const restored = await commands.restoreFlashcardProgress(snapshot);
       if (!restored) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
       patchCard(queryClient, database, restored, connectionId);
+      refresh();
+      return restored;
+    },
+    async buryCard(cardId: number, buriedUntil: number | null) {
+      assertCurrentDatabase();
+      const res = await commands.buryFlashcard(cardId, buriedUntil);
+      if (!res) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
+      patchCard(queryClient, database, res.card, connectionId);
+      refresh();
+      return res;
+    },
+    async unburyCards(params?: { deckIds?: number[]; cardIds?: number[] }) {
+      assertCurrentDatabase();
+      const count = await commands.unburyFlashcards(params);
+      refresh();
+      return count;
+    },
+    async rescheduleCards(payload: { cardIds: number[]; days: number; syncStability?: boolean }) {
+      assertCurrentDatabase();
+      const res = await commands.rescheduleFlashcards(payload);
+      patchCards(queryClient, database, res.cards, connectionId);
+      refresh();
+      return res;
+    },
+    async restoreRescheduled(previous: FlashcardProgressSnapshot[]) {
+      assertCurrentDatabase();
+      const restored = await commands.restoreRescheduledFlashcards(previous);
+      patchCards(queryClient, database, restored, connectionId);
       refresh();
       return restored;
     },

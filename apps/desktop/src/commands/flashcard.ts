@@ -18,6 +18,9 @@ import {
   FlashcardTodayUsage,
   FlashcardProgressSnapshot,
   FlashcardResetProgressResult,
+  FlashcardBuryResult,
+  FlashcardRescheduleResult,
+  FlashcardRetentionStats,
   ImportQuizFlashcardsInput,
   ImportQuizFlashcardsResult,
 } from "@/types";
@@ -50,8 +53,20 @@ export function listFlashcards(params?: {
   tag?: string;
   limit?: number;
   statuses?: Flashcard["status"][];
+  includeReferenceContent?: boolean;
+  summaryOnly?: boolean;
 }): Promise<Flashcard[]> {
   return invoke("flashcard:list-cards", params ?? {});
+}
+
+export function getFlashcardsByIds(
+  cardIds: number[],
+  options?: { includeReferenceContent?: boolean }
+): Promise<Flashcard[]> {
+  return invoke("flashcard:get-cards-by-ids", {
+    cardIds,
+    includeReferenceContent: options?.includeReferenceContent ?? false,
+  });
 }
 
 export function getFlashcard(id: number): Promise<Flashcard | null> {
@@ -147,4 +162,38 @@ export function restoreFlashcardProgress(
   snapshot: FlashcardProgressSnapshot
 ): Promise<Flashcard | null> {
   return invoke("flashcard:restore-card-progress", snapshot);
+}
+
+export function buryFlashcard(
+  cardId: number,
+  buriedUntil: number | null
+): Promise<FlashcardBuryResult | null> {
+  return invoke("flashcard:bury-card", { cardId, buriedUntil });
+}
+
+export function unburyFlashcards(params?: {
+  cardIds?: number[];
+  deckIds?: number[];
+}): Promise<number> {
+  return invoke("flashcard:unbury-cards", params ?? {});
+}
+
+export function rescheduleFlashcards(payload: {
+  cardIds: number[];
+  days: number;
+  syncStability?: boolean;
+}): Promise<FlashcardRescheduleResult> {
+  return invoke("flashcard:reschedule-cards", payload);
+}
+
+export function restoreRescheduledFlashcards(
+  snapshots: FlashcardProgressSnapshot[]
+): Promise<Flashcard[]> {
+  return invoke("flashcard:restore-rescheduled", snapshots);
+}
+
+export function getFlashcardRetentionStats(params?: {
+  deckIds?: number[];
+}): Promise<FlashcardRetentionStats> {
+  return invoke("flashcard:retention-stats", params ?? {});
 }

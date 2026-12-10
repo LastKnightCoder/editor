@@ -4,21 +4,22 @@
  */
 
 import { flashcardsTranslator, useFlashcardsI18n } from "../i18n";
+import { extractDeckParentId, getDeckAncestors } from "@tau/shared/flashcard-schedule";
 import type { FlashcardDeck } from "@/types";
 import { ContextMenu, FilterPill } from "@tau/ui";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { DeckMark } from "./FlashcardBits";
 
 export function DeckPills({
   decks,
-  dueByDeck,
+  dueBySubtree,
   totalDue,
   value,
   onChange,
   renderDeckMenu,
 }: {
   decks: FlashcardDeck[];
-  dueByDeck: Map<number, number>;
+  dueBySubtree: Map<number, number>;
   totalDue: number;
   /** null = 今日总览 */
   value: number | null;
@@ -28,6 +29,20 @@ export function DeckPills({
   useFlashcardsI18n();
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const rootDecks = useMemo(() => {
+    const idSet = new Set(decks.map(d => d.id));
+    return decks.filter(d => {
+      const pid = extractDeckParentId(d.meta);
+      return pid == null || !idSet.has(pid);
+    });
+  }, [decks]);
+
+  const activeRootId = useMemo(() => {
+    if (value == null) return null;
+    const chain = getDeckAncestors(decks, value);
+    return chain.length > 0 ? chain[0].id : value;
+  }, [value, decks]);
 
   useLayoutEffect(() => {
     const el = scrollEl;
@@ -41,7 +56,7 @@ export function DeckPills({
       el.removeEventListener("scroll", measure);
       ro?.disconnect();
     };
-  }, [scrollEl, decks]);
+  }, [scrollEl, rootDecks]);
 
   const fadeMask = canScrollRight
     ? {
@@ -66,14 +81,14 @@ export function DeckPills({
           label={flashcardsTranslator.t("ui.todaysOverview")}
           count={totalDue || undefined}
         />
-        {decks.map(deck => (
+        {rootDecks.map(deck => (
           <ContextMenu key={deck.id} content={renderDeckMenu(deck)}>
             <FilterPill
               variant="raised"
-              active={value === deck.id}
+              active={activeRootId === deck.id}
               onClick={() => onChange(deck.id)}
               label={deck.name}
-              count={dueByDeck.get(deck.id) || undefined}
+              count={dueBySubtree.get(deck.id) || undefined}
               icon={<DeckMark deck={deck} size="xs" className="-ml-1" />}
             />
           </ContextMenu>

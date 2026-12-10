@@ -1,5 +1,18 @@
-import { cardSuspensionPatch } from "@tau/shared/flashcard-schedule";
-// 卡组详情页：概要条 + 搜索 + 状态筛选 + 卡片列表。
+import {
+  DEFAULT_FLASHCARD_SCHEDULE,
+  MAX_DECK_DEPTH,
+  buildTodayPlan,
+  cardSuspensionPatch,
+  extractCardSrs,
+  extractDeckParentId,
+  getDeckAncestors,
+  getDeckSubtreeIds,
+  getLeechCardIds,
+  isCardBuried,
+  resolveDeckSchedule,
+  studyDayBounds,
+} from "@tau/shared/flashcard-schedule";
+// 卡组详情页：层级面包屑/子卡组入口 + 概要条 + 搁置条 + 搜索 + 状态/易忘筛选 + 卡片列表。
 // 批量操作（长按 + 菜单叠加）：
 // 长按任一卡 0.6s 或 ⋯ 菜单「批量管理」进入多选；底部纸面浮条见 CardBatchBar。
 
@@ -11,7 +24,7 @@ import {
   type FlashcardMessageKey,
 } from "./i18n";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { ChevronRight, EyeOff, Flame, MoreHorizontal, Plus } from "lucide-react";
 import DeckIcon from "@tau/shared/deck-icon";
 import { PageHeader } from "../../components/PageHeader";
 import { SearchField } from "../../components/SearchField";
@@ -23,13 +36,24 @@ import { useBackHandler } from "../../router";
 import { toast } from "../../components/toast";
 import { richTextPlainText, clampText } from "../../utils/richTextText";
 import * as tauri from "../../services/tauri";
-import { invalidateFlashcardQueries, useFlashcardCards, useFlashcardDecks } from "./queries";
+import {
+  invalidateFlashcardQueries,
+  useFlashcardCards,
+  useFlashcardDecks,
+  useFlashcardPlanCandidates,
+  useFlashcardRetentionStats,
+  useFlashcardSchedule,
+  useFlashcardTodayUsage,
+} from "./queries";
+import { registerCustomReviewSession } from "./customStudyStore";
 import { FLASHCARD_STATUS_MESSAGE, FLASHCARD_TYPE_META, formatDueTime } from "./constants";
 import { CardBatchBar } from "./CardBatchBar";
+import { CustomStudySheet } from "./CustomStudySheet";
 import { DeckFormSheet } from "./DeckFormSheet";
+import { RescheduleSheet } from "./RescheduleSheet";
 import type { Flashcard, FlashcardStatus } from "./types";
 
-type StatusFilter = "all" | FlashcardStatus;
+type StatusFilter = "all" | FlashcardStatus | "buried" | "leech";
 
 const STATUS_FILTERS: Array<{ key: StatusFilter; message: FlashcardMessageKey }> = [
   { key: "all", message: "ui.all" },
@@ -45,7 +69,9 @@ const LONG_PRESS_CANCEL_PX = 10;
 type FlashcardDeckPageProps = {
   deckId: number;
   onBack: () => void;
-  onOpenReview: (deckId: number) => void;
+  onOpenDeck?: (deckId: number) => void;
+  onOpenReview: (deckId: number, includeSubdecks?: boolean) => void;
+  onOpenCustomReview?: (sessionId: string) => void;
   onEditCard: (cardId: number) => void;
   onCreateCard: (deckId: number) => void;
   onError: (error: unknown, fallback: string) => void;
@@ -54,7 +80,9 @@ type FlashcardDeckPageProps = {
 export function FlashcardDeckPage({
   deckId,
   onBack,
+  onOpenDeck,
   onOpenReview,
+  onOpenCustomReview,
   onEditCard,
   onCreateCard,
   onError,
@@ -65,29 +93,97 @@ export function FlashcardDeckPage({
   const statusFilterRef = useRef<HTMLDivElement>(null);
   useEdgeFadeX(statusFilterRef);
   const decksQuery = useFlashcardDecks();
-  const deck = decksQuery.data?.find(item => item.id === deckId);
+  const scheduleQuery = useFlashcardSchedule();
+  const candidatesQuery = useFlashcardPlanCandidates();
+  const allDecks = useMemo(() => decksQuery.data ?? [], [decksQuery.data]);
+  const decksById = useMemo(() => new Map(allDecks.map(d => [d.id, d])), [allDecks]);
+  const deck = decksById.get(deckId);
+  const globalSchedule = scheduleQuery.data ?? DEFAULT_FLASHCARD_SCHEDULE;
+  const todayUsageQuery = useFlashcardTodayUsage(globalSchedule.dayCutoffHour);
+  const deckSchedule = useMemo(
+    () => resolveDeckSchedule(globalSchedule, deck?.meta),
+    [globalSchedule, deck?.meta]
+  );
+  const ancestors = useMemo(
+    () => getDeckAncestors(allDecks, deckId).slice(0, -1),
+    [allDecks, deckId]
+  );
+  const childDecks = useMemo(
+    () => allDecks.filter(d => extractDeckParentId(d.meta) === deckId),
+    [allDecks, deckId]
+  );
+  const subtreeDeckIds = useMemo(() => getDeckSubtreeIds(allDecks, deckId), [allDecks, deckId]);
+  const [scopeMode, setScopeMode] = useState<"subtree" | "self">("subtree");
+  const scopedDeckIds = useMemo(
+    () => (childDecks.length > 0 && scopeMode === "subtree" ? subtreeDeckIds : [deckId]),
+    [childDecks.length, scopeMode, subtreeDeckIds, deckId]
+  );
+  const deckDepth = ancestors.length + 1;
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [searchText, setSearchText] = useState("");
-  // 只拉一次全量：筛选与搜索在前端完成（搜索框本就需要即时反馈，服务端过滤反而多一次全量往返）
-  const cardsQuery = useFlashcardCards({ deckId });
-  const allCards = cardsQuery.data ?? [];
+  const [customStudyOpen, setCustomStudyOpen] = useState(false);
+  const [rescheduleIds, setRescheduleIds] = useState<number[] | null>(null);
+  const [createSubDeckOpen, setCreateSubDeckOpen] = useState(false);
+  const retentionQuery = useFlashcardRetentionStats(undefined, customStudyOpen);
+  const now = Date.now();
+  const plan = useMemo(
+    () =>
+      buildTodayPlan(
+        candidatesQuery.data ?? [],
+        allDecks,
+        todayUsageQuery.data,
+        globalSchedule,
+        now
+      ),
+    [candidatesQuery.data, allDecks, todayUsageQuery.data, globalSchedule, now]
+  );
+  const cardsQuery = useFlashcardCards({ deckIds: scopedDeckIds });
+  const allCards = useMemo(() => cardsQuery.data ?? [], [cardsQuery.data]);
+  const leechIds = useMemo(
+    () => new Set(getLeechCardIds(allCards, allDecks, globalSchedule)),
+    [allCards, allDecks, globalSchedule]
+  );
+  const buriedCount = useMemo(
+    () => allCards.filter(card => isCardBuried(card, now)).length,
+    [allCards, now]
+  );
   const counts = useMemo(() => {
     const byStatus = {
       all: 0,
       new: 0,
       learning: 0,
       review: 0,
+      buried: 0,
       suspended: 0,
+      leech: 0,
     } as Record<StatusFilter, number>;
     for (const card of allCards) {
       byStatus.all += 1;
       if (card.status in byStatus) byStatus[card.status as StatusFilter] += 1;
+      if (isCardBuried(card, now)) byStatus.buried += 1;
+      if (leechIds.has(card.id)) byStatus.leech += 1;
     }
     return byStatus;
-  }, [allCards]);
+  }, [allCards, leechIds, now]);
+  const visibleFilters = useMemo(() => {
+    const out = [...STATUS_FILTERS];
+    if (counts.leech > 0 || filter === "leech") {
+      out.push({ key: "leech", message: "ui.leech" as FlashcardMessageKey });
+    }
+    if (counts.buried > 0 || filter === "buried") {
+      out.push({ key: "buried", message: "ui.buried" as FlashcardMessageKey });
+    }
+    return out;
+  }, [counts.leech, counts.buried, filter]);
   const cards = useMemo(() => {
     let list = allCards;
-    if (filter !== "all") list = list.filter(card => card.status === filter);
+    if (filter === "leech") {
+      list = list.filter(card => leechIds.has(card.id));
+    } else if (filter === "buried") {
+      list = list.filter(card => isCardBuried(card, now));
+    } else if (filter !== "all") {
+      list = list.filter(card => card.status === filter);
+    }
     const keyword = searchText.trim().toLowerCase();
     if (keyword) {
       list = list.filter(card =>
@@ -97,7 +193,7 @@ export function FlashcardDeckPage({
       );
     }
     return list;
-  }, [allCards, filter, searchText]);
+  }, [allCards, filter, searchText, leechIds, now]);
 
   // ── 批量多选（长按进入；菜单进入见 deckMenuItems）──
   const [batchMode, setBatchMode] = useState(false);
@@ -189,6 +285,49 @@ export function FlashcardDeckPage({
     }
   };
 
+  const toggleBuryCard = async (target: Flashcard) => {
+    const currentlyBuried = isCardBuried(target, Date.now());
+    const nextUntil = currentlyBuried
+      ? null
+      : studyDayBounds(Date.now(), deckSchedule.dayCutoffHour).nextStartMs;
+    try {
+      const res = await tauri.flashcardBuryCard(target.id, nextUntil);
+      invalidateFlashcardQueries();
+      toast({
+        type: "info",
+        text: currentlyBuried
+          ? flashcardCount("bury.unburied", 1)
+          : flashcardTranslator.t("bury.cardSuccess"),
+        duration: 4500,
+        action: currentlyBuried
+          ? undefined
+          : {
+              label: flashcardTranslator.t("ui.undo"),
+              onClick: () => {
+                void tauri
+                  .flashcardBuryCard(target.id, res.previousBuriedUntil)
+                  .then(() => invalidateFlashcardQueries())
+                  .catch(err => onError(err, flashcardTranslator.t("ui.couldNotUndo")));
+              },
+            },
+      });
+    } catch (error) {
+      onError(error, flashcardTranslator.t("ui.couldNotUpdateCardStatus"));
+    }
+  };
+
+  const unburyAllInDeck = async () => {
+    try {
+      const count = await tauri.flashcardUnburyCards({ deckIds: scopedDeckIds });
+      invalidateFlashcardQueries();
+      if (count > 0) {
+        toast({ type: "success", text: flashcardCount("bury.unburied", count) });
+      }
+    } catch (error) {
+      onError(error, flashcardTranslator.t("ui.couldNotUpdateCardStatus"));
+    }
+  };
+
   const moreItems: ActionSheetItem[] = moreCard
     ? [
         {
@@ -196,6 +335,29 @@ export function FlashcardDeckPage({
           icon: "✎",
           onClick: () => {
             onEditCard(moreCard.id);
+            setMoreCard(null);
+          },
+        },
+        ...(moreCard.status !== "suspended"
+          ? [
+              {
+                label: isCardBuried(moreCard, Date.now())
+                  ? flashcardTranslator.t("ui.unbury")
+                  : flashcardTranslator.t("ui.buryCard"),
+                icon: isCardBuried(moreCard, Date.now()) ? "↺" : "⏳",
+                onClick: () => {
+                  const target = moreCard;
+                  setMoreCard(null);
+                  void toggleBuryCard(target);
+                },
+              },
+            ]
+          : []),
+        {
+          label: flashcardTranslator.t("ui.reschedule"),
+          icon: "📅",
+          onClick: () => {
+            setRescheduleIds([moreCard.id]);
             setMoreCard(null);
           },
         },
@@ -223,8 +385,39 @@ export function FlashcardDeckPage({
       ]
     : [];
 
-  const dueCount = deck?.stats?.dueCards ?? 0;
+  const subtreeTotalCount = useMemo(
+    () => subtreeDeckIds.reduce((sum, id) => sum + (decksById.get(id)?.stats?.totalCards ?? 0), 0),
+    [subtreeDeckIds, decksById]
+  );
+  const ownTotalCount = deck?.stats?.totalCards ?? 0;
+  const dueCount =
+    (scopeMode === "self" ? plan.byDeck : plan.bySubtree).get(deckId)?.queueIds.length ??
+    scopedDeckIds.reduce((sum, id) => sum + (decksById.get(id)?.stats?.dueCards ?? 0), 0);
   const deckMenuItems: ActionSheetItem[] = [
+    ...(onOpenCustomReview && allCards.length > 0
+      ? [
+          {
+            label: flashcardTranslator.t("ui.customStudy"),
+            icon: "✦",
+            onClick: () => {
+              setDeckMenuOpen(false);
+              setCustomStudyOpen(true);
+            },
+          },
+        ]
+      : []),
+    ...(deckDepth < MAX_DECK_DEPTH
+      ? [
+          {
+            label: flashcardTranslator.t("ui.createSubDeck"),
+            icon: "+",
+            onClick: () => {
+              setDeckMenuOpen(false);
+              setCreateSubDeckOpen(true);
+            },
+          },
+        ]
+      : []),
     {
       label: flashcardTranslator.t("ui.manageCardsInBulk"),
       icon: "☑",
@@ -242,7 +435,7 @@ export function FlashcardDeckPage({
             desc: flashcardCount("count.dueCards", dueCount),
             onClick: () => {
               setDeckMenuOpen(false);
-              onOpenReview(deckId);
+              onOpenReview(deckId, scopeMode !== "self");
             },
           },
         ]
@@ -358,6 +551,25 @@ export function FlashcardDeckPage({
 
       {!batchMode ? (
         <>
+          {/* 层级面包屑 */}
+          {ancestors.length > 0 ? (
+            <div className="text-ink-3 flex flex-none flex-wrap items-center gap-1 px-5 pb-2 text-[11.5px] font-bold">
+              {ancestors.map(anc => (
+                <span key={anc.id} className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onOpenDeck?.(anc.id)}
+                    className="active:text-accent"
+                  >
+                    {anc.name}
+                  </button>
+                  <ChevronRight size={12} />
+                </span>
+              ))}
+              <span className="text-ink-1">{deck?.name}</span>
+            </div>
+          ) : null}
+
           {/* 概要 + 开始复习 */}
           <div className="flex-none px-5">
             <div className="bg-surface shadow-card flex items-center gap-3.5 rounded-[20px] p-3.5">
@@ -366,14 +578,14 @@ export function FlashcardDeckPage({
               </div>
               <div className="text-ink-2 min-w-0 flex-1 text-[12.5px] font-semibold">
                 {flashcardTranslator.t("deck.totalDue", {
-                  total: deck?.stats?.totalCards ?? 0,
+                  total: scopeMode === "self" ? ownTotalCount : subtreeTotalCount,
                   due: dueCount,
                 })}
               </div>
               {dueCount > 0 ? (
                 <button
                   type="button"
-                  onClick={() => onOpenReview(deckId)}
+                  onClick={() => onOpenReview(deckId, scopeMode !== "self")}
                   className="shadow-lift text-ink-inverse flex-none rounded-[16px] px-4 py-2.5 text-[13px] font-extrabold active:scale-95"
                   style={{ background: "var(--tau-accent)" }}
                 >
@@ -382,6 +594,75 @@ export function FlashcardDeckPage({
               ) : null}
             </div>
           </div>
+
+          {/* 子卡组范围切换与快捷进入 */}
+          {childDecks.length > 0 ? (
+            <div
+              className="flex flex-none gap-2 overflow-x-auto px-5 pt-2.5"
+              style={{ scrollbarWidth: "none" }}
+            >
+              <button
+                type="button"
+                onClick={() => setScopeMode("subtree")}
+                className={`flex-none rounded-full px-3 py-1.5 text-[12px] font-bold ${
+                  scopeMode === "subtree"
+                    ? "bg-ink-1 text-[var(--tau-ink-inverse)]"
+                    : "bg-surface text-ink-2 shadow-card"
+                }`}
+              >
+                {flashcardTranslator.t("ui.allSubDecks")} {subtreeTotalCount}
+              </button>
+              <button
+                type="button"
+                onClick={() => setScopeMode("self")}
+                className={`flex-none rounded-full px-3 py-1.5 text-[12px] font-bold ${
+                  scopeMode === "self"
+                    ? "bg-ink-1 text-[var(--tau-ink-inverse)]"
+                    : "bg-surface text-ink-2 shadow-card"
+                }`}
+              >
+                {flashcardTranslator.t("ui.thisDeckOnly")} {ownTotalCount}
+              </button>
+              {childDecks.map(child => {
+                const childSubTotal = getDeckSubtreeIds(allDecks, child.id).reduce(
+                  (sum, id) => sum + (decksById.get(id)?.stats?.totalCards ?? 0),
+                  0
+                );
+                return (
+                  <button
+                    key={child.id}
+                    type="button"
+                    onClick={() => onOpenDeck?.(child.id)}
+                    className="bg-surface text-ink-1 shadow-card active:bg-hover flex flex-none items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-bold"
+                  >
+                    <DeckIcon emoji={child.emoji} className="size-3.5" />
+                    <span>{child.name}</span>
+                    <span className="text-ink-3 tabular-nums">{childSubTotal}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* 今日搁置横幅 */}
+          {buriedCount > 0 ? (
+            <div className="flex-none px-5 pt-2.5">
+              <div className="bg-surface shadow-card flex items-center justify-between gap-2 rounded-[14px] px-3.5 py-2 text-[12px]">
+                <span className="text-ink-2 flex items-center gap-1.5 font-semibold">
+                  <EyeOff size={13} className="text-ink-3 flex-none" />
+                  {flashcardCount("bury.banner", buriedCount)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void unburyAllInDeck()}
+                  className="text-accent flex-none font-extrabold active:opacity-70"
+                >
+                  {flashcardTranslator.t("ui.unburyAll")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           {/* 卡片搜索 */}
           <div className="flex-none px-5 pt-3">
             <SearchField
@@ -397,7 +678,7 @@ export function FlashcardDeckPage({
               className="edge-fade-x-scroll flex gap-2 overflow-x-auto"
               style={{ scrollbarWidth: "none" }}
             >
-              {STATUS_FILTERS.map(item => (
+              {visibleFilters.map(item => (
                 <button
                   key={item.key}
                   type="button"
@@ -529,23 +810,42 @@ export function FlashcardDeckPage({
                         />
                         {card.status === "suspended"
                           ? flashcardTranslator.t("ui.suspended2")
-                          : card.status === "new"
-                            ? flashcardTranslator.t("ui.new")
-                            : formatDueTime(card.dueTime, flashcardDisplayContext())}
+                          : isCardBuried(card, now)
+                            ? flashcardTranslator.t("ui.buriedToday")
+                            : card.status === "new"
+                              ? flashcardTranslator.t("ui.new")
+                              : formatDueTime(card.dueTime, flashcardDisplayContext())}
                       </span>
                     </div>
                     <div className="text-ink-1 line-clamp-2 text-[14px] leading-[1.55] font-semibold">
                       {clampText(richTextPlainText(card.prompt), 80) ||
                         flashcardTranslator.t("ui.blankCard")}
                     </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-ink-3 text-[11px] font-semibold">
-                        {card.tags.length > 0
-                          ? card.tags
-                              .slice(0, 3)
-                              .map(tag => `#${tag}`)
-                              .join(" ")
-                          : "—"}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-ink-3 flex min-w-0 items-center gap-1.5 truncate text-[11px] font-semibold">
+                        {scopeMode === "subtree" &&
+                        card.deckId !== deckId &&
+                        decksById.get(card.deckId) ? (
+                          <span className="bg-page text-ink-2 flex-none rounded-[6px] px-1.5 py-0.5 text-[10px] font-bold">
+                            {decksById.get(card.deckId)?.name}
+                          </span>
+                        ) : null}
+                        {leechIds.has(card.id) ? (
+                          <span className="text-danger inline-flex flex-none items-center gap-0.5 font-extrabold">
+                            <Flame size={11} />
+                            {flashcardTranslator.t("leech.badge", {
+                              lapses: extractCardSrs(card.data).lapses,
+                            })}
+                          </span>
+                        ) : null}
+                        <span className="truncate">
+                          {card.tags.length > 0
+                            ? card.tags
+                                .slice(0, 3)
+                                .map(tag => `#${tag}`)
+                                .join(" ")
+                            : "—"}
+                        </span>
                       </span>
                       {batchMode ? null : (
                         <button
@@ -593,7 +893,34 @@ export function FlashcardDeckPage({
       <DeckFormSheet
         open={editDeckOpen}
         deck={deck ?? null}
+        decks={allDecks}
         onClose={() => setEditDeckOpen(false)}
+        onError={onError}
+      />
+      <DeckFormSheet
+        open={createSubDeckOpen}
+        deck={null}
+        decks={allDecks}
+        defaultParentId={deckId}
+        onClose={() => setCreateSubDeckOpen(false)}
+        onError={onError}
+      />
+      <CustomStudySheet
+        open={customStudyOpen}
+        initialDeckId={deckId}
+        decks={allDecks}
+        candidates={candidatesQuery.data ?? []}
+        schedule={globalSchedule}
+        recentWrongCardIds={retentionQuery.data?.recentWrongCardIds ?? []}
+        onStart={launch => {
+          const sid = registerCustomReviewSession(launch);
+          onOpenCustomReview?.(sid);
+        }}
+        onClose={() => setCustomStudyOpen(false)}
+      />
+      <RescheduleSheet
+        cardIds={rescheduleIds}
+        onClose={() => setRescheduleIds(null)}
         onError={onError}
       />
       <MobileConfirmDialog
@@ -610,9 +937,15 @@ export function FlashcardDeckPage({
       <MobileConfirmDialog
         open={deletingDeck}
         title={flashcardTranslator.t("ui.deleteDeck")}
-        description={flashcardTranslator.t("deck.deleteWarning", {
-          name: deck?.name ?? flashcardTranslator.t("ui.thisDeck"),
-        })}
+        description={
+          childDecks.length > 0
+            ? `${flashcardTranslator.t("deck.deleteWarning", {
+                name: deck?.name ?? flashcardTranslator.t("ui.thisDeck"),
+              })} ${flashcardTranslator.t("deck.deleteChildPromote", { count: childDecks.length })}`
+            : flashcardTranslator.t("deck.deleteWarning", {
+                name: deck?.name ?? flashcardTranslator.t("ui.thisDeck"),
+              })
+        }
         danger
         confirmText={flashcardTranslator.t("ui.delete")}
         onCancel={() => setDeletingDeck(false)}

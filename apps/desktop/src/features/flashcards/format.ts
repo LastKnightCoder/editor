@@ -1,3 +1,4 @@
+import { isCardBuried } from "@tau/shared/flashcard-schedule";
 import { useFlashcardsI18n } from "./i18n";
 import type { Flashcard } from "@/types";
 import { HOUR_MS, DAY_MS, dayDiff, type DueTone } from "./model";
@@ -44,6 +45,7 @@ export function dueText(
   { locale, t }: FlashcardsFormatContext
 ): { text: string; tone: DueTone } {
   if (card.status === "suspended") return { text: t("ui.suspended"), tone: "muted" };
+  if (isCardBuried(card, now)) return { text: t("ui.buriedToday"), tone: "muted" };
   if (card.dueTime <= now) {
     const late = -dayDiff(card.dueTime, now);
     return late > 0

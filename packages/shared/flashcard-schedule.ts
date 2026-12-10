@@ -31,6 +31,10 @@ export type FlashcardRatingKey = "hard" | "struggle" | "normal" | "easy";
 
 export type FlashcardStatusKey = "new" | "learning" | "review" | "suspended";
 
+export type FlashcardLeechAction = "tag" | "suspend";
+
+export const MAX_DECK_DEPTH = 3;
+
 export interface FlashcardScheduleConfig {
   dailyNewLimit: number;
   dailyReviewLimit: number;
@@ -49,6 +53,10 @@ export interface FlashcardScheduleConfig {
   maxIntervalDays: number;
   /** 无其他到期卡时，自动提前取出多少分钟内到期的学习卡 */
   learnAheadMinutes: number;
+  /** 水蛭卡遗忘阈值（0 表示关闭提醒，默认 8 次） */
+  leechThreshold: number;
+  /** 触发水蛭卡后的动作：仅标记提醒，或自动暂停 */
+  leechAction: FlashcardLeechAction;
 }
 
 export type FlashcardDeckScheduleOverride = Partial<FlashcardScheduleConfig>;
@@ -61,6 +69,8 @@ export interface FlashcardLearningState {
 export interface FlashcardSrsState {
   learning: FlashcardLearningState | null;
   lapses: number;
+  /** 今日搁置截止时间戳（毫秒，通常为下一学习日切点） */
+  buriedUntil?: number | null;
   resetToken?: string;
   suspensionToken?: string;
   suspendedStatus?: "new" | "learning" | "review";
@@ -79,6 +89,9 @@ export interface FlashcardTodayUsage {
   newByDeck: Record<number, number>;
   /** 按卡组拆分的今日已复习旧卡数 */
   reviewedByDeck: Record<number, number>;
+  /** 按每个祖先自己的学习日窗口统计整棵子树，不能相加不同日切点的直接用量。 */
+  newBySubtree?: Record<number, number>;
+  reviewedBySubtree?: Record<number, number>;
 }
 
 export const DEFAULT_FLASHCARD_SCHEDULE: FlashcardScheduleConfig = {
@@ -92,6 +105,8 @@ export const DEFAULT_FLASHCARD_SCHEDULE: FlashcardScheduleConfig = {
   enableFuzz: true,
   maxIntervalDays: 365,
   learnAheadMinutes: 20,
+  leechThreshold: 8,
+  leechAction: "tag",
 };
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -175,6 +190,11 @@ export function normalizeScheduleConfig(raw: unknown): FlashcardScheduleConfig {
       0,
       60
     ),
+    leechThreshold: clampInt(obj.leechThreshold, DEFAULT_FLASHCARD_SCHEDULE.leechThreshold, 0, 50),
+    leechAction:
+      obj.leechAction === "suspend" || obj.leechAction === "tag"
+        ? obj.leechAction
+        : DEFAULT_FLASHCARD_SCHEDULE.leechAction,
   };
 }
 
@@ -247,6 +267,17 @@ export function normalizeDeckScheduleOverride(raw: unknown): FlashcardDeckSchedu
       60
     );
   }
+  if (typeof obj.leechThreshold === "number" && Number.isFinite(obj.leechThreshold)) {
+    out.leechThreshold = clampInt(
+      obj.leechThreshold,
+      DEFAULT_FLASHCARD_SCHEDULE.leechThreshold,
+      0,
+      50
+    );
+  }
+  if (obj.leechAction === "tag" || obj.leechAction === "suspend") {
+    out.leechAction = obj.leechAction;
+  }
   return Object.keys(out).length > 0 ? out : null;
 }
 
@@ -285,9 +316,16 @@ export function extractCardSrs(data: unknown): FlashcardSrsState {
       };
     }
   }
+  const buriedUntil =
+    typeof record.buriedUntil === "number" &&
+    Number.isFinite(record.buriedUntil) &&
+    record.buriedUntil > 0
+      ? Math.round(record.buriedUntil)
+      : undefined;
   return {
     learning,
     lapses,
+    ...(buriedUntil != null ? { buriedUntil } : {}),
     ...(typeof record.resetToken === "string" ? { resetToken: record.resetToken } : {}),
     ...(typeof record.suspensionToken === "string"
       ? { suspensionToken: record.suspensionToken }
@@ -305,16 +343,42 @@ export function withCardSrs<T extends Record<string, unknown>>(
   srs: FlashcardSrsState
 ): T & { srs: FlashcardSrsState } {
   const base = data && typeof data === "object" && !Array.isArray(data) ? data : ({} as T);
+  const buriedUntil =
+    typeof srs.buriedUntil === "number" && Number.isFinite(srs.buriedUntil) && srs.buriedUntil > 0
+      ? Math.round(srs.buriedUntil)
+      : undefined;
   return {
     ...base,
     srs: {
       learning: srs.learning ? { ...srs.learning } : null,
       lapses: Math.max(0, Math.round(srs.lapses)),
+      ...(buriedUntil != null ? { buriedUntil } : {}),
       ...(srs.resetToken ? { resetToken: srs.resetToken } : {}),
       ...(srs.suspensionToken ? { suspensionToken: srs.suspensionToken } : {}),
       ...(srs.suspendedStatus ? { suspendedStatus: srs.suspendedStatus } : {}),
     },
   };
+}
+
+export function isCardBuried(card: { data?: unknown }, nowMs: number): boolean {
+  const buriedUntil = extractCardSrs(card.data).buriedUntil;
+  return typeof buriedUntil === "number" && buriedUntil > nowMs;
+}
+
+export function isCardLeech(card: { data?: unknown }, threshold: number): boolean {
+  if (threshold <= 0) return false;
+  return extractCardSrs(card.data).lapses >= threshold;
+}
+
+/** 首次达到阈值以及此后每增加 4 次遗忘触发水蛭卡提醒 */
+export function didTriggerLeech(
+  prevLapses: number,
+  nextLapses: number,
+  threshold: number
+): boolean {
+  if (threshold <= 0 || nextLapses <= prevLapses || nextLapses < threshold) return false;
+  if (prevLapses < threshold) return true;
+  return (nextLapses - threshold) % 4 === 0;
 }
 
 export function resumedCardStatus(card: {
@@ -703,11 +767,192 @@ export interface PlanCardLike {
   dueTime: number;
   memoryStability: number | null;
   createTime?: number;
+  data?: unknown;
 }
 
 export interface PlanDeckLike {
   id: number;
   meta?: unknown;
+  sortOrder?: number;
+}
+
+export function getLeechCardIds(
+  cards: readonly PlanCardLike[],
+  decks: readonly PlanDeckLike[],
+  globalConfig: FlashcardScheduleConfig
+): number[] {
+  const thresholds = new Map(
+    decks.map(deck => [deck.id, resolveDeckSchedule(globalConfig, deck.meta).leechThreshold])
+  );
+  return cards
+    .filter(card => isCardLeech(card, thresholds.get(card.deckId) ?? globalConfig.leechThreshold))
+    .map(card => card.id);
+}
+
+/* ---------- 层级卡组纯函数（meta.parentId，零 Schema 变更） ---------- */
+
+export function extractDeckParentId(meta: unknown): number | null {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
+  const raw = (meta as Record<string, unknown>).parentId;
+  return typeof raw === "number" && Number.isInteger(raw) && raw > 0 ? raw : null;
+}
+
+export function withDeckParentId(
+  meta: unknown,
+  parentId: number | null
+): Record<string, unknown> | null {
+  const base =
+    meta && typeof meta === "object" && !Array.isArray(meta)
+      ? { ...(meta as Record<string, unknown>) }
+      : {};
+  if (parentId != null && Number.isInteger(parentId) && parentId > 0) {
+    base.parentId = parentId;
+  } else {
+    delete base.parentId;
+  }
+  return Object.keys(base).length > 0 ? base : null;
+}
+
+export function getDeckAncestors<T extends PlanDeckLike>(decks: readonly T[], deckId: number): T[] {
+  const byId = new Map(decks.map(d => [d.id, d]));
+  const chain: T[] = [];
+  const seen = new Set<number>();
+  let cur = byId.get(deckId);
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    chain.unshift(cur);
+    const pid = extractDeckParentId(cur.meta);
+    cur = pid != null ? byId.get(pid) : undefined;
+  }
+  return chain;
+}
+
+export function getDeckSubtreeIds(decks: readonly PlanDeckLike[], deckId: number): number[] {
+  const childrenByParent = new Map<number, number[]>();
+  for (const d of decks) {
+    const pid = extractDeckParentId(d.meta);
+    if (pid == null) continue;
+    const list = childrenByParent.get(pid) ?? [];
+    list.push(d.id);
+    childrenByParent.set(pid, list);
+  }
+  const out: number[] = [];
+  const seen = new Set<number>();
+  const walk = (id: number) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push(id);
+    for (const childId of childrenByParent.get(id) ?? []) walk(childId);
+  };
+  walk(deckId);
+  return out;
+}
+
+export function getDeckSubtreeHeight(decks: readonly PlanDeckLike[], deckId: number): number {
+  const childrenByParent = new Map<number, number[]>();
+  for (const d of decks) {
+    const pid = extractDeckParentId(d.meta);
+    if (pid == null) continue;
+    const list = childrenByParent.get(pid) ?? [];
+    list.push(d.id);
+    childrenByParent.set(pid, list);
+  }
+  const seen = new Set<number>();
+  const height = (id: number): number => {
+    if (seen.has(id)) return 0;
+    seen.add(id);
+    const children = childrenByParent.get(id) ?? [];
+    if (children.length === 0) return 1;
+    let best = 0;
+    for (const c of children) best = Math.max(best, height(c));
+    return 1 + best;
+  };
+  return height(deckId);
+}
+
+export function validateDeckParent(
+  decks: readonly PlanDeckLike[],
+  deckId: number | null,
+  nextParentId: number | null
+): { ok: true } | { ok: false; reason: "self" | "cycle" | "missing" | "max-depth" } {
+  if (nextParentId == null) return { ok: true };
+  if (deckId != null && nextParentId === deckId) return { ok: false, reason: "self" };
+  const byId = new Map(decks.map(d => [d.id, d]));
+  if (!byId.has(nextParentId)) return { ok: false, reason: "missing" };
+  if (deckId != null) {
+    const subtree = new Set(getDeckSubtreeIds(decks, deckId));
+    if (subtree.has(nextParentId)) return { ok: false, reason: "cycle" };
+  }
+  const parentDepth = getDeckAncestors(decks, nextParentId).length;
+  const movingHeight = deckId != null ? getDeckSubtreeHeight(decks, deckId) : 1;
+  if (parentDepth + movingHeight > MAX_DECK_DEPTH) {
+    return { ok: false, reason: "max-depth" };
+  }
+  return { ok: true };
+}
+
+export interface DeckTreeNode<T extends PlanDeckLike = PlanDeckLike> {
+  deck: T;
+  parentId: number | null;
+  /** 0 = 顶层，1 = 二级，2 = 三级 */
+  depth: number;
+  childIds: number[];
+  subtreeIds: number[];
+  hasChildren: boolean;
+}
+
+export function buildDeckTree<T extends PlanDeckLike>(decks: readonly T[]): DeckTreeNode<T>[] {
+  const byId = new Map(decks.map(d => [d.id, d]));
+  const childrenMap = new Map<number | null, T[]>();
+  const resolvedParent = new Map<number, number | null>();
+
+  for (const deck of decks) {
+    let pid = extractDeckParentId(deck.meta);
+    if (pid == null || pid === deck.id || !byId.has(pid)) {
+      pid = null;
+    } else {
+      // 防御性破环：若外部写入导致闭环则提升为顶层
+      const ancestors = new Set<number>([deck.id]);
+      let cur: number | null = pid;
+      while (cur != null) {
+        if (ancestors.has(cur)) {
+          pid = null;
+          break;
+        }
+        ancestors.add(cur);
+        const pDeck = byId.get(cur);
+        const next = pDeck ? extractDeckParentId(pDeck.meta) : null;
+        cur = next != null && byId.has(next) ? next : null;
+      }
+    }
+    resolvedParent.set(deck.id, pid);
+    const list = childrenMap.get(pid) ?? [];
+    list.push(deck);
+    childrenMap.set(pid, list);
+  }
+
+  const nodes: DeckTreeNode<T>[] = [];
+  const walk = (parentId: number | null, depth: number): number[] => {
+    const collected: number[] = [];
+    for (const deck of childrenMap.get(parentId) ?? []) {
+      const idx = nodes.length;
+      const children = childrenMap.get(deck.id) ?? [];
+      nodes.push({
+        deck,
+        parentId: resolvedParent.get(deck.id) ?? null,
+        depth,
+        childIds: children.map(c => c.id),
+        subtreeIds: [deck.id],
+        hasChildren: children.length > 0,
+      });
+      const descendantIds = walk(deck.id, depth + 1);
+      nodes[idx].subtreeIds = [deck.id, ...descendantIds];
+      collected.push(deck.id, ...descendantIds);
+    }
+    return collected;
+  };
+  walk(null, 0);
+  return nodes;
 }
 
 export interface DeckTodayPlan {
@@ -722,6 +967,8 @@ export interface DeckTodayPlan {
   newIds: number[];
   /** 合并并按 queueOrder 排好的本卡组今日队列 */
   queueIds: number[];
+  /** 今日已搁置的卡片 ID（明日切点自动恢复） */
+  buriedIds: number[];
   /** 今日未释放的新卡池余量 */
   remainingNewPool: number;
   /** 今日新卡上限（含临时追加） */
@@ -734,10 +981,13 @@ export interface DeckTodayPlan {
 
 export interface GlobalTodayPlan {
   byDeck: Map<number, DeckTodayPlan>;
+  /** 含所有子卡组的聚合计划（子组先守自身限额，父组上限兜底） */
+  bySubtree: Map<number, DeckTodayPlan>;
   reviewIds: number[];
   learningIds: number[];
   newIds: number[];
   queueIds: number[];
+  buriedIds: number[];
   remainingNewPool: number;
   dailyNewCap: number;
   newStudiedToday: number;
@@ -781,6 +1031,22 @@ export function orderReviewSessionCards<T extends PlanCardLike>(
   });
 }
 
+function takeRoundRobin<T>(groups: readonly (readonly T[])[], limit: number): T[] {
+  const picked: T[] = [];
+  const cursors = groups.map(() => 0);
+  while (picked.length < limit) {
+    let progressed = false;
+    for (let i = 0; i < groups.length && picked.length < limit; i++) {
+      if (cursors[i] < groups[i].length) {
+        picked.push(groups[i][cursors[i]++]);
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return picked;
+}
+
 export function buildTodayPlan(
   cards: readonly PlanCardLike[],
   decks: readonly PlanDeckLike[],
@@ -790,17 +1056,32 @@ export function buildTodayPlan(
   extraNew: { global?: number; byDeck?: Readonly<Record<number, number>> } = {}
 ): GlobalTodayPlan {
   const cardsByDeck = new Map<number, PlanCardLike[]>();
+  const buriedByDeck = new Map<number, number[]>();
+  const allBuriedIds: number[] = [];
   for (const card of cards) {
     if (card.status === "suspended") continue;
+    if (isCardBuried(card, nowMs)) {
+      allBuriedIds.push(card.id);
+      const blist = buriedByDeck.get(card.deckId) ?? [];
+      blist.push(card.id);
+      buriedByDeck.set(card.deckId, blist);
+      continue;
+    }
     const list = cardsByDeck.get(card.deckId) ?? [];
     list.push(card);
     cardsByDeck.set(card.deckId, list);
   }
 
   const byDeck = new Map<number, DeckTodayPlan>();
-  const allLearning: PlanCardLike[] = [];
-  const allReviews: PlanCardLike[] = [];
-  const deckNewCandidates: Array<{ deckId: number; cards: PlanCardLike[] }> = [];
+  const deckOwnNewPoolCount = new Map<number, number>();
+  const deckAllLearning = new Map<number, PlanCardLike[]>();
+  const deckPickedReviews = new Map<number, PlanCardLike[]>();
+  const deckPickedNew = new Map<number, PlanCardLike[]>();
+  const globalDeckNew = new Map<number, PlanCardLike[]>();
+  const globalExtraForDeck = (deck: PlanDeckLike) =>
+    extractDeckScheduleOverride(deck.meta)?.dailyNewLimit == null
+      ? Math.max(0, extraNew.global ?? 0)
+      : 0;
 
   for (const deck of decks) {
     const config = resolveDeckSchedule(globalConfig, deck.meta);
@@ -830,6 +1111,12 @@ export function buildTodayPlan(
     const learningIds = learning.map(c => c.id);
     const reviewIds = pickedReviews.map(c => c.id);
     const newIds = pickedNew.map(c => c.id);
+    const buriedIds = buriedByDeck.get(deck.id) ?? [];
+
+    deckOwnNewPoolCount.set(deck.id, allNew.length);
+    deckAllLearning.set(deck.id, learning);
+    deckPickedReviews.set(deck.id, pickedReviews);
+    deckPickedNew.set(deck.id, pickedNew);
 
     byDeck.set(deck.id, {
       deckId: deck.id,
@@ -844,24 +1131,124 @@ export function buildTodayPlan(
         config.queueOrder,
         learning.filter(c => c.dueTime > nowMs).map(c => c.id)
       ),
+      buriedIds,
       remainingNewPool: Math.max(0, allNew.length - pickedNew.length),
       dailyNewCap,
       newStudiedToday: newStudied,
       reviewedToday: reviewed,
     });
 
-    allLearning.push(...learning);
-    allReviews.push(...pickedReviews);
-    // 全库追加额度可越过继承的默认上限，显式卡组覆写仍保持独立约束。
-    const globalExtra =
-      extractDeckScheduleOverride(deck.meta)?.dailyNewLimit == null
-        ? Math.max(0, extraNew.global ?? 0)
-        : 0;
-    const globalCandidates = allNew.slice(0, allowedNew + globalExtra);
-    if (globalCandidates.length > 0)
-      deckNewCandidates.push({ deckId: deck.id, cards: globalCandidates });
+    // 临时全库追加只扩充继承的默认配额，显式覆写在每一级仍然有效。
+    globalDeckNew.set(deck.id, allNew.slice(0, allowedNew + globalExtraForDeck(deck)));
   }
 
+  // 子树聚合计划（Anki v3 口径：严格自底向上逐层截断——子卡组先守各自及中间父组限额，顶层父组再按轮转兜底）
+  const treeNodes = buildDeckTree(decks);
+  const bySubtree = new Map<number, DeckTodayPlan>();
+  const subtreePickedReviews = new Map<number, PlanCardLike[]>();
+  const subtreePickedNew = new Map<number, PlanCardLike[]>();
+  const globalSubtreeNew = new Map<number, PlanCardLike[]>();
+  const subtreeLearning = new Map<number, PlanCardLike[]>();
+  const subtreeBuried = new Map<number, number[]>();
+  const subtreeNewPoolCount = new Map<number, number>();
+
+  for (let i = treeNodes.length - 1; i >= 0; i--) {
+    const node = treeNodes[i];
+    const ownPlan = byDeck.get(node.deck.id);
+    if (!ownPlan) continue;
+    if (!node.hasChildren) {
+      bySubtree.set(node.deck.id, ownPlan);
+      subtreeLearning.set(node.deck.id, deckAllLearning.get(node.deck.id) ?? []);
+      subtreePickedReviews.set(node.deck.id, deckPickedReviews.get(node.deck.id) ?? []);
+      subtreePickedNew.set(node.deck.id, deckPickedNew.get(node.deck.id) ?? []);
+      globalSubtreeNew.set(node.deck.id, globalDeckNew.get(node.deck.id) ?? []);
+      subtreeBuried.set(node.deck.id, buriedByDeck.get(node.deck.id) ?? []);
+      subtreeNewPoolCount.set(node.deck.id, deckOwnNewPoolCount.get(node.deck.id) ?? 0);
+      continue;
+    }
+
+    const subLearning: PlanCardLike[] = [...(deckAllLearning.get(node.deck.id) ?? [])];
+    const subReviews: PlanCardLike[] = [...(deckPickedReviews.get(node.deck.id) ?? [])];
+    const subNewGroups: PlanCardLike[][] = [];
+    const globalNewGroups: PlanCardLike[][] = [globalDeckNew.get(node.deck.id) ?? []];
+    const ownNew = deckPickedNew.get(node.deck.id) ?? [];
+    if (ownNew.length > 0) subNewGroups.push(ownNew);
+    const subBuried: number[] = [...(buriedByDeck.get(node.deck.id) ?? [])];
+    let subNewStudied = usage?.newByDeck[node.deck.id] ?? 0;
+    let subReviewed = usage?.reviewedByDeck[node.deck.id] ?? 0;
+    let subTotalNewInPool = deckOwnNewPoolCount.get(node.deck.id) ?? 0;
+
+    // 仅从直接子卡组已截断的 bySubtree 向上汇总，确保 3 层嵌套时中间父卡组上限生效
+    for (const childId of node.childIds) {
+      const childPlan = bySubtree.get(childId);
+      if (!childPlan) continue;
+      subLearning.push(...(subtreeLearning.get(childId) ?? []));
+      subReviews.push(...(subtreePickedReviews.get(childId) ?? []));
+      const childNew = subtreePickedNew.get(childId) ?? [];
+      if (childNew.length > 0) subNewGroups.push(childNew);
+      globalNewGroups.push(globalSubtreeNew.get(childId) ?? []);
+      subBuried.push(...(subtreeBuried.get(childId) ?? []));
+      subNewStudied += childPlan.newStudiedToday;
+      subReviewed += childPlan.reviewedToday;
+      subTotalNewInPool += subtreeNewPoolCount.get(childId) ?? 0;
+    }
+    subNewStudied = usage?.newBySubtree?.[node.deck.id] ?? subNewStudied;
+    subReviewed = usage?.reviewedBySubtree?.[node.deck.id] ?? subReviewed;
+
+    subLearning.sort((a, b) => a.dueTime - b.dueTime);
+    subReviews.sort(
+      (a, b) => a.dueTime - b.dueTime || (a.memoryStability ?? 0) - (b.memoryStability ?? 0)
+    );
+
+    const parentExtra = extraNew.byDeck?.[node.deck.id] ?? 0;
+    const parentNewCap = ownPlan.config.dailyNewLimit + parentExtra;
+    const parentAllowedNew = Math.max(0, parentNewCap - subNewStudied);
+    const parentAllowedReview = Math.max(0, ownPlan.config.dailyReviewLimit - subReviewed);
+
+    const pickedSubNew = takeRoundRobin(subNewGroups, parentAllowedNew);
+    globalSubtreeNew.set(
+      node.deck.id,
+      takeRoundRobin(
+        globalNewGroups,
+        Math.max(0, parentNewCap + globalExtraForDeck(node.deck) - subNewStudied)
+      )
+    );
+
+    const cappedReviews = subReviews.slice(0, parentAllowedReview);
+    const learningIds = subLearning.map(c => c.id);
+    const reviewIds = cappedReviews.map(c => c.id);
+    const newIds = pickedSubNew.map(c => c.id);
+
+    subtreeLearning.set(node.deck.id, subLearning);
+    subtreePickedReviews.set(node.deck.id, cappedReviews);
+    subtreePickedNew.set(node.deck.id, pickedSubNew);
+    subtreeBuried.set(node.deck.id, subBuried);
+    subtreeNewPoolCount.set(node.deck.id, subTotalNewInPool);
+
+    bySubtree.set(node.deck.id, {
+      deckId: node.deck.id,
+      config: ownPlan.config,
+      learningIds,
+      reviewIds,
+      newIds,
+      queueIds: mergeOrderedQueue(
+        subLearning.filter(c => c.dueTime <= nowMs).map(c => c.id),
+        reviewIds,
+        newIds,
+        ownPlan.config.queueOrder,
+        subLearning.filter(c => c.dueTime > nowMs).map(c => c.id)
+      ),
+      buriedIds: subBuried,
+      remainingNewPool: Math.max(0, subTotalNewInPool - newIds.length),
+      dailyNewCap: parentNewCap,
+      newStudiedToday: subNewStudied,
+      reviewedToday: subReviewed,
+    });
+  }
+
+  const roots = treeNodes.filter(node => node.parentId == null);
+  const allLearning = roots.flatMap(node => subtreeLearning.get(node.deck.id) ?? []);
+  const allReviews = roots.flatMap(node => subtreePickedReviews.get(node.deck.id) ?? []);
   allLearning.sort((a, b) => a.dueTime - b.dueTime);
   allReviews.sort(
     (a, b) => a.dueTime - b.dueTime || (a.memoryStability ?? 0) - (b.memoryStability ?? 0)
@@ -873,32 +1260,19 @@ export function buildTodayPlan(
   const globalAllowedNew = Math.max(0, globalNewCap - totalNewStudied);
   const globalAllowedReview = Math.max(0, globalConfig.dailyReviewLimit - totalReviewed);
 
-  // 轮转从各卡组取今日新卡，避免第一个卡组独占全局新卡预算
-  const pickedGlobalNew: PlanCardLike[] = [];
-  const cursors = deckNewCandidates.map(() => 0);
-  while (pickedGlobalNew.length < globalAllowedNew) {
-    let progressed = false;
-    for (
-      let i = 0;
-      i < deckNewCandidates.length && pickedGlobalNew.length < globalAllowedNew;
-      i++
-    ) {
-      const list = deckNewCandidates[i].cards;
-      if (cursors[i] < list.length) {
-        pickedGlobalNew.push(list[cursors[i]++]);
-        progressed = true;
-      }
-    }
-    if (!progressed) break;
-  }
+  const pickedGlobalNew = takeRoundRobin(
+    roots.map(node => globalSubtreeNew.get(node.deck.id) ?? []),
+    globalAllowedNew
+  );
 
-  const totalNewInLibrary = cards.filter(c => c.status === "new").length;
+  const totalNewInLibrary = cards.filter(c => c.status === "new" && !isCardBuried(c, nowMs)).length;
   const learningIds = allLearning.map(c => c.id);
   const reviewIds = allReviews.slice(0, globalAllowedReview).map(c => c.id);
   const newIds = pickedGlobalNew.map(c => c.id);
 
   return {
     byDeck,
+    bySubtree,
     learningIds,
     reviewIds,
     newIds,
@@ -909,9 +1283,162 @@ export function buildTodayPlan(
       globalConfig.queueOrder,
       allLearning.filter(c => c.dueTime > nowMs).map(c => c.id)
     ),
+    buriedIds: allBuriedIds,
     remainingNewPool: Math.max(0, totalNewInLibrary - newIds.length),
     dailyNewCap: globalNewCap,
     newStudiedToday: totalNewStudied,
     reviewedToday: totalReviewed,
+  };
+}
+
+/* ---------- 自定义学习 / 手动改期 ---------- */
+
+export type CustomStudyPreset = "cram" | "recent-wrong" | "leech" | "tag" | "ahead";
+
+export type CustomStudyOrder = "weakest" | "random" | "due";
+
+export interface CustomStudyFilter {
+  preset: CustomStudyPreset;
+  deckId: number | null;
+  includeSubdecks?: boolean;
+  tags: string[];
+  difficulty?: "foundation" | "standard" | "advanced" | null;
+  order: CustomStudyOrder;
+  /** 0 表示不限制数量 */
+  limit: number;
+  practiceOnly: boolean;
+  /** ahead 预设提前天数（默认 3 天） */
+  aheadDays?: number;
+}
+
+export interface CustomStudyCardLike extends PlanCardLike {
+  tags?: readonly string[];
+  difficulty?: string;
+}
+
+export function buildCustomStudyQueue(
+  cards: readonly CustomStudyCardLike[],
+  decks: readonly PlanDeckLike[],
+  filter: CustomStudyFilter,
+  nowMs: number,
+  config: FlashcardScheduleConfig = DEFAULT_FLASHCARD_SCHEDULE,
+  recentWrongIds?: ReadonlySet<number>
+): number[] {
+  const scopeDeckIds =
+    filter.deckId != null
+      ? new Set(
+          filter.includeSubdecks === false
+            ? [filter.deckId]
+            : getDeckSubtreeIds(decks, filter.deckId)
+        )
+      : null;
+  const aheadDays = Math.max(1, Math.min(30, filter.aheadDays ?? 3));
+  const aheadCutoff = nowMs + aheadDays * FSRS_DAY_MS;
+  const leechIds =
+    filter.preset === "leech" ? new Set(getLeechCardIds(cards, decks, config)) : null;
+
+  let matched = cards.filter(card => {
+    if (card.status === "suspended" || isCardBuried(card, nowMs)) return false;
+    if (scopeDeckIds && !scopeDeckIds.has(card.deckId)) return false;
+    if (filter.difficulty && card.difficulty !== filter.difficulty) return false;
+    if (filter.tags.length > 0) {
+      const cardTags = card.tags ?? [];
+      if (!filter.tags.some(t => cardTags.includes(t))) return false;
+    }
+    if (filter.preset === "recent-wrong") {
+      if (recentWrongIds) return recentWrongIds.has(card.id);
+      return extractCardSrs(card.data).lapses > 0;
+    }
+    if (filter.preset === "leech") {
+      return leechIds?.has(card.id) ?? false;
+    }
+    if (filter.preset === "ahead") {
+      return card.status === "review" && card.dueTime > nowMs && card.dueTime <= aheadCutoff;
+    }
+    return true;
+  });
+
+  if (filter.order === "weakest") {
+    matched = [...matched].sort((a, b) => {
+      const la = extractCardSrs(a.data).lapses;
+      const lb = extractCardSrs(b.data).lapses;
+      return (
+        lb - la || (a.memoryStability ?? -1) - (b.memoryStability ?? -1) || a.dueTime - b.dueTime
+      );
+    });
+  } else if (filter.order === "due") {
+    matched = [...matched].sort((a, b) => a.dueTime - b.dueTime || a.id - b.id);
+  } else {
+    matched = [...matched];
+    for (let i = matched.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = matched[i];
+      matched[i] = matched[j];
+      matched[j] = tmp;
+    }
+  }
+
+  const sliced = filter.limit > 0 ? matched.slice(0, filter.limit) : matched;
+  return sliced.map(c => c.id);
+}
+
+export interface RescheduleOutcome {
+  dueTime: number;
+  status: FlashcardStatusKey;
+  memoryStability: number | null;
+  memoryDifficulty: number | null;
+  srs: FlashcardSrsState;
+}
+
+/** 手动改期：days=0 设为立即到期；days>=1 对齐到目标学习日切点，清除搁置与学习步 */
+export function computeRescheduleOutcome(
+  card: {
+    status: FlashcardStatusKey;
+    memoryStability: number | null;
+    memoryDifficulty: number | null;
+    reviewCount: number;
+    data?: unknown;
+  },
+  days: number,
+  nowMs: number,
+  config: FlashcardScheduleConfig = DEFAULT_FLASHCARD_SCHEDULE,
+  syncStability = false
+): RescheduleOutcome {
+  const clampedDays = clampInt(days, 0, 0, 3650);
+  const prevSrs = extractCardSrs(card.data);
+  const nextSrs: FlashcardSrsState = {
+    ...prevSrs,
+    learning: null,
+    buriedUntil: undefined,
+  };
+
+  if (clampedDays === 0) {
+    const status: FlashcardStatusKey =
+      card.status === "suspended"
+        ? "suspended"
+        : card.reviewCount > 0 || card.memoryStability != null
+          ? "review"
+          : "new";
+    return {
+      dueTime: nowMs,
+      status,
+      memoryStability: card.memoryStability,
+      memoryDifficulty: card.memoryDifficulty,
+      srs: nextSrs,
+    };
+  }
+
+  const { dueTime } = alignDueToStudyDay(nowMs, clampedDays, config.dayCutoffHour);
+  const status: FlashcardStatusKey = card.status === "suspended" ? "suspended" : "review";
+  const memoryStability = syncStability ? clampedDays : card.memoryStability;
+  const memoryDifficulty =
+    syncStability && card.memoryDifficulty == null ? 5 : card.memoryDifficulty;
+
+  return {
+    dueTime,
+    status,
+    memoryStability,
+    memoryDifficulty,
+    srs: nextSrs,
   };
 }

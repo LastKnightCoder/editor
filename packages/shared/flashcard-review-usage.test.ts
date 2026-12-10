@@ -3,7 +3,7 @@ import {
   aggregateFlashcardTodayUsage,
   type FlashcardReviewUsageRow,
 } from "./flashcard-review-usage";
-import { DEFAULT_FLASHCARD_SCHEDULE } from "./flashcard-schedule";
+import { buildTodayPlan, DEFAULT_FLASHCARD_SCHEDULE } from "./flashcard-schedule";
 
 const time = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
 const row = (patch: Partial<FlashcardReviewUsageRow>): FlashcardReviewUsageRow => ({
@@ -16,6 +16,31 @@ const row = (patch: Partial<FlashcardReviewUsageRow>): FlashcardReviewUsageRow =
 });
 
 describe("学习日用量", () => {
+  it("子组跨零点不重置父组预算，父组跨自己的切点后才释放额度", () => {
+    const decks = [
+      { id: 1, meta: { schedule: { dailyNewLimit: 2, dayCutoffHour: 4 } } },
+      { id: 2, meta: { parentId: 1, schedule: { dailyNewLimit: 10, dayCutoffHour: 0 } } },
+    ];
+    const rows = [1, 2].map(cardId => row({ cardId, deckId: 2, reviewTime: time(9, 23) }));
+    const cards = [
+      { id: 3, deckId: 2, status: "new" as const, memoryStability: null, dueTime: time(9, 23) },
+    ];
+    const planAt = (now: number) => {
+      const usage = aggregateFlashcardTodayUsage(rows, decks, DEFAULT_FLASHCARD_SCHEDULE, now);
+      return buildTodayPlan(cards, decks, usage, DEFAULT_FLASHCARD_SCHEDULE, now);
+    };
+    expect(planAt(time(10, 2)).bySubtree.get(1)?.newIds).toEqual([]);
+    expect(planAt(time(10, 4)).bySubtree.get(1)?.newIds).toEqual([3]);
+    const reviewRows = rows.map(item => ({ ...item, usageKind: "review" as const }));
+    const usage = aggregateFlashcardTodayUsage(
+      reviewRows,
+      decks,
+      DEFAULT_FLASHCARD_SCHEDULE,
+      time(10, 2)
+    );
+    expect(usage.reviewedBySubtree?.[1]).toBe(2);
+    expect(usage.reviewedBySubtree?.[2]).toBe(0);
+  });
   it("重置首学按评分事实计入新卡，学习步不消耗旧卡额度", () => {
     const usage = aggregateFlashcardTodayUsage(
       [row({}), row({ usageKind: "learning" }), row({ cardId: 2, usageKind: "learning" })],

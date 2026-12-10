@@ -3,14 +3,17 @@ use tauri::AppHandle;
 
 use super::flashcard_common::{
     empty_paragraph_text, extract_card_srs, format_db_error, now_millis, parse_card_row,
-    query_card_by_id, query_references_by_card_ids, release_references, with_card_srs,
-    ReferenceScope, CARD_COLUMNS,
+    query_card_by_id, query_references_by_card_ids, release_references, resolve_deck_schedule,
+    with_card_srs, ReferenceScope, CARD_COLUMNS,
 };
+use super::flashcard_schedule::align_due_to_study_day;
 use super::flashcard_types::{
-    CreateFlashcardPayload, DeleteFlashcardPayload, Flashcard, FlashcardCardsPayload,
-    FlashcardPlanCard, FlashcardProgressSnapshot, FlashcardReference, FlashcardReferenceInput,
+    BuryFlashcardPayload, CreateFlashcardPayload, DeleteFlashcardPayload, Flashcard,
+    FlashcardBuryResult, FlashcardCardsPayload, FlashcardPlanCard, FlashcardProgressSnapshot,
+    FlashcardReference, FlashcardReferenceInput, FlashcardRescheduleResult,
     FlashcardResetProgressResult, FlashcardSrsState, GetFlashcardPayload, ListFlashcardsPayload,
-    ResetFlashcardProgressPayload, UpdateFlashcardPayload,
+    RescheduleFlashcardsPayload, ResetFlashcardProgressPayload, RestoreRescheduledPayload,
+    UnburyFlashcardsPayload, UpdateFlashcardPayload,
 };
 use crate::database::schema;
 
@@ -19,13 +22,25 @@ use crate::database::schema;
 // ── 卡片命令 ──
 
 #[tauri::command]
-pub fn flashcard_plan_candidates(app: AppHandle) -> Result<Vec<FlashcardPlanCard>, String> {
+pub fn flashcard_plan_candidates(
+    app: AppHandle,
+    include_suspended: Option<bool>,
+) -> Result<Vec<FlashcardPlanCard>, String> {
     let conn = schema::open_active_database(&app)?;
     let mut stmt = conn.prepare(
-        "SELECT id, deck_id, COALESCE(status, 'new'), due_time, memory_stability, create_time FROM flashcards WHERE COALESCE(status, 'new') != 'suspended'"
+        "SELECT id, deck_id, COALESCE(status, 'new'), due_time, memory_stability, create_time, tags, COALESCE(difficulty, 'standard'), data FROM flashcards WHERE (?1 OR COALESCE(status, 'new') != 'suspended')"
     ).map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "prepare plan candidates", e))?;
     let rows = stmt
-        .query_map([], |row| {
+        .query_map(params![include_suspended.unwrap_or(false)], |row| {
+            let tags_raw: Option<String> = row.get(6)?;
+            let tags: Vec<String> = tags_raw
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            let data_raw: Option<String> = row.get(8)?;
+            let parsed_data = data_raw
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .unwrap_or(serde_json::Value::Null);
+            let srs = extract_card_srs(&parsed_data);
             Ok(FlashcardPlanCard {
                 id: row.get(0)?,
                 deck_id: row.get(1)?,
@@ -33,6 +48,9 @@ pub fn flashcard_plan_candidates(app: AppHandle) -> Result<Vec<FlashcardPlanCard
                 due_time: row.get(3)?,
                 memory_stability: row.get(4)?,
                 create_time: row.get(5)?,
+                tags,
+                difficulty: row.get(7)?,
+                data: serde_json::json!({ "srs": srs }),
             })
         })
         .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "query plan candidates", e))?;
@@ -75,13 +93,27 @@ pub fn flashcard_list_cards(
     payload: ListFlashcardsPayload,
 ) -> Result<Vec<Flashcard>, String> {
     let conn = schema::open_active_database(&app)?;
+    let mut ids: Vec<i64> = payload.deck_ids.unwrap_or_default();
+    if let Some(single) = payload.deck_id {
+        if !ids.contains(&single) {
+            ids.push(single);
+        }
+    }
+    ids.retain(|id| *id > 0);
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let placeholders = std::iter::repeat_n("?", ids.len())
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "SELECT {CARD_COLUMNS} FROM flashcards WHERE deck_id IN ({placeholders}) ORDER BY update_time DESC"
+    );
     let mut stmt = conn
-        .prepare(&format!(
-            "SELECT {CARD_COLUMNS} FROM flashcards WHERE deck_id = ?1 ORDER BY update_time DESC"
-        ))
+        .prepare(&sql)
         .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "prepare list cards", e))?;
     let mut cards: Vec<Flashcard> = stmt
-        .query_map(rusqlite::params![payload.deck_id], |row| {
+        .query_map(rusqlite::params_from_iter(ids.iter()), |row| {
             parse_card_row(row, vec![])
         })
         .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "query cards", e))?
@@ -337,6 +369,9 @@ pub(crate) fn update_card(
             next_status = previous_status;
         }
     }
+    if next_status != existing.status {
+        existing_srs.reset_token = None;
+    }
     let data = serialize_value(&with_card_srs(
         &payload.data.unwrap_or(existing.data),
         &existing_srs,
@@ -520,6 +555,298 @@ pub(crate) fn restore_card_progress(
         .ok_or_else(|| "FLASHCARD_NOT_FOUND: 恢复后读取失败".to_string())
 }
 
+#[tauri::command]
+pub fn flashcard_bury_card(
+    app: AppHandle,
+    payload: BuryFlashcardPayload,
+) -> Result<FlashcardBuryResult, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    bury_card(&mut conn, payload)
+}
+
+fn bury_card(
+    conn: &mut rusqlite::Connection,
+    payload: BuryFlashcardPayload,
+) -> Result<FlashcardBuryResult, String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "begin transaction", e))?;
+    let existing = query_card_by_id(&tx, payload.card_id)?
+        .ok_or_else(|| "FLASHCARD_NOT_FOUND: 卡片不存在".to_string())?;
+    let mut srs = extract_card_srs(&existing.data);
+    let previous_buried_until = srs.buried_until;
+    srs.buried_until = payload.buried_until.filter(|&v| v > 0);
+    srs.reset_token = None;
+    let next_data = serialize_value(&with_card_srs(&existing.data, &srs))?;
+    tx.execute(
+        "UPDATE flashcards SET data = ?1, update_time = ?2 WHERE id = ?3",
+        params![next_data, now_millis(), payload.card_id],
+    )
+    .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "bury card", e))?;
+    tx.commit()
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "commit transaction", e))?;
+    let card = query_card_by_id(&conn, payload.card_id)?
+        .ok_or_else(|| "FLASHCARD_NOT_FOUND: 搁置后读取失败".to_string())?;
+    Ok(FlashcardBuryResult {
+        card,
+        previous_buried_until,
+    })
+}
+
+#[tauri::command]
+pub fn flashcard_unbury_cards(
+    app: AppHandle,
+    payload: UnburyFlashcardsPayload,
+) -> Result<i64, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    unbury_cards(&mut conn, payload)
+}
+
+fn unbury_cards(
+    conn: &mut rusqlite::Connection,
+    payload: UnburyFlashcardsPayload,
+) -> Result<i64, String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "begin transaction", e))?;
+    let rows: Vec<(i64, String)> = if let Some(card_ids) = payload.card_ids {
+        if card_ids.is_empty() {
+            return Ok(0);
+        }
+        let ids_json = serde_json::to_string(&card_ids)
+            .map_err(|e| format!("FLASHCARD_UPDATE_FAILED: {e}"))?;
+        let mut stmt = tx
+            .prepare(
+                "SELECT id, data FROM flashcards WHERE id IN (SELECT value FROM json_each(?1))",
+            )
+            .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "prepare unbury", e))?;
+        let mapped = stmt
+            .query_map(params![ids_json], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "query unbury", e))?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "parse unbury", e))?
+    } else if let Some(deck_ids) = payload.deck_ids {
+        if deck_ids.is_empty() {
+            return Ok(0);
+        }
+        let ids_json = serde_json::to_string(&deck_ids)
+            .map_err(|e| format!("FLASHCARD_UPDATE_FAILED: {e}"))?;
+        let mut stmt = tx
+            .prepare("SELECT id, data FROM flashcards WHERE deck_id IN (SELECT value FROM json_each(?1))")
+            .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "prepare unbury deck", e))?;
+        let mapped = stmt
+            .query_map(params![ids_json], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "query unbury deck", e))?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "parse unbury deck", e))?
+    } else {
+        let mut stmt = tx
+            .prepare("SELECT id, data FROM flashcards WHERE json_extract(data, '$.srs.buriedUntil') IS NOT NULL")
+            .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "prepare unbury all", e))?;
+        let mapped = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "query unbury all", e))?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "parse unbury all", e))?
+    };
+    let now = now_millis();
+    let mut changed = 0i64;
+    for (id, data_raw) in rows {
+        let parsed =
+            serde_json::from_str::<serde_json::Value>(&data_raw).unwrap_or(serde_json::Value::Null);
+        let mut srs = extract_card_srs(&parsed);
+        if srs.buried_until.is_none() {
+            continue;
+        }
+        srs.buried_until = None;
+        srs.reset_token = None;
+        let next_data = serialize_value(&with_card_srs(&parsed, &srs))?;
+        tx.execute(
+            "UPDATE flashcards SET data = ?1, update_time = ?2 WHERE id = ?3",
+            params![next_data, now, id],
+        )
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "unbury card", e))?;
+        changed += 1;
+    }
+    tx.commit()
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "commit transaction", e))?;
+    Ok(changed)
+}
+
+#[tauri::command]
+pub fn flashcard_reschedule_cards(
+    app: AppHandle,
+    payload: RescheduleFlashcardsPayload,
+) -> Result<FlashcardRescheduleResult, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    reschedule_cards(&mut conn, payload)
+}
+
+fn reschedule_cards(
+    conn: &mut rusqlite::Connection,
+    payload: RescheduleFlashcardsPayload,
+) -> Result<FlashcardRescheduleResult, String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "begin transaction", e))?;
+    let days = payload.days.clamp(0, 3650);
+    let sync_stability = payload.sync_stability.unwrap_or(false);
+    let now = now_millis();
+    let mut seen = std::collections::HashSet::new();
+    let mut previous = Vec::new();
+    let mut updated_ids = Vec::new();
+
+    for card_id in payload.card_ids {
+        if card_id <= 0 || !seen.insert(card_id) {
+            continue;
+        }
+        let Some(existing) = query_card_by_id(&tx, card_id)? else {
+            continue;
+        };
+        let prev_srs = extract_card_srs(&existing.data);
+        let token = uuid::Uuid::new_v4().to_string();
+        previous.push(FlashcardProgressSnapshot {
+            reset_token: token.clone(),
+            card_id: existing.id,
+            memory_stability: existing.memory_stability,
+            memory_difficulty: existing.memory_difficulty,
+            due_time: existing.due_time,
+            last_review_time: existing.last_review_time,
+            review_count: existing.review_count,
+            status: existing.status.clone(),
+            srs: prev_srs.clone(),
+        });
+
+        let config = resolve_deck_schedule(&tx, existing.deck_id)?;
+        let (due_time, next_status, next_stability, next_difficulty) = if days == 0 {
+            let st = if existing.status == "suspended" {
+                "suspended".to_string()
+            } else if existing.review_count > 0 || existing.memory_stability.is_some() {
+                "review".to_string()
+            } else {
+                "new".to_string()
+            };
+            (
+                now,
+                st,
+                existing.memory_stability,
+                existing.memory_difficulty,
+            )
+        } else {
+            let due = align_due_to_study_day(now, days as u64, config.day_cutoff_hour);
+            let st = if existing.status == "suspended" {
+                "suspended".to_string()
+            } else {
+                "review".to_string()
+            };
+            let stab = if sync_stability {
+                Some(days as f64)
+            } else {
+                existing.memory_stability
+            };
+            let diff = if sync_stability && existing.memory_difficulty.is_none() {
+                Some(5.0)
+            } else {
+                existing.memory_difficulty
+            };
+            (due, st, stab, diff)
+        };
+
+        let mut next_srs = prev_srs;
+        next_srs.learning = None;
+        next_srs.buried_until = None;
+        next_srs.reset_token = Some(token);
+        let next_data = serialize_value(&with_card_srs(&existing.data, &next_srs))?;
+        tx.execute(
+            "UPDATE flashcards SET \
+             due_time = ?1, memory_stability = ?2, memory_difficulty = ?3, status = ?4, \
+             data = ?5, update_time = ?6 WHERE id = ?7",
+            params![
+                due_time,
+                next_stability,
+                next_difficulty,
+                next_status,
+                next_data,
+                now,
+                card_id
+            ],
+        )
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "reschedule card", e))?;
+        updated_ids.push(card_id);
+    }
+    tx.commit()
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "commit transaction", e))?;
+    let mut cards = Vec::with_capacity(updated_ids.len());
+    for id in updated_ids {
+        if let Some(card) = query_card_by_id(&conn, id)? {
+            cards.push(card);
+        }
+    }
+    Ok(FlashcardRescheduleResult { cards, previous })
+}
+
+#[tauri::command]
+pub fn flashcard_restore_rescheduled(
+    app: AppHandle,
+    payload: RestoreRescheduledPayload,
+) -> Result<Vec<Flashcard>, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    restore_rescheduled(&mut conn, payload)
+}
+
+fn restore_rescheduled(
+    conn: &mut rusqlite::Connection,
+    payload: RestoreRescheduledPayload,
+) -> Result<Vec<Flashcard>, String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "begin transaction", e))?;
+    let now = now_millis();
+    let mut restored_ids = Vec::new();
+    for snap in payload.snapshots {
+        let Some(existing) = query_card_by_id(&tx, snap.card_id)? else {
+            continue;
+        };
+        if extract_card_srs(&existing.data).reset_token.as_deref()
+            != Some(snap.reset_token.as_str())
+        {
+            continue;
+        }
+        let next_data = serialize_value(&with_card_srs(&existing.data, &snap.srs))?;
+        tx.execute(
+            "UPDATE flashcards SET \
+             due_time = ?1, last_review_time = ?2, review_count = ?3, \
+             memory_stability = ?4, memory_difficulty = ?5, status = ?6, \
+             data = ?7, update_time = ?8 WHERE id = ?9",
+            params![
+                snap.due_time,
+                snap.last_review_time,
+                snap.review_count,
+                snap.memory_stability,
+                snap.memory_difficulty,
+                snap.status,
+                next_data,
+                now,
+                snap.card_id
+            ],
+        )
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "restore rescheduled card", e))?;
+        restored_ids.push(snap.card_id);
+    }
+    tx.commit()
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "commit transaction", e))?;
+    let mut cards = Vec::with_capacity(restored_ids.len());
+    for id in restored_ids {
+        if let Some(card) = query_card_by_id(&conn, id)? {
+            cards.push(card);
+        }
+    }
+    Ok(cards)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,6 +865,62 @@ mod tests {
         .unwrap();
         conn.execute("INSERT INTO flashcards (id,deck_id,type,prompt,data,due_time,create_time,update_time,status,review_count) VALUES (1,1,'qa','[]','{}',0,0,0,'review',3)", []).unwrap();
         conn
+    }
+
+    #[test]
+    fn empty_unbury_scope_keeps_other_cards_buried() {
+        let mut conn = database();
+        let buried = bury_card(
+            &mut conn,
+            serde_json::from_value(json!({"cardId":1,"buriedUntil":now_millis()+3600000})).unwrap(),
+        )
+        .unwrap()
+        .card;
+        for payload in [json!({"cardIds":[]}), json!({"deckIds":[]})] {
+            assert_eq!(
+                unbury_cards(&mut conn, serde_json::from_value(payload).unwrap()).unwrap(),
+                0
+            );
+            assert_eq!(query_card_by_id(&conn, 1).unwrap().unwrap(), buried);
+        }
+        assert_eq!(
+            unbury_cards(&mut conn, serde_json::from_value(json!({})).unwrap()).unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn reschedule_undo_cannot_overwrite_later_suspension_or_bury() {
+        let mut conn = database();
+        for suspend in [true, false] {
+            let changed = reschedule_cards(
+                &mut conn,
+                serde_json::from_value(json!({"cardIds":[1],"days":7})).unwrap(),
+            )
+            .unwrap();
+            if suspend {
+                update_card(
+                    &mut conn,
+                    serde_json::from_value(json!({"id":1,"status":"suspended"})).unwrap(),
+                )
+                .unwrap();
+            } else {
+                bury_card(
+                    &mut conn,
+                    serde_json::from_value(json!({"cardId":1,"buriedUntil":now_millis()+3600000}))
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+            let before = query_card_by_id(&conn, 1).unwrap().unwrap();
+            let restored = restore_rescheduled(
+                &mut conn,
+                serde_json::from_value(json!({"snapshots":changed.previous})).unwrap(),
+            )
+            .unwrap();
+            assert!(restored.is_empty());
+            assert_eq!(query_card_by_id(&conn, 1).unwrap().unwrap(), before);
+        }
     }
 
     #[test]

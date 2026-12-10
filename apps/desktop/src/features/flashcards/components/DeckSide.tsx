@@ -5,23 +5,45 @@ import {
   flashcardsDisplayContext,
   useFlashcardsI18n,
 } from "../i18n";
-import type { FlashcardType } from "@/types";
+import type {
+  Flashcard,
+  FlashcardRetentionStats,
+  FlashcardScheduleConfig,
+  FlashcardType,
+} from "@/types";
 import { TYPE_MESSAGE, TYPE_ORDER, dayDiff, type DeckStats } from "../model";
 import { MixBar } from "./FlashcardBits";
 
 import { Block } from "./Block";
 import { ForecastChart } from "./ForecastChart";
+import { LeechDiagnosisBlock } from "./LeechDiagnosisBlock";
 import { Legend } from "./Legend";
+import { TrueRetentionBlock } from "./TrueRetentionBlock";
+
 export function DeckSide({
   stats,
+  cards,
+  leechIds,
+  retentionStats,
+  schedule,
   typeCounts,
   now,
   createTime,
+  onEditCard,
+  onRescheduleCard,
+  onDrillLeeches,
 }: {
   stats: DeckStats;
+  cards: Flashcard[];
+  leechIds: ReadonlySet<number>;
+  retentionStats: FlashcardRetentionStats | null;
+  schedule: FlashcardScheduleConfig;
   typeCounts: Map<FlashcardType, number>;
   now: number;
   createTime: number;
+  onEditCard(card: Flashcard): void;
+  onRescheduleCard?(card: Flashcard): void;
+  onDrillLeeches(): void;
 }) {
   useFlashcardsI18n();
   const maxType = Math.max(1, ...typeCounts.values());
@@ -29,6 +51,7 @@ export function DeckSide({
   const created = new Date(createTime);
   return (
     <div className="flex flex-col gap-[22px] px-5 pt-[18px] pb-5">
+      <TrueRetentionBlock stats={retentionStats} desiredRetention={schedule.desiredRetention} />
       <Block
         title={flashcardsTranslator.t("ui.cardComposition")}
         meta={flashcardsCount("count.cards", stats.total)}
@@ -48,6 +71,22 @@ export function DeckSide({
           ]}
         />
       </Block>
+      <Block title={flashcardsTranslator.t("forecast.title")}>
+        <ForecastChart
+          values={stats.forecast}
+          cards={cards}
+          dayCutoffHour={schedule.dayCutoffHour}
+          now={now}
+        />
+      </Block>
+      <LeechDiagnosisBlock
+        cards={cards}
+        leechIds={leechIds}
+        now={now}
+        onEditCard={onEditCard}
+        onRescheduleCard={onRescheduleCard}
+        onDrillLeeches={onDrillLeeches}
+      />
       <Block title={flashcardsTranslator.t("ui.questionType")}>
         <div className="flex flex-col gap-1.5">
           {TYPE_ORDER.map(type => {
@@ -69,9 +108,6 @@ export function DeckSide({
             );
           })}
         </div>
-      </Block>
-      <Block title={flashcardsTranslator.t("ui.dueOverTheNext7Days")}>
-        <ForecastChart values={stats.forecast} now={now} />
       </Block>
       <Block title={flashcardsTranslator.t("ui.history")}>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3.5 gap-y-1.5 text-[12.5px]">

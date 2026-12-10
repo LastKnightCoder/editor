@@ -32,15 +32,18 @@ export function useFlashcardDecks() {
   });
 }
 
-export function useFlashcardCards(params: { deckId: number }) {
+export function useFlashcardCards(params: { deckId?: number; deckIds?: number[] }) {
+  const scopeKey = params.deckIds?.length
+    ? [...params.deckIds].sort((a, b) => a - b).join(",")
+    : String(params.deckId ?? "");
   return useQuery({
-    queryKey: ["flashcard", "cards", params.deckId],
+    queryKey: ["flashcard", "cards", scopeKey],
     queryFn: () =>
       tauri.flashcardListCards(params).catch(error => {
         // 调试用：list 失败在 UI 上只显示“加载失败”，错误本体必须可见
         // eslint-disable-next-line no-restricted-syntax
         console.error(
-          `[flashcard] list_cards failed deckId=${params.deckId} error=${JSON.stringify(error)} msg=${error instanceof Error ? error.message : String(error)}`
+          `[flashcard] list_cards failed scope=${scopeKey} error=${JSON.stringify(error)} msg=${error instanceof Error ? error.message : String(error)}`
         );
         throw error;
       }),
@@ -83,10 +86,20 @@ export function useFlashcardTodayUsage(dayCutoffHour = DEFAULT_FLASHCARD_SCHEDUL
   });
 }
 
-export function useFlashcardPlanCandidates() {
+export function useFlashcardPlanCandidates(includeSuspended = false) {
   return useQuery({
-    queryKey: ["flashcard", "planCandidates"],
-    queryFn: () => tauri.flashcardPlanCandidates(),
+    queryKey: ["flashcard", "planCandidates", includeSuspended],
+    queryFn: () => tauri.flashcardPlanCandidates({ includeSuspended }),
+    staleTime: FLASHCARD_STALE_MS,
+  });
+}
+
+export function useFlashcardRetentionStats(deckIds?: number[], enabled = true) {
+  const scopeKey = deckIds?.length ? [...deckIds].sort((a, b) => a - b).join(",") : "all";
+  return useQuery({
+    queryKey: ["flashcard", "retention", scopeKey],
+    queryFn: () => tauri.flashcardRetentionStats(deckIds?.length ? { deckIds } : undefined),
+    enabled,
     staleTime: FLASHCARD_STALE_MS,
   });
 }
@@ -95,7 +108,8 @@ export function useFlashcardPlanCandidates() {
 export async function fetchPlannedReviewBatch(
   deckId: number,
   extraNew: number,
-  limit: number
+  limit: number,
+  includeSubdecks = true
 ): Promise<Flashcard[]> {
   const nowMs = Date.now();
   const [schedule, decks, candidates, usage] = await Promise.all([
@@ -112,10 +126,11 @@ export async function fetchPlannedReviewBatch(
     nowMs,
     deckId === -1 ? { global: extraNew } : { byDeck: { [deckId]: extraNew } }
   );
-  const ids = (deckId === -1 ? plan.queueIds : (plan.byDeck.get(deckId)?.queueIds ?? [])).slice(
-    0,
-    limit
-  );
+  const ids = (
+    deckId === -1
+      ? plan.queueIds
+      : ((includeSubdecks ? plan.bySubtree : plan.byDeck).get(deckId)?.queueIds ?? [])
+  ).slice(0, limit);
   if (ids.length === 0) return [];
   const byId = new Map((await tauri.flashcardGetCards(ids)).map(card => [card.id, card]));
   return ids

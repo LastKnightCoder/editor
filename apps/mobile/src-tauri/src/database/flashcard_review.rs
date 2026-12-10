@@ -4,14 +4,16 @@ use std::collections::{HashMap, HashSet};
 use tauri::AppHandle;
 
 use super::flashcard_common::{
-    extract_card_srs, format_db_error, normalize_schedule_value, now_millis, query_card_by_id,
-    read_schedule_config, resolve_deck_schedule, with_card_srs, FLASHCARD_SCHEDULE_PREF_KEY,
+    extract_card_srs, extract_deck_parent_id, format_db_error, normalize_schedule_value,
+    now_millis, query_card_by_id, read_schedule_config, resolve_deck_schedule, with_card_srs,
+    FLASHCARD_SCHEDULE_PREF_KEY,
 };
 use super::flashcard_schedule::{calculate_schedule_with_config, study_day_bounds};
 use super::flashcard_types::{
-    Flashcard, FlashcardReviewDayStats, FlashcardReviewResult, FlashcardReviewStatsPayload,
-    FlashcardScheduleConfig, FlashcardSrsState, FlashcardTodayUsage, FlashcardTodayUsagePayload,
-    FlashcardUndoPrevious, FlashcardUndoReviewPayload, SubmitFlashcardReviewPayload,
+    Flashcard, FlashcardRetentionStats, FlashcardReviewDayStats, FlashcardReviewResult,
+    FlashcardReviewStatsPayload, FlashcardScheduleConfig, FlashcardSrsState, FlashcardTodayUsage,
+    FlashcardTodayUsagePayload, FlashcardUndoPrevious, FlashcardUndoReviewPayload, RetentionBucket,
+    RetentionStatsPayload, RetentionWindowStats, SubmitFlashcardReviewPayload,
 };
 use crate::database::schema;
 
@@ -56,6 +58,7 @@ pub(crate) fn today_usage(conn: &Connection, now: i64) -> Result<FlashcardTodayU
     let global = study_day_bounds(now, config.day_cutoff_hour)
         .ok_or("FLASHCARD_QUERY_FAILED: 无效学习日日期")?;
     let mut deck_days = HashMap::new();
+    let mut deck_parents = HashMap::new();
     let mut first = global.0;
     let mut last = global.1;
     let mut decks = conn
@@ -70,6 +73,7 @@ pub(crate) fn today_usage(conn: &Connection, now: i64) -> Result<FlashcardTodayU
         let (id, meta) =
             row.map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "parse deck cutoff", e))?;
         let meta = meta.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        deck_parents.insert(id, extract_deck_parent_id(meta.as_ref()));
         let effective = meta
             .as_ref()
             .and_then(|v| v.get("schedule"))
@@ -101,6 +105,10 @@ pub(crate) fn today_usage(conn: &Connection, now: i64) -> Result<FlashcardTodayU
     let mut global_reviews = HashSet::new();
     let mut deck_new: HashMap<i64, HashSet<i64>> = HashMap::new();
     let mut deck_reviews: HashMap<i64, HashSet<i64>> = HashMap::new();
+    let mut subtree_new: HashMap<i64, HashSet<i64>> =
+        deck_days.keys().map(|&id| (id, HashSet::new())).collect();
+    let mut subtree_reviews: HashMap<i64, HashSet<i64>> =
+        deck_days.keys().map(|&id| (id, HashSet::new())).collect();
     for row in rows {
         let (card, deck, time, first_review, kind) =
             row.map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "parse usage", e))?;
@@ -138,6 +146,28 @@ pub(crate) fn today_usage(conn: &Connection, now: i64) -> Result<FlashcardTodayU
                 _ => {}
             }
         }
+        let mut ancestor = Some(deck);
+        let mut seen = HashSet::new();
+        while let Some(id) = ancestor {
+            if !seen.insert(id) {
+                break;
+            }
+            let Some(day) = deck_days.get(&id) else {
+                break;
+            };
+            if time >= day.0 && time < day.1 {
+                match kind_in_day(day.0) {
+                    "new" => {
+                        subtree_new.entry(id).or_default().insert(card);
+                    }
+                    "review" => {
+                        subtree_reviews.entry(id).or_default().insert(card);
+                    }
+                    _ => {}
+                }
+            }
+            ancestor = deck_parents.get(&id).copied().flatten();
+        }
     }
     Ok(FlashcardTodayUsage {
         day_start_ms: global.0,
@@ -149,6 +179,14 @@ pub(crate) fn today_usage(conn: &Connection, now: i64) -> Result<FlashcardTodayU
             .map(|(id, cards)| (id, cards.len() as i64))
             .collect(),
         reviewed_by_deck: deck_reviews
+            .into_iter()
+            .map(|(id, cards)| (id, cards.len() as i64))
+            .collect(),
+        new_by_subtree: subtree_new
+            .into_iter()
+            .map(|(id, cards)| (id, cards.len() as i64))
+            .collect(),
+        reviewed_by_subtree: subtree_reviews
             .into_iter()
             .map(|(id, cards)| (id, cards.len() as i64))
             .collect(),
@@ -186,7 +224,23 @@ pub fn flashcard_submit_review(
     )
     .ok_or_else(|| format!("FLASHCARD_INVALID_RATING: 未知评分 {}", payload.rating))?;
 
-    let next_data = serde_json::to_string(&with_card_srs(&card.data, &schedule.srs))
+    let mut next_srs = schedule.srs;
+    let leech_triggered = payload.rating == "hard"
+        && config.leech_threshold > 0
+        && next_srs.lapses > previous_srs.lapses
+        && next_srs.lapses >= config.leech_threshold
+        && (previous_srs.lapses < config.leech_threshold
+            || (next_srs.lapses - config.leech_threshold) % 4 == 0);
+    let leech_auto_suspended = leech_triggered && config.leech_action == "suspend";
+    let final_status = if leech_auto_suspended {
+        next_srs.suspended_status = Some(schedule.status.to_string());
+        next_srs.suspension_token = Some(uuid::Uuid::new_v4().to_string());
+        "suspended".to_string()
+    } else {
+        schedule.status.to_string()
+    };
+
+    let next_data = serde_json::to_string(&with_card_srs(&card.data, &next_srs))
         .map_err(|e| format!("FLASHCARD_REVIEW_FAILED: serialize data: {e}"))?;
 
     tx.execute(
@@ -199,7 +253,7 @@ pub fn flashcard_submit_review(
             now,
             schedule.stability,
             schedule.difficulty,
-            schedule.status,
+            final_status,
             next_data,
             payload.card_id
         ],
@@ -235,10 +289,21 @@ pub fn flashcard_submit_review(
         .ok_or_else(|| "FLASHCARD_NOT_FOUND: 复习后读取失败".to_string())?;
     Ok(FlashcardReviewResult {
         card: updated,
-        is_in_session_step: schedule.is_in_session_step,
+        is_in_session_step: if leech_auto_suspended {
+            false
+        } else {
+            schedule.is_in_session_step
+        },
+        leech_triggered,
+        leech_auto_suspended,
         undo: FlashcardUndoReviewPayload {
             card_id: card.id,
             review_id,
+            leech_auto_suspended: if leech_auto_suspended {
+                Some(true)
+            } else {
+                None
+            },
             previous: FlashcardUndoPrevious {
                 memory_stability: card.memory_stability,
                 memory_difficulty: card.memory_difficulty,
@@ -290,7 +355,7 @@ pub fn flashcard_undo_review(
         || card.last_review_time != Some(latest_time)
         || !stability_match
         || !difficulty_match
-        || card.status == "suspended"
+        || (card.status == "suspended" && payload.leech_auto_suspended != Some(true))
     {
         return Err("FLASHCARD_UNDO_STALE: 评分记录已变化，无法撤销".to_string());
     }
@@ -407,6 +472,140 @@ pub fn flashcard_review_stats(
         .collect())
 }
 
+fn finalize_bucket(pass: i64, fail: i64) -> RetentionBucket {
+    let total = pass + fail;
+    RetentionBucket {
+        pass,
+        fail,
+        total,
+        rate: if total > 0 {
+            Some(((pass as f64 / total as f64) * 100.0).round() as i64)
+        } else {
+            None
+        },
+    }
+}
+
+/// 真实保留率统计（与 @tau/shared/flashcard-analytics.ts 同式）
+#[tauri::command]
+pub fn flashcard_retention_stats(
+    app: AppHandle,
+    payload: Option<RetentionStatsPayload>,
+) -> Result<FlashcardRetentionStats, String> {
+    let conn = schema::open_active_database(&app)?;
+    let scope: Option<HashSet<i64>> = payload
+        .and_then(|p| p.deck_ids)
+        .filter(|ids| !ids.is_empty())
+        .map(|ids| ids.into_iter().collect());
+    compute_retention_stats(&conn, scope, now_millis())
+}
+
+fn compute_retention_stats(
+    conn: &Connection,
+    scope: Option<HashSet<i64>>,
+    now: i64,
+) -> Result<FlashcardRetentionStats, String> {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+    const MATURE_MS: i64 = 21 * DAY_MS;
+    let cutoff_7d = now - 7 * DAY_MS;
+    let cutoff_30d = now - 30 * DAY_MS;
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT card_id, deck_id, rating, review_time, interval, \
+             CASE WHEN json_valid(notes) THEN \
+               CASE WHEN json_extract(notes, '$.type') = 'tau.flashcard-review' \
+                 AND json_extract(notes, '$.usage') IN ('new', 'review', 'learning') \
+                 THEN json_extract(notes, '$.usage') ELSE 'legacy' END \
+               ELSE 'legacy' END \
+             FROM flashcard_reviews ORDER BY card_id ASC, review_time ASC, id ASC",
+        )
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "prepare retention stats", e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "query retention stats", e))?;
+
+    #[derive(Default)]
+    struct Acc {
+        yp: i64,
+        yf: i64,
+        mp: i64,
+        mf: i64,
+    }
+    impl Acc {
+        fn record(&mut self, mature: bool, pass: bool) {
+            match (mature, pass) {
+                (false, true) => self.yp += 1,
+                (false, false) => self.yf += 1,
+                (true, true) => self.mp += 1,
+                (true, false) => self.mf += 1,
+            }
+        }
+        fn finish(self) -> RetentionWindowStats {
+            RetentionWindowStats {
+                young: finalize_bucket(self.yp, self.yf),
+                mature: finalize_bucket(self.mp, self.mf),
+                total: finalize_bucket(self.yp + self.mp, self.yf + self.mf),
+            }
+        }
+    }
+
+    let mut w7 = Acc::default();
+    let mut w30 = Acc::default();
+    let mut wall = Acc::default();
+    let mut recent_wrong = HashSet::<i64>::new();
+    let mut prev_card_id: Option<i64> = None;
+    let mut prev_interval: Option<i64> = None;
+
+    for row in rows {
+        let (card_id, deck_id, rating, review_time, interval, usage_kind) =
+            row.map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "parse retention row", e))?;
+        if prev_card_id != Some(card_id) {
+            prev_card_id = Some(card_id);
+            prev_interval = None;
+        }
+        let in_scope = scope.as_ref().map(|s| s.contains(&deck_id)).unwrap_or(true);
+        if in_scope && rating == "hard" && review_time >= cutoff_7d {
+            recent_wrong.insert(card_id);
+        }
+        if in_scope && matches!(usage_kind.as_str(), "legacy" | "review") {
+            if let Some(prev) = prev_interval {
+                if prev >= DAY_MS {
+                    let is_pass = matches!(rating.as_str(), "easy" | "normal" | "struggle");
+                    let is_fail = rating == "hard";
+                    if is_pass || is_fail {
+                        let mature = prev >= MATURE_MS;
+                        wall.record(mature, is_pass);
+                        if review_time >= cutoff_30d {
+                            w30.record(mature, is_pass);
+                        }
+                        if review_time >= cutoff_7d {
+                            w7.record(mature, is_pass);
+                        }
+                    }
+                }
+            }
+        }
+        prev_interval = Some(interval);
+    }
+
+    Ok(FlashcardRetentionStats {
+        d7: w7.finish(),
+        d30: w30.finish(),
+        all: wall.finish(),
+        recent_wrong_card_ids: recent_wrong.into_iter().collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,6 +636,14 @@ mod tests {
         assert_eq!(usage.total_new_studied, 1);
         assert_eq!(usage.total_reviewed, 0);
         assert_eq!(usage.new_by_deck.get(&1), Some(&1));
+        assert_eq!(
+            compute_retention_stats(&conn, None, now)
+                .unwrap()
+                .all
+                .total
+                .total,
+            0
+        );
         conn.execute("DELETE FROM flashcard_reviews WHERE id=2", [])
             .unwrap();
         let undone = today_usage(&conn, now).unwrap();
@@ -450,5 +657,103 @@ mod tests {
             today_usage(&conn, next_day).unwrap().new_by_deck.get(&1),
             None
         );
+    }
+
+    #[test]
+    fn ancestor_usage_keeps_its_own_study_day_after_child_midnight() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../../../packages/db-schema/schema/main.sql"
+        ))
+        .unwrap();
+        conn.execute_batch(
+            r#"
+          INSERT INTO flashcard_decks (id,name,meta,create_time,update_time) VALUES
+            (1,'parent','{"schedule":{"dayCutoffHour":4}}',0,0),
+            (2,'child','{"parentId":1,"schedule":{"dayCutoffHour":0}}',0,0);
+          INSERT INTO flashcards (id,deck_id,type,prompt,data,due_time,create_time,update_time)
+            VALUES (1,2,'qa','[]','{}',0,0,0);
+        "#,
+        )
+        .unwrap();
+        let time = Local
+            .with_ymd_and_hms(2026, 12, 9, 23, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        conn.execute("INSERT INTO flashcard_reviews (card_id,deck_id,rating,review_time,interval,notes) VALUES (1,2,'easy',?1,86400000,?2)", params![time, r#"{"type":"tau.flashcard-review","usage":"new"}"#]).unwrap();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 10, 2, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let usage = today_usage(&conn, now).unwrap();
+        assert_eq!(usage.new_by_deck.get(&2), None);
+        assert_eq!(usage.new_by_subtree.get(&1), Some(&1));
+        assert_eq!(usage.new_by_subtree.get(&2), Some(&0));
+        let next_day = Local
+            .with_ymd_and_hms(2026, 12, 10, 4, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(
+            today_usage(&conn, next_day).unwrap().new_by_subtree.get(&1),
+            Some(&0)
+        );
+    }
+
+    #[test]
+    fn retention_stats_uses_prior_scheduled_interval_and_tracks_recent_wrong() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../../../packages/db-schema/schema/main.sql"
+        ))
+        .unwrap();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 10, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let day = 86_400_000_i64;
+        conn.execute(
+            "INSERT INTO flashcard_decks (id,name,create_time,update_time) VALUES (1,'d1',0,0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flashcards (id,deck_id,type,prompt,data,due_time,create_time,update_time) VALUES (1,1,'qa','[]','{}',0,0,0)",
+            [],
+        )
+        .unwrap();
+        // 1: 新卡首次复习，写入 5 天间隔（本身不计入 True Retention，但作为第 2 次的 prior interval）
+        conn.execute(
+            "INSERT INTO flashcard_reviews (id,card_id,deck_id,rating,review_time,interval) VALUES (1,1,1,'normal',?1,?2)",
+            params![now - 30 * day, 5 * day],
+        )
+        .unwrap();
+        // 2: prior=5d (young) 记得，写入 25 天间隔（位于 30 天内、7 天外）
+        conn.execute(
+            "INSERT INTO flashcard_reviews (id,card_id,deck_id,rating,review_time,interval) VALUES (2,1,1,'normal',?1,?2)",
+            params![now - 10 * day, 25 * day],
+        )
+        .unwrap();
+        // 3: prior=25d (mature) 忘记，写入 10 分钟重学步（位于 7 天内）
+        conn.execute(
+            "INSERT INTO flashcard_reviews (id,card_id,deck_id,rating,review_time,interval) VALUES (3,1,1,'hard',?1,?2)",
+            params![now - 2 * day, 600_000_i64],
+        )
+        .unwrap();
+        // 4: prior=10 分钟 (<1d)，重学步不计入 True Retention
+        conn.execute(
+            "INSERT INTO flashcard_reviews (id,card_id,deck_id,rating,review_time,interval) VALUES (4,1,1,'normal',?1,?2)",
+            params![now - 2 * day + 600_000, 1 * day],
+        )
+        .unwrap();
+
+        let stats = compute_retention_stats(&conn, None, now).unwrap();
+        assert_eq!(stats.d7.mature.total, 1);
+        assert_eq!(stats.d7.mature.pass, 0);
+        assert_eq!(stats.d7.young.total, 0);
+        assert_eq!(stats.d30.young.total, 1);
+        assert_eq!(stats.d30.young.pass, 1);
+        assert_eq!(stats.d30.total.total, 2);
+        assert_eq!(stats.d30.total.pass, 1);
+        assert_eq!(stats.recent_wrong_card_ids, vec![1]);
     }
 }

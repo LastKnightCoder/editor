@@ -1,22 +1,64 @@
 import { flashcardsTranslator, useFlashcardsI18n } from "../../i18n";
 import { useOverlayDismiss } from "@/page/PageProvider";
-import type { FlashcardReference } from "@/types";
-import { Drawer, useRetainedValue } from "@tau/ui";
+import type { Flashcard, FlashcardReference } from "@/types";
+import { Drawer, Loading, useRetainedValue } from "@tau/ui";
 import { FileText } from "lucide-react";
+import { useEffect, useState } from "react";
 import { RichContent } from "../CardContent";
 
-/** 复习时的参考资料（非模态 Drawer，盖住卡片区右侧；Esc 经页面浮层仲裁逐层关闭） */
+/** 复习时的参考资料（非模态 Drawer，按需加载正文；Esc 经页面浮层仲裁逐层关闭） */
 export function ReferenceDrawer({
   reference,
+  loadCard,
   onClose,
 }: {
   reference: FlashcardReference | null;
+  loadCard?: (cardId: number) => Promise<Flashcard | null>;
   onClose(): void;
 }) {
   useFlashcardsI18n();
   const open = reference !== null;
   useOverlayDismiss(onClose, open);
   const current = useRetainedValue(reference);
+  const [hydrated, setHydrated] = useState<{
+    refId: number;
+    content: FlashcardReference["content"] | null;
+  } | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (
+      !reference ||
+      reference.content !== undefined ||
+      reference.hasContent === false ||
+      !loadCard
+    ) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void loadCard(reference.cardId)
+      .then(full => {
+        if (cancelled || !full) return;
+        const matched = full.references.find(r => r.id === reference.id);
+        setHydrated({ refId: reference.id, content: matched?.content ?? null });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reference, loadCard]);
+
+  const resolvedContent =
+    current?.content !== undefined
+      ? current.content
+      : hydrated && current && hydrated.refId === current.id
+        ? hydrated.content
+        : null;
 
   return (
     <Drawer
@@ -29,7 +71,13 @@ export function ReferenceDrawer({
       title={current?.title || flashcardsTranslator.t("ui.untitledReference")}
       bodyClassName="text-[14px] leading-[1.75]"
     >
-      {current?.content && <RichContent key={current.id} content={current.content.content} />}
+      {loading && !resolvedContent ? (
+        <div className="py-8">
+          <Loading />
+        </div>
+      ) : (
+        resolvedContent && <RichContent key={current?.id} content={resolvedContent.content} />
+      )}
     </Drawer>
   );
 }

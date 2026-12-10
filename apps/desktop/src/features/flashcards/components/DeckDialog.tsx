@@ -5,11 +5,27 @@
 
 import { flashcardsTranslator, useFlashcardsI18n } from "../i18n";
 import DeckIcon, { deckIconKeys } from "@tau/shared/deck-icon";
+import {
+  extractDeckParentId,
+  validateDeckParent,
+  withDeckParentId,
+} from "@tau/shared/flashcard-schedule";
 import type { FlashcardDeck } from "@/types";
-import { Button, Dialog, DialogBody, Input, Textarea, cn, toast } from "@tau/ui";
+import {
+  Button,
+  Dialog,
+  DialogBody,
+  Input,
+  Select,
+  Textarea,
+  cn,
+  toast,
+  type SelectOption,
+} from "@tau/ui";
 import { Folder } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { TONE_OPTIONS, TONE_SWATCH, deckTone } from "../deckColors";
+import { flattenDeckTree } from "../deckTree";
 import type { FlashcardMutations } from "../queries";
 import { DeckMark } from "./FlashcardBits";
 
@@ -18,11 +34,16 @@ interface DeckForm {
   description: string;
   coverColor: string;
   emoji: string;
+  parentId: number | null;
 }
+
+const ROOT_VALUE = "__root__";
 
 export function DeckDialog({
   open,
   deck,
+  decks = [],
+  defaultParentId = null,
   mutations,
   onClose,
   onCreated,
@@ -30,6 +51,8 @@ export function DeckDialog({
   open: boolean;
   /** null = 新建 */
   deck: FlashcardDeck | null;
+  decks?: FlashcardDeck[];
+  defaultParentId?: number | null;
   mutations: FlashcardMutations;
   onClose(): void;
   onCreated?(deck: FlashcardDeck): void;
@@ -40,6 +63,7 @@ export function DeckDialog({
     description: "",
     coverColor: TONE_OPTIONS[0].color,
     emoji: deckIconKeys[0],
+    parentId: null,
   });
   const [saving, setSaving] = useState(false);
 
@@ -52,22 +76,55 @@ export function DeckDialog({
             description: deck.description ?? "",
             coverColor: deck.coverColor,
             emoji: deck.emoji,
+            parentId: extractDeckParentId(deck.meta),
           }
         : {
             name: "",
             description: "",
             coverColor: TONE_OPTIONS[0].color,
             emoji: deckIconKeys[0],
+            parentId: defaultParentId ?? null,
           }
     );
-  }, [open, deck]);
+  }, [open, deck, defaultParentId]);
+
+  const parentOptions = useMemo<SelectOption<string>[]>(() => {
+    const items: SelectOption<string>[] = [
+      {
+        value: ROOT_VALUE,
+        label: flashcardsTranslator.t("ui.topLevelDeck"),
+      },
+    ];
+    for (const flat of flattenDeckTree(decks)) {
+      const check = validateDeckParent(decks, deck?.id ?? null, flat.deck.id);
+      if (!check.ok) continue;
+      items.push({
+        value: String(flat.deck.id),
+        searchText: flat.path,
+        label: (
+          <span className="flex min-w-0 items-center gap-2">
+            <DeckMark deck={flat.deck} size="xs" />
+            <span className="truncate">{flat.path}</span>
+          </span>
+        ),
+      });
+    }
+    return items;
+  }, [decks, deck?.id]);
 
   const submit = async () => {
     const name = form.name.trim();
     if (!name || saving) return;
     setSaving(true);
     try {
-      const payload = { ...form, name, description: form.description.trim() };
+      const nextMeta = withDeckParentId(deck?.meta, form.parentId);
+      const payload = {
+        name,
+        description: form.description.trim(),
+        coverColor: form.coverColor,
+        emoji: form.emoji,
+        meta: nextMeta,
+      };
       if (deck) {
         await mutations.updateDeck({ id: deck.id, ...payload });
         toast.success(flashcardsTranslator.t("ui.deckUpdated"));
@@ -132,6 +189,23 @@ export function DeckDialog({
               />
             </label>
           </div>
+          {decks.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-ink-2 text-[12px] font-medium">
+                {flashcardsTranslator.t("ui.parentDeck")}
+              </span>
+              <Select
+                size="sm"
+                searchable={parentOptions.length > 6}
+                options={parentOptions}
+                value={form.parentId == null ? ROOT_VALUE : String(form.parentId)}
+                onValueChange={val =>
+                  setForm(f => ({ ...f, parentId: val === ROOT_VALUE ? null : Number(val) }))
+                }
+                className="w-full"
+              />
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             <span className="text-ink-2 text-[12px] font-medium">
               {flashcardsTranslator.t("ui.icon")}

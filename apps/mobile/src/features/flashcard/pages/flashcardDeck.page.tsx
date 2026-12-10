@@ -18,7 +18,11 @@ function FlashcardDeckScreen() {
     <FlashcardDeckPage
       deckId={params.deckId}
       onBack={() => navigator.goBack("ui")}
-      onOpenReview={deckId => navigator.push("flashcardReview", { deckId })}
+      onOpenDeck={deckId => navigator.push("flashcardDeck", { deckId })}
+      onOpenReview={(deckId, includeSubdecks) =>
+        navigator.push("flashcardReview", { deckId, includeSubdecks })
+      }
+      onOpenCustomReview={sessionId => navigator.push("flashcardReview", { deckId: -2, sessionId })}
       onEditCard={cardId => navigator.push("flashcardCardEdit", { deckId: params.deckId, cardId })}
       onCreateCard={deckId => navigator.push("flashcardCardEdit", { deckId, cardId: -1 })}
       onError={(error, fallback) => app.presentError(error, fallback)}
