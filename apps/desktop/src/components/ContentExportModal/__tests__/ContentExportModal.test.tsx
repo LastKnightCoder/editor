@@ -4,9 +4,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNodeDocument, NodeTree, type ContentNode } from "@tau/collaboration";
 import { createEditorKit, type EditorKit } from "@tau/editor";
+import { tableExtensions } from "@tau/editor/extensions/table";
+import { textFormattingExtension } from "@tau/editor/extensions/text-formatting";
 import { useThemeStore } from "@tau/themes/react";
 import { Awareness } from "y-protocols/awareness";
+import { encodeStateAsUpdate } from "yjs";
 import { registerContentBinding } from "@/services/contentBindings";
+import contentLinkExtension from "@/editor-extensions/content-link";
 import { desktopContentPlugins } from "../../../../shared/content-plugins";
 import ContentExportModal from "..";
 import { ContentDocumentImageExportModal } from "../ContentDocumentImageExportModal";
@@ -54,6 +58,10 @@ vi.mock("@/hooks/useContentSession", () => ({
 }));
 vi.mock("@/utils/snapdom-export", () => ({ captureBlobWithSnapdom: mocks.capture }));
 vi.mock("@/utils/download", () => ({ downloadBlob: mocks.download }));
+vi.mock("@/commands", () => ({
+  getContentById: async () => ({ id: 8, content: [], count: 0, updateTime: 0 }),
+}));
+vi.mock("@/services/open-content", () => ({ openContent: vi.fn() }));
 vi.mock("@tau/ui", async () => {
   const actual = await vi.importActual<typeof import("@tau/ui")>("@tau/ui");
   return { ...actual, toast: { success: vi.fn(), error: vi.fn() } };
@@ -163,11 +171,39 @@ describe("ContentExportModal", () => {
   });
 
   it("复用正在编辑的正文，后续变更同时进入预览与两种截图动作", async () => {
-    const kit = createEditorKit({});
+    const kit = createEditorKit({
+      extensions: [...tableExtensions, textFormattingExtension, contentLinkExtension],
+    });
     mocks.kit = kit;
     const catalog = await desktopContentPlugins.prepareEditorContracts(kit.extensions);
     const baseline = await catalog.createDocument([
       { type: "paragraph", children: [{ type: "formatted", text: "卡片" }] },
+      // 单元格只有内容引用时，预览曾误包无身份段落，导出变成渲染失败占位。
+      {
+        type: "table",
+        children: [
+          {
+            type: "table-row",
+            children: [
+              {
+                type: "table-cell",
+                children: [
+                  {
+                    type: "content-link",
+                    contentId: 8,
+                    refId: 9,
+                    contentType: "project-item",
+                    contentTitle: "引用项目",
+                    children: [
+                      { type: "formatted", text: "引用项目", color: "red", darkColor: "pink" },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
     ]);
     const doc = await createNodeDocument(
       { documentId: crypto.randomUUID(), baselineId: crypto.randomUUID(), epoch: 0 },
@@ -192,12 +228,20 @@ describe("ContentExportModal", () => {
     );
     const captures: string[] = [];
     mocks.capture.mockImplementation(async (element?: Element) => {
-      captures.push(element?.querySelector("[data-slate-editor]")?.textContent ?? "");
+      expect(element?.querySelector("[data-element-placeholder]")).toBeNull();
+      expect(element?.querySelector("[data-content-link]")?.textContent?.trim()).toBe("引用项目");
+      captures.push(
+        Array.from(
+          element?.querySelectorAll("[data-slate-string]") ?? [],
+          node => node.textContent
+        ).join("")
+      );
       return new Blob(["png"], { type: "image/png" });
     });
     mocks.documentId = doc.guid;
     try {
       tree.insertText(paragraph, 2, "新内容", {});
+      const beforePreview = encodeStateAsUpdate(doc);
       await act(async () => {
         root.render(
           <ContentDocumentImageExportModal
@@ -208,6 +252,9 @@ describe("ContentExportModal", () => {
         );
       });
       await vi.waitFor(() => expect(image().textContent).toContain("卡片新内容"));
+      expect(image().querySelector("[data-element-placeholder]")).toBeNull();
+      expect(image().querySelector("[data-content-link]")?.textContent?.trim()).toBe("引用项目");
+      expect(encodeStateAsUpdate(doc)).toEqual(beforePreview);
       await act(async () => button("保存图片").click());
       const originalLocale = desktopLocaleSource.getSnapshot();
       const previewElement = image().querySelector("[data-slate-editor]");
@@ -230,7 +277,7 @@ describe("ContentExportModal", () => {
       await act(async () => tree.insertText(paragraph, 5, "再次更新", {}));
       expect(image().textContent).toContain("卡片新内容再次更新");
       await act(async () => button("复制").click());
-      expect(captures).toEqual(["卡片新内容", "卡片新内容再次更新"]);
+      expect(captures).toEqual(["卡片新内容引用项目", "卡片新内容再次更新引用项目"]);
       expect(mocks.download).toHaveBeenCalledTimes(1);
       expect(mocks.clipboardWrite).toHaveBeenCalledTimes(1);
 

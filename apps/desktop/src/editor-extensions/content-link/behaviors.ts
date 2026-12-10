@@ -12,6 +12,7 @@ const normalize: ElementBehaviors<ContentLinkElement>["normalize"] = (editor, [,
     Element.isElement(parent) &&
     (parent.type === "paragraph" ||
       parent.type === "header" ||
+      parent.type === "table-cell" ||
       editor.isInline(parent) ||
       parent.children.some(Text.isText))
   )
