@@ -245,10 +245,11 @@ const EditorContextMenu = memo(
                 {/* 子菜单：支持多级嵌套 */}
                 {hasChildren && level < 3 && (
                   <>
-                    {/* 安全三角区 */}
+                    {/* 缓冲区跟随相邻子菜单的实际展开方向，避免跨越间隙时关闭。 */}
                     <div
                       className={cn(
                         "absolute right-[-8px] top-0 hidden h-full w-[16px]",
+                        "has-[+[data-placement=left]]:right-auto has-[+[data-placement=left]]:left-[-8px]",
                         isOpen && "block"
                       )}
                     />
