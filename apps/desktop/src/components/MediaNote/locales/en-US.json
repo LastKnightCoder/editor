@@ -349,5 +349,12 @@
   "library.action.relinkFile": "Relink file",
   "library.action.cancel": "Cancel",
   "library.transcribe.changed": "The transcript or media source changed. Your current content was preserved.",
-  "library.transcribe.assetsMissing": "An offline transcription model or engine is missing. Install it, then retry."
+  "library.transcribe.assetsMissing": "An offline transcription model or engine is missing. Install it, then retry.",
+  "library.close": "Close",
+  "library.add.sourceLabel": "Source",
+  "library.add.directSource": "Direct URL",
+  "library.add.importAs": "Import as",
+  "library.add.audioOnlyHint": "Audio only",
+  "library.add.videoOnlyHint": "Video only",
+  "library.add.onlineAudioDone": "Added {{value1}} online audio items"
 }

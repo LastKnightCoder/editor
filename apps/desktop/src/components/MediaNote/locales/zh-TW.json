@@ -346,5 +346,12 @@
   "library.action.relinkFile": "重連檔案",
   "library.action.cancel": "取消",
   "library.transcribe.changed": "轉寫稿或音訊影片來源已變更，已保留目前內容",
-  "library.transcribe.assetsMissing": "缺少離線轉寫模型或引擎，請補齊後重試"
+  "library.transcribe.assetsMissing": "缺少離線轉寫模型或引擎，請補齊後重試",
+  "library.close": "關閉",
+  "library.add.sourceLabel": "選擇來源",
+  "library.add.directSource": "直連 URL",
+  "library.add.importAs": "匯入為",
+  "library.add.audioOnlyHint": "僅支援音訊匯入",
+  "library.add.videoOnlyHint": "僅支援影片匯入",
+  "library.add.onlineAudioDone": "已新增 {{value1}} 個線上音訊"
 }

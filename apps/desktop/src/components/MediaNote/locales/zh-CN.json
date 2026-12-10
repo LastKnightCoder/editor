@@ -346,5 +346,12 @@
   "library.action.relinkFile": "重连文件",
   "library.action.cancel": "取消",
   "library.transcribe.changed": "转写稿或音视频来源已变更，已保留当前内容",
-  "library.transcribe.assetsMissing": "缺少离线转写模型或引擎，请补齐后重试"
+  "library.transcribe.assetsMissing": "缺少离线转写模型或引擎，请补齐后重试",
+  "library.close": "关闭",
+  "library.add.sourceLabel": "选择来源",
+  "library.add.directSource": "直链 URL",
+  "library.add.importAs": "导入为",
+  "library.add.audioOnlyHint": "仅支持音频导入",
+  "library.add.videoOnlyHint": "仅支持视频导入",
+  "library.add.onlineAudioDone": "已添加 {{value1}} 个在线音频"
 }
