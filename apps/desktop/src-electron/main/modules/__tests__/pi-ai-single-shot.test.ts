@@ -4,7 +4,7 @@ import PiAiRuntimeModule from "../pi-ai-runtime";
 import { createProviderRegistry } from "../pi-ai-runtime-core";
 import { executeSingleShot } from "../pi-ai-single-shot";
 import type { UsageRecordInput } from "../model-usage/recorder";
-import type { PiSingleShotRequest, LLMProviderSetting } from "@/types/pi-llm";
+import type { PiSingleShotOutcome, PiSingleShotRequest, LLMProviderSetting } from "@/types/pi-llm";
 
 const ipc = vi.hoisted(() => ({ handlers: new Map<string, unknown>(), snapshot: vi.fn() }));
 vi.mock("electron", () => ({
@@ -143,7 +143,7 @@ it("流内错误返回失败并只记一次审计，保留服务商原因", asyn
   expect(records[0].errorMessage).toContain("MissingSessionID");
 });
 
-it.each([false, true])("首次 provider 同步期间的单发可等待配置并保留取消：%s", async cancelled => {
+it.each([false, true])("首次同步期间等待配置，IPC 返回最终消息或取消结果：%s", async cancelled => {
   const { request, requests, setting } = await setup();
   let ready: ((setting: { llmProviders: LLMProviderSetting[] }) => void) | undefined;
   const snapshot = new Promise<{ llmProviders: LLMProviderSetting[] }>(resolve => {
@@ -154,7 +154,7 @@ it.each([false, true])("首次 provider 同步期间的单发可等待配置并�
   const handler = ipc.handlers.get("pi-ai:single-shot") as (
     event: { sender: { isDestroyed(): boolean; send(): void } },
     request: PiSingleShotRequest
-  ) => Promise<{ ok: boolean; aborted?: boolean }>;
+  ) => Promise<PiSingleShotOutcome>;
   const pending = handler({ sender: { isDestroyed: () => false, send: () => undefined } }, request);
   expect(requests).toHaveLength(0);
   if (cancelled) {
@@ -165,6 +165,16 @@ it.each([false, true])("首次 provider 同步期间的单发可等待配置并�
     await cancel(null, { requestId: request.requestId });
   }
   ready?.({ llmProviders: [setting] });
-  expect(await pending).toMatchObject({ ok: !cancelled, aborted: cancelled });
+  const result = await pending;
+  expect(result).toMatchObject({ ok: !cancelled, aborted: cancelled });
+  if (cancelled) {
+    expect(result.message).toBeNull();
+  } else {
+    expect(result.message).toMatchObject({
+      stopReason: "stop",
+      content: [{ type: "text", text: "生成完成" }],
+      usage: { totalTokens: 12 },
+    });
+  }
   expect(requests).toHaveLength(cancelled ? 0 : 1);
 });

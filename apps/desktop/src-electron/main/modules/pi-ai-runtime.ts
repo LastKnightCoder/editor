@@ -146,12 +146,12 @@ class PiAiRuntimeModule {
     PiAiRuntimeModule.activeShots.set(request.requestId, abortController);
     try {
       await PiAiRuntimeModule.initialSync;
-      if (abortController.signal.aborted) return { ok: false, aborted: true };
+      if (abortController.signal.aborted) return { ok: false, aborted: true, message: null };
       const outcome = await PiAiRuntimeModule.stream(request, abortController.signal, event => {
         if (!sender.isDestroyed())
           sender.send("pi-ai-stream-event", { requestId: request.requestId, ...event });
       });
-      return { ok: outcome.ok, aborted: outcome.aborted, error: outcome.error };
+      return outcome;
     } finally {
       PiAiRuntimeModule.activeShots.delete(request.requestId);
     }

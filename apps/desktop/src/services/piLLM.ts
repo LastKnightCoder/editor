@@ -1,7 +1,7 @@
 /**
  * pi 单发的渲染端高层封装（业务单发统一入口）。
  * 直接消费 pi 原生事件语义：每个事件带 partial 全量快照，text_delta/thinking_delta 带本次增量，
- * done 携带权威最终消息——不做旧回调契约（onUpdate 双参数等）的桥接转换。
+ * 流事件用于过程更新，最终消息以 IPC 返回值为准。
  */
 import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi-ai";
 import { piAiCancel, piAiSingleShot, type PiSingleShotOptions } from "@/commands/piAi";
@@ -35,7 +35,7 @@ export interface PiChatResult {
   text: string;
   /** 最终思考（thinking 块按序拼接） */
   reasoning: string;
-  /** pi 原生最终消息（done 事件携带；中止或失败时为 null，用快照兜底拼出 text/reasoning） */
+  /** pi 原生最终消息（IPC 返回；中止或失败时为 null，用快照兜底拼出 text/reasoning） */
   message: AssistantMessage | null;
 }
 
@@ -138,7 +138,6 @@ export function piStreamChat(
   let cancelled = false;
 
   const result = (async (): Promise<PiChatResult> => {
-    let finalMessage: AssistantMessage | null = null;
     let lastSnapshot: AssistantMessage | null = null;
     let streamError: string | null = null;
     let streamAborted = false;
@@ -155,7 +154,8 @@ export function piStreamChat(
       const outcome = await piAiSingleShot(
         request,
         event => {
-          if (event.type === "done") finalMessage = event.message;
+          if (settled) return;
+          if (event.type === "done") lastSnapshot = event.message;
           if (event.type === "error") {
             streamAborted = event.reason === "aborted";
             streamError = event.error.errorMessage ?? "模型请求失败";
@@ -168,6 +168,7 @@ export function piStreamChat(
       );
       settled = true;
       const aborted = cancelled || streamAborted || outcome.aborted === true;
+      const finalMessage = aborted ? null : outcome.message;
       const message = finalMessage ?? lastSnapshot;
       if (streamError && !aborted) {
         reportFailure(streamError);
@@ -222,7 +223,8 @@ export function piStreamText(
   options: PiChatOptions,
   onText: (snapshot: { text: string; reasoning: string }) => void
 ): PiChatHandle {
-  return piStreamChat(options, event => {
+  let lastSnapshot: { text: string; reasoning: string } | undefined;
+  const handle = piStreamChat(options, event => {
     if (
       event.type === "text_delta" ||
       event.type === "text_end" ||
@@ -239,9 +241,23 @@ export function piStreamText(
             : "partial" in event
               ? event.partial
               : null;
-      onText({ text: piTextOf(snapshot), reasoning: piThinkingOf(snapshot) });
+      lastSnapshot = { text: piTextOf(snapshot), reasoning: piThinkingOf(snapshot) };
+      onText(lastSnapshot);
     }
   });
+  return {
+    ...handle,
+    result: handle.result.then(result => {
+      if (
+        result.ok &&
+        !result.aborted &&
+        (result.text !== lastSnapshot?.text || result.reasoning !== lastSnapshot?.reasoning)
+      ) {
+        onText({ text: result.text, reasoning: result.reasoning });
+      }
+      return result;
+    }),
+  };
 }
 
 /** 非流式单发便捷封装 */

@@ -1,6 +1,12 @@
 /** pi 单发封装（services/piLLM）契约：pi 原生事件直通（partial 全量快照/delta 增量），result 汇总最终消息 */
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import type { AssistantMessageEvent } from "@earendil-works/pi-ai";
+import {
+  fauxAssistantMessage,
+  fauxText,
+  fauxThinking,
+  type AssistantMessage,
+  type AssistantMessageEvent,
+} from "@earendil-works/pi-ai";
 import type { Role } from "@/constants";
 import type { RequestMessage } from "@/types";
 import type { LLMModelSetting, LLMProviderSetting } from "@/types/pi-llm";
@@ -48,8 +54,13 @@ const partialOf = (text: string, thinking = "") =>
 const emitAndResolve = (events: unknown[], ok = true) =>
   singleShotMock.mockImplementationOnce(
     async (_options: unknown, onEvent?: (e: AssistantMessageEvent) => void) => {
-      for (const event of events) onEvent?.(event as AssistantMessageEvent);
-      return { ok };
+      let message: AssistantMessage | null = null;
+      for (const raw of events) {
+        const event = raw as AssistantMessageEvent;
+        if (event.type === "done") message = event.message;
+        onEvent?.(event);
+      }
+      return { ok, message };
     }
   );
 
@@ -82,6 +93,45 @@ describe("pi 系统消息兼容", () => {
 });
 
 describe("piStreamChat", () => {
+  // Electron 的 invoke 回包可能早于独立通道上的 done，闪卡评判曾因此误报结果不完整。
+  it.each(["stop", "length"] as const)(
+    "done 晚到时从 IPC 结果结算正文和推理，保留结束原因 %s 并忽略迟到事件",
+    async stopReason => {
+      const message = fauxAssistantMessage([fauxThinking("完整推理"), fauxText("完整正文")], {
+        stopReason,
+      });
+      const partial: AssistantMessageEvent = {
+        type: "text_delta",
+        contentIndex: 0,
+        delta: "部分",
+        partial: fauxAssistantMessage("部分", { stopReason: "pending" }),
+      };
+      let deliver: ((event: AssistantMessageEvent) => void) | undefined;
+      singleShotMock.mockImplementationOnce(
+        async (_options: unknown, onEvent?: (event: AssistantMessageEvent) => void) => {
+          deliver = onEvent;
+          onEvent?.(partial);
+          return { ok: true, aborted: false, message };
+        }
+      );
+      const observed: AssistantMessageEvent[] = [];
+      const result = await piStreamChat({ provider, model, messages }, event =>
+        observed.push(event)
+      ).result;
+
+      expect(result).toMatchObject({
+        ok: true,
+        aborted: false,
+        text: "完整正文",
+        reasoning: "完整推理",
+        message: { stopReason },
+      });
+      deliver?.({ type: "done", reason: stopReason, message });
+      deliver?.(partial);
+      expect(observed).toEqual([partial]);
+    }
+  );
+
   it("onEvent 收到 pi 原生事件（partial 全量快照）；result 汇总最终正文与消息", async () => {
     emitAndResolve([
       { type: "start" },
@@ -189,7 +239,7 @@ describe("piStreamChat", () => {
       async (_options: unknown, onEvent?: (e: AssistantMessageEvent) => void) => {
         onEvent?.({ type: "text_delta", delta: "x", partial: partialOf("x") } as any);
         await pending;
-        return { ok: true };
+        return { ok: true, message: fauxAssistantMessage("已完成") };
       }
     );
     const handle = piStreamChat({ provider, model, messages });
@@ -198,10 +248,42 @@ describe("piStreamChat", () => {
     const result = await handle.result;
     expect(cancelMock).toHaveBeenCalledWith(expect.any(String));
     expect(result.aborted).toBe(true);
+    expect(result.message).toBeNull();
+    expect(result.text).toBe("x");
   });
 });
 
 describe("piStreamText", () => {
+  it.each([false, true])(
+    "done 尚未送达时，在结果结算前补齐最终文本快照，已有部分事件：%s",
+    async hasPartial => {
+      singleShotMock.mockImplementationOnce(
+        async (_options: unknown, onEvent?: (event: AssistantMessageEvent) => void) => {
+          if (hasPartial) {
+            onEvent?.({
+              type: "text_delta",
+              contentIndex: 0,
+              delta: "部分",
+              partial: fauxAssistantMessage("部分", { stopReason: "pending" }),
+            });
+          }
+          return {
+            ok: true,
+            message: fauxAssistantMessage([fauxThinking("完整推理"), fauxText("完整正文")]),
+          };
+        }
+      );
+      const snapshots: Array<{ text: string; reasoning: string }> = [];
+      await piStreamText({ provider, model, messages }, snapshot => snapshots.push(snapshot))
+        .result;
+
+      expect(snapshots).toEqual([
+        ...(hasPartial ? [{ text: "部分", reasoning: "" }] : []),
+        { text: "完整正文", reasoning: "完整推理" },
+      ]);
+    }
+  );
+
   it("文本快照流在内容变化时回调全量（partial 语义）", async () => {
     emitAndResolve([
       { type: "thinking_delta", delta: "思", partial: partialOf("", "思") },

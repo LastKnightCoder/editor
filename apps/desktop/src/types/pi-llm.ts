@@ -37,6 +37,7 @@ export interface PiSingleShotRequest {
 export interface PiSingleShotOutcome {
   ok: boolean;
   aborted?: boolean;
-  message?: import("@earendil-works/pi-ai").AssistantMessage;
+  /** 最终消息随 invoke 返回，完成态不依赖流事件与回包的到达顺序。 */
+  message: import("@earendil-works/pi-ai").AssistantMessage | null;
   error?: string;
 }
