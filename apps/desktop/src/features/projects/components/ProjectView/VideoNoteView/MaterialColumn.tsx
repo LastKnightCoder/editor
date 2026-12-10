@@ -27,7 +27,7 @@ interface MaterialColumnProps {
   /** 视频元素挂载 / 卸载（笔记的时间戳、截帧扩展经它控制播放） */
   onVideoElement: (element: HTMLVideoElement | null) => void;
   onQuote: ComponentProps<typeof TranscriptColumn>["onQuote"];
-  onAsk: (text: string, segment: TranscriptSegment) => void;
+  onAsk?: (text: string, segment: TranscriptSegment) => void;
   onPickSubtitle?: () => void;
   /** 区分了说话人时：名字行与「改归说话人」 */
   speakers?: ComponentProps<typeof TranscriptColumn>["speakers"];

@@ -12,7 +12,6 @@ import { useLocalStorageState, useSize } from "ahooks";
 import {
   BookText,
   ListTree,
-  MessageCircle,
   MoreHorizontal,
   RefreshCw,
   Subtitles,
@@ -21,7 +20,7 @@ import {
   Video,
   Zap,
 } from "lucide-react";
-import { ConfirmDialog, IconButton, Loading, Menu, Tooltip, cn, toast } from "@tau/ui";
+import { ConfirmDialog, Loading, Menu, cn, toast } from "@tau/ui";
 import { ResizableAndHideableSidebar as ResizeableAndHideableSidebar } from "@tau/ui";
 import type { VideoMarker } from "@tau/shared";
 import { StageHeader } from "@/components/StageHeader";
@@ -38,7 +37,7 @@ import { useMediaNoteEntry } from "@/components/MediaNote/libraryQueries";
 import { useMediaPlaybackTracking } from "@/components/MediaNote/useMediaPlaybackTracking";
 import type { TranscriptSegment, VideoNote } from "@/types";
 import { useVideoProviderName } from "@/hooks/useVideoProviders";
-import { useShellStore } from "@/app/shellStore";
+import { useFeatureEnabled } from "@/app/featureQueries";
 import {
   openChatSessionInDock,
   openChatWithQuote,
@@ -183,7 +182,7 @@ const VideoNoteView = ({
   const [watchWidth, setWatchWidth] = useLocalStorageState<number | undefined>(
     "video-note-watch-width"
   );
-  const chatOpen = useShellStore(s => s.assistView === "chat");
+  const chatEnabled = useFeatureEnabled("chat");
   useEffect(() => {
     if (
       embedded ||
@@ -205,8 +204,6 @@ const VideoNoteView = ({
     watchMax,
     Math.max(WATCH_MIN, watchWidth ?? Math.round(rootWidth * 0.56))
   );
-
-  const toggleChat = useCallback(() => useShellStore.getState().toggleAssist(), []);
 
   // 条目区放不下两栏：临时收起项目文档树（按「收起后能否放下」判断，避免来回切换）
   const setTreeAutoCollapse = useProjectTreeStore(s => s.setAutoCollapse);
@@ -517,9 +514,6 @@ const VideoNoteView = ({
     else if (key === "speakers") void speakerState.identify();
   };
 
-  const toggleClass = (on: boolean) =>
-    cn(on && "bg-selected text-accent-text enabled:hover:bg-selected");
-
   const meta = [
     videoNote.metaInfo.type === "local"
       ? t("source.local")
@@ -545,20 +539,6 @@ const VideoNoteView = ({
           actions={
             <>
               {headerExtra}
-              <Tooltip
-                content={chatOpen ? t("chat.collapseShortcut") : t("chat.expandShortcut")}
-                placement="bottom"
-              >
-                <IconButton
-                  aria-label={chatOpen ? t("chat.collapse") : t("chat.expand")}
-                  aria-pressed={!!chatOpen}
-                  onClick={toggleChat}
-                  className={toggleClass(!!chatOpen)}
-                >
-                  <MessageCircle className="size-4" strokeWidth={1.75} />
-                </IconButton>
-              </Tooltip>
-              {/* trigger 用原生 button + title：Menu.trigger 需单一透传元素，Tooltip 包裹会吞注入 */}
               <Menu
                 align="end"
                 trigger={
@@ -600,7 +580,7 @@ const VideoNoteView = ({
             quotedIndexes={quotedIndexes}
             onVideoElement={handleVideoElement}
             onQuote={handleQuote}
-            onAsk={handleAsk}
+            onAsk={chatEnabled ? handleAsk : undefined}
             onPickSubtitle={openSubtitlePicker}
             {...speakerState.columnProps}
           />
