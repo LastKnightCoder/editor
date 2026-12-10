@@ -28,6 +28,7 @@ import { useAnimatedProjectTreeRows } from "./useAnimatedProjectTreeRows";
 import { useProjectTreeRowItems } from "./useProjectTreeRowItems";
 import { projectNodeSelectionKey } from "./projectBatchModel";
 import { useProjectsI18n } from "@/features/projects/i18n";
+import { projectTagNodeIds } from "./projectTags";
 
 export interface ProjectTreeSelection {
   selecting: boolean;
@@ -42,6 +43,7 @@ interface ProjectTreeRowsProps {
   projectId: number;
   databaseName: string;
   treeData: ProjectTreeData;
+  tagFilter?: string | null;
   activeItemId?: number;
   activeAncestorIds?: ReadonlySet<number>;
   whiteboards: Whiteboard[];
@@ -58,6 +60,7 @@ export const ProjectTreeRows = memo(function ProjectTreeRows({
   projectId,
   databaseName,
   treeData,
+  tagFilter = null,
   activeItemId,
   activeAncestorIds,
   whiteboards,
@@ -71,6 +74,29 @@ export const ProjectTreeRows = memo(function ProjectTreeRows({
 }: ProjectTreeRowsProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const { t } = useProjectsI18n();
+  const includedNodeIds = useMemo(
+    () => (tagFilter === null ? undefined : projectTagNodeIds(treeData, tagFilter)),
+    [treeData, tagFilter]
+  );
+  const [filterExpansion, setFilterExpansion] = useState({
+    tag: tagFilter,
+    collapsed: new Set<string>(),
+  });
+  const filteredCollapsed = useMemo(
+    () => (filterExpansion.tag === tagFilter ? filterExpansion.collapsed : new Set<string>()),
+    [filterExpansion, tagFilter]
+  );
+  useEffect(() => {
+    setFilterExpansion({ tag: tagFilter, collapsed: new Set() });
+  }, [tagFilter]);
+  const setFilteredOpen = useMemoizedFn((mountKey: string, open: boolean) => {
+    setFilterExpansion(current => {
+      const collapsed = new Set(current.tag === tagFilter ? current.collapsed : []);
+      if (open) collapsed.delete(mountKey);
+      else collapsed.add(mountKey);
+      return { tag: tagFilter, collapsed };
+    });
+  });
   const branchKeys = useMemo(
     () =>
       [...treeData.itemMap.values()]
@@ -92,6 +118,7 @@ export const ProjectTreeRows = memo(function ProjectTreeRows({
       visibleProjectTreeRows(
         treeData,
         node => {
+          if (includedNodeIds) return !filteredCollapsed.has(node.mountKey);
           if (!persisted.current.values.has(node.item.id))
             persisted.current.values.set(
               node.item.id,
@@ -103,9 +130,10 @@ export const ProjectTreeRows = memo(function ProjectTreeRows({
             node.path.length === 1
           );
         },
-        id => Boolean(review?.marksUnder(id).length)
+        id => Boolean(review?.marksUnder(id).length),
+        includedNodeIds
       ),
-    [treeData, expandedBranches, databaseName, review]
+    [treeData, expandedBranches, databaseName, review, includedNodeIds, filteredCollapsed]
   );
   const elements = useRef(new Map<string, HTMLElement>());
   const animation = useAnimatedProjectTreeRows(desired, elements, viewport);
@@ -207,6 +235,9 @@ export const ProjectTreeRows = memo(function ProjectTreeRows({
           {t("tree.loadFailed")} · {t("tree.retry")}
         </button>
       ) : null}
+      {tagFilter !== null && desired.length === 0 && !metadataError && (
+        <p className="text-tau-meta text-ink-3 px-2 py-4">{t("tagFilter.noDocuments")}</p>
+      )}
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualRows.map(virtualRow => {
           const row = rows[virtualRow.index];
@@ -284,6 +315,17 @@ export const ProjectTreeRows = memo(function ProjectTreeRows({
                         isRoot={node.isRoot}
                         path={node.path}
                         parentChildren={node.parentChildren}
+                        expanded={
+                          includedNodeIds ? !filteredCollapsed.has(node.mountKey) : undefined
+                        }
+                        hasVisibleChildren={
+                          includedNodeIds
+                            ? node.children.some(child => includedNodeIds.has(child.nodeId))
+                            : undefined
+                        }
+                        onExpandedChange={
+                          includedNodeIds ? open => setFilteredOpen(node.mountKey, open) : undefined
+                        }
                         isActive={node.item.id === activeItemId}
                         onProjectItemChange={onProjectItemChange}
                         onOpenItem={onOpenItem}

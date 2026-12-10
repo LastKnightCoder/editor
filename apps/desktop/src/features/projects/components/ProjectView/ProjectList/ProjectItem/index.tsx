@@ -166,6 +166,9 @@ interface IProjectItemProps {
   isRoot?: boolean;
   path: number[];
   parentChildren: number[];
+  expanded?: boolean;
+  hasVisibleChildren?: boolean;
+  onExpandedChange?: (open: boolean) => void;
   whiteboards: Whiteboard[];
   refreshProject?: () => void;
   selecting?: boolean;
@@ -194,6 +197,9 @@ const ProjectItem = memo((props: IProjectItemProps) => {
     parentProjectItemId,
     path,
     parentChildren,
+    expanded,
+    hasVisibleChildren,
+    onExpandedChange,
     whiteboards,
     refreshProject,
     selectionKey,
@@ -233,7 +239,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   );
   const setOpen = useProjectTreeExpandedStore(state => state.setOpen);
   const folderOpen =
-    storedOpen ?? readPersistedOpen(databaseName, projectItemId) ?? path.length === 1;
+    expanded ?? storedOpen ?? readPersistedOpen(databaseName, projectItemId) ?? path.length === 1;
 
   const { modalStates, openModal, closeModal } = useProjectItemModalStates();
   const { createWebLinkRecord, handleSelectWebviewFile } = useWebLinkHandlers({
@@ -728,7 +734,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   if (!projectItem) return null;
 
   const depth = path.length - 1;
-  const hasChildren = projectItem.children.length > 0;
+  const hasChildren = hasVisibleChildren ?? projectItem.children.length > 0;
   const leafIconClass = classnames("size-4", isActive ? "text-accent-text" : "text-ink-3");
   const titleToneClass = isActive
     ? "text-accent-text font-semibold"
@@ -848,7 +854,8 @@ const ProjectItem = memo((props: IProjectItemProps) => {
                 onClick={e => {
                   e.preventDefault();
                   e.stopPropagation();
-                  setOpen(databaseName, projectItemId, !folderOpen);
+                  if (onExpandedChange) onExpandedChange(!folderOpen);
+                  else setOpen(databaseName, projectItemId, !folderOpen);
                 }}
               >
                 <ChevronRight

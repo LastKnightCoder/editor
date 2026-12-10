@@ -3,6 +3,7 @@ import { EProjectItemType, type Project, type ProjectItem } from "@/types";
 import { buildProjectTreeData } from "@/utils/projectTree";
 import { visibleProjectTreeRows, retainPinnedProjectTreeRows } from "../visibleProjectTree";
 import { preparedProjectTreeItem, projectTreeItem } from "../projectTreeItem";
+import { countProjectTags, projectTagNodeIds } from "../projectTags";
 
 const project: Project = {
   id: 7,
@@ -37,6 +38,74 @@ const tree = () =>
   );
 
 describe("可见项目目录", () => {
+  it("标签候选按可达文档去重，多处挂载与重复标签不重复计数", () => {
+    const data = buildProjectTreeData(
+      project,
+      new Map([
+        [1, { ...item(1, [3]), tags: ["阅读"], updateTime: 2 }],
+        [2, item(2, [3])],
+        [3, { ...item(3, []), tags: ["阅读", "阅读", "图画书"], updateTime: 5 }],
+        [99, { ...item(99, []), tags: ["其他项目"], updateTime: 9 }],
+      ])
+    );
+    expect(countProjectTags(data)).toEqual([
+      { tag: "阅读", count: 2, lastUsedAt: 5 },
+      { tag: "图画书", count: 1, lastUsedAt: 5 },
+    ]);
+  });
+
+  it("筛选深层标签保留所有挂载的父链，隐藏无关兄弟且保留原始操作位置", () => {
+    const data = buildProjectTreeData(
+      project,
+      new Map([
+        [1, item(1, [4, 3])],
+        [2, item(2, [3])],
+        [3, item(3, [5])],
+        [4, item(4, [])],
+        [5, { ...item(5, []), tags: ["图画书"] }],
+      ])
+    );
+    const rows = visibleProjectTreeRows(
+      data,
+      () => true,
+      undefined,
+      projectTagNodeIds(data, "图画书")
+    );
+    expect(rows.map(row => [row.node.item.id, row.ancestors])).toEqual([
+      [1, []],
+      [3, [1]],
+      [5, [1, 3]],
+      [2, []],
+      [3, [2]],
+      [5, [2, 3]],
+    ]);
+    const shared = rows.find(row => row.node.item.id === 3);
+    if (!shared) throw new Error("缺少命中的挂载路径");
+    expect(shared.node).toBe(data.itemNodeMap.get(3)?.[0]);
+    expect(shared.node.path).toEqual([0, 1]);
+    expect(shared.node.parentChildren).toEqual([4, 3]);
+  });
+
+  it("父文档命中不带出无标签子树，标签按完整名称匹配", () => {
+    const data = buildProjectTreeData(
+      project,
+      new Map([
+        [1, { ...item(1, [3]), tags: ["阅读"] }],
+        [2, { ...item(2, []), tags: ["阅读/图画书"] }],
+        [3, item(3, [])],
+      ])
+    );
+    expect(
+      visibleProjectTreeRows(data, () => true, undefined, projectTagNodeIds(data, "阅读")).map(
+        row => row.node.item.id
+      )
+    ).toEqual([1]);
+    expect(
+      visibleProjectTreeRows(data, () => true, undefined, projectTagNodeIds(data, "未使用"))
+    ).toEqual([]);
+    expect(visibleProjectTreeRows(data, () => false).map(row => row.node.item.id)).toEqual([1, 2]);
+  });
+
   it("折叠只移除该挂载路径的后代，其他挂载位置继续可见", () => {
     const rows = visibleProjectTreeRows(tree(), node => node.item.id === 2);
     expect(rows.map(row => row.node.item.id)).toEqual([1, 2, 3]);

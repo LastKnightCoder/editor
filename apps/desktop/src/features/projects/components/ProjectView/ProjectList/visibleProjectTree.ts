@@ -10,11 +10,13 @@ export interface VisibleProjectTreeRow {
 export function visibleProjectTreeRows(
   tree: ProjectTreeData,
   isOpen: (node: ProjectTreeNode) => boolean,
-  hasReview: (itemId: number) => boolean = () => false
+  hasReview: (itemId: number) => boolean = () => false,
+  includedNodeIds?: ReadonlySet<string>
 ): VisibleProjectTreeRow[] {
   const rows: VisibleProjectTreeRow[] = [];
   const visit = (nodes: readonly ProjectTreeNode[], ancestors: readonly number[]) => {
     for (const node of nodes) {
+      if (includedNodeIds && !includedNodeIds.has(node.nodeId)) continue;
       rows.push({ key: node.mountKey, node, kind: "item", ancestors });
       if (isOpen(node)) visit(node.children, [...ancestors, node.item.id]);
       if (hasReview(node.item.id)) {

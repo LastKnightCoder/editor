@@ -83,6 +83,77 @@ afterEach(() => {
 });
 
 describe("useProjectTreeData（react-query 收编）", () => {
+  it("首次目录读取未完成时，标签候选等待相同请求而不返回空列表", async () => {
+    let finish: (items: ProjectItem[]) => void = () => undefined;
+    vi.mocked(getProjectTree).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        })
+    );
+    const { render, read, teardown } = setup();
+    render(project);
+    let suggestions: ReturnType<TreeDataHook["loadTagSuggestions"]>;
+    act(() => {
+      suggestions = read().loadTagSuggestions();
+    });
+    await act(async () => {
+      finish([makeItem(1, [11]), { ...makeItem(11), tags: ["图画书"] }]);
+      expect(await suggestions).toEqual([{ tag: "图画书", count: 1, lastUsedAt: 1 }]);
+    });
+    expect(getProjectTree).toHaveBeenCalledTimes(1);
+    teardown();
+  });
+
+  it("已保存的新标签立即进入候选，清空后从候选移除且无需重新查询", async () => {
+    // 项目曾漏接候选数据源；候选必须读取写入通知后的缓存，而非打开页面时的旧快照。
+    const { render, read, teardown } = setup();
+    render(project);
+    await waitForCondition(() => read().treeData.itemMap.size === 2);
+    const publisher = defaultProjectItemEventBus.createEditor();
+    await act(async () => {
+      publisher.publishProjectItemEvent("project-item:updated", {
+        ...makeItem(11),
+        tags: ["图画书"],
+        updateTime: 2,
+      });
+      expect(await read().loadTagSuggestions()).toEqual([
+        { tag: "图画书", count: 1, lastUsedAt: 2 },
+      ]);
+    });
+    await waitForCondition(() => read().tagCounts.some(item => item.tag === "图画书"));
+    await act(async () => {
+      publisher.publishProjectItemEvent("project-item:updated", {
+        ...makeItem(11),
+        tags: [],
+        updateTime: 3,
+      });
+      expect(await read().loadTagSuggestions()).toEqual([]);
+    });
+    expect(getProjectTree).toHaveBeenCalledTimes(1);
+    teardown();
+  });
+
+  it("切换项目后候选只来自新项目，不复用旧项目的标签", async () => {
+    const { render, read, teardown } = setup();
+    vi.mocked(getProjectTree).mockResolvedValueOnce([
+      { ...makeItem(1, [11]), tags: ["旧项目"] },
+      makeItem(11),
+    ]);
+    render(project);
+    await waitForCondition(() => read().tagCounts.some(item => item.tag === "旧项目"));
+    vi.mocked(getProjectTree).mockResolvedValueOnce([
+      { ...makeItem(20), projects: [8], tags: ["新项目"] },
+    ]);
+    render({ ...project, id: 8, children: [20] });
+    await act(async () => {
+      expect(await read().loadTagSuggestions()).toEqual([
+        { tag: "新项目", count: 1, lastUsedAt: 1 },
+      ]);
+    });
+    teardown();
+  });
+
   it("初次加载按 children 构建 itemMap 与节点树", async () => {
     const { render, read, teardown } = setup();
     render(project);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { createContext, useContext, useEffect, useMemo } from "react";
 import { useCreation, useMemoizedFn } from "ahooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Project, ProjectItem, ProjectTreeItem } from "@/types";
@@ -10,6 +10,7 @@ import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
 import useSettingStore from "@/stores/useSettingStore";
 import { databaseQueryKey } from "@/services/command-context";
 import { projectTreeItem, sameProjectTreeItem } from "./projectTreeItem";
+import { countProjectTags } from "./projectTags";
 
 const EMPTY_ITEM_MAP = new Map<number, ProjectTreeItem>();
 const treeCommands = { getProjectTree };
@@ -43,8 +44,9 @@ export const useProjectTreeData = (project: Project | null) => {
     () => ({ data: undefined as Map<number, ProjectTreeItem> | undefined }),
     [projectId, database, connectionId]
   );
+  const queryKey = databaseQueryKey([...prefix, childrenKey], connectionId);
   const query = useQuery({
-    queryKey: databaseQueryKey([...prefix, childrenKey], connectionId),
+    queryKey,
     queryFn: async () => {
       pending.clear();
       const items = await commands.getProjectTree(projectId!);
@@ -149,6 +151,15 @@ export const useProjectTreeData = (project: Project | null) => {
     if (!project) return EMPTY_TREE_DATA;
     return buildProjectTreeData(project, itemMap);
   }, [project, itemMap]);
+  const tagCounts = useMemo(() => countProjectTags(treeData), [treeData]);
+  const loadTagSuggestions = useMemoizedFn(async () => {
+    if (!project) return [];
+    const items =
+      queryClient.getQueryData<Map<number, ProjectTreeItem>>(queryKey) ??
+      (await query.refetch({ throwOnError: true })).data;
+    if (!items) throw new Error("项目目录尚未加载");
+    return countProjectTags(buildProjectTreeData(project, items));
+  });
 
   return {
     loading: projectId != null && query.isPending,
@@ -156,5 +167,15 @@ export const useProjectTreeData = (project: Project | null) => {
     reload,
     updateItem,
     error: query.error,
+    tagCounts,
+    loadTagSuggestions,
   };
 };
+
+export const ProjectTreeContext = createContext<ReturnType<typeof useProjectTreeData> | null>(null);
+
+export function useProjectTree() {
+  const tree = useContext(ProjectTreeContext);
+  if (!tree) throw new Error("ProjectTreeContext is required");
+  return tree;
+}

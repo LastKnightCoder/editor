@@ -12,6 +12,7 @@ import { usePage } from "@/page/PageProvider";
 import { useDatabaseChangeEffect } from "@/hooks/useDatabaseChangeEffect";
 import { ProjectReviewContext } from "../../review/ProjectReviewContext";
 import { useProjectReview } from "../../review/useProjectReview";
+import { ProjectTreeContext, useProjectTreeData } from "./ProjectList/useProjectTreeData";
 
 interface ProjectViewProps {
   projectId: number;
@@ -40,6 +41,7 @@ const ProjectView = ({ projectId, itemId, openReview = false }: ProjectViewProps
 
   const queryClient = useQueryClient();
   const { project, loading } = useProjectDetail(projectId);
+  const tree = useProjectTreeData(project);
   const review = useProjectReview({
     projectId,
     projectTitle: project?.title ?? "",
@@ -102,28 +104,30 @@ const ProjectView = ({ projectId, itemId, openReview = false }: ProjectViewProps
         clearDocumentAction,
       }}
     >
-      <ProjectItemActionsProvider>
-        <div className="h-full px-4 pt-1 pb-4">
-          <div
-            ref={containerRef}
-            className="tau-sheet bg-surface shadow-card rounded-tau-lg relative flex h-full overflow-hidden"
-          >
-            <ProjectReviewContext.Provider value={review.tree}>
-              <div className="h-full overflow-hidden">
-                <ProjectList />
-              </div>
-            </ProjectReviewContext.Provider>
+      <ProjectTreeContext.Provider value={tree}>
+        <ProjectItemActionsProvider>
+          <div className="h-full px-4 pt-1 pb-4">
+            <div
+              ref={containerRef}
+              className="tau-sheet bg-surface shadow-card rounded-tau-lg relative flex h-full overflow-hidden"
+            >
+              <ProjectReviewContext.Provider value={review.tree}>
+                <div className="h-full overflow-hidden">
+                  <ProjectList />
+                </div>
+              </ProjectReviewContext.Provider>
 
-            <div className="flex h-full flex-1 flex-col overflow-hidden">
-              {review.report}
-              <div className="w-full flex-1 overflow-hidden">
-                <EditProjectView />
+              <div className="flex h-full flex-1 flex-col overflow-hidden">
+                {review.report}
+                <div className="w-full flex-1 overflow-hidden">
+                  <EditProjectView />
+                </div>
               </div>
+              {review.popover}
             </div>
-            {review.popover}
           </div>
-        </div>
-      </ProjectItemActionsProvider>
+        </ProjectItemActionsProvider>
+      </ProjectTreeContext.Provider>
     </ProjectContext.Provider>
   );
 };

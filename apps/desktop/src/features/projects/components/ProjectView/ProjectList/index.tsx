@@ -70,7 +70,8 @@ import { getDatabaseConnection } from "@/services/command-context";
 import type { MediaNoteEntry } from "@/types/media-note";
 import { useCreatePdfRecord } from "@/features/pdfs/queries";
 import ProjectMindMapView from "./ProjectMindMapView";
-import { useProjectTreeData } from "./useProjectTreeData";
+import { useProjectTree } from "./useProjectTreeData";
+import { ActiveProjectTagFilter, ProjectTagFilter } from "./ProjectTagFilter";
 import { useProjectTreeReveal } from "./useProjectTreeReveal";
 import { useProjectContext } from "../ProjectContext";
 import { usePage } from "@/page/PageProvider";
@@ -104,6 +105,7 @@ const Project = () => {
   const { whiteboards } = useProjectRefWhiteboards();
   const createPdf = useCreatePdfRecord();
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [linkDialogParentId, setLinkDialogParentId] = useState<number | null>(null);
   const [addingParentProjectItemId, setAddingParentProjectItemId] = useState<number | undefined>(
     undefined
@@ -150,7 +152,8 @@ const Project = () => {
     error: treeError,
     reload: reloadProjectTree,
     updateItem,
-  } = useProjectTreeData(project);
+    tagCounts,
+  } = useProjectTree();
   const openItem = useMemoizedFn((itemId: number) => {
     navigator.push("project-detail", { id: Number(id), itemId });
   });
@@ -166,7 +169,17 @@ const Project = () => {
     () => [...new Set([...treeData.nodeMap.values()].map(projectNodeSelectionKey))],
     [treeData]
   );
-  const rootSelectionKeys = useMemo(() => treeData.nodes.map(projectNodeSelectionKey), [treeData]);
+  const rootSelectionKeys = useMemo(
+    () => [
+      ...new Set(
+        (tagFilter === null
+          ? treeData.nodes
+          : [...treeData.nodeMap.values()].filter(node => node.item.tags?.includes(tagFilter))
+        ).map(projectNodeSelectionKey)
+      ),
+    ],
+    [treeData, tagFilter]
+  );
   const batchSelection = useBatchSelection(selectionKeys, {
     scopeKey: `${databaseName}:${batchConnectionId}:${id}`,
     shortcutsEnabled: sidebarView === "tree" && !hideSidebar,
@@ -180,6 +193,10 @@ const Project = () => {
     toggleMode: toggleTreeSelectMode,
     toggleAll: handleToggleAllTree,
   } = batchSelection;
+  const handleTagFilterChange = useMemoizedFn((tag: string | null) => {
+    clearSelection();
+    setTagFilter(tag);
+  });
   const batchAnalysis = useMemo(
     () => analyzeProjectTreeSelection(treeData, Number(id), batchSelection.selected),
     [treeData, id, batchSelection.selected]
@@ -727,6 +744,16 @@ const Project = () => {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {sidebarView === "tree" && (
+                <ProjectTagFilter
+                  tags={tagCounts}
+                  selected={tagFilter}
+                  onChange={handleTagFilterChange}
+                  loading={treeLoading}
+                  error={treeError}
+                  onRetry={() => void reloadProjectTree()}
+                />
+              )}
               {sidebarView === "tree" && project.children.length > 0 && (
                 <Tooltip content={t(selecting ? "batch.exit" : "batch.toggle")}>
                   <button
@@ -751,6 +778,7 @@ const Project = () => {
                       clearSelection();
                       toast.info(t("batch.mindmapExitToast"));
                     }
+                    if (nextView === "mindmap") handleTagFilterChange(null);
                     setSidebarView(nextView);
                   }}
                 >
@@ -773,6 +801,9 @@ const Project = () => {
               </Menu>
             </div>
           </div>
+          {sidebarView === "tree" && tagFilter !== null && (
+            <ActiveProjectTagFilter tag={tagFilter} onClear={() => handleTagFilterChange(null)} />
+          )}
           {sidebarView === "tree" && (
             <div
               className="ease-tau-out grid flex-none transition-[grid-template-rows] duration-200"
@@ -874,6 +905,7 @@ const Project = () => {
                   projectId={project.id}
                   databaseName={databaseName}
                   treeData={treeData}
+                  tagFilter={tagFilter}
                   activeItemId={itemId}
                   activeAncestorIds={revealAncestorIds}
                   onProjectItemChange={updateItem}

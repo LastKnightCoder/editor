@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useMemo, useState } fr
 import { Descendant, Range, Transforms } from "slate";
 import { ReactEditor } from "slate-react";
 import { useCreation, useMemoizedFn, useRafInterval } from "ahooks";
-import { cn, IconButton, useEdgeFade } from "@tau/ui";
+import { cn, IconButton, toast, useEdgeFade } from "@tau/ui";
 import { useProjectContext } from "../ProjectContext";
 import useEdit from "./useEdit";
 import { defaultProjectItemEventBus } from "@/utils";
@@ -14,6 +14,7 @@ import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { HistoryPanel, composeEditorMarks, useContentHistory } from "@/components/ContentHistory";
 import { History as HistoryIcon } from "lucide-react";
 import AddTag from "@/components/AddTag";
+import { useProjectTree } from "../ProjectList/useProjectTreeData";
 import ContentCollaborationControl, {
   type ContentCollaborationControlHandle,
 } from "@/components/ContentCollaborationControl";
@@ -79,6 +80,7 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   const collaborationRef = useRef<ContentCollaborationControlHandle>(null);
   const { t, locale } = useProjectsI18n();
   const { projectId, documentAction, clearDocumentAction } = useProjectContext();
+  const { loadTagSuggestions } = useProjectTree();
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const viewport = useContentViewport(scrollEl, `project-item:${projectItemId}`);
   useEdgeFade(scrollEl);
@@ -405,6 +407,16 @@ const EditProjectItem = (props: { projectItemId: number }) => {
                   </EditCardContext.Provider>
                   <AddTag
                     divided
+                    loadSuggestions={async () => {
+                      try {
+                        await saveProjectItem();
+                        return await loadTagSuggestions();
+                      } catch (error) {
+                        console.error("读取项目标签失败:", error);
+                        toast.error(t("tagFilter.loadFailed"));
+                        throw error;
+                      }
+                    }}
                     tags={projectItem.tags ?? []}
                     addTag={tag =>
                       setProjectItem(current =>
