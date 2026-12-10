@@ -91,6 +91,7 @@ export function SyncSection() {
   const remoteKnown = isReady && remoteQuery.data !== undefined;
   const remoteVersion = remoteQuery.data?.version ?? 0;
   const hasUpdate = remoteKnown && remoteVersion > localVersion;
+  const canPull = remoteKnown && remoteVersion > 0;
 
   const isAnySyncing = isDbSyncing || resourceSync.isSyncing;
 
@@ -198,7 +199,9 @@ export function SyncSection() {
       const remote = await getRemoteDatabaseVersion();
       const originVersion = remote.version;
       queryClient.setQueryData(remoteKey, remote);
-      if (localVersion < originVersion) {
+      if (originVersion === 0) {
+        toast.warning(syncTranslator.t("remote.missingHint", { name: database.active }));
+      } else if (localVersion < originVersion) {
         toast.success(syncTranslator.t("feedback.remoteVersion", { version: originVersion }));
       } else {
         toast.success(syncTranslator.t("feedback.latest"));
@@ -374,6 +377,8 @@ export function SyncSection() {
     <StatusChip tone="danger">{syncTranslator.t("error.check")}</StatusChip>
   ) : !remoteKnown ? (
     <StatusChip>{syncTranslator.t("status.unchecked")}</StatusChip>
+  ) : remoteVersion === 0 ? (
+    <StatusChip tone="warn">{syncTranslator.t("status.remoteMissing")}</StatusChip>
   ) : hasUpdate ? (
     <StatusChip tone="warn">{syncTranslator.t("status.remoteNewer")}</StatusChip>
   ) : resourceError ? (
@@ -433,6 +438,11 @@ export function SyncSection() {
                 <div role="alert" className="text-tau-meta text-danger mt-2">
                   {resourceError}
                 </div>
+              )}
+              {remoteKnown && remoteVersion === 0 && !isDbSyncing && (
+                <p className="text-tau-meta text-ink-2 mt-2">
+                  {syncTranslator.t("remote.missingHint", { name: database.active })}
+                </p>
               )}
               <SyncStats
                 items={[
@@ -592,6 +602,21 @@ export function SyncSection() {
                     >
                       {syncTranslator.t("action.uploadCloud")}
                     </Button>
+                    {canPull && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={Download}
+                        loading={syncDirection === "download"}
+                        loadingText={syncTranslator.t("progress.downloadPercent", {
+                          percent: Math.floor(syncPercent),
+                        })}
+                        disabled={!isReady || isAnySyncing}
+                        onClick={() => setDownloadConfirmOpen(true)}
+                      >
+                        {syncTranslator.t("action.pull")}
+                      </Button>
+                    )}
                     <Button
                       variant="secondary"
                       size="sm"
@@ -650,7 +675,7 @@ export function SyncSection() {
       <ConfirmDialog
         open={downloadConfirmOpen}
         onOpenChange={setDownloadConfirmOpen}
-        title={syncTranslator.t("action.downloadUpdate")}
+        title={syncTranslator.t("action.pull")}
         size="lg"
         context={database.active}
         description={
@@ -660,7 +685,10 @@ export function SyncSection() {
               label={syncStatus ? formatDatabaseSyncStatus(syncStatus, locale) : ""}
             />
           ) : (
-            syncTranslator.t("download.description", { version: remoteVersion })
+            syncTranslator.t("download.description", {
+              version: remoteVersion,
+              local: localVersion,
+            })
           )
         }
         impact={syncTranslator.t("download.backup")}

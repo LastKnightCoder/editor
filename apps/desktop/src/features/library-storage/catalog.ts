@@ -12,7 +12,7 @@ export function activateLibrary(location: LibraryLocation, catalog: LibraryCatal
       const versions = new Map(draft.database.databases.map(item => [item.name, item.version]));
       draft.database.databases = catalog.libraries.map(item => ({
         name: item.name,
-        version: versions.get(item.name) ?? 1,
+        version: versions.get(item.name) ?? 0,
       }));
       draft.database.active = location.name;
     }),

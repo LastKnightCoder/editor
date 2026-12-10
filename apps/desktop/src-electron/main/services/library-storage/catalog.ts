@@ -13,6 +13,7 @@ import type { LibraryDatabaseFiles } from "./database-files";
 import { isMissingFile, LibraryStorageError } from "./error";
 import { libraryNameKey } from "./files";
 import type { ModelStorageKind } from "@/commands/contracts/model-storage";
+import { recoverLibraryDownload } from "./sync-download";
 
 interface CatalogDependencies {
   registry: LibraryRegistry;
@@ -102,6 +103,7 @@ export class LibraryCatalog {
         item => item.name.toLowerCase() === entry.name.toLowerCase()
       );
       if (existing?.layout === "directory") continue;
+      if (existing) await recoverLibraryDownload(this.deps.registry, existing.name);
       if (!entry.isFile() || entry.isSymbolicLink())
         throw new LibraryStorageError(
           "invalid-path",

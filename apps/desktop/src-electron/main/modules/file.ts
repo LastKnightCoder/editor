@@ -54,7 +54,6 @@ class File implements Module {
       writeFileSlice(filePath, offset, bytes)
     );
     handle("sync:file-size", (_event, filePath) => fileSize(filePath));
-    handle("sync:file-copy", (_event, source, target) => copyFile(source, target));
     handle("read-binary-file", async (_event, filePath) => {
       return await this.readBinaryFile(filePath);
     });

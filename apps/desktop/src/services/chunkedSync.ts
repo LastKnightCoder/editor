@@ -73,9 +73,6 @@ export async function downloadChunkedPath(
 
 export const syncFileSize = (filePath: string) => fileCall<number>("sync:file-size", filePath);
 
-export const copySyncFile = (source: string, target: string) =>
-  fileCall<void>("sync:file-copy", source, target);
-
 export async function writeBlobToLocalFile(
   target: string,
   blob: Blob,

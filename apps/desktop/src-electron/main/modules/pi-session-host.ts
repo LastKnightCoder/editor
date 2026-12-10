@@ -60,7 +60,7 @@ import {
 } from "./pi-session-store";
 import { readConversationTurn } from "./pi-conversation-turn-client";
 import mainContentIndexDBManager from "./main-content-index-db";
-import { installDatabaseDownload, prepareDatabaseDownload } from "./database-download";
+import { installLibraryDownload } from "../services/library-storage/sync-download";
 import {
   assertSafeSessionId,
   browserSessionDirOf,
@@ -351,22 +351,16 @@ class PiSessionHostModule {
           const downloadedSessions = hasSessions ? `${databasePath}.sessions.download` : undefined;
           if (downloadedSessions && !existsSync(downloadedSessions))
             throw new Error("待安装的对话目录不存在");
-          prepareDatabaseDownload(downloadPath);
-          await mainContentIndexDBManager.prepareDownload(
-            databaseName,
-            databasePath,
-            downloadPath,
-            hasSessions ? (reusedSessionFiles ?? []) : undefined
-          );
-          await whiteboardDocumentsModule.releaseLibrary(databaseName);
-          getLocalContentRuntime(databaseName).releaseLibrary(databaseName);
-          assertDatabaseSyncLockOwned(databasePath);
-          installDatabaseDownload(
-            databasePath,
-            downloadPath,
-            chatSessionDirOf(databaseName),
-            downloadedSessions
-          );
+          await installLibraryDownload(libraryRegistry, databaseName, hasSessions, async () => {
+            await mainContentIndexDBManager.prepareDownload(
+              databaseName,
+              databasePath,
+              downloadPath,
+              hasSessions ? (reusedSessionFiles ?? []) : undefined
+            );
+            await whiteboardDocumentsModule.releaseLibrary(databaseName);
+            getLocalContentRuntime(databaseName).releaseLibrary(databaseName);
+          });
           return {};
         })
     );

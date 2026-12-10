@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { ensureMainSchema } from "./main-schema";
 import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
+import { ContentIdentityTable } from "./tables/content-identity";
 
 /** 只在候选文件上升级、校验，成功后才允许替换当前库。 */
 export function prepareDatabaseDownload(path: string) {
@@ -12,8 +13,10 @@ export function prepareDatabaseDownload(path: string) {
     ensureMainSchema(db);
     if (db.pragma("quick_check", { simple: true }) !== "ok")
       throw new Error("下载的资料库未通过完整性检查");
+    const identity = ContentIdentityTable.establishBaseline(db);
     if (db.pragma("wal_checkpoint(TRUNCATE)", { simple: true }) !== 0)
       throw new Error("待安装资料库仍在使用");
+    return identity;
   } finally {
     db.close();
   }

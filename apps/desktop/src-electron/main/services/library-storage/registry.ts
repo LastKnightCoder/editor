@@ -49,6 +49,7 @@ export function parseLibraryLocation(value: unknown): LibraryLocation {
     ) ||
     (value.sourceId !== undefined && !token(value.sourceId)) ||
     (value.operationId !== undefined && !token(value.operationId)) ||
+    (value.syncInstallId !== undefined && !token(value.syncInstallId)) ||
     (value.detached !== undefined && typeof value.detached !== "boolean")
   )
     throw new LibraryStorageError("invalid-registry", "数据库位置登记损坏，请恢复或重新定位");
@@ -62,6 +63,7 @@ export function parseLibraryLocation(value: unknown): LibraryLocation {
     modelDirectories: { ...value.modelDirectories },
     ...(value.sourceId === undefined ? {} : { sourceId: value.sourceId }),
     ...(value.operationId === undefined ? {} : { operationId: value.operationId }),
+    ...(value.syncInstallId === undefined ? {} : { syncInstallId: value.syncInstallId }),
     ...(value.detached === true ? { detached: true } : {}),
   };
 }
@@ -304,6 +306,25 @@ export class LibraryRegistry {
         });
       }
       return snapshot;
+    });
+  }
+
+  commitSyncDownload(
+    name: string,
+    locationId: string,
+    sourceId: string,
+    installId: string
+  ): Promise<void> {
+    return this.transact(async snapshot => {
+      if (!token(sourceId) || !token(installId))
+        throw new LibraryStorageError("identity-mismatch", "下载资料库的来源身份无效");
+      const location = snapshot.libraries.find(
+        item => libraryNameKey(item.name) === libraryNameKey(name)
+      );
+      if (!location || location.detached || location.locationId !== locationId)
+        throw new LibraryStorageError("stale-location", "数据库位置已更改，请重新打开后重试");
+      location.sourceId = sourceId;
+      location.syncInstallId = installId;
     });
   }
 

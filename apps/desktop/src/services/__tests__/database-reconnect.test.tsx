@@ -230,10 +230,13 @@ it("旧连接的迟到写入响应只回写旧缓存；已捕获的旧命令不�
   expect(client.getQueryData(quizzes.quizKeys.sets("a.db", 7, "after"))).toMatchObject([
     { name: "after" },
   ]);
-  await expect(previous.schedule.deleteEvent(1)).rejects.toThrow("DATABASE_CONNECTION_CHANGED");
+  const acceptedBeforeStaleWrites = accepted;
+  await expect(previous.schedule.deleteEvent(1)).rejects.toMatchObject({
+    code: "DATABASE_CHANGED",
+  });
   await expect(previous.flashcards.deleteCard(1)).rejects.toThrow("DATABASE_CONNECTION_CHANGED");
   await expect(previous.quizzes.deleteQuizSet(1)).rejects.toThrow("DATABASE_CONNECTION_CHANGED");
-  expect(rejected).toBe(3);
+  expect(accepted).toBe(acceptedBeforeStaleWrites);
 });
 
 it.skipIf(process.env.TAU_DATABASE_RECONNECT_STRESS !== "1")(

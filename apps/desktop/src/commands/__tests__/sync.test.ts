@@ -121,10 +121,6 @@ beforeEach(() => {
       return state.local
         .get(path)!
         .slice(args[1] as number, (args[1] as number) + (args[2] as number));
-    if (command === "sync:file-copy") {
-      state.local.set(args[1] as string, state.local.get(path)!.slice());
-      return;
-    }
     if (command === "sync:file-write") {
       const offset = args[1] as number,
         bytes = args[2] as Uint8Array;
@@ -370,14 +366,9 @@ async function uploadedFromOtherDevice() {
   state.local.set("/tmp/data.db", new Uint8Array([3]));
   vi.clearAllMocks();
 }
-it("下载先把旧库复制进 backup，再替换并维护重连", async () => {
+it("下载交由宿主安装并在维护重连后确认完成", async () => {
   await uploadedFromOtherDevice();
   expect(await download()).toBe(true);
-  expect(state.invoke).toHaveBeenCalledWith(
-    "sync:file-copy",
-    "/tmp/data.db",
-    expect.stringMatching(/^\/tmp\/backup\/version-1-.*-data\.db$/)
-  );
   expect(state.close).toHaveBeenCalledWith("data.db", true);
   expect(state.install).toHaveBeenCalledWith("data.db", true, ["chat.jsonl"]);
   expect(state.connect).toHaveBeenCalledWith("data.db", {
@@ -386,6 +377,19 @@ it("下载先把旧库复制进 backup，再替换并维护重连", async () => 
     source: "sync_download_reconnect",
   });
   expect(state.setting.setting.database.databases[0].version).toBe(2);
+});
+
+it("安装成功但重连失败时返回失败，保留已安装版本且不报告下载完成", async () => {
+  await uploadedFromOtherDevice();
+  state.connect.mockRejectedValueOnce(new Error("资料库重连失败"));
+  const onProgress = vi.fn();
+  expect(await download({ onProgress })).toBe(false);
+  expect(state.setting.setting.database.databases[0].version).toBe(2);
+  expect(
+    onProgress.mock.calls.some(([progress]) => progress.status.kind === "download-complete")
+  ).toBe(false);
+  expect(toast.error).toHaveBeenCalled();
+  expect(state.unlock).toHaveBeenCalled();
 });
 
 it("未变的本地对话按内容复用，仅组装远端清单列出的待安装文件", async () => {

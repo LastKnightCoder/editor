@@ -286,7 +286,6 @@ function select(peer: Peer) {
       return readLocalFileSlice(filename, args[1] as number, args[2] as number);
     if (channel === "sync:file-write")
       return writeFileSlice(filename, args[1] as number, args[2] as Uint8Array);
-    if (channel === "sync:file-copy") return fs.copyFile(filename, args[1] as string);
     throw new Error("Unexpected file boundary: " + channel);
   };
 }

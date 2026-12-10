@@ -7,6 +7,7 @@ import {
   libraryRegistry,
 } from "../services/library-storage/host";
 import { existsSync } from "node:fs";
+import { recoverLibraryDownload } from "../services/library-storage/sync-download";
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import type { DatabaseConnection } from "@/types/database-connection";
@@ -743,6 +744,7 @@ class DatabaseModule implements Module {
     if (pending) return pending;
     const task = Promise.resolve()
       .then(async () => {
+        await recoverLibraryDownload(libraryRegistry, name, allowOwnedSync);
         (await import("./content-runtime/composition")).getLocalContentRuntime(name);
         await (await import("./whiteboard-documents")).default.forLibrary(name);
         const database = this.openDatabase(name, mode, allowOwnedSync);

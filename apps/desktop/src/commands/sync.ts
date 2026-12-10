@@ -7,7 +7,6 @@ import {
   uploadChunkedPath,
   downloadChunkedPath,
   chunkDigest,
-  copySyncFile,
   syncFileSize,
 } from "@/services/chunkedSync";
 import { readSessionUploadCache, writeSessionUploadCache } from "@/services/sessionUploadCache";
@@ -24,7 +23,6 @@ import {
 } from "@tau/db-schema/sync-protocol";
 import { toast } from "@tau/ui";
 import { produce } from "immer";
-import dayjs from "dayjs";
 
 import { invoke } from "@/electron";
 import {
@@ -32,7 +30,6 @@ import {
   type DatabaseConnectSource,
   reconnectDatabaseFast,
   createDir,
-  pathExists,
   getSep,
   closeDatabase,
   removeFile,
@@ -87,12 +84,17 @@ const reconnectAfterSync = async (
   options?: { mode?: "fast" | "maintenance" }
 ) => {
   if (options?.mode === "maintenance") {
-    await connectDatabaseByName(databaseName, {
-      force: true,
-      mode: "maintenance",
-      source,
-    });
-    setDatabaseConnectionStatus(databaseName, "ready");
+    try {
+      await connectDatabaseByName(databaseName, {
+        force: true,
+        mode: "maintenance",
+        source,
+      });
+      setDatabaseConnectionStatus(databaseName, "ready");
+    } catch (error) {
+      setDatabaseConnectionStatus(databaseName, "error");
+      throw error;
+    }
     return;
   }
 
@@ -346,7 +348,7 @@ const uploadWithProvider = async (syncProvider: ISyncProvider, options?: UploadO
   }
 };
 
-/** 下载云端库文件覆盖本机，覆盖前把旧库复制进 backup/。 */
+/** 下载云端库文件覆盖本机，安装时备份旧库、会话和本机身份登记。 */
 export const download = (options?: SyncCommandOptions) =>
   withSyncProvider(provider => downloadWithProvider(provider, options));
 
@@ -390,7 +392,8 @@ const downloadWithProvider = async (syncProvider: ISyncProvider, options?: SyncC
     toast.error(locked.error ?? syncCommandTranslator.t("lockFailed"));
     return false;
   }
-  let succeeded = false;
+  let needsReconnect = false;
+  let reconnectAttempted = false;
   try {
     console.info("[database-sync] download started", {
       databaseName,
@@ -399,15 +402,9 @@ const downloadWithProvider = async (syncProvider: ISyncProvider, options?: SyncC
     });
     setDatabaseConnectionStatus(databaseName, "reconnecting");
     await closeDatabase(databaseName, true);
+    needsReconnect = true;
 
-    emitProgress(options, 20, { kind: "backup-database" });
     const sep = await getSep();
-    const backupDir = databasePath.split(sep).slice(0, -1).concat("backup").join(sep);
-    if (!(await pathExists(backupDir))) await createDir(backupDir);
-    await copySyncFile(
-      databasePath,
-      `${backupDir}${sep}version-${localDatabaseVersion(databases.find(item => item.name === databaseName))}-${dayjs().format("YYYY-MM-DD-HH-mm-ss")}-${databaseName}`
-    );
 
     const downloadPath = `${databasePath}.download.tmp`;
     const sessionDirectory = `${databasePath}.sessions.download`;
@@ -543,11 +540,18 @@ const downloadWithProvider = async (syncProvider: ISyncProvider, options?: SyncC
     }
 
     setLocalVersion(databaseName, remote.version);
+    emitProgress(options, 95, { kind: "open-database" });
+    reconnectAttempted = true;
+    await reconnectAfterSync(databaseName, "sync_download_reconnect", { mode: "maintenance" });
+    needsReconnect = false;
+    void queryClient.invalidateQueries({
+      predicate: query => isCurrentDatabaseQuery(query.queryKey),
+    });
+    emitProgress(options, 100, { kind: "download-complete" });
     console.info("[database-sync] download completed", {
       databaseName,
       installedVersion: remote.version,
     });
-    succeeded = true;
     return true;
   } catch (e) {
     console.error("[database-sync] download failed", {
@@ -560,17 +564,16 @@ const downloadWithProvider = async (syncProvider: ISyncProvider, options?: SyncC
     return false;
   } finally {
     try {
-      // 自动同步随后虽会重载窗口，维护升级也必须在释放同步互斥前完成。
-      if (succeeded) emitProgress(options, 95, { kind: "open-database" });
-      await reconnectAfterSync(databaseName, "sync_download_reconnect", {
-        mode: "maintenance",
+      if (needsReconnect && !reconnectAttempted)
+        await reconnectAfterSync(databaseName, "sync_download_reconnect", { mode: "maintenance" });
+    } catch (error) {
+      console.error("[database-sync] 下载失败后无法重连原资料库", {
+        databaseName,
+        error: describeSyncError(error),
       });
-      if (succeeded) {
-        void queryClient.invalidateQueries({
-          predicate: query => isCurrentDatabaseQuery(query.queryKey),
-        });
-        emitProgress(options, 100, { kind: "download-complete" });
-      }
+      toast.error(
+        syncCommandTranslator.t("downloadFailed", { reason: syncCommandErrorText(error) })
+      );
     } finally {
       await piSessionUnlockLibrary(databaseName);
     }

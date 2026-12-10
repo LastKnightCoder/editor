@@ -54,7 +54,6 @@ export function useSyncProviderSwitch() {
     }
   };
 
-  const newer = pending && pending.remoteVersion > pending.localVersion;
   const dialog = (
     <ConfirmDialog
       open={pending !== null}
@@ -66,7 +65,7 @@ export function useSyncProviderSwitch() {
               name: pending.name,
               remote: pending.remoteVersion,
               local: pending.localVersion,
-              effect: syncTranslator.t(newer ? "switch.pullEffect" : "switch.uploadEffect"),
+              effect: syncTranslator.t("switch.pullEffect"),
             })
           : ""
       }
