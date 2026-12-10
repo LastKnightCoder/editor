@@ -17,14 +17,37 @@ export interface FlashcardOption {
   explanation?: string;
 }
 
+import type {
+  FlashcardScheduleConfig,
+  FlashcardSrsState,
+  FlashcardTodayUsage,
+} from "@tau/shared/flashcard-schedule";
+
+export type { FlashcardScheduleConfig, FlashcardSrsState, FlashcardTodayUsage };
+
+export interface FlashcardCitation {
+  projectId: number;
+  resourceId: number;
+  resourceName?: string;
+  startLine?: number;
+  endLine?: number;
+  startSeconds?: number;
+  endSeconds?: number;
+  excerpt?: string;
+}
+
 export interface FlashcardData {
   options?: FlashcardOption[];
   blanks?: { id: string; placeholder: string; answer: string; alternativeAnswers?: string[] }[];
   answer?: string;
+  answerRich?: unknown[];
   booleanAnswer?: boolean;
   explanation?: string;
+  explanationRich?: unknown[];
   hint?: string;
   referenceNotes?: string;
+  srs?: FlashcardSrsState;
+  citations?: FlashcardCitation[];
 }
 
 export interface FlashcardDeckStats {
@@ -98,4 +121,42 @@ export interface Flashcard {
   references: FlashcardReference[];
   createTime: number;
   updateTime: number;
+}
+
+export interface FlashcardUndoPrevious {
+  memoryStability: number | null;
+  memoryDifficulty: number | null;
+  dueTime: number;
+  lastReviewTime: number | null;
+  reviewCount: number;
+  status: FlashcardStatus;
+  srs?: FlashcardSrsState;
+}
+
+export interface FlashcardUndoReviewPayload {
+  cardId: number;
+  reviewId: number;
+  previous: FlashcardUndoPrevious;
+}
+
+export interface FlashcardReviewResult extends Flashcard {
+  undo: FlashcardUndoReviewPayload;
+  isInSessionStep: boolean;
+}
+
+export interface FlashcardProgressSnapshot {
+  resetToken: string;
+  cardId: number;
+  memoryStability: number | null;
+  memoryDifficulty: number | null;
+  dueTime: number;
+  lastReviewTime: number | null;
+  reviewCount: number;
+  status: FlashcardStatus;
+  srs: FlashcardSrsState;
+}
+
+export interface FlashcardResetProgressResult {
+  card: Flashcard;
+  previous: FlashcardProgressSnapshot;
 }

@@ -5,11 +5,11 @@
 import { type FlashcardMessageKey } from "./i18n";
 import type { FlashcardFormatContext } from "./format";
 import {
-  fsrsElapsedDays,
-  fsrsGradeOf,
-  fsrsSchedule,
-  type FsrsMemoryState,
-} from "@tau/shared/fsrs-schedule";
+  DEFAULT_FLASHCARD_SCHEDULE,
+  extractCardSrs,
+  scheduleCardReview,
+  type FlashcardScheduleConfig,
+} from "@tau/shared/flashcard-schedule";
 import type {
   FlashcardDifficulty,
   FlashcardReviewRating,
@@ -85,42 +85,52 @@ export const REVIEW_RATINGS: Array<{
   { value: "easy", message: "ui.easy", color: "var(--tau-tag-1)" },
 ];
 
-/** 评分按钮上的「下次间隔」预览：与 Rust flashcard_schedule.rs（fsrs crate）同式，
- *  经 @tau/shared/fsrs-schedule 对齐（权威调度在 Rust 侧事务内计算）。 */
+/** 评分按钮上的「下次间隔」预览：与 Rust flashcard_schedule.rs 同式（含学习步长、保留率与微调）。 */
 export function nextIntervalPreview(
   card: {
+    id?: number;
+    status?: FlashcardStatus;
+    reviewCount?: number;
     memoryStability: number | null;
     memoryDifficulty: number | null;
     lastReviewTime: number | null;
+    data?: unknown;
   },
   rating: FlashcardReviewRating,
-  { locale, t }: FlashcardFormatContext
+  ctx: FlashcardFormatContext,
+  schedule: FlashcardScheduleConfig = DEFAULT_FLASHCARD_SCHEDULE
 ): string {
-  const memory: FsrsMemoryState | null =
-    card.memoryStability != null && card.memoryDifficulty != null
-      ? { stability: card.memoryStability, difficulty: card.memoryDifficulty }
-      : null;
-  const next = fsrsSchedule(
-    memory,
-    fsrsElapsedDays(card.lastReviewTime, Date.now()),
-    fsrsGradeOf(rating)
+  const nowMs = Date.now();
+  const next = scheduleCardReview(
+    {
+      id: card.id ?? 0,
+      status: card.status ?? (card.memoryStability != null ? "review" : "new"),
+      memoryStability: card.memoryStability,
+      memoryDifficulty: card.memoryDifficulty,
+      lastReviewTime: card.lastReviewTime,
+      reviewCount: card.reviewCount ?? 0,
+      srs: extractCardSrs(card.data),
+    },
+    rating,
+    nowMs,
+    schedule
   );
-  const minutes = next.intervalDays * 24 * 60;
-  if (minutes < 60)
-    return t("interval.minutes", {
-      count: Math.max(1, Math.round(minutes)),
-      amount: Math.max(1, Math.round(minutes)).toLocaleString(locale),
-    });
-  if (minutes < 24 * 60)
-    return t("interval.hours", {
-      count: Math.round(minutes / 60),
-      amount: Math.round(minutes / 60).toLocaleString(locale),
-    });
+  return formatDurationSpan(Math.max(60_000, next.dueTime - nowMs), ctx);
+}
+
+export function formatDurationSpan(ms: number, { locale, t }: FlashcardFormatContext): string {
+  const minutes = ms / 60_000;
+  if (minutes < 60) {
+    const val = Math.max(1, Math.round(minutes));
+    return t("interval.minutes", { count: val, amount: val.toLocaleString(locale) });
+  }
+  if (minutes < 24 * 60) {
+    const val = Math.round(minutes / 60);
+    return t("interval.hours", { count: val, amount: val.toLocaleString(locale) });
+  }
   const days = minutes / (24 * 60);
-  return t("interval.days", {
-    count: days >= 10 ? Math.round(days) : Math.round(days * 10) / 10,
-    amount: (days >= 10 ? Math.round(days) : Math.round(days * 10) / 10).toLocaleString(locale),
-  });
+  const val = days >= 10 ? Math.round(days) : Math.round(days * 10) / 10;
+  return t("interval.days", { count: val, amount: val.toLocaleString(locale) });
 }
 
 /** 移动端新建卡组调色板：主题语义色系（存储仍为 hex，桌面端色值照常兼容显示） */

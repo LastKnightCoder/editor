@@ -2,8 +2,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::flashcard_types::{
-    Flashcard, FlashcardDeck, FlashcardDeckStats, FlashcardReference, FlashcardReferenceContent,
+    Flashcard, FlashcardDeck, FlashcardDeckStats, FlashcardLearningState, FlashcardReference,
+    FlashcardReferenceContent, FlashcardScheduleConfig, FlashcardSrsState,
 };
+
+pub(crate) const FLASHCARD_SCHEDULE_PREF_KEY: &str = "flashcards.schedule";
 
 pub(crate) fn now_millis() -> i64 {
     std::time::SystemTime::now()
@@ -199,8 +202,8 @@ pub(crate) fn query_deck_stats_map(
     let mut stmt = conn
         .prepare(
             "SELECT deck_id, COUNT(*), \
-             SUM(CASE WHEN review_count = 0 THEN 1 ELSE 0 END), \
-             SUM(CASE WHEN due_time <= ?1 THEN 1 ELSE 0 END), \
+             SUM(CASE WHEN review_count = 0 AND status != 'suspended' THEN 1 ELSE 0 END), \
+             SUM(CASE WHEN due_time <= ?1 AND status != 'suspended' THEN 1 ELSE 0 END), \
              SUM(CASE WHEN status = 'learning' THEN 1 ELSE 0 END), \
              MAX(last_review_time) \
              FROM flashcards GROUP BY deck_id",
@@ -271,6 +274,188 @@ pub(crate) fn release_references(conn: &Connection, scope: ReferenceScope) -> Re
         crate::database::common::release_content_reference(conn, content_id)?;
     }
     Ok(())
+}
+
+pub(crate) fn extract_card_srs(data: &Value) -> FlashcardSrsState {
+    let Some(srs) = data.get("srs").and_then(Value::as_object) else {
+        return FlashcardSrsState::default();
+    };
+    let lapses = srs
+        .get("lapses")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .min(100_000) as u32;
+    let learning = srs
+        .get("learning")
+        .and_then(Value::as_object)
+        .and_then(|lr| {
+            let kind = lr.get("kind").and_then(Value::as_str)?;
+            if kind != "new" && kind != "relearn" {
+                return None;
+            }
+            let step_index = lr
+                .get("stepIndex")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                .min(20) as usize;
+            Some(FlashcardLearningState {
+                kind: kind.to_string(),
+                step_index,
+            })
+        });
+    FlashcardSrsState {
+        learning,
+        lapses,
+        suspended_status: srs
+            .get("suspendedStatus")
+            .and_then(Value::as_str)
+            .filter(|value| matches!(*value, "new" | "learning" | "review"))
+            .map(str::to_string),
+        suspension_token: srs
+            .get("suspensionToken")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        reset_token: srs
+            .get("resetToken")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    }
+}
+
+pub(crate) fn with_card_srs(data: &Value, srs: &FlashcardSrsState) -> Value {
+    let mut map = data.as_object().cloned().unwrap_or_default();
+    map.insert(
+        "srs".to_string(),
+        serde_json::to_value(srs).unwrap_or_else(|_| json!({ "learning": null, "lapses": 0 })),
+    );
+    Value::Object(map)
+}
+
+fn clamp_steps(raw: &Value, fallback: &[i64]) -> Vec<i64> {
+    match raw.as_array() {
+        Some(arr) => arr
+            .iter()
+            .filter_map(|v| v.as_f64().map(|n| n.round() as i64))
+            .filter(|&m| (1..=1440).contains(&m))
+            .take(6)
+            .collect(),
+        None => fallback.to_vec(),
+    }
+}
+
+pub(crate) fn normalize_schedule_value(
+    raw: &Value,
+    base: &FlashcardScheduleConfig,
+) -> FlashcardScheduleConfig {
+    let Some(obj) = raw.as_object() else {
+        return base.clone();
+    };
+    let daily_new_limit = obj
+        .get("dailyNewLimit")
+        .and_then(Value::as_f64)
+        .map(|n| (n.round() as i64).clamp(0, 500))
+        .unwrap_or(base.daily_new_limit);
+    let daily_review_limit = obj
+        .get("dailyReviewLimit")
+        .and_then(Value::as_f64)
+        .map(|n| (n.round() as i64).clamp(10, 2000))
+        .unwrap_or(base.daily_review_limit);
+    let queue_order = obj
+        .get("queueOrder")
+        .and_then(Value::as_str)
+        .filter(|s| matches!(*s, "review-first" | "mix" | "new-first"))
+        .map(str::to_string)
+        .unwrap_or_else(|| base.queue_order.clone());
+    let day_cutoff_hour = obj
+        .get("dayCutoffHour")
+        .and_then(Value::as_f64)
+        .map(|n| (n.round() as i64).clamp(0, 12))
+        .unwrap_or(base.day_cutoff_hour);
+    let learning_steps_minutes = obj
+        .get("learningStepsMinutes")
+        .map(|v| clamp_steps(v, &base.learning_steps_minutes))
+        .unwrap_or_else(|| base.learning_steps_minutes.clone());
+    let relearn_steps_minutes = obj
+        .get("relearnStepsMinutes")
+        .map(|v| clamp_steps(v, &base.relearn_steps_minutes))
+        .unwrap_or_else(|| base.relearn_steps_minutes.clone());
+    let desired_retention = obj
+        .get("desiredRetention")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map(|n| (n.clamp(0.75, 0.97) * 100.0).round() / 100.0)
+        .unwrap_or(base.desired_retention);
+    let enable_fuzz = obj
+        .get("enableFuzz")
+        .and_then(Value::as_bool)
+        .unwrap_or(base.enable_fuzz);
+    let max_interval_days = obj
+        .get("maxIntervalDays")
+        .and_then(Value::as_f64)
+        .map(|n| (n.round() as i64).clamp(30, 36500))
+        .unwrap_or(base.max_interval_days);
+    let learn_ahead_minutes = obj
+        .get("learnAheadMinutes")
+        .and_then(Value::as_f64)
+        .map(|n| (n.round() as i64).clamp(0, 60))
+        .unwrap_or(base.learn_ahead_minutes);
+    FlashcardScheduleConfig {
+        daily_new_limit,
+        daily_review_limit,
+        queue_order,
+        day_cutoff_hour,
+        learning_steps_minutes,
+        relearn_steps_minutes,
+        desired_retention,
+        enable_fuzz,
+        max_interval_days,
+        learn_ahead_minutes,
+    }
+}
+
+pub(crate) fn read_schedule_config(conn: &Connection) -> Result<FlashcardScheduleConfig, String> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM workspace_preferences WHERE key = ?1",
+            params![FLASHCARD_SCHEDULE_PREF_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "read schedule config", e))?;
+    let defaults = FlashcardScheduleConfig::default();
+    let Some(text) = raw else {
+        return Ok(defaults);
+    };
+    let parsed = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+    Ok(normalize_schedule_value(&parsed, &defaults))
+}
+
+pub(crate) fn resolve_deck_schedule(
+    conn: &Connection,
+    deck_id: i64,
+) -> Result<FlashcardScheduleConfig, String> {
+    let global = read_schedule_config(conn)?;
+    let meta_raw: Option<String> = conn
+        .query_row(
+            "SELECT meta FROM flashcard_decks WHERE id = ?1",
+            params![deck_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "read deck meta", e))?
+        .flatten();
+    let Some(meta_text) = meta_raw else {
+        return Ok(global);
+    };
+    let Some(meta) = serde_json::from_str::<Value>(&meta_text).ok() else {
+        return Ok(global);
+    };
+    match meta.get("schedule") {
+        Some(override_val) if override_val.is_object() => {
+            Ok(normalize_schedule_value(override_val, &global))
+        }
+        _ => Ok(global),
+    }
 }
 
 #[cfg(test)]

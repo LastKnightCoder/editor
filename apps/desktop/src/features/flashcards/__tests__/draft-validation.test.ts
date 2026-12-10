@@ -1,8 +1,9 @@
+import { extractPlainText, isEmptyContent } from "@/utils/flashcard";
 import { describe, expect, it } from "vitest";
 import type { FlashcardDraft } from "@/services/flashcard-creation";
 import type { Flashcard } from "@/types";
 import { assertFlashcardDraft } from "../validateDraft";
-import { emptyForm, validate } from "../editorModel";
+import { changeFormType, emptyForm, validate } from "../editorModel";
 import { parseFlashcardResponse } from "../generation/parse";
 import { judgeAnswer } from "../model";
 
@@ -56,5 +57,34 @@ describe("填空草稿与表单校验", () => {
         JSON.stringify([{ type: "cloze", prompt: "法国首都是{{blank:巴黎}}", data: {} }])
       )
     ).toHaveLength(1);
+  });
+});
+
+describe("富文本答案保全", () => {
+  it("公式和图片是实际内容，公式参与纯文本双写，空段落仍可清除", () => {
+    const math = [
+      { type: "block-math", tex: "E=mc^2", children: [{ text: "" }] },
+    ] as Flashcard["prompt"];
+    const image = [
+      { type: "image", url: "test.png", children: [{ text: "" }] },
+    ] as Flashcard["prompt"];
+    expect(isEmptyContent(math)).toBe(false);
+    expect(isEmptyContent(image)).toBe(false);
+    expect(extractPlainText(math)).toBe("E=mc^2");
+    expect(isEmptyContent(emptyForm(1, "qa").prompt)).toBe(true);
+  });
+
+  it("换题型重建专属答案但保留富文本解析", () => {
+    const explanationRich = [
+      { type: "paragraph", children: [{ text: "分析", bold: true }] },
+    ] as Flashcard["prompt"];
+    const form = {
+      ...emptyForm(1, "qa"),
+      data: { answer: "旧答案", explanation: "分析", explanationRich },
+    };
+    const changed = changeFormType(form, "boolean");
+    expect(changed.data.answer).toBeUndefined();
+    expect(changed.data.explanationRich).toEqual(explanationRich);
+    expect(changed.data.explanation).toBe("分析");
   });
 });

@@ -123,10 +123,12 @@ it("切换语言保留双编辑器、答案与未提交标签草稿，且保存�
   try {
     await act(async () => root.render(view()));
     await act(async () => {
-      await vi.waitFor(() => expect(host.querySelectorAll("[data-slate-editor]")).toHaveLength(2));
+      await vi.waitFor(() => expect(host.querySelectorAll("[data-slate-editor]")).toHaveLength(4));
     });
-    const [question, detail] = harness.editors;
-    if (!question || !detail) throw new Error("双编辑器未挂载");
+    const [question, answerEditor, detail, explanationEditor] = harness.editors;
+    if (!question || !answerEditor || !detail || !explanationEditor) {
+      throw new Error("四编辑器未挂载");
+    }
     const editables = [...host.querySelectorAll("[data-slate-editor]")];
     vi.useFakeTimers();
     await act(async () => {
@@ -138,27 +140,23 @@ it("切换语言保留双编辑器、答案与未提交标签草稿，且保存�
       if (!found) throw new Error("字段未挂载");
       return found;
     };
-    const answer = field(flashcardTranslator.t("ui.recallYourAnswerBeforeComparing"));
     const hint = field(flashcardTranslator.t("ui.aHintForYourResponse"));
-    const explanation = field(flashcardTranslator.t("ui.helpConnectTheIdeaToYourMemory"));
     const tag = host.querySelector<HTMLInputElement>("input");
     if (!tag) throw new Error("标签草稿未挂载");
     await act(async () => {
       Transforms.select(question, { path: [0, 0], offset: 4 });
       question.insertText("草稿");
+      Transforms.select(answerEditor, { path: [0, 0], offset: 0 });
+      answerEditor.insertText("用户答案");
       Transforms.select(detail, { path: [0, 0], offset: 0 });
       detail.insertText("背面草稿");
-      for (const [node, value] of [
-        [answer, "用户答案"],
-        [hint, "用户提示"],
-        [explanation, "用户解析"],
-      ] as const) {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-          node,
-          value
-        );
-        node.dispatchEvent(new Event("input", { bubbles: true }));
-      }
+      Transforms.select(explanationEditor, { path: [0, 0], offset: 0 });
+      explanationEditor.insertText("用户解析");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        hint,
+        "用户提示"
+      );
+      hint.dispatchEvent(new Event("input", { bubbles: true }));
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
         tag,
         "待提交标签"
@@ -177,13 +175,13 @@ it("切换语言保留双编辑器、答案与未提交标签草稿，且保存�
         mobileLocaleSource.setLocale(locale);
         root.render(view());
       });
-      expect(harness.editors).toEqual([question, detail]);
+      expect(harness.editors).toEqual([question, answerEditor, detail, explanationEditor]);
       expect([...host.querySelectorAll("[data-slate-editor]")]).toEqual(editables);
       expect(Node.string(question)).toBe("用户题干草稿");
+      expect(Node.string(answerEditor)).toBe("用户答案");
       expect(Node.string(detail)).toBe("背面草稿");
-      expect(answer.value).toBe("用户答案");
+      expect(Node.string(explanationEditor)).toBe("用户解析");
       expect(hint.value).toBe("用户提示");
-      expect(explanation.value).toBe("用户解析");
       expect(host.querySelector("input")).toBe(tag);
       expect(tag.value).toBe("待提交标签");
       expect(document.activeElement).toBe(tag);

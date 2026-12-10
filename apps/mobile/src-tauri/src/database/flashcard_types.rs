@@ -79,6 +79,137 @@ pub struct Flashcard {
     pub update_time: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardLearningState {
+    pub kind: String, // "new" | "relearn"
+    pub step_index: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardSrsState {
+    pub learning: Option<FlashcardLearningState>,
+    #[serde(default)]
+    pub lapses: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspended_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspension_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardScheduleConfig {
+    pub daily_new_limit: i64,
+    pub daily_review_limit: i64,
+    pub queue_order: String,
+    pub day_cutoff_hour: i64,
+    pub learning_steps_minutes: Vec<i64>,
+    pub relearn_steps_minutes: Vec<i64>,
+    pub desired_retention: f64,
+    pub enable_fuzz: bool,
+    pub max_interval_days: i64,
+    pub learn_ahead_minutes: i64,
+}
+
+impl Default for FlashcardScheduleConfig {
+    fn default() -> Self {
+        Self {
+            daily_new_limit: 20,
+            daily_review_limit: 200,
+            queue_order: "review-first".into(),
+            day_cutoff_hour: 4,
+            learning_steps_minutes: vec![1, 10],
+            relearn_steps_minutes: vec![10],
+            desired_retention: 0.9,
+            enable_fuzz: true,
+            max_interval_days: 365,
+            learn_ahead_minutes: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardTodayUsage {
+    pub day_start_ms: i64,
+    pub next_day_start_ms: i64,
+    pub total_new_studied: i64,
+    pub total_reviewed: i64,
+    pub new_by_deck: std::collections::HashMap<i64, i64>,
+    pub reviewed_by_deck: std::collections::HashMap<i64, i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardUndoPrevious {
+    pub memory_stability: Option<f64>,
+    pub memory_difficulty: Option<f64>,
+    pub due_time: i64,
+    pub last_review_time: Option<i64>,
+    pub review_count: i64,
+    pub status: String,
+    pub srs: Option<FlashcardSrsState>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardUndoReviewPayload {
+    pub card_id: i64,
+    pub review_id: i64,
+    pub previous: FlashcardUndoPrevious,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardReviewResult {
+    #[serde(flatten)]
+    pub card: Flashcard,
+    pub undo: FlashcardUndoReviewPayload,
+    pub is_in_session_step: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardProgressSnapshot {
+    pub reset_token: String,
+    pub card_id: i64,
+    pub memory_stability: Option<f64>,
+    pub memory_difficulty: Option<f64>,
+    pub due_time: i64,
+    pub last_review_time: Option<i64>,
+    pub review_count: i64,
+    pub status: String,
+    pub srs: FlashcardSrsState,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardResetProgressResult {
+    pub card: Flashcard,
+    pub previous: FlashcardProgressSnapshot,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardPlanCard {
+    pub id: i64,
+    pub deck_id: i64,
+    pub status: String,
+    pub due_time: i64,
+    pub memory_stability: Option<f64>,
+    pub create_time: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardCardsPayload {
+    pub card_ids: Vec<i64>,
+}
+
 // ── payload ──
 
 #[derive(Debug, Clone, Deserialize)]
@@ -100,6 +231,14 @@ pub struct UpdateFlashcardDeckPayload {
     pub cover_color: Option<String>,
     pub emoji: Option<String>,
     pub sort_order: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_meta_patch")]
+    pub meta: Option<Option<Value>>,
+}
+
+fn deserialize_meta_patch<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<Value>>, D::Error> {
+    Option::<Value>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -158,19 +297,14 @@ pub struct UpdateFlashcardPayload {
     pub data: Option<Value>,
     pub tags: Option<Vec<String>>,
     pub difficulty: Option<String>,
+    pub status: Option<String>,
+    pub suspension_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteFlashcardPayload {
     pub id: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FlashcardReviewQueuePayload {
-    pub deck_id: Option<i64>,
-    pub limit: Option<i64>,
 }
 
 /// 单日复习统计（day_start 由前端按本地时区计算，避免 UTC 切日偏移）
@@ -195,7 +329,42 @@ pub struct FlashcardReviewStatsPayload {
 #[serde(rename_all = "camelCase")]
 pub struct SubmitFlashcardReviewPayload {
     pub card_id: i64,
+    #[allow(dead_code)]
     pub deck_id: i64,
     pub rating: String, // easy | normal | struggle | hard
     pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardTodayUsagePayload {
+    pub now_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetFlashcardProgressPayload {
+    pub id: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn deck_meta_patch_distinguishes_omitted_null_and_value() {
+        let omitted: UpdateFlashcardDeckPayload = serde_json::from_value(json!({"id":1})).unwrap();
+        let cleared: UpdateFlashcardDeckPayload =
+            serde_json::from_value(json!({"id":1,"meta":null})).unwrap();
+        let updated: UpdateFlashcardDeckPayload =
+            serde_json::from_value(json!({"id":1,"meta":{"schedule":{"dailyNewLimit":0}}}))
+                .unwrap();
+        assert_eq!(omitted.meta, None);
+        assert_eq!(cleared.meta, Some(None));
+        assert_eq!(
+            updated.meta,
+            Some(Some(json!({"schedule":{"dailyNewLimit":0}})))
+        );
+    }
 }

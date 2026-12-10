@@ -1,6 +1,8 @@
 import { flashcardsTranslator, flashcardsCount, useFlashcardsI18n } from "../i18n";
+import RichTextEditor from "@/components/FlashcardEditor/components/RichTextEditor";
 import type { FlashcardData } from "@/types";
-import { Button, IconButton, Input, Segmented, Textarea, cn } from "@tau/ui";
+import { extractPlainText, isEmptyContent, textToDescendants } from "@/utils/flashcard";
+import { Button, IconButton, Input, Segmented, cn } from "@tau/ui";
 import { Plus, Trash2 } from "lucide-react";
 import { blanksOf } from "../model";
 
@@ -14,9 +16,13 @@ const randomId = () =>
 
 export function AnswerFields({
   form,
+  revision = 0,
+  isDark = false,
   patchData,
 }: {
   form: FormState;
+  revision?: number;
+  isDark?: boolean;
   patchData(next: Partial<FlashcardData>): void;
 }) {
   useFlashcardsI18n();
@@ -108,16 +114,29 @@ export function AnswerFields({
     );
   }
   if (form.type === "qa") {
+    const initialAnswer =
+      Array.isArray(form.data.answerRich) && form.data.answerRich.length > 0
+        ? form.data.answerRich
+        : textToDescendants(form.data.answer ?? "");
     return (
       <Field
         label={flashcardsTranslator.t("ui.referenceAnswer")}
         aux={flashcardsTranslator.t("ui.compareDuringReviewOrConfigureAModelForAIEvaluation")}
       >
-        <Textarea
-          value={form.data.answer ?? ""}
-          onChange={e => patchData({ answer: e.target.value })}
+        <RichTextEditor
+          key={`answer-${revision}`}
+          initialValue={initialAnswer}
+          allowBlanks={false}
+          isDark={isDark}
           placeholder={flashcardsTranslator.t("ui.referenceAnswerOrKeyPoints")}
-          rows={3}
+          minHeight="84px"
+          onChange={value => {
+            const empty = isEmptyContent(value);
+            patchData({
+              answerRich: empty ? undefined : value,
+              answer: empty ? "" : extractPlainText(value).trim(),
+            });
+          }}
         />
       </Field>
     );

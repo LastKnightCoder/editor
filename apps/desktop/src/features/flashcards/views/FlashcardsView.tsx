@@ -10,16 +10,28 @@
  * 键位（本页在栈顶、无浮层、不在输入框时）：N 新建闪卡。
  */
 
-import { flashcardsTranslator, flashcardsErrorText, useFlashcardsI18n } from "../i18n";
+import {
+  flashcardsTranslator,
+  flashcardsCount,
+  flashcardsErrorText,
+  useFlashcardsI18n,
+} from "../i18n";
 import { usePage, usePageBreadcrumb, usePageParams } from "@/page/PageProvider";
 import { isEditableTarget } from "@tau/ui";
-import type { Flashcard, FlashcardDeck, FlashcardType } from "@/types";
+import {
+  DEFAULT_FLASHCARD_SCHEDULE,
+  buildTodayPlan,
+  resolveDeckSchedule,
+  studyDayBounds,
+} from "@tau/shared/flashcard-schedule";
+import type { Flashcard, FlashcardDeck, FlashcardDifficulty, FlashcardType } from "@/types";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, IconButton, Loading, toast } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
-import { BarChart3, FolderPlus, Plus } from "lucide-react";
+import { BarChart3, FolderPlus, Plus, SlidersHorizontal } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BatchTagsDialog } from "../components/BatchTagsDialog";
 import { CardEditorDialog } from "../components/CardEditorDialog";
 import { DeckBoard, type StatusFilter } from "../components/DeckBoard";
 import { DeckDialog } from "../components/DeckDialog";
@@ -29,17 +41,19 @@ import { DeleteDeckDialog } from "../components/DeleteDeckDialog";
 import { OverviewBoard } from "../components/OverviewBoard";
 import { OverviewSide } from "../components/OverviewSide";
 import { ReviewSession } from "../components/ReviewSession";
+import { ScheduleSettingsDialog } from "../components/ScheduleSettingsDialog";
 import { StatsDrawer } from "../components/StatsDrawer";
 import {
   renderCardMenu as cardMenuItems,
   renderDeckMenu as deckMenuItems,
 } from "../components/flashcardMenus";
 import { useSidebarCollapsedWhile } from "@/app/useSidebarCollapsedWhile";
-import { deckStats, reviewQueue, type DeckStats } from "../model";
+import { deckStats, type DeckStats } from "../model";
 import { overlayOpen } from "../overlay";
 import {
   flashcardKeys,
   invalidateFlashcardViews,
+  useDailyReviewStats,
   useFlashcardMutations,
   useFlashcardSnapshot,
   useReviewStats,
@@ -71,6 +85,35 @@ export function FlashcardsView() {
   );
   const [deckDialog, setDeckDialog] = useState<{ deck: FlashcardDeck | null } | null>(null);
   const [deletingDeck, setDeletingDeck] = useState<FlashcardDeck | null>(null);
+  const [scheduleDialog, setScheduleDialog] = useState<{ open: boolean; deckId: number | null }>({
+    open: false,
+    deckId: null,
+  });
+  const [batchTagIds, setBatchTagIds] = useState<number[] | null>(null);
+  const [extraNewGlobal, setExtraNewGlobal] = useState(0);
+  const dailyStats = useDailyReviewStats(26 * 7, statsOpen);
+  const previousUsageDay = useRef<string | null>(null);
+  useEffect(() => {
+    if (!snapshot) return;
+    const cutoffs = new Set([
+      snapshot.schedule.dayCutoffHour,
+      ...snapshot.decks.map(
+        deck => resolveDeckSchedule(snapshot.schedule, deck.meta).dayCutoffHour
+      ),
+    ]);
+    const day = [...cutoffs]
+      .sort((a, b) => a - b)
+      .map(hour => studyDayBounds(now, hour).startMs)
+      .join(":");
+    const expired = snapshot.todayUsage && now >= snapshot.todayUsage.nextDayStartMs;
+    if (expired || (previousUsageDay.current !== null && previousUsageDay.current !== day)) {
+      if (expired) setExtraNewGlobal(0);
+      void queryClient.invalidateQueries({
+        queryKey: flashcardKeys.snapshot(database, connectionId),
+      });
+    }
+    previousUsageDay.current = day;
+  }, [now, snapshot, queryClient, database, connectionId]);
 
   const { pendingDelete, scheduleDelete } = useDeferredCardDelete(mutations);
 
@@ -91,6 +134,7 @@ export function FlashcardsView() {
   const derived = useMemo(() => {
     if (!snapshot) return null;
     const cards = snapshot.cards.filter(c => !pendingDelete.has(c.id));
+    const schedule = snapshot.schedule ?? DEFAULT_FLASHCARD_SCHEDULE;
     const byDeck = new Map<number, Flashcard[]>();
     for (const card of cards) {
       const list = byDeck.get(card.deckId) ?? [];
@@ -100,17 +144,29 @@ export function FlashcardsView() {
     const stats = new Map<number, DeckStats>();
     for (const deck of snapshot.decks)
       stats.set(deck.id, deckStats(byDeck.get(deck.id) ?? [], now));
+    const cardsById = new Map(cards.map(c => [c.id, c]));
+    const decksById = new Map(snapshot.decks.map(d => [d.id, d]));
+    const plan = buildTodayPlan(cards, snapshot.decks, snapshot.todayUsage, schedule, now, {
+      global: extraNewGlobal,
+    });
+    const queue = plan.queueIds
+      .map(id => cardsById.get(id))
+      .filter((c): c is Flashcard => Boolean(c));
     return {
       cards,
+      schedule,
+      plan,
       byDeck,
       stats,
-      queue: reviewQueue(cards, now),
+      queue,
       allStats: deckStats(cards, now),
-      cardsById: new Map(cards.map(c => [c.id, c])),
-      decksById: new Map(snapshot.decks.map(d => [d.id, d])),
-      dueByDeck: new Map([...stats].map(([id, s]) => [id, s.due])),
+      cardsById,
+      decksById,
+      dueByDeck: new Map(
+        snapshot.decks.map(d => [d.id, plan.byDeck.get(d.id)?.queueIds.length ?? 0])
+      ),
     };
-  }, [snapshot, pendingDelete, now]);
+  }, [snapshot, pendingDelete, now, extraNewGlobal]);
 
   const navDueCount = derived?.queue.length;
   useEffect(() => {
@@ -150,7 +206,16 @@ export function FlashcardsView() {
   useSidebarCollapsedWhile(review !== null);
   const startReview = (scopeId: number | null) => {
     if (!derived) return;
-    const queue = reviewQueue(derived.cards, Date.now(), scopeId).map(c => c.id);
+    const freshPlan = buildTodayPlan(
+      derived.cards,
+      snapshot?.decks ?? [],
+      snapshot?.todayUsage,
+      derived.schedule,
+      Date.now(),
+      { global: extraNewGlobal }
+    );
+    const queue =
+      scopeId != null ? (freshPlan.byDeck.get(scopeId)?.queueIds ?? []) : freshPlan.queueIds;
     if (!queue.length) {
       toast.info(flashcardsTranslator.t("ui.thereAreNoCardsToReview"));
       return;
@@ -162,13 +227,74 @@ export function FlashcardsView() {
     setReview(null);
     void invalidateFlashcardViews(queryClient);
     if (reviewed && derived) {
-      const left = reviewQueue(derived.cards, Date.now(), scopeId).length;
+      const nextPlan = buildTodayPlan(
+        derived.cards,
+        snapshot?.decks ?? [],
+        snapshot?.todayUsage,
+        derived.schedule,
+        Date.now(),
+        { global: extraNewGlobal }
+      );
+      const left =
+        scopeId != null
+          ? (nextPlan.byDeck.get(scopeId)?.queueIds.length ?? 0)
+          : nextPlan.queueIds.length;
       toast.success(
         left
           ? flashcardsTranslator.t("review.exitRemaining", { reviewed: reviewed, left: left })
           : flashcardsTranslator.t("review.exitDone", { reviewed: reviewed })
       );
     }
+  };
+
+  const handleBatchMove = async (targetCards: Flashcard[], targetDeckId: number) => {
+    try {
+      await Promise.all(targetCards.map(c => mutations.moveToDeck(c, targetDeckId)));
+      toast.success(flashcardsCount("batch.moved", targetCards.length));
+    } catch {
+      toast.error(flashcardsTranslator.t("ui.couldNotMove"));
+    }
+  };
+
+  const handleBatchSuspendToggle = async (targetCards: Flashcard[]) => {
+    const allSuspended = targetCards.every(c => c.status === "suspended");
+    try {
+      await Promise.all(targetCards.map(c => mutations.setSuspended(c, !allSuspended)));
+      toast.success(
+        flashcardsCount(allSuspended ? "batch.resumed" : "batch.suspended", targetCards.length)
+      );
+    } catch {
+      toast.error(flashcardsTranslator.t("ui.couldNotUpdateReviewStatus"));
+    }
+  };
+
+  const handleBatchDifficulty = async (
+    targetCards: Flashcard[],
+    difficulty: FlashcardDifficulty
+  ) => {
+    try {
+      await Promise.all(targetCards.map(c => mutations.updateCard({ id: c.id, difficulty })));
+      toast.success(flashcardsCount("batch.difficultyUpdated", targetCards.length));
+    } catch {
+      toast.error(flashcardsTranslator.t("ui.couldNotSave"));
+    }
+  };
+
+  const handleBatchToggleTag = async (tag: string, add: boolean) => {
+    if (!batchTagIds || !derived) return;
+    const targets = batchTagIds
+      .map(id => derived.cardsById.get(id))
+      .filter((c): c is Flashcard => Boolean(c));
+    await Promise.all(
+      targets.map(card => {
+        const nextTags = add ? [...new Set([...card.tags, tag])] : card.tags.filter(t => t !== tag);
+        return mutations.updateCard({ id: card.id, tags: nextTags });
+      })
+    );
+  };
+
+  const handleBatchDelete = (targetCards: Flashcard[]) => {
+    targetCards.forEach(c => scheduleDelete(c));
   };
 
   const openNewCard = (targetDeckId: number | null = deckId) => {
@@ -285,17 +411,41 @@ export function FlashcardsView() {
         onClose={() => setDeletingDeck(null)}
         onDeleted={removed => deckId === removed.id && setDeckId(null)}
       />
+      <ScheduleSettingsDialog
+        open={scheduleDialog.open}
+        initialDeckId={scheduleDialog.deckId}
+        decks={snapshot.decks}
+        globalSchedule={derived.schedule}
+        mutations={mutations}
+        onClose={() => setScheduleDialog({ open: false, deckId: null })}
+      />
+      <BatchTagsDialog
+        open={batchTagIds !== null}
+        cards={(batchTagIds ?? [])
+          .map(id => derived.cardsById.get(id))
+          .filter((c): c is Flashcard => Boolean(c))}
+        allTags={[...new Set(derived.cards.flatMap(c => c.tags))]}
+        onToggleTag={handleBatchToggleTag}
+        onClose={() => setBatchTagIds(null)}
+      />
     </>
   );
 
   if (review) {
+    const scopeDeck =
+      review.scopeId != null ? (derived.decksById.get(review.scopeId) ?? null) : null;
+    const sessionSchedule = scopeDeck
+      ? resolveDeckSchedule(derived.schedule, scopeDeck.meta)
+      : derived.schedule;
     return (
       <MotionConfig reducedMotion="user">
         <ReviewSession
           queue={review.queue}
           cardsById={derived.cardsById}
           decksById={derived.decksById}
-          scope={review.scopeId != null ? (derived.decksById.get(review.scopeId) ?? null) : null}
+          scope={scopeDeck}
+          globalSchedule={derived.schedule}
+          schedule={sessionSchedule}
           mutations={mutations}
           onEdit={card => setEditor({ card, deckId: card.deckId })}
           onExit={endReview}
@@ -343,6 +493,13 @@ export function FlashcardsView() {
               >
                 {flashcardsTranslator.t("ui.overview")}
               </Button>
+              <IconButton
+                aria-label={flashcardsTranslator.t("ui.scheduleSettings")}
+                title={flashcardsTranslator.t("ui.scheduleSettings")}
+                onClick={() => setScheduleDialog({ open: true, deckId })}
+              >
+                <SlidersHorizontal size={15} strokeWidth={1.75} />
+              </IconButton>
               <IconButton
                 aria-label={flashcardsTranslator.t("ui.newDeck")}
                 title={flashcardsTranslator.t("ui.newDeck")}
@@ -401,8 +558,10 @@ export function FlashcardsView() {
                 {deck ? (
                   <DeckBoard
                     deck={deck}
+                    allDecks={snapshot.decks}
                     cards={deckCards}
                     stats={currentStats ?? derived.allStats}
+                    deckPlan={derived.plan.byDeck.get(deck.id)}
                     now={now}
                     status={status}
                     type={type}
@@ -410,7 +569,13 @@ export function FlashcardsView() {
                     onTypeChange={setType}
                     onStart={() => startReview(deck.id)}
                     onAddCard={() => openNewCard(deck.id)}
+                    onOpenSchedule={() => setScheduleDialog({ open: true, deckId: deck.id })}
                     onOpenCard={card => setEditor({ card, deckId: card.deckId })}
+                    onBatchMove={handleBatchMove}
+                    onBatchSuspendToggle={handleBatchSuspendToggle}
+                    onBatchOpenTags={selected => setBatchTagIds(selected.map(c => c.id))}
+                    onBatchDifficulty={handleBatchDifficulty}
+                    onBatchDelete={handleBatchDelete}
                     deckMenu={renderDeckMenu(deck)}
                     renderCardMenu={renderCardMenu}
                   />
@@ -418,12 +583,18 @@ export function FlashcardsView() {
                   <OverviewBoard
                     decks={snapshot.decks}
                     stats={derived.stats}
+                    plan={derived.plan}
+                    schedule={derived.schedule}
                     queue={derived.queue}
                     cards={derived.cards}
                     now={now}
                     onStart={startReview}
                     onOpenDeck={setDeckId}
                     onAddCard={openNewCard}
+                    onBumpNew={() => {
+                      setExtraNewGlobal(n => n + 10);
+                      toast.success(flashcardsTranslator.t("ui.bumpedNewCards"));
+                    }}
                     renderDeckMenu={renderDeckMenu}
                   />
                 )}
@@ -452,6 +623,7 @@ export function FlashcardsView() {
                 ) : (
                   <OverviewSide
                     reviewStats={reviewStats}
+                    dailyStats={dailyStats}
                     forecast={derived.allStats.forecast}
                     now={now}
                   />

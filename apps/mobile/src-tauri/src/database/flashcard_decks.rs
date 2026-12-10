@@ -94,11 +94,31 @@ pub fn flashcard_update_deck(
     let cover_color = payload.cover_color.unwrap_or(existing.cover_color);
     let emoji = payload.emoji.unwrap_or(existing.emoji);
     let sort_order = payload.sort_order.unwrap_or(existing.sort_order);
+    let meta_json: Option<String> = match payload.meta {
+        Some(None) => None,
+        Some(Some(value)) => Some(
+            serde_json::to_string(&value)
+                .map_err(|e| format!("FLASHCARD_UPDATE_FAILED: Failed to serialize meta: {e}"))?,
+        ),
+        None => existing
+            .meta
+            .as_ref()
+            .and_then(|value| serde_json::to_string(value).ok()),
+    };
     conn.execute(
         "UPDATE flashcard_decks \
-         SET name = ?1, description = ?2, cover_color = ?3, emoji = ?4, sort_order = ?5, update_time = ?6 \
-         WHERE id = ?7",
-        params![name, description, cover_color, emoji, sort_order, now_millis(), payload.id],
+         SET name = ?1, description = ?2, cover_color = ?3, emoji = ?4, sort_order = ?5, meta = ?6, update_time = ?7 \
+         WHERE id = ?8",
+        params![
+            name,
+            description,
+            cover_color,
+            emoji,
+            sort_order,
+            meta_json,
+            now_millis(),
+            payload.id
+        ],
     )
     .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "update deck", e))?;
     query_deck_by_id(&conn, payload.id)?

@@ -1,5 +1,6 @@
 import { flashcardsTranslator, useFlashcardsI18n } from "../../i18n";
 import type { Flashcard, FlashcardOption } from "@/types";
+import type { ClozeReviewMode } from "@tau/shared/flashcard-cloze";
 import { extractPlainText } from "@/utils/flashcard";
 import { Textarea } from "@tau/ui";
 import { Lightbulb } from "lucide-react";
@@ -15,9 +16,13 @@ export function CardFront({
   options: displayOptions,
   answer,
   revealed,
+  clozeMode = "type",
+  fuzzyCloze = true,
+  tappedBlanks,
   hintShown,
   onShowHint,
   onAnswer,
+  onToggleTapBlank,
   onPick,
   onSubmit,
 }: {
@@ -25,9 +30,13 @@ export function CardFront({
   options?: FlashcardOption[];
   answer: ReviewAnswer;
   revealed: boolean;
+  clozeMode?: ClozeReviewMode;
+  fuzzyCloze?: boolean;
+  tappedBlanks?: Record<string, boolean>;
   hintShown: boolean;
   onShowHint(): void;
   onAnswer(answer: ReviewAnswer): void;
+  onToggleTapBlank?(blankId: string): void;
   onPick(id: string): void;
   onSubmit(override?: ReviewAnswer): void;
 }) {
@@ -44,11 +53,15 @@ export function CardFront({
             content={card.prompt}
             values={answer.cloze ?? {}}
             revealed={revealed}
+            mode={clozeMode}
+            fuzzy={fuzzyCloze}
+            tappedBlanks={tappedBlanks}
             onChange={(id, value) => onAnswer({ cloze: { ...(answer.cloze ?? {}), [id]: value } })}
+            onToggleTap={onToggleTapBlank}
             onSubmit={() => onSubmit()}
           />
         ) : (
-          <RichContent content={card.prompt} />
+          <RichContent content={card.prompt} blanks={false} />
         )}
       </div>
       {hasDetail && <RichContent content={card.detail} className="text-ink-2 mt-2 text-[13.5px]" />}

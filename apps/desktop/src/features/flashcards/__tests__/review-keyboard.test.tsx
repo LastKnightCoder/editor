@@ -5,7 +5,10 @@ import type { Flashcard, FlashcardOption } from "@/types";
 import { CardFront } from "../components/review/CardFront";
 import { useReviewKeyboard } from "../hooks/useReviewKeyboard";
 
-// 宿主组件只验证自身逻辑，不渲染真实编辑器，kit 也不必真实构造
+import FlashcardBlank from "@/editor-extensions/flashcard-blank/components/FlashcardBlank";
+import type { FlashcardBlankElement } from "@/editor-extensions/flashcard-blank/types";
+
+// 宿主组件只验证自身逻辑，不挂载真实 Slate；对 flashcard-blank 节点转发真实复习组件以验证输入键盘隔离
 vi.mock("@/services/editorKit", () => ({
   createDesktopKit: () => ({}),
   getContentKit: () => ({}),
@@ -15,7 +18,27 @@ vi.mock("@/services/editorKit", () => ({
   getFlashcardKit: () => ({}),
   getArrowLabelKit: () => ({}),
 }));
-vi.mock("@tau/editor", () => ({ Editor: () => null }));
+vi.mock("@tau/editor", () => ({
+  InlineChromiumBugfix: () => null,
+  Editor: ({ initValue }: { initValue?: unknown[] }) => {
+    const render = (node: unknown, idx: number): ReactNode => {
+      const el = node as { type?: string; children?: unknown[] };
+      if (el?.type === "flashcard-blank") {
+        return (
+          <FlashcardBlank
+            key={idx}
+            attributes={{ "data-slate-node": "element", ref: null } as never}
+            element={el as unknown as FlashcardBlankElement}
+          >
+            {null}
+          </FlashcardBlank>
+        );
+      }
+      return el?.children?.map(render) ?? null;
+    };
+    return <>{initValue?.map(render)}</>;
+  },
+}));
 vi.mock("@/components/ErrorBoundary", () => ({
   default: ({ children }: { children: ReactNode }) => children,
 }));

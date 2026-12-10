@@ -1,6 +1,12 @@
 // 复习判分与填空提取的纯函数（移植自桌面 ReviewModal 的 checkAnswer /
 // extractBlanksFromContent，独立成模块便于单测）。调度写库在 Rust 侧，这里只判对错。
 
+import {
+  isClozeBlankAccepted,
+  judgeClozeBlank,
+  type ClozeJudgeVerdict,
+  type ClozeReviewMode,
+} from "@tau/shared/flashcard-cloze";
 import type { Flashcard } from "./types";
 
 /** 填空元素（嵌在 prompt 富文本里的行内节点） */
@@ -49,24 +55,36 @@ export function extractBlanks(prompt: unknown[]): BlankNode[] {
   return blanks;
 }
 
-const normalize = (text: string | undefined): string => (text ?? "").trim().toLowerCase();
+/** 单个填空的判定（精确 / 模糊 / 错误） */
+export function getBlankVerdict(
+  blank: BlankNode,
+  userValue: string | undefined,
+  fuzzy = true
+): ClozeJudgeVerdict {
+  return judgeClozeBlank(blank, userValue ?? "", { fuzzy });
+}
 
 /** 单个填空的判定（供整体判分与背面逐空高亮共用） */
-export function isBlankCorrect(blank: BlankNode, userValue: string | undefined): boolean {
-  const user = normalize(userValue);
-  if (!user) return false;
-  if (user === normalize(blank.answer)) return true;
-  return (blank.alternativeAnswers ?? []).some(alt => normalize(alt) === user);
+export function isBlankCorrect(
+  blank: BlankNode,
+  userValue: string | undefined,
+  fuzzy = true
+): boolean {
+  return isClozeBlankAccepted(blank, userValue ?? "", { fuzzy });
 }
 
-function checkCloze(card: Flashcard, answer: ReviewAnswer): boolean {
+function checkCloze(card: Flashcard, answer: ReviewAnswer, fuzzy = true): boolean {
   const blanks = extractBlanks(card.prompt);
   if (blanks.length === 0) return true;
-  return blanks.every(blank => isBlankCorrect(blank, answer.cloze?.[blank.blankId]));
+  return blanks.every(blank => isBlankCorrect(blank, answer.cloze?.[blank.blankId], fuzzy));
 }
 
-/** 问答题由 AI 或用户自评，在结果产生前不预判对错。 */
-export function checkAnswer(card: Flashcard, answer: ReviewAnswer): boolean | null {
+/** 问答题及「点击揭晓」模式的填空题由用户自评（或 AI 评判），不预判对错。 */
+export function checkAnswer(
+  card: Flashcard,
+  answer: ReviewAnswer,
+  options?: { fuzzyCloze?: boolean; clozeMode?: ClozeReviewMode }
+): boolean | null {
   switch (card.type) {
     case "single-choice": {
       const correct = card.data.options?.find(option => option.isCorrect);
@@ -78,7 +96,8 @@ export function checkAnswer(card: Flashcard, answer: ReviewAnswer): boolean | nu
       return correctIds.size === userIds.size && [...correctIds].every(id => userIds.has(id));
     }
     case "cloze":
-      return checkCloze(card, answer);
+      if (options?.clozeMode === "reveal") return null;
+      return checkCloze(card, answer, options?.fuzzyCloze ?? true);
     case "boolean":
       return answer.boolean === card.data.booleanAnswer;
     case "qa":
@@ -89,16 +108,21 @@ export function checkAnswer(card: Flashcard, answer: ReviewAnswer): boolean | nu
 }
 
 /**
- * 该题型在当前作答下能否提交。与桌面不同：问答允许空答直接翻面自评（桌面要求非空），
- * 填空要求全部空填完（桌面填任一空即可交）——移动端取更严格的一档，减少误提交。
+ * 该题型在当前作答下能否提交。问答题和点击揭晓模式的填空允许直接翻面自评；
+ * 打字模式的填空要求全部空填完以减少误提交。
  */
-export function canSubmitAnswer(card: Flashcard, answer: ReviewAnswer): boolean {
+export function canSubmitAnswer(
+  card: Flashcard,
+  answer: ReviewAnswer,
+  options?: { clozeMode?: ClozeReviewMode }
+): boolean {
   switch (card.type) {
     case "single-choice":
       return !!answer.singleChoice;
     case "multiple-choice":
       return (answer.multipleChoice?.length ?? 0) > 0;
     case "cloze":
+      if (options?.clozeMode === "reveal") return true;
       return extractBlanks(card.prompt).every(blank => !!answer.cloze?.[blank.blankId]?.trim());
     case "boolean":
       return answer.boolean !== undefined;

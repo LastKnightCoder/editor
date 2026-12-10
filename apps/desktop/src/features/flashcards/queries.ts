@@ -15,7 +15,10 @@ import type {
   CreateFlashcardInput,
   Flashcard,
   FlashcardDeck,
+  FlashcardProgressSnapshot,
   FlashcardReviewRating,
+  FlashcardScheduleConfig,
+  FlashcardTodayUsage,
   UpdateFlashcardDeckInput,
   UpdateFlashcardInput,
 } from "@/types";
@@ -27,7 +30,8 @@ import * as flashcardCommands from "@/commands/flashcard";
 import { databaseQueryKey } from "@/services/command-context";
 import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
 import { queryClient } from "@/queryClient";
-import { DAY_MS, resumedStatus, startOfDay } from "./model";
+import { cardSuspensionPatch } from "@tau/shared/flashcard-schedule";
+import { DAY_MS, startOfDay } from "./model";
 
 const databaseId = (database: string) => database.replace(/\.db$/, "");
 export const flashcardKeys = {
@@ -38,6 +42,8 @@ export const flashcardKeys = {
     databaseQueryKey([...flashcardKeys.root(database), "decks"] as const, connectionId),
   stats: (database: string, connectionId?: string) =>
     databaseQueryKey([...flashcardKeys.root(database), "review-stats"] as const, connectionId),
+  dailyStats: (database: string, days: number, connectionId?: string) =>
+    databaseQueryKey([...flashcardKeys.root(database), "daily-stats", days] as const, connectionId),
   due: (database: string, connectionId?: string) =>
     databaseQueryKey([...flashcardKeys.root(database), "nav-due-count"] as const, connectionId),
 };
@@ -58,6 +64,8 @@ if (hasBridge) {
 export interface FlashcardSnapshot {
   decks: FlashcardDeck[];
   cards: Flashcard[];
+  schedule: FlashcardScheduleConfig;
+  todayUsage: FlashcardTodayUsage | null;
 }
 
 async function fetchSnapshot(
@@ -65,11 +73,13 @@ async function fetchSnapshot(
   database: string
 ): Promise<FlashcardSnapshot> {
   try {
-    const [decks, cards] = await Promise.all([
+    const [decks, cards, schedule, todayUsage] = await Promise.all([
       commands.listFlashcardDecks(),
       commands.listFlashcards({}),
+      commands.getFlashcardSchedule(),
+      commands.getFlashcardTodayUsage(),
     ]);
-    return { decks, cards };
+    return { decks, cards, schedule, todayUsage };
   } catch (error) {
     console.error("[flashcards] 加载失败", { database }, error);
     throw error;
@@ -127,6 +137,26 @@ export function useReviewStats() {
     staleTime: 60_000,
   });
   return query.data ?? null;
+}
+
+function recentLocalDayStarts(days: number): number[] {
+  const now = new Date();
+  return Array.from({ length: days }, (_, i) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1 - i)).getTime()
+  );
+}
+
+/** 半年复习热力图按天统计（与移动端 ReviewHeatmap 同口径） */
+export function useDailyReviewStats(days = 26 * 7, enabled = true) {
+  const { database, commands, connectionId } = useFlashcardCommands();
+  const connected = useDatabaseConnected();
+  const query = useQuery({
+    queryKey: flashcardKeys.dailyStats(database, days, connectionId),
+    queryFn: () => commands.getFlashcardDailyStats(recentLocalDayStarts(days)),
+    enabled: enabled && connected,
+    staleTime: 60_000,
+  });
+  return query.data ?? [];
 }
 
 /** 复习页打开时由页面队列回写角标；其余场景汇总卡组 dueCount（due_time 已到且未暂停）。 */
@@ -206,11 +236,14 @@ export function useFlashcardMutations() {
     },
     async setSuspended(card: Flashcard, suspended: boolean) {
       assertCurrentDatabase();
-      const status = suspended ? "suspended" : resumedStatus(card);
-      const updated = await commands.updateFlashcard({ id: card.id, status });
+      const updated = await commands.updateFlashcard({
+        id: card.id,
+        ...cardSuspensionPatch(card, suspended),
+      });
       if (!updated) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
       patchCard(queryClient, database, updated, connectionId);
       refresh();
+      return updated;
     },
     async moveToDeck(card: Flashcard, deckId: number) {
       assertCurrentDatabase();
@@ -238,7 +271,7 @@ export function useFlashcardMutations() {
         throw new FlashcardsError("卡组已不存在", "ui.thisDeckNoLongerExists");
       refresh();
     },
-    /** 主进程从落库前的真实排期生成撤销凭据。 */
+    /** 主进程从落库前的真实排期生成撤销凭据，同时返回更新后的卡与学习步标记。 */
     async submitReview(card: Flashcard, rating: FlashcardReviewRating) {
       assertCurrentDatabase();
       const updated = await commands.submitFlashcardReview({
@@ -247,15 +280,41 @@ export function useFlashcardMutations() {
         rating,
       });
       if (!updated) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
-      const { undo, ...updatedCard } = updated;
+      const { undo, isInSessionStep, ...updatedCard } = updated;
       patchCard(queryClient, database, updatedCard, connectionId);
-      return undo;
+      return { undo, isInSessionStep, card: updatedCard };
     },
     async undoReview(payload: Parameters<typeof flashcardCommands.undoFlashcardReview>[0]) {
       assertCurrentDatabase();
       const restored = await commands.undoFlashcardReview(payload);
       if (!restored) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
       patchCard(queryClient, database, restored, connectionId);
+      return restored;
+    },
+    async saveSchedule(patch: Partial<FlashcardScheduleConfig>) {
+      assertCurrentDatabase();
+      const next = await commands.saveFlashcardSchedule(patch);
+      queryClient.setQueryData<FlashcardSnapshot>(
+        flashcardKeys.snapshot(database, connectionId),
+        prev => (prev ? { ...prev, schedule: next } : prev)
+      );
+      refresh();
+      return next;
+    },
+    async resetCardProgress(cardId: number) {
+      assertCurrentDatabase();
+      const res = await commands.resetFlashcardProgress(cardId);
+      if (!res) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
+      patchCard(queryClient, database, res.card, connectionId);
+      refresh();
+      return res;
+    },
+    async restoreCardProgress(snapshot: FlashcardProgressSnapshot) {
+      assertCurrentDatabase();
+      const restored = await commands.restoreFlashcardProgress(snapshot);
+      if (!restored) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
+      patchCard(queryClient, database, restored, connectionId);
+      refresh();
       return restored;
     },
     refresh,

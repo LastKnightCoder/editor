@@ -1,0 +1,577 @@
+/* ── Tau 暖纸主题（与 packages/themes/src/tokens.css 1:1 对齐） ── */
+:root,
+[data-theme="paper"][data-mode="light"] {
+  color-scheme: light;
+  --tau-bg-page: #f3eee2;
+  --tau-bg-surface: #fffdf9;
+  --tau-bg-surface-hover: #f6f3ef;
+  --tau-bg-track: #e0d6c3;
+  --tau-bg-hover: rgba(67, 57, 44, 0.05);
+  --tau-bg-press: rgba(67, 57, 44, 0.09);
+  --tau-bg-selected: rgba(217, 119, 87, 0.12);
+
+  --tau-ink-1: #43392c;
+  --tau-ink-2: #6a5c49;
+  --tau-ink-3: #a89a85;
+  --tau-ink-inverse: #fff8ef;
+
+  --tau-line-1: #e9e1d2;
+  --tau-line-2: rgba(233, 225, 210, 0.55);
+
+  --tau-accent: hsl(22 58% 42%);
+  --tau-accent-hover: hsl(22 58% 35%);
+  --tau-accent-soft: hsla(22, 58%, 42%, 0.12);
+  --tau-accent-text: #a05236;
+  --tau-focus-ring: 0 0 0 3px rgba(217, 119, 87, 0.28);
+
+  --tau-ok: #61795f;
+  --tau-ok-soft: #e5ede2;
+  --tau-warn: #a38c4d;
+  --tau-warn-soft: #f6efd6;
+  --tau-danger: #b0564d;
+  --tau-danger-soft: #f6e3e0;
+  --tau-info: #5c7d99;
+  --tau-info-soft: #e2ebf3;
+
+  --tau-tag-1: #61795f;
+  --tau-tag-1-soft: #e5ede2;
+  --tau-tag-2: #5c7d99;
+  --tau-tag-2-soft: #e2ebf3;
+  --tau-tag-3: #8a7aa6;
+  --tau-tag-3-soft: #ebe6f3;
+  --tau-tag-4: #a38c4d;
+  --tau-tag-4-soft: #f6efd6;
+  --tau-tag-5: #b06a5e;
+  --tau-tag-5-soft: #f6e3e0;
+
+  --heat-0: #ede6d8;
+  --heat-1: #ecd1be;
+  --heat-2: #dfae8e;
+  --heat-3: #c9835c;
+  --heat-4: #a95932;
+
+  --tau-overlay: rgba(67, 57, 44, 0.35);
+  --tau-shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+  --tau-shadow-lift: 0 1px 2px rgba(120, 100, 70, 0.06), 0 6px 16px -10px rgba(120, 100, 70, 0.22);
+  --tau-shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.38);
+  --canvas-bg: #ebe4d4;
+}
+
+[data-theme="paper"][data-mode="dark"] {
+  color-scheme: dark;
+  --tau-bg-page: #221d16;
+  --tau-bg-surface: #2e2820;
+  --tau-bg-surface-hover: #39332b;
+  --tau-bg-track: #463d31;
+  --tau-bg-hover: rgba(236, 226, 208, 0.06);
+  --tau-bg-press: rgba(236, 226, 208, 0.11);
+  --tau-bg-selected: hsla(22, 62%, 65%, 0.2);
+
+  --tau-ink-1: #ece2d0;
+  --tau-ink-2: #a89a85;
+  --tau-ink-3: #857768;
+  --tau-ink-inverse: #241a10;
+
+  --tau-line-1: #3a3227;
+  --tau-line-2: rgba(58, 50, 39, 0.55);
+
+  --tau-accent: hsl(22 62% 65%);
+  --tau-accent-hover: hsl(22 62% 72%);
+  --tau-accent-soft: hsla(22, 62%, 65%, 0.16);
+  --tau-accent-text: hsl(22 66% 70%);
+  --tau-focus-ring: 0 0 0 3px hsla(22, 62%, 65%, 0.4);
+
+  --tau-ok: #8cab87;
+  --tau-ok-soft: #243023;
+  --tau-warn: #c4a458;
+  --tau-warn-soft: #302917;
+  --tau-danger: #d97e66;
+  --tau-danger-soft: #34201a;
+  --tau-info: #83aecf;
+  --tau-info-soft: #1e2a35;
+
+  --tau-tag-1: #8cab87;
+  --tau-tag-1-soft: #243023;
+  --tau-tag-2: #83aecf;
+  --tau-tag-2-soft: #1e2a35;
+  --tau-tag-3: #a596c8;
+  --tau-tag-3-soft: #292335;
+  --tau-tag-4: #c4a458;
+  --tau-tag-4-soft: #302917;
+  --tau-tag-5: #d0806a;
+  --tau-tag-5-soft: #30211b;
+
+  --heat-0: #383026;
+  --heat-1: #543a2a;
+  --heat-2: #7b4e34;
+  --heat-3: #a86a46;
+  --tau-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+  --tau-shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.26), 0 6px 16px -10px rgba(0, 0, 0, 0.52);
+  --tau-shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.65);
+  --heat-4: #d98d61;
+  --tau-overlay: rgba(10, 8, 5, 0.55);
+  --canvas-bg: #18140f;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--canvas-bg);
+  color: var(--tau-ink-1);
+  font:
+    13px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  outline: none;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.mono {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+.trunc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 设计稿顶栏 ── */
+.doc-head {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 20px;
+  background: var(--tau-bg-surface);
+  border-bottom: 1px solid var(--tau-line-1);
+  flex-wrap: wrap;
+}
+.doc-title h1 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.doc-title p {
+  margin: 1px 0 0;
+  font-size: 11.5px;
+  color: var(--tau-ink-2);
+}
+.head-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--tau-accent-soft);
+  color: var(--tau-accent-text);
+}
+.scenes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--tau-bg-page);
+  border: 1px solid var(--tau-line-1);
+}
+.scenes button {
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--tau-ink-2);
+  transition:
+    background-color 140ms,
+    color 140ms;
+}
+.scenes button:hover {
+  color: var(--tau-ink-1);
+}
+.scenes button.on {
+  background: var(--tau-bg-surface);
+  color: var(--tau-ink-1);
+  box-shadow: 0 1px 2px rgba(67, 57, 44, 0.08);
+}
+.head-actions {
+  display: flex;
+  gap: 6px;
+}
+.mode-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--tau-line-1);
+  background: var(--tau-bg-surface);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--tau-ink-2);
+}
+.mode-btn:hover {
+  background: var(--tau-bg-surface-hover);
+  color: var(--tau-ink-1);
+}
+
+/* ── 主舞台 ── */
+.doc {
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 14px 20px 52px;
+}
+.scene-banner {
+  margin-bottom: 10px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--tau-bg-surface);
+  border: 1px solid var(--tau-line-1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--tau-ink-2);
+}
+.scene-banner b {
+  color: var(--tau-ink-1);
+}
+.scene-try {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--tau-accent-text);
+  background: var(--tau-accent-soft);
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* ── 通用控件（Tau UI 语义） ── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 140ms,
+    color 140ms,
+    border-color 140ms;
+}
+.btn.sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.btn.primary {
+  background: var(--tau-accent);
+  color: var(--tau-ink-inverse);
+}
+.btn.primary:hover {
+  background: var(--tau-accent-hover);
+}
+.btn.soft {
+  background: var(--tau-accent-soft);
+  color: var(--tau-accent-text);
+}
+.btn.soft:hover {
+  filter: brightness(0.97);
+}
+.btn.secondary {
+  background: var(--tau-bg-surface);
+  border: 1px solid var(--tau-line-1);
+  color: var(--tau-ink-1);
+}
+.btn.secondary:hover {
+  background: var(--tau-bg-surface-hover);
+}
+.btn.ghost {
+  color: var(--tau-ink-2);
+}
+.btn.ghost:hover {
+  background: var(--tau-bg-hover);
+  color: var(--tau-ink-1);
+}
+.btn.ghost.active {
+  background: var(--tau-bg-selected);
+  color: var(--tau-accent-text);
+}
+.btn.danger-soft {
+  background: var(--tau-danger-soft);
+  color: var(--tau-danger);
+}
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--tau-ink-2);
+  transition:
+    background-color 140ms,
+    color 140ms;
+}
+.icon-btn:hover {
+  background: var(--tau-bg-hover);
+  color: var(--tau-ink-1);
+}
+.icon-btn.sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+.icon-btn.accent-round {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--tau-accent);
+}
+.icon-btn.accent-round:hover {
+  background: var(--tau-accent-soft);
+}
+
+.kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--tau-bg-hover);
+  border: 1px solid var(--tau-line-1);
+  color: var(--tau-ink-2);
+  font:
+    10.5px/1.35 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+}
+
+.input,
+.textarea,
+.select {
+  width: 100%;
+  border-radius: 9px;
+  border: 1px solid var(--tau-line-1);
+  background: var(--tau-bg-surface);
+  color: var(--tau-ink-1);
+  padding: 7px 10px;
+  font-size: 12.5px;
+  transition:
+    border-color 140ms,
+    box-shadow 140ms;
+}
+.input:focus,
+.textarea:focus,
+.select:focus {
+  border-color: var(--tau-accent);
+  box-shadow: var(--tau-focus-ring);
+}
+.textarea {
+  resize: vertical;
+  line-height: 1.6;
+}
+
+/* ── 桌面窗口壳（1:1 Tau） ── */
+.win {
+  position: relative;
+  display: flex;
+  height: 760px;
+  background: var(--tau-bg-page);
+  border: 1px solid var(--tau-line-1);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: var(--tau-shadow-card);
+}
+.sidebar {
+  width: 210px;
+  flex-shrink: 0;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  user-select: none;
+  transition: width 180ms ease;
+}
+.sidebar.slim {
+  width: 58px;
+  align-items: center;
+  padding: 12px 8px;
+}
+.sidebar.slim .nav-label,
+.sidebar.slim .nav-count,
+.sidebar.slim .nav-group {
+  display: none;
+}
+.sidebar.slim .nav-item {
+  width: 38px;
+  justify-content: center;
+  padding: 0;
+}
+.win-dots {
+  display: flex;
+  gap: 6px;
+  padding: 2px 8px 12px;
+}
+.sidebar.slim .win-dots {
+  padding: 2px 0 12px;
+  gap: 4px;
+}
+.win-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tau-bg-track);
+}
+.nav-group {
+  padding: 8px 10px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tau-ink-3);
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--tau-ink-2);
+}
+.nav-item:hover {
+  background: var(--tau-bg-hover);
+  color: var(--tau-ink-1);
+}
+.nav-item.active {
+  background: var(--tau-bg-selected);
+  color: var(--tau-accent-text);
+  font-weight: 500;
+}
+.nav-count {
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--tau-accent-soft);
+  color: var(--tau-accent-text);
+  font-weight: 600;
+}
+.paper {
+  flex: 1;
+  min-width: 0;
+  margin: 8px 8px 8px 0;
+  background: var(--tau-bg-surface);
+  border-radius: 16px;
+  box-shadow: var(--tau-shadow-card);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+
+/* ── 底部说明卡 & Toast ── */
+.notes {
+  margin-top: 22px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+.note {
+  background: var(--tau-bg-surface);
+  border: 1px solid var(--tau-line-1);
+  border-radius: 12px;
+  padding: 13px 15px;
+}
+.note h3 {
+  margin: 0 0 5px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.note p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--tau-ink-2);
+  line-height: 1.55;
+}
+
+.toast-stack {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  background: var(--tau-bg-surface);
+  border: 1px solid var(--tau-line-1);
+  box-shadow: var(--tau-shadow-float);
+  font-size: 12.5px;
+  color: var(--tau-ink-1);
+}
+.toast-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tau-accent);
+  flex-shrink: 0;
+}
+.toast.ok .toast-dot {
+  background: var(--tau-ok);
+}
+.toast.warn .toast-dot {
+  background: var(--tau-warn);
+}
+.toast-act {
+  color: var(--tau-accent-text);
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.toast-act:hover {
+  background: var(--tau-accent-soft);
+}

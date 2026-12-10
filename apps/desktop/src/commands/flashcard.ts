@@ -13,6 +13,11 @@ import {
   FlashcardUndoReviewPayload,
   FlashcardQueueRequest,
   FlashcardReviewStats,
+  FlashcardReviewDayStats,
+  FlashcardScheduleConfig,
+  FlashcardTodayUsage,
+  FlashcardProgressSnapshot,
+  FlashcardResetProgressResult,
   ImportQuizFlashcardsInput,
   ImportQuizFlashcardsResult,
 } from "@/types";
@@ -112,4 +117,34 @@ export function getFlashcardReviewStats(params?: {
   since?: number;
 }): Promise<FlashcardReviewStats> {
   return invoke("flashcard:review-stats", params ?? {});
+}
+
+export function getFlashcardDailyStats(dayStarts: number[]): Promise<FlashcardReviewDayStats[]> {
+  return invoke("flashcard:daily-stats", { dayStarts });
+}
+
+export function getFlashcardSchedule(): Promise<FlashcardScheduleConfig> {
+  return invoke("flashcard:get-schedule");
+}
+
+export function saveFlashcardSchedule(
+  patch: Partial<FlashcardScheduleConfig>
+): Promise<FlashcardScheduleConfig> {
+  return invoke("flashcard:save-schedule", patch);
+}
+
+export function getFlashcardTodayUsage(params?: { nowMs?: number }): Promise<FlashcardTodayUsage> {
+  return invoke("flashcard:today-usage", params ?? {});
+}
+
+export function resetFlashcardProgress(
+  cardId: number
+): Promise<FlashcardResetProgressResult | null> {
+  return invoke("flashcard:reset-card-progress", cardId);
+}
+
+export function restoreFlashcardProgress(
+  snapshot: FlashcardProgressSnapshot
+): Promise<Flashcard | null> {
+  return invoke("flashcard:restore-card-progress", snapshot);
 }

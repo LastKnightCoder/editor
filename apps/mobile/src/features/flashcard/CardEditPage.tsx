@@ -4,6 +4,7 @@
 
 import { flashcardTranslator, flashcardCount, useFlashcardI18n } from "./i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { extractCardSrs, cardSuspensionPatch } from "@tau/shared/flashcard-schedule";
 import { getMobileFlashcardKit } from "../../services/editorKit";
 import { Editor, type EditorRef } from "@tau/editor";
 import type { Descendant } from "slate";
@@ -13,10 +14,11 @@ import { useBackHandler } from "../../router";
 import { MobileConfirmDialog } from "../../components/MobileConfirmDialog";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import { toast } from "../../components/toast";
+import { mobileContentMetrics } from "../../app/plugins/content";
 import * as tauri from "../../services/tauri";
 import { invalidateFlashcardQueries, useFlashcardDecks } from "./queries";
 import { extractBlanks } from "./reviewFlow";
-import { genId } from "./cardDraft";
+import { genId, textToDescendants } from "./cardDraft";
 import { toggleBlank } from "./blank/flashcardBlankTransforms";
 import {
   MobileEditorBottomToolbar,
@@ -26,6 +28,7 @@ import { useMobileEditorToolbarController } from "../cards/editorToolbar/useMobi
 import { createEmptyEditorContent, isEditorContentEmpty } from "../cards/editorContentUtils";
 import {
   FLASHCARD_DIFFICULTY_MESSAGE,
+  FLASHCARD_STATUS_MESSAGE,
   FLASHCARD_TYPE_META,
   FLASHCARD_TYPE_ORDER,
   FLASHCARD_TYPE_TONE,
@@ -39,8 +42,7 @@ const bareInputClass =
 const editorClass =
   "bg-transparent text-ink-1 min-h-[110px] w-full px-1 py-1.5 text-[16px] font-bold leading-[1.7] outline-none";
 
-/** 配件栏与 Aa 面板裁剪为基础格式集，且与复习渲染器 RichContent 的能力对齐（能编辑的就能渲染）；
- *  高亮/链接/图片/插入面板（表格/公式等重节点）不在其中，仍可在桌面端插入 */
+/** 闪卡底部配件栏裁剪为常用格式集；桌面端写入的公式/代码块/图片等仍由只读编辑器完整渲染 */
 const FLASHCARD_TOOLBAR_BUTTONS = new Set<AccessoryItemId>([
   "style",
   "bulleted-list",
@@ -121,22 +123,37 @@ export function CardEditPage({
           { id: genId(), label: "", isCorrect: false },
         ]
   );
-  const [answerText, setAnswerText] = useState(initialDraft?.data.answer ?? "");
+  const [answerValue, setAnswerValue] = useState<Descendant[]>(() => {
+    const rich = (initialDraft?.data as Record<string, unknown> | undefined)?.answerRich;
+    if (Array.isArray(rich) && rich.length > 0) return structuredClone(rich as Descendant[]);
+    return initialDraft?.data.answer
+      ? textToDescendants(initialDraft.data.answer)
+      : createEmptyEditorContent();
+  });
   const [hintText, setHintText] = useState(initialDraft?.data.hint ?? "");
   const [booleanAnswer, setBooleanAnswer] = useState(initialDraft?.data.booleanAnswer ?? true);
-  const [explanation, setExplanation] = useState(initialDraft?.data.explanation ?? "");
+  const [explanationValue, setExplanationValue] = useState<Descendant[]>(() => {
+    const rich = (initialDraft?.data as Record<string, unknown> | undefined)?.explanationRich;
+    if (Array.isArray(rich) && rich.length > 0) return structuredClone(rich as Descendant[]);
+    return initialDraft?.data.explanation
+      ? textToDescendants(initialDraft.data.explanation)
+      : createEmptyEditorContent();
+  });
   const [difficulty, setDifficulty] = useState<FlashcardDifficulty>(
     initialDraft?.difficulty ?? "standard"
   );
   const [tags, setTags] = useState<string[]>(() => [...(initialDraft?.tags ?? [])]);
   const [tagDraft, setTagDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
   const savingRef = useRef(false);
   const [confirmExit, setConfirmExit] = useState(false);
 
   const promptEditorRef = useRef<EditorRef | null>(null);
+  const answerEditorRef = useRef<EditorRef | null>(null);
   const detailEditorRef = useRef<EditorRef | null>(null);
-  // 工具栏控制器绑定「当前聚焦」的编辑器：题干/背面两个编辑器共享一条工具栏
+  const explanationEditorRef = useRef<EditorRef | null>(null);
+  // 工具栏控制器绑定「当前聚焦」的编辑器：四个富文本编辑器共享一条工具栏
   const activeEditorRef = useRef<EditorRef | null>(null);
   const toolbarController = useMobileEditorToolbarController({ editorRef: activeEditorRef });
 
@@ -168,10 +185,22 @@ export function CardEditPage({
             : createEmptyEditorContent()
         );
         setOptions(structuredClone(item.data.options ?? []));
-        setAnswerText(item.data.answer ?? "");
+        setAnswerValue(
+          Array.isArray(item.data.answerRich) && item.data.answerRich.length > 0
+            ? (structuredClone(item.data.answerRich) as Descendant[])
+            : item.data.answer
+              ? textToDescendants(item.data.answer)
+              : createEmptyEditorContent()
+        );
         setHintText(item.data.hint ?? "");
         setBooleanAnswer(item.data.booleanAnswer ?? true);
-        setExplanation(item.data.explanation ?? "");
+        setExplanationValue(
+          Array.isArray(item.data.explanationRich) && item.data.explanationRich.length > 0
+            ? (structuredClone(item.data.explanationRich) as Descendant[])
+            : item.data.explanation
+              ? textToDescendants(item.data.explanation)
+              : createEmptyEditorContent()
+        );
         setDifficulty(item.difficulty);
         setTags(item.tags);
         setLoaded(true);
@@ -196,10 +225,10 @@ export function CardEditPage({
     promptValue,
     detailValue,
     options,
-    answerText,
+    answerValue,
     hintText,
     booleanAnswer,
-    explanation,
+    explanationValue,
     difficulty,
     tags,
   ]);
@@ -281,7 +310,8 @@ export function CardEditPage({
           return flashcardTranslator.t("ui.addAtLeastOneBlankBySelectingTextAndChoosing");
         return null;
       case "qa":
-        if (!answerText.trim()) return flashcardTranslator.t("ui.enterAReferenceAnswer");
+        if (isEditorContentEmpty(answerValue))
+          return flashcardTranslator.t("ui.enterAReferenceAnswer");
         return null;
       default:
         return null;
@@ -289,10 +319,14 @@ export function CardEditPage({
   };
 
   const buildData = (): Record<string, unknown> => {
-    // 以原卡 data 为底合并：桌面端写入的 hint/referenceNotes 等字段不能被静默清空
+    const explanationEmpty = isEditorContentEmpty(explanationValue);
+    // 以原卡 data 为底合并：桌面端写入的 hint/referenceNotes/srs 等字段不能被静默清空
     const base: Record<string, unknown> = {
       ...((isEditing ? card?.data : initialDraft?.data) as Record<string, unknown> | undefined),
-      explanation: explanation.trim(),
+      explanation: explanationEmpty
+        ? ""
+        : mobileContentMetrics.extractText(explanationValue).trim(),
+      explanationRich: explanationEmpty ? undefined : explanationValue,
       hint: hintText.trim(),
     };
     switch (cardType) {
@@ -305,14 +339,70 @@ export function CardEditPage({
             label: option.label.trim(),
           }));
         break;
-      case "qa":
-        base.answer = answerText.trim();
+      case "qa": {
+        const answerEmpty = isEditorContentEmpty(answerValue);
+        base.answer = answerEmpty ? "" : mobileContentMetrics.extractText(answerValue).trim();
+        base.answerRich = answerEmpty ? undefined : answerValue;
         break;
+      }
       case "boolean":
         base.booleanAnswer = booleanAnswer;
         break;
     }
     return base;
+  };
+
+  const toggleSuspendCard = async () => {
+    if (!card || statusBusy) return;
+    setStatusBusy(true);
+    const patch = cardSuspensionPatch(card, card.status !== "suspended");
+    try {
+      const updated = await tauri.flashcardUpdateCard(card.id, patch);
+      setCard(updated);
+      invalidateFlashcardQueries();
+      toast({
+        type: "success",
+        text:
+          patch.status === "suspended"
+            ? flashcardTranslator.t("ui.cardSuspended")
+            : flashcardTranslator.t("ui.cardResumed"),
+      });
+    } catch (error) {
+      onError(error, flashcardTranslator.t("ui.couldNotUpdateCardStatus"));
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
+  const handleResetProgress = async () => {
+    if (!card || statusBusy) return;
+    setStatusBusy(true);
+    try {
+      const res = await tauri.flashcardResetCardProgress(card.id);
+      setCard(res.card);
+      invalidateFlashcardQueries();
+      toast({
+        type: "success",
+        text: flashcardTranslator.t("ui.progressReset"),
+        duration: 5000,
+        action: {
+          label: flashcardTranslator.t("ui.undo"),
+          onClick: () => {
+            void tauri
+              .flashcardRestoreCardProgress(res.previous)
+              .then(restored => {
+                setCard(restored);
+                invalidateFlashcardQueries();
+              })
+              .catch(error => onError(error, flashcardTranslator.t("ui.couldNotUndo")));
+          },
+        },
+      });
+    } catch (error) {
+      onError(error, flashcardTranslator.t("ui.couldNotResetProgress"));
+    } finally {
+      setStatusBusy(false);
+    }
   };
 
   const save = async () => {
@@ -565,15 +655,31 @@ export function CardEditPage({
             </div>
           ) : null}
 
-          {/* 问答参考答案 / 提示：轻纸面裸输入，高度自适应 */}
+          {/* 问答参考答案：复用 @tau/editor 富文本编辑，同时双写纯文本 answer */}
           {cardType === "qa" ? (
-            <div className="px-2">
-              <SectionLabel>{flashcardTranslator.t("ui.referenceAnswer")}</SectionLabel>
-              <AutoGrowTextarea
-                value={answerText}
-                onChange={setAnswerText}
-                placeholder={flashcardTranslator.t("ui.recallYourAnswerBeforeComparing")}
-                className={`${bareInputClass} leading-[1.7]`}
+            <div className="shadow-card bg-surface rounded-[22px] p-4">
+              <div className="text-ink-2 mb-1 text-[12px] font-extrabold">
+                {flashcardTranslator.t("ui.referenceAnswer")}
+              </div>
+              <Editor
+                kit={getMobileFlashcardKit({ blanks: false })}
+                ref={answerEditorRef}
+                key={`answer-${cardId}`}
+                initValue={answerValue}
+                readonly={false}
+                placeHolder={flashcardTranslator.t("ui.recallYourAnswerBeforeComparing")}
+                className={`${editorClass} min-h-[84px] text-[15px] font-semibold`}
+                onFocus={() => {
+                  activeEditorRef.current = answerEditorRef.current;
+                  toolbarController.handleEditorFocus();
+                }}
+                onBlur={toolbarController.handleEditorBlur}
+                onChange={value => {
+                  setAnswerValue(value);
+                  syncBaselineIfEditorSettling();
+                  toolbarController.syncSelection();
+                }}
+                onSelectionChange={toolbarController.syncSelection}
               />
             </div>
           ) : null}
@@ -618,16 +724,33 @@ export function CardEditPage({
             />
           </div>
 
-          {/* 解析：轻纸面裸输入 */}
-          <div className="px-2">
-            <SectionLabel aux={flashcardTranslator.t("ui.optionalShownWithTheAnswer")}>
-              {flashcardTranslator.t("ui.explanation")}
-            </SectionLabel>
-            <AutoGrowTextarea
-              value={explanation}
-              onChange={setExplanation}
-              placeholder={flashcardTranslator.t("ui.helpConnectTheIdeaToYourMemory")}
-              className={bareInputClass}
+          {/* 解析：复用 @tau/editor 富文本编辑，同时双写纯文本 explanation */}
+          <div className="shadow-card bg-surface rounded-[22px] p-4">
+            <div className="mb-1 flex items-center justify-between text-[12px] font-extrabold">
+              <span className="text-ink-2">{flashcardTranslator.t("ui.explanation")}</span>
+              <span className="text-ink-3 text-[10.5px] font-bold">
+                {flashcardTranslator.t("ui.optionalShownWithTheAnswer")}
+              </span>
+            </div>
+            <Editor
+              kit={getMobileFlashcardKit({ blanks: false })}
+              ref={explanationEditorRef}
+              key={`explanation-${cardId}`}
+              initValue={explanationValue}
+              readonly={false}
+              placeHolder={flashcardTranslator.t("ui.helpConnectTheIdeaToYourMemory")}
+              className={`${editorClass} min-h-[76px] text-[15px] font-semibold`}
+              onFocus={() => {
+                activeEditorRef.current = explanationEditorRef.current;
+                toolbarController.handleEditorFocus();
+              }}
+              onBlur={toolbarController.handleEditorBlur}
+              onChange={value => {
+                setExplanationValue(value);
+                syncBaselineIfEditorSettling();
+                toolbarController.syncSelection();
+              }}
+              onSelectionChange={toolbarController.syncSelection}
             />
           </div>
 
@@ -691,6 +814,67 @@ export function CardEditPage({
               className="text-ink-1 placeholder:text-ink-3 input-text w-full bg-transparent px-1 pt-1.5 pb-1 font-semibold outline-none placeholder:font-medium"
             />
           </div>
+
+          {/* 记忆状态与进度控制（编辑态） */}
+          {isEditing && card ? (
+            <div className="shadow-card bg-surface rounded-[22px] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-2 text-[12px] font-extrabold">
+                  {flashcardTranslator.t("ui.memoryStatus")}
+                </span>
+                <span className="bg-page text-ink-2 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold">
+                  {flashcardTranslator.t(FLASHCARD_STATUS_MESSAGE[card.status])}
+                </span>
+              </div>
+              <div className="text-ink-2 mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] font-semibold">
+                <span>
+                  {flashcardTranslator.t("card.reviewCount", { count: card.reviewCount })}
+                </span>
+                {card.memoryStability != null ? (
+                  <span>
+                    {flashcardTranslator.t("card.stabilityDays", {
+                      days:
+                        card.memoryStability >= 10
+                          ? Math.round(card.memoryStability)
+                          : Math.round(card.memoryStability * 10) / 10,
+                    })}
+                  </span>
+                ) : null}
+                {card.memoryDifficulty != null ? (
+                  <span>
+                    {flashcardTranslator.t("card.difficultyValue", {
+                      value: (Math.round(card.memoryDifficulty * 10) / 10).toFixed(1),
+                    })}
+                  </span>
+                ) : null}
+                <span>
+                  {flashcardTranslator.t("card.lapsesCount", {
+                    count: extractCardSrs(card.data).lapses,
+                  })}
+                </span>
+              </div>
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  disabled={statusBusy}
+                  onClick={() => void toggleSuspendCard()}
+                  className="bg-page text-ink-1 active:bg-hover flex-1 rounded-[13px] py-2.5 text-[12.5px] font-extrabold disabled:opacity-50"
+                >
+                  {card.status === "suspended"
+                    ? flashcardTranslator.t("ui.resumeCard")
+                    : flashcardTranslator.t("ui.suspendCard")}
+                </button>
+                <button
+                  type="button"
+                  disabled={statusBusy}
+                  onClick={() => void handleResetProgress()}
+                  className="bg-page text-danger active:bg-hover flex-1 rounded-[13px] py-2.5 text-[12.5px] font-extrabold disabled:opacity-50"
+                >
+                  {flashcardTranslator.t("ui.resetProgress")}
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
 

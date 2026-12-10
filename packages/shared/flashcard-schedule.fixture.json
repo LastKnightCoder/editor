@@ -1,0 +1,182 @@
+{
+  "relearnGraduation": [
+    {
+      "stability": 0.999999,
+      "intervalDays": 1
+    },
+    {
+      "stability": 1,
+      "intervalDays": 1
+    },
+    {
+      "stability": 1.000001,
+      "intervalDays": 1
+    },
+    {
+      "stability": 1.499999,
+      "intervalDays": 1
+    },
+    {
+      "stability": 1.5,
+      "intervalDays": 2
+    },
+    {
+      "stability": 1.500001,
+      "intervalDays": 2
+    },
+    {
+      "stability": 2.499999,
+      "intervalDays": 2
+    },
+    {
+      "stability": 2.5,
+      "intervalDays": 3
+    },
+    {
+      "stability": 2.500001,
+      "intervalDays": 3
+    },
+    {
+      "stability": 30.499999,
+      "intervalDays": 30
+    },
+    {
+      "stability": 30.5,
+      "intervalDays": 31
+    },
+    {
+      "stability": 30.500001,
+      "intervalDays": 31
+    }
+  ],
+  "memoryUpdates": [
+    {
+      "memoryStability": null,
+      "memoryDifficulty": null,
+      "elapsedDays": 0,
+      "rating": "hard",
+      "stability": 0.212,
+      "difficulty": 6.4133
+    },
+    {
+      "memoryStability": null,
+      "memoryDifficulty": null,
+      "elapsedDays": 0,
+      "rating": "struggle",
+      "stability": 1.2931,
+      "difficulty": 5.11217071
+    },
+    {
+      "memoryStability": null,
+      "memoryDifficulty": null,
+      "elapsedDays": 0,
+      "rating": "normal",
+      "stability": 2.3065,
+      "difficulty": 2.11810397
+    },
+    {
+      "memoryStability": null,
+      "memoryDifficulty": null,
+      "elapsedDays": 0,
+      "rating": "easy",
+      "stability": 8.2956,
+      "difficulty": 1
+    },
+    {
+      "memoryStability": 5,
+      "memoryDifficulty": 5,
+      "elapsedDays": 3,
+      "rating": "hard",
+      "stability": 0.90577924,
+      "difficulty": 8.34176237
+    },
+    {
+      "memoryStability": 5,
+      "memoryDifficulty": 5,
+      "elapsedDays": 3,
+      "rating": "struggle",
+      "stability": 10.05461802,
+      "difficulty": 6.66599536
+    },
+    {
+      "memoryStability": 5,
+      "memoryDifficulty": 5,
+      "elapsedDays": 3,
+      "rating": "normal",
+      "stability": 13.40475227,
+      "difficulty": 4.99022837
+    },
+    {
+      "memoryStability": 5,
+      "memoryDifficulty": 5,
+      "elapsedDays": 3,
+      "rating": "easy",
+      "stability": 20.74126053,
+      "difficulty": 3.31446137
+    },
+    {
+      "memoryStability": 30,
+      "memoryDifficulty": 8,
+      "elapsedDays": 20,
+      "rating": "hard",
+      "stability": 2.16537859,
+      "difficulty": 9.32784197
+    },
+    {
+      "memoryStability": 30,
+      "memoryDifficulty": 8,
+      "elapsedDays": 20,
+      "rating": "struggle",
+      "stability": 42.22199311,
+      "difficulty": 8.65753517
+    },
+    {
+      "memoryStability": 30,
+      "memoryDifficulty": 8,
+      "elapsedDays": 20,
+      "rating": "normal",
+      "stability": 50.32256918,
+      "difficulty": 7.98722837
+    },
+    {
+      "memoryStability": 30,
+      "memoryDifficulty": 8,
+      "elapsedDays": 20,
+      "rating": "easy",
+      "stability": 68.06213982,
+      "difficulty": 7.31692157
+    },
+    {
+      "memoryStability": 5,
+      "memoryDifficulty": 5,
+      "elapsedDays": 0,
+      "rating": "hard",
+      "stability": 1.596818,
+      "difficulty": 8.34176237
+    },
+    {
+      "memoryStability": 5,
+      "memoryDifficulty": 5,
+      "elapsedDays": 0,
+      "rating": "struggle",
+      "stability": 5,
+      "difficulty": 6.66599536
+    },
+    {
+      "memoryStability": 5,
+      "memoryDifficulty": 5,
+      "elapsedDays": 0,
+      "rating": "normal",
+      "stability": 5,
+      "difficulty": 4.99022837
+    },
+    {
+      "memoryStability": 5,
+      "memoryDifficulty": 5,
+      "elapsedDays": 0,
+      "rating": "easy",
+      "stability": 8.12960956,
+      "difficulty": 3.31446137
+    }
+  ]
+}

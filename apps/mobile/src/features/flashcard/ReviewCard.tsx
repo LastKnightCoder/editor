@@ -2,12 +2,13 @@
 // 3D 翻面外壳（flipper + ghost 堆叠）在 FlashcardReviewPage 中，这里只管面内容。
 
 import { flashcardTranslator, flashcardErrorText, useFlashcardI18n } from "./i18n";
-import { ChevronRight, Lightbulb, Paperclip } from "lucide-react";
-import { RichContent } from "./RichContent";
-import { extractBlanks, isBlankCorrect, type ReviewAnswer } from "./reviewFlow";
+import { ChevronRight, FileText, Lightbulb, Paperclip } from "lucide-react";
+import type { ClozeReviewMode } from "@tau/shared/flashcard-cloze";
+import { ClozePrompt, RichContent } from "./RichContent";
+import type { ReviewAnswer } from "./reviewFlow";
 import { FLASHCARD_TYPE_META } from "./constants";
 import { isEditorContentEmpty } from "../cards/editorContentUtils";
-import type { Flashcard, FlashcardOption } from "./types";
+import type { Flashcard, FlashcardCitation, FlashcardOption } from "./types";
 import type { useAnswerJudgement } from "./useAnswerJudgement";
 
 export interface ReviewCardFaceProps {
@@ -15,31 +16,68 @@ export interface ReviewCardFaceProps {
   options?: FlashcardOption[];
   answer: ReviewAnswer;
   onAnswerChange: (partial: Partial<ReviewAnswer>) => void;
+  clozeMode?: ClozeReviewMode;
+  fuzzyCloze?: boolean;
+  tappedBlanks?: Record<string, boolean>;
+  onToggleTapBlank?: (blankId: string) => void;
+  relearnCount?: number;
 }
 
 /** 揭示态不需要再改作答 */
 export type ReviewCardBackProps = Omit<ReviewCardFaceProps, "onAnswerChange">;
 
-const noopBlankHandlers = {
-  revealed: true as const,
-  getBlankValue: () => "",
-  onBlankChange: () => undefined,
-};
+function formatCitationLocation(citation: FlashcardCitation): string {
+  if (typeof citation.startLine === "number" && citation.startLine > 0) {
+    if (typeof citation.endLine === "number" && citation.endLine > citation.startLine) {
+      return `L${citation.startLine}-${citation.endLine}`;
+    }
+    return `L${citation.startLine}`;
+  }
+  if (typeof citation.startSeconds === "number" && citation.startSeconds >= 0) {
+    const mins = Math.floor(citation.startSeconds / 60);
+    const secs = Math.floor(citation.startSeconds % 60);
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return "";
+}
 
-function TypeTag({ card, extra }: { card: Flashcard; extra?: string }) {
+function TypeTag({
+  card,
+  extra,
+  relearnCount,
+}: {
+  card: Flashcard;
+  extra?: string;
+  relearnCount?: number;
+}) {
   useFlashcardI18n();
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex items-center justify-between gap-2">
       <span className="bg-accent-soft text-accent-text rounded-full px-2.5 py-1 text-[10.5px] font-extrabold">
         {flashcardTranslator.t(FLASHCARD_TYPE_META[card.type].labelKey)}
         {extra ? ` · ${extra}` : ""}
       </span>
+      {relearnCount && relearnCount > 0 ? (
+        <span className="bg-tag-4-soft text-tag-4 rounded-full px-2.5 py-1 text-[10.5px] font-extrabold">
+          {flashcardTranslator.t("review.relearnBadge", { count: relearnCount })}
+        </span>
+      ) : null}
     </div>
   );
 }
 
 /** 正面：题干 + 题型作答区 */
-export function ReviewCardFront({ card, options, answer, onAnswerChange }: ReviewCardFaceProps) {
+export function ReviewCardFront({
+  card,
+  options,
+  answer,
+  onAnswerChange,
+  clozeMode = "reveal",
+  fuzzyCloze = true,
+  tappedBlanks,
+  onToggleTapBlank,
+  relearnCount,
+}: ReviewCardFaceProps) {
   useFlashcardI18n();
   const hint = card.data.hint?.trim();
   const displayOptions = options ?? card.data.options ?? [];
@@ -151,10 +189,21 @@ export function ReviewCardFront({ card, options, answer, onAnswerChange }: Revie
 
   return (
     <>
-      <TypeTag card={card} />
+      <TypeTag card={card} relearnCount={relearnCount} />
       <div className="text-ink-1 mt-3.5 text-[17px] leading-[1.65] font-bold">
         {card.type === "cloze" ? (
-          <ClozeInteractivePrompt card={card} answer={answer} onAnswerChange={onAnswerChange} />
+          <ClozePrompt
+            content={card.prompt}
+            values={answer.cloze ?? {}}
+            revealed={false}
+            mode={clozeMode}
+            fuzzy={fuzzyCloze}
+            tappedBlanks={tappedBlanks}
+            onToggleTap={onToggleTapBlank}
+            onChange={(blankId, value) =>
+              onAnswerChange({ cloze: { ...answer.cloze, [blankId]: value } })
+            }
+          />
         ) : (
           <RichContent content={card.prompt} />
         )}
@@ -170,22 +219,6 @@ export function ReviewCardFront({ card, options, answer, onAnswerChange }: Revie
   );
 }
 
-/** 填空题题干（行内输入态） */
-function ClozeInteractivePrompt({ card, answer, onAnswerChange }: ReviewCardFaceProps) {
-  useFlashcardI18n();
-  return (
-    <RichContent
-      content={card.prompt}
-      blankProps={{
-        revealed: false,
-        getBlankValue: blankId => answer.cloze?.[blankId] ?? "",
-        onBlankChange: (blankId, value) =>
-          onAnswerChange({ cloze: { ...answer.cloze, [blankId]: value } }),
-      }}
-    />
-  );
-}
-
 /** 背面：揭示对错 + 正确答案 + 解析（参考资料条由页面固定在卡底，不随内容滚动） */
 export function ReviewCardBack({
   card,
@@ -193,12 +226,31 @@ export function ReviewCardBack({
   isCorrect,
   answer,
   judgement,
+  clozeMode = "reveal",
+  fuzzyCloze = true,
 }: ReviewCardBackProps & {
   isCorrect: boolean | null;
   judgement?: ReturnType<typeof useAnswerJudgement>;
 }) {
   useFlashcardI18n();
   const explanation = card.data.explanation?.trim();
+  const explanationRich =
+    Array.isArray(card.data.explanationRich) && !isEditorContentEmpty(card.data.explanationRich)
+      ? card.data.explanationRich
+      : null;
+  const answerRich =
+    card.type === "qa" &&
+    Array.isArray(card.data.answerRich) &&
+    !isEditorContentEmpty(card.data.answerRich)
+      ? card.data.answerRich
+      : null;
+  const citations = (card.data.citations ?? []).filter(
+    citation =>
+      typeof citation.projectId === "number" &&
+      citation.projectId > 0 &&
+      typeof citation.resourceId === "number" &&
+      citation.resourceId > 0
+  );
   const displayOptions = options ?? card.data.options ?? [];
   // 背面补充按有无实际内容展示（空段落默认值不渲染）
   const detailEmpty = isEditorContentEmpty(card.detail);
@@ -271,15 +323,13 @@ export function ReviewCardBack({
       case "cloze":
         return (
           <div className="text-ink-1 mt-3.5 text-[15px] leading-[2.1] font-semibold">
-            <RichContent
+            <ClozePrompt
               content={card.prompt}
-              blankProps={{
-                ...noopBlankHandlers,
-                correct: blankId => {
-                  const node = extractBlanks(card.prompt).find(item => item.blankId === blankId);
-                  return node ? isBlankCorrect(node, answer.cloze?.[blankId]) : true;
-                },
-              }}
+              values={answer.cloze ?? {}}
+              revealed
+              mode={clozeMode}
+              fuzzy={fuzzyCloze}
+              onChange={() => undefined}
             />
           </div>
         );
@@ -289,10 +339,17 @@ export function ReviewCardBack({
             <div className="text-ink-2 mb-1.5 text-[11.5px] font-extrabold">
               {flashcardTranslator.t("ui.referenceAnswer")}
             </div>
-            <div className="text-ink-1 text-[14px] leading-[1.8] font-medium">
-              {card.data.answer?.trim() ||
-                flashcardTranslator.t("ui.noReferenceAnswerUseTheExplanationForSelfAssessment")}
-            </div>
+            {answerRich ? (
+              <RichContent
+                content={answerRich}
+                className="text-ink-1 text-[14px] leading-[1.8] font-medium"
+              />
+            ) : (
+              <div className="text-ink-1 text-[14px] leading-[1.8] font-medium whitespace-pre-wrap">
+                {card.data.answer?.trim() ||
+                  flashcardTranslator.t("ui.noReferenceAnswerUseTheExplanationForSelfAssessment")}
+              </div>
+            )}
           </div>
         );
       default:
@@ -383,10 +440,43 @@ export function ReviewCardBack({
           <RichContent content={card.detail} />
         </div>
       ) : null}
-      {explanation ? (
+      {explanationRich || explanation ? (
         <div className="border-line-1 text-ink-2 mt-3.5 border-t border-dashed pt-3 text-[13px] leading-[1.75]">
           <b className="text-ink-1">{flashcardTranslator.t("ui.explanation2")}</b>
-          {explanation}
+          {explanationRich ? (
+            <RichContent content={explanationRich} className="mt-1 text-[13px] leading-[1.75]" />
+          ) : (
+            explanation
+          )}
+        </div>
+      ) : null}
+      {citations.length > 0 ? (
+        <div className="border-line-1 mt-3.5 border-t border-dashed pt-3">
+          <div className="text-ink-2 mb-2 text-[11.5px] font-extrabold">
+            {flashcardTranslator.t("ui.sourceCitations")}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {citations.map((citation, idx) => {
+              const loc = formatCitationLocation(citation);
+              const baseName = citation.resourceName?.replace(/\.[^.]+$/, "");
+              const label = baseName
+                ? loc
+                  ? `${baseName} · ${loc}`
+                  : baseName
+                : loc
+                  ? `#${citation.resourceId} · ${loc}`
+                  : `#${citation.resourceId}`;
+              return (
+                <span
+                  key={`${citation.projectId}-${citation.resourceId}-${citation.startLine ?? idx}-${idx}`}
+                  className="bg-accent-soft text-accent-text inline-flex max-w-full items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-[11.5px] font-bold"
+                >
+                  <FileText size={12} className="flex-none" />
+                  <span className="truncate">{label}</span>
+                </span>
+              );
+            })}
+          </div>
         </div>
       ) : null}
     </>

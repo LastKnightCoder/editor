@@ -2,6 +2,11 @@
 // 驱动刷新（对齐 pomodoro/queries.ts 范式）。
 
 import { useQuery } from "@tanstack/react-query";
+import {
+  DEFAULT_FLASHCARD_SCHEDULE,
+  buildTodayPlan,
+  studyDayBounds,
+} from "@tau/shared/flashcard-schedule";
 import { getQueryClient } from "../../router";
 import type { Flashcard, FlashcardDeck, FlashcardReviewDayStats } from "./types";
 import * as tauri from "../../services/tauri";
@@ -56,19 +61,78 @@ export function todayReviewedCount(stats: FlashcardReviewDayStats[] | undefined)
   return stats && stats.length > 0 ? stats[stats.length - 1].count : 0;
 }
 
-/** 复习队列走一次性拉取（复习页持有快照，不做响应式订阅） */
-export async function fetchReviewQueue(deckId?: number, limit = 20): Promise<Flashcard[]> {
-  return tauri.flashcardGetReviewQueue({ deckId: deckId ?? null, limit });
+export function useFlashcardSchedule() {
+  return useQuery({
+    queryKey: ["flashcard", "schedule"],
+    queryFn: () => tauri.flashcardGetSchedule(),
+    staleTime: FLASHCARD_STALE_MS,
+  });
+}
+
+export function useFlashcardTodayUsage(dayCutoffHour = DEFAULT_FLASHCARD_SCHEDULE.dayCutoffHour) {
+  return useQuery({
+    queryKey: [
+      "flashcard",
+      "todayUsage",
+      dayCutoffHour,
+      studyDayBounds(Date.now(), dayCutoffHour).startMs,
+    ],
+    queryFn: () => tauri.flashcardTodayUsage(),
+    refetchInterval: 60_000,
+    staleTime: FLASHCARD_STALE_MS,
+  });
+}
+
+export function useFlashcardPlanCandidates() {
+  return useQuery({
+    queryKey: ["flashcard", "planCandidates"],
+    queryFn: () => tauri.flashcardPlanCandidates(),
+    staleTime: FLASHCARD_STALE_MS,
+  });
+}
+
+/** 先按全量轻量候选规划预算，再批量加载本轮卡片正文。 */
+export async function fetchPlannedReviewBatch(
+  deckId: number,
+  extraNew: number,
+  limit: number
+): Promise<Flashcard[]> {
+  const nowMs = Date.now();
+  const [schedule, decks, candidates, usage] = await Promise.all([
+    tauri.flashcardGetSchedule(),
+    tauri.flashcardListDecks(),
+    tauri.flashcardPlanCandidates(),
+    tauri.flashcardTodayUsage(nowMs),
+  ]);
+  const plan = buildTodayPlan(
+    candidates,
+    decks,
+    usage,
+    schedule,
+    nowMs,
+    deckId === -1 ? { global: extraNew } : { byDeck: { [deckId]: extraNew } }
+  );
+  const ids = (deckId === -1 ? plan.queueIds : (plan.byDeck.get(deckId)?.queueIds ?? [])).slice(
+    0,
+    limit
+  );
+  if (ids.length === 0) return [];
+  const byId = new Map((await tauri.flashcardGetCards(ids)).map(card => [card.id, card]));
+  return ids
+    .map(id => byId.get(id))
+    .filter((card): card is Flashcard => !!card && card.status !== "suspended");
 }
 
 export function invalidateFlashcardQueries() {
   getQueryClient().invalidateQueries({ queryKey: ["flashcard"] });
 }
 
-/** 轻量失效：只刷卡组统计（复习中每评一张调用，避免底层页面全量重拉卡片列表/364 天统计） */
+/** 轻量失效：只刷卡组统计与今日用量（复习中每评一张调用，避免底层页面全量重拉卡片列表/364 天统计） */
 export function invalidateFlashcardDeckStats() {
   const queryClient = getQueryClient();
   queryClient.invalidateQueries({ queryKey: ["flashcard", "decks"] });
+  queryClient.invalidateQueries({ queryKey: ["flashcard", "todayUsage"] });
+  queryClient.invalidateQueries({ queryKey: ["flashcard", "planCandidates"] });
 }
 
 /** 主页概览：待复习总数 = 各卡组 dueCards 之和 */

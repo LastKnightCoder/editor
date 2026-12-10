@@ -1,9 +1,10 @@
 // 闪卡主页：今日待复习概览（品牌实底主角卡）+ 卡组列表 + 卡组管理入口。
 
 import { flashcardTranslator, flashcardCount, useFlashcardI18n } from "./i18n";
-import { useRef, useState } from "react";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { MoreHorizontal, Plus, SlidersHorizontal } from "lucide-react";
 import DeckIcon from "@tau/shared/deck-icon";
+import { DEFAULT_FLASHCARD_SCHEDULE, buildTodayPlan } from "@tau/shared/flashcard-schedule";
 import { PageHeader } from "../../components/PageHeader";
 import { ActionSheet } from "../../components/ActionSheet";
 import type { ActionSheetItem } from "../../components/ActionSheet";
@@ -14,17 +15,20 @@ import * as tauri from "../../services/tauri";
 import {
   invalidateFlashcardQueries,
   todayReviewedCount,
-  totalDueOf,
   useFlashcardDecks,
   useFlashcardReviewStats,
+  useFlashcardSchedule,
+  useFlashcardTodayUsage,
+  useFlashcardPlanCandidates,
 } from "./queries";
 import { DeckFormSheet } from "./DeckFormSheet";
+import { ScheduleSettingsSheet } from "./ScheduleSettingsSheet";
 import type { FlashcardDeck } from "./types";
 
 type FlashcardHomePageProps = {
   onBack: () => void;
   onOpenDeck: (deckId: number) => void;
-  onOpenReview: (deckId: number | null) => void;
+  onOpenReview: (deckId: number | null, extraNew?: number) => void;
   onOpenStats: () => void;
   onError: (error: unknown, fallback: string) => void;
 };
@@ -41,12 +45,49 @@ export function FlashcardHomePage({
   useEdgeFade(scrollRef);
   const decksQuery = useFlashcardDecks();
   const reviewStatsQuery = useFlashcardReviewStats(1);
-  const decks = decksQuery.data ?? [];
+  const scheduleQuery = useFlashcardSchedule();
+  const schedule = scheduleQuery.data ?? DEFAULT_FLASHCARD_SCHEDULE;
+  const todayUsageQuery = useFlashcardTodayUsage(schedule.dayCutoffHour);
+  const candidatesQuery = useFlashcardPlanCandidates();
+  const decks = useMemo(() => decksQuery.data ?? [], [decksQuery.data]);
   const reviewedToday = todayReviewedCount(reviewStatsQuery.data);
-  const totalDue = totalDueOf(decks);
-  const decksWithDue = decks.filter(deck => (deck.stats?.dueCards ?? 0) > 0).length;
+  const [extraNew, setExtraNew] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const previousDay = useRef(todayUsageQuery.data?.dayStartMs);
+  useEffect(() => {
+    const day = todayUsageQuery.data?.dayStartMs;
+    if (day == null) return;
+    if (previousDay.current != null && previousDay.current !== day) setExtraNew(0);
+    previousDay.current = day;
+  }, [todayUsageQuery.data?.dayStartMs]);
+  const planReady =
+    decksQuery.isSuccess &&
+    scheduleQuery.isSuccess &&
+    todayUsageQuery.isSuccess &&
+    candidatesQuery.isSuccess;
+  const planError =
+    decksQuery.error ?? scheduleQuery.error ?? todayUsageQuery.error ?? candidatesQuery.error;
+
+  const plan = useMemo(
+    () =>
+      buildTodayPlan(candidatesQuery.data ?? [], decks, todayUsageQuery.data, schedule, now, {
+        global: extraNew,
+      }),
+    [candidatesQuery.data, decks, todayUsageQuery.data, schedule, now, extraNew]
+  );
+  const plannedNew = plan.newIds.length;
+  const plannedReviewAndLearning = plan.reviewIds.length + plan.learningIds.length;
+  const totalDue = plan.queueIds.length;
+  const remainingNewPool = plan.remainingNewPool;
+  const decksWithDue = [...plan.byDeck.values()].filter(deck => deck.queueIds.length > 0).length;
 
   const [formOpen, setFormOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [editingDeck, setEditingDeck] = useState<FlashcardDeck | null>(null);
   const [moreDeck, setMoreDeck] = useState<FlashcardDeck | null>(null);
   const [deletingDeck, setDeletingDeck] = useState<FlashcardDeck | null>(null);
@@ -101,17 +142,27 @@ export function FlashcardHomePage({
         title={flashcardTranslator.t("ui.flashcards")}
         onBack={onBack}
         actions={
-          <button
-            type="button"
-            aria-label={flashcardTranslator.t("ui.newDeck")}
-            onClick={() => {
-              setEditingDeck(null);
-              setFormOpen(true);
-            }}
-            className="bg-surface text-ink-1 shadow-card grid h-9 w-9 place-items-center rounded-full active:scale-90"
-          >
-            <Plus size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label={flashcardTranslator.t("ui.scheduleSettings")}
+              onClick={() => setScheduleOpen(true)}
+              className="bg-surface text-ink-1 shadow-card grid h-9 w-9 place-items-center rounded-full active:scale-90"
+            >
+              <SlidersHorizontal size={16} />
+            </button>
+            <button
+              type="button"
+              aria-label={flashcardTranslator.t("ui.newDeck")}
+              onClick={() => {
+                setEditingDeck(null);
+                setFormOpen(true);
+              }}
+              className="bg-surface text-ink-1 shadow-card grid h-9 w-9 place-items-center rounded-full active:scale-90"
+            >
+              <Plus size={18} />
+            </button>
+          </div>
         }
       />
       <div ref={scrollRef} className="edge-fade-scroll mobile-page-scroll flex-1 overflow-y-auto">
@@ -127,19 +178,27 @@ export function FlashcardHomePage({
                   {flashcardTranslator.t("home.dueToday")}
                 </div>
                 <div className="mt-1.5 text-[42px] leading-[1.15] font-extrabold">
-                  {totalDue}{" "}
+                  {planReady ? totalDue : "—"}{" "}
                   <span className="text-[16px] font-bold opacity-85">
                     {flashcardTranslator.t("unit.cards", { count: totalDue })}
                   </span>
                 </div>
                 <div className="mt-1 text-[11.5px] font-semibold opacity-80">
                   {decks.length > 0
-                    ? flashcardTranslator.t("home.summary", {
-                        decks: decksWithDue,
-                        reviewed: reviewedToday,
+                    ? flashcardTranslator.t("home.todayPlanSummary", {
+                        review: plannedReviewAndLearning,
+                        fresh: plannedNew,
                       })
                     : flashcardTranslator.t("ui.createADeckToGetStarted")}
                 </div>
+                {decks.length > 0 ? (
+                  <div className="mt-0.5 text-[11px] font-semibold opacity-75">
+                    {flashcardTranslator.t("home.summary", {
+                      decks: decksWithDue,
+                      reviewed: reviewedToday,
+                    })}
+                  </div>
+                ) : null}
               </div>
               <button
                 type="button"
@@ -150,10 +209,24 @@ export function FlashcardHomePage({
                 🧠
               </button>
             </div>
-            {totalDue > 0 ? (
+            {!planReady ? (
               <button
                 type="button"
-                onClick={() => onOpenReview(null)}
+                disabled={!planError}
+                onClick={() => {
+                  void decksQuery.refetch();
+                  void scheduleQuery.refetch();
+                  void todayUsageQuery.refetch();
+                  void candidatesQuery.refetch();
+                }}
+                className="mt-4 w-full rounded-[17px] bg-white/20 py-3 text-center text-[14px] font-bold"
+              >
+                {flashcardTranslator.t(planError ? "ui.retry" : "ui.loading")}
+              </button>
+            ) : totalDue > 0 ? (
+              <button
+                type="button"
+                onClick={() => onOpenReview(null, extraNew)}
                 className="text-accent mt-4 w-full rounded-[17px] bg-white py-3 text-[15px] font-extrabold active:scale-[0.98]"
               >
                 {flashcardTranslator.t("ui.startReview")}
@@ -162,6 +235,22 @@ export function FlashcardHomePage({
               <div className="mt-4 rounded-[17px] bg-white/20 py-3 text-center text-[14px] font-bold">
                 {flashcardTranslator.t("ui.allDoneForTodaySeeYouTomorrow")}
               </div>
+            ) : null}
+            {planReady && remainingNewPool > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextExtra = extraNew + 10;
+                  setExtraNew(nextExtra);
+                  toast({
+                    type: "info",
+                    text: flashcardTranslator.t("home.extraNewApplied", { amount: 10 }),
+                  });
+                }}
+                className="mt-2.5 w-full rounded-[14px] bg-white/[0.16] py-2 text-[12px] font-bold text-white active:scale-[0.98]"
+              >
+                {flashcardTranslator.t("ui.addExtraNewCards")}
+              </button>
             ) : null}
           </div>
 
@@ -267,6 +356,12 @@ export function FlashcardHomePage({
         open={formOpen}
         deck={editingDeck}
         onClose={() => setFormOpen(false)}
+        onError={onError}
+      />
+      <ScheduleSettingsSheet
+        open={scheduleOpen}
+        schedule={schedule}
+        onClose={() => setScheduleOpen(false)}
         onError={onError}
       />
       <ActionSheet

@@ -1,3 +1,4 @@
+import { DEFAULT_FLASHCARD_SCHEDULE, MINUTE_MS } from "@tau/shared/flashcard-schedule";
 import { createI18nRuntime, createLocaleStore } from "@tau/i18n";
 import { flashcardsMessages } from "../i18n";
 import { dueText, formatSpan } from "../format";
@@ -9,6 +10,7 @@ import {
   deckStats,
   judgeAnswer,
   nextInterval,
+  previewSchedule,
   resumedStatus,
   reviewQueue,
   scoreToRating,
@@ -47,37 +49,54 @@ function card(patch: Partial<Flashcard> = {}): Flashcard {
   };
 }
 
-describe("排期预估（与主进程 calculateSchedule 同式，FSRS-6）", () => {
-  // 期望值与 @tau/shared 的 fsrs-schedule.fixture.json 对拍（fsrs-rs 权威输出）。
-  // ts-fsrs 为 f64、fsrs-rs 为 f32，毫秒值允许 ±0.001 天（86.4s）的浮点噪声。
-  const expectIntervalDays = (ms: number, expectedDays: number) => {
-    expect(ms).toBeGreaterThan((expectedDays - 0.001) * DAY_MS);
-    expect(ms).toBeLessThan((expectedDays + 0.001) * DAY_MS);
+describe("排期预估（与主进程 calculateSchedule 同式，学习步 + FSRS-6）", () => {
+  const PURE_FSRS = {
+    ...DEFAULT_FLASHCARD_SCHEDULE,
+    learningStepsMinutes: [],
+    relearnStepsMinutes: [],
+    enableFuzz: false,
   };
 
-  it("新卡首评：初始稳定性取 FSRS 默认参数 w[0..3]，间隔即稳定性", () => {
+  it("新卡默认走学习步 [1m, 10m]，Easy 直接毕业进入巩固", () => {
     const c = card();
-    expectIntervalDays(nextInterval(c, "hard", NOW), 0.212);
-    expectIntervalDays(nextInterval(c, "struggle", NOW), 1.2931);
-    expectIntervalDays(nextInterval(c, "normal", NOW), 2.3065);
-    expectIntervalDays(nextInterval(c, "easy", NOW), 8.2956);
+    expect(previewSchedule(c, "hard", DEFAULT_FLASHCARD_SCHEDULE, NOW)).toMatchObject({
+      intervalMs: 1 * MINUTE_MS,
+      isInSessionStep: true,
+      status: "learning",
+    });
+    expect(previewSchedule(c, "normal", DEFAULT_FLASHCARD_SCHEDULE, NOW)).toMatchObject({
+      intervalMs: 10 * MINUTE_MS,
+      isInSessionStep: true,
+      status: "learning",
+    });
+    expect(previewSchedule(c, "easy", DEFAULT_FLASHCARD_SCHEDULE, NOW)).toMatchObject({
+      isInSessionStep: false,
+      status: "review",
+    });
   });
 
-  it("已学卡按记忆状态与经过天数推进（0.9 保留率下间隔 = 新稳定性）", () => {
+  it("关闭学习步与 Fuzz 时，巩固卡按 FSRS-6 记忆状态推进（对齐整天切点）", () => {
     const c = card({
+      status: "review",
+      reviewCount: 3,
       memoryStability: 5,
       memoryDifficulty: 5,
       lastReviewTime: NOW - 3 * DAY_MS,
     });
-    expectIntervalDays(nextInterval(c, "hard", NOW), 0.9057792592592593);
-    expectIntervalDays(nextInterval(c, "normal", NOW), 13.404757037037037);
-    expectIntervalDays(nextInterval(c, "easy", NOW), 20.74126962962963);
+    expect(nextInterval(c, "normal", NOW, PURE_FSRS)).toBe(13 * DAY_MS);
+    expect(nextInterval(c, "easy", NOW, PURE_FSRS)).toBe(21 * DAY_MS);
+    expect(nextInterval(c, "hard", NOW, PURE_FSRS)).toBeLessThan(DAY_MS);
   });
 
   it("当天再评（elapsed=0）走 FSRS 短期分支：好评分不降低稳定性", () => {
-    const c = card({ memoryStability: 5, memoryDifficulty: 5, lastReviewTime: NOW - HOUR_MS });
-    expectIntervalDays(nextInterval(c, "normal", NOW), 5);
-    expectIntervalDays(nextInterval(c, "hard", NOW), 1.5968177777777777);
+    const c = card({
+      status: "review",
+      reviewCount: 3,
+      memoryStability: 5,
+      memoryDifficulty: 5,
+      lastReviewTime: NOW - HOUR_MS,
+    });
+    expect(previewSchedule(c, "normal", PURE_FSRS, NOW).stability).toBeGreaterThanOrEqual(5);
   });
 
   it("间隔文案", () => {

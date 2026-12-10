@@ -3,10 +3,18 @@
 
 import { FlashcardReviewPage } from "../FlashcardReviewPage";
 import { useAppContext } from "../../../app/AppContext";
-import { createPageSchema, definePage, paramNumber, useNavigator, usePage } from "../../../router";
+import {
+  createPageSchema,
+  definePage,
+  paramNumber,
+  paramOptional,
+  useNavigator,
+  usePage,
+} from "../../../router";
 
 const reviewSchema = createPageSchema({
   deckId: paramNumber(),
+  extraNew: paramOptional(paramNumber()),
 });
 type ReviewPageParams = typeof reviewSchema.type;
 
@@ -18,9 +26,13 @@ function FlashcardReviewScreen() {
   return (
     <FlashcardReviewPage
       deckId={params.deckId}
+      extraNew={params.extraNew ?? 0}
       // 关闭请求都来自“已确认退出/已完成”：绕过拦截，否则 onConfirm→goBack 会被
       // 页面自身的 useBackHandler 吞掉，出现“点了退出却退不出”的死锁
       onRequestClose={() => navigator.goBackBypassed("ui")}
+      onEditCard={card =>
+        navigator.push("flashcardCardEdit", { deckId: card.deckId, cardId: card.id })
+      }
       onError={(error, fallback) => app.presentError(error, fallback)}
     />
   );

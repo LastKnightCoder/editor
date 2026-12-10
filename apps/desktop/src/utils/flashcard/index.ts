@@ -1,5 +1,7 @@
 import { FlashcardType, FlashcardData } from "@/types";
 import type { Descendant } from "slate";
+import { isContentEmpty } from "@tau/db-schema/content-metrics";
+import { desktopContentMetrics } from "../../../shared/content-metrics";
 
 const genId = () => {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -164,30 +166,12 @@ export const parseTextWithBlanks = (text: string): Descendant[] => {
  * Extract plain text from Descendant[] for search/preview
  */
 export const extractPlainText = (descendants: Descendant[]): string => {
-  // Slate 节点的最小递归形状：叶子读 text，容器递归 children
-  const extractFromNode = (node: { text?: unknown; children?: unknown } | string): string => {
-    if (typeof node === "string") {
-      return node;
-    }
-    if (node.text !== undefined) {
-      return node.text as string;
-    }
-    if (node.children && Array.isArray(node.children)) {
-      return node.children.map(extractFromNode).join("");
-    }
-    return "";
-  };
-
-  return descendants.map(extractFromNode).join("\n").trim();
+  return desktopContentMetrics.extractText(descendants).trim();
 };
 
 /**
  * Check if Descendant[] is empty
  */
 export const isEmptyContent = (descendants: Descendant[]): boolean => {
-  if (!descendants || descendants.length === 0) {
-    return true;
-  }
-  const text = extractPlainText(descendants);
-  return text.trim() === "";
+  return !descendants || isContentEmpty(descendants);
 };

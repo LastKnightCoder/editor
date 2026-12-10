@@ -2,6 +2,19 @@ import type { IContent } from "./content";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import type { Descendant } from "slate";
 import type { VLCitationTarget } from "@/utils/vlCitation";
+import type {
+  FlashcardDeckScheduleOverride,
+  FlashcardScheduleConfig,
+  FlashcardSrsState,
+  FlashcardTodayUsage,
+} from "@tau/shared/flashcard-schedule";
+
+export type {
+  FlashcardDeckScheduleOverride,
+  FlashcardScheduleConfig,
+  FlashcardSrsState,
+  FlashcardTodayUsage,
+};
 
 export type FlashcardType = "single-choice" | "multiple-choice" | "cloze" | "qa" | "boolean";
 
@@ -29,10 +42,16 @@ export interface FlashcardData {
   options?: FlashcardOption[];
   blanks?: FlashcardBlank[];
   answer?: string;
+  /** 问答题富文本参考答案（存在时优先于 answer 展示，answer 同步存纯文本摘要） */
+  answerRich?: Descendant[];
   booleanAnswer?: boolean;
   explanation?: string;
+  /** 富文本解析（存在时优先于 explanation 展示，explanation 同步存纯文本摘要） */
+  explanationRich?: Descendant[];
   hint?: string;
   referenceNotes?: string;
+  /** 学习步状态与累计遗忘次数（由调度事务维护，内容编辑保留原值） */
+  srs?: FlashcardSrsState;
   /** Notebook 测验题目对应的原文溯源坐标列表 */
   citations?: VLCitationTarget[];
   /** 来自 Notebook 测验的源题 ID，用于同牌组防重复导入 */
@@ -153,6 +172,7 @@ export interface UpdateFlashcardInput extends Partial<Omit<CreateFlashcardInput,
   id: number;
   deckId?: number;
   status?: FlashcardStatus;
+  suspensionToken?: string;
 }
 
 export interface FlashcardReview {
@@ -182,11 +202,41 @@ export interface FlashcardUndoReviewPayload {
   previous: Pick<
     Flashcard,
     "memoryStability" | "memoryDifficulty" | "dueTime" | "lastReviewTime" | "reviewCount" | "status"
-  >;
+  > & {
+    srs?: FlashcardSrsState;
+  };
 }
 
 export interface FlashcardReviewResult extends Flashcard {
   undo: FlashcardUndoReviewPayload;
+  /** 本次评分是否落在短时学习/重学步内（提示前端排入本轮重考） */
+  isInSessionStep: boolean;
+}
+
+export interface FlashcardProgressSnapshot {
+  resetToken: string;
+  cardId: number;
+  memoryStability: number | null;
+  memoryDifficulty: number | null;
+  dueTime: number;
+  lastReviewTime: number | null;
+  reviewCount: number;
+  status: FlashcardStatus;
+  srs: FlashcardSrsState;
+}
+
+export interface FlashcardResetProgressResult {
+  card: Flashcard;
+  previous: FlashcardProgressSnapshot;
+}
+
+export interface FlashcardReviewDayStats {
+  dayStart: number;
+  count: number;
+  easy: number;
+  normal: number;
+  struggle: number;
+  hard: number;
 }
 
 export interface FlashcardQueueRequest {

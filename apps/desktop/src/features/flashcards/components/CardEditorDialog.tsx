@@ -16,9 +16,8 @@ import type {
   FlashcardType,
   FlashcardReferenceInput,
 } from "@/types";
-import { createEmptyFlashcardData } from "@/utils/flashcard";
 import { Button, Dialog, DialogBody, IconButton, Menu, toast } from "@tau/ui";
-import { CreditCard, MoreHorizontal, Pause, Play, Trash2 } from "lucide-react";
+import { CreditCard, MoreHorizontal, Pause, Play, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Descendant } from "slate";
 import { MOD } from "../overlay";
@@ -26,6 +25,7 @@ import type { FlashcardMutations } from "../queries";
 
 import {
   createFormReference,
+  changeFormType,
   emptyForm,
   formFromCard,
   validate,
@@ -90,20 +90,7 @@ export function CardEditorDialog({
     setForm(prev => (prev ? { ...prev, data: { ...prev.data, ...next } } : prev));
 
   const changeType = (type: FlashcardType) =>
-    setForm(prev => {
-      if (!prev || prev.type === type) return prev;
-      // 换题型重置答案结构，保留提示与解析
-      const data = createEmptyFlashcardData(type);
-      return {
-        ...prev,
-        type,
-        data: {
-          ...data,
-          hint: prev.data.hint ?? data.hint,
-          explanation: prev.data.explanation ?? data.explanation,
-        },
-      };
-    });
+    setForm(prev => (prev ? changeFormType(prev, type) : prev));
 
   const save = async (continueNext: boolean) => {
     if (!form || saving) return;
@@ -222,6 +209,32 @@ export function CardEditorDialog({
                 {card.status === "suspended"
                   ? flashcardsTranslator.t("ui.resumeReview")
                   : flashcardsTranslator.t("ui.suspendReview")}
+              </Menu.Item>
+              <Menu.Item
+                icon={<RotateCcw className="size-[15px]" strokeWidth={1.75} />}
+                onSelect={async () => {
+                  setSaving(true);
+                  try {
+                    const res = await mutations.resetCardProgress(card.id);
+                    toast.success(flashcardsTranslator.t("ui.progressReset"), {
+                      action: {
+                        label: flashcardsTranslator.t("ui.undo"),
+                        onClick: () => {
+                          void mutations.restoreCardProgress(res.previous).catch(() => {
+                            toast.error(flashcardsTranslator.t("ui.couldNotUndo"));
+                          });
+                        },
+                      },
+                    });
+                    onClose();
+                  } catch {
+                    toast.error(flashcardsTranslator.t("ui.couldNotResetProgress"));
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              >
+                {flashcardsTranslator.t("ui.resetProgress")}
               </Menu.Item>
               <Menu.Separator />
               <Menu.Item

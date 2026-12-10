@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tau 闪卡 P0 专业体验升级 · 交互设计稿</title>
+<link rel="stylesheet" href="mockup/base.css" />
+<link rel="stylesheet" href="mockup/views.css" />
+</head>
+<body>
+<header class="doc-head">
+  <div class="doc-title">
+    <h1>闪卡 P0 专业体验升级 <span class="head-badge">交互设计稿</span></h1>
+    <p>同轮错题重考 · 每日限额与日切点 · FSRS 可调 · 富文本填空与答案 · 桌面管理与移动对齐</p>
+  </div>
+  <nav class="scenes" id="scenes" aria-label="设计稿场景切换">
+    <button type="button" data-scene="overview" class="on">1. 总览与限额</button>
+    <button type="button" data-scene="schedule">2. FSRS 调度设置</button>
+    <button type="button" data-scene="relearn">3. 同轮重考</button>
+    <button type="button" data-scene="rich">4. 富文本与填空</button>
+    <button type="button" data-scene="editor">5. 富文本制卡</button>
+    <button type="button" data-scene="deck">6. 筛选与批量</button>
+    <button type="button" data-scene="mobile">7. 移动端对齐</button>
+  </nav>
+  <div class="head-actions">
+    <button type="button" class="mode-btn" id="resetBtn" title="重置示例状态">重置</button>
+    <button type="button" class="mode-btn" id="modeBtn">深色</button>
+  </div>
+</header>
+
+<main class="doc">
+  <div class="scene-banner" id="sceneBanner"></div>
+  <div id="stage"></div>
+
+  <section class="notes" aria-label="P0 交互要点">
+    <div class="note">
+      <h3>同轮学习步（Learning / Relearning）</h3>
+      <p>点击「忘记」不再直接放走等 5 小时，而是按学习步（默认 1m / 10m）重新插回本轮稍后位置；顶栏以 <b>新 · 学 · 复</b> 三态数字实时显示队列，直到答对才毕业进入长间隔。</p>
+    </div>
+    <div class="note">
+      <h3>每日限额与学习日切点</h3>
+      <p>新卡入库不再瞬间引爆今日队列：按卡组或全局设定每日新卡/复习上限（默认 20 / 200）与学习日切点（04:00），支持「临时追加 10 张」，防止 AI 批量制卡压垮节奏。</p>
+    </div>
+    <div class="note">
+      <h3>FSRS-6 可配置与实时负荷预估</h3>
+      <p>期望保留率（0.75–0.97）、Fuzz 间隔抖动、最大间隔与学习步可全局设定或按卡组覆写；拖动保留率滑块时实时显示间隔与日均工作量变化。</p>
+    </div>
+    <div class="note">
+      <h3>富文本填空、免打字揭晓与答案富文本</h3>
+      <p>填空题改用完整节点渲染（公式、代码块、列表不再丢失），支持「打字作答 / 点击揭晓」一键切换与拼写标点容错；参考答案、选项与解析统一支持公式、代码与插图。</p>
+    </div>
+    <div class="note">
+      <h3>桌面筛选、批量管理与年度热力图</h3>
+      <p>卡组页补齐搜索框、标签/难度筛选、排序切换与原位展开的多选批量条（移动、暂停/恢复、三态标签、改难度、删除 5 秒撤销）；概况抽屉补齐 365 天热力图。</p>
+    </div>
+    <div class="note">
+      <h3>移动端复习与管理补齐</h3>
+      <p>移动复习页新增顶部撤销（Undo）、⋯ 单卡操作（编辑/暂停/跳过）、Notebook 原文出处跳转，并将右滑手势修正为「记得 Good」；卡组页补齐「已暂停」筛选与暂停/恢复。</p>
+    </div>
+  </section>
+</main>
+
+<div id="modalRoot"></div>
+<div id="toastRoot" class="toast-stack" aria-live="polite"></div>
+
+<script src="mockup/data.js"></script>
+<script src="mockup/desktop-board.js"></script>
+<script src="mockup/desktop-review.js"></script>
+<script src="mockup/dialogs.js"></script>
+<script src="mockup/mobile.js"></script>
+<script src="mockup/main.js"></script>
+</body>
+</html>

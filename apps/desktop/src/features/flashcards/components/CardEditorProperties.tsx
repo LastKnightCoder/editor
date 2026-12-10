@@ -6,6 +6,7 @@ import {
   type FlashcardsMessageKey,
 } from "../i18n";
 import { dueText } from "../format";
+import { extractCardSrs } from "@tau/shared/flashcard-schedule";
 import type { Flashcard, FlashcardDeck, FlashcardDifficulty } from "@/types";
 import { Button, Menu, Segmented } from "@tau/ui";
 import { ChevronDown } from "lucide-react";
@@ -115,6 +116,14 @@ export function CardEditorProperties({
                         ),
                       }),
               })}
+            </dd>
+            <dt className="text-ink-3">{flashcardsTranslator.t("ui.difficultyScore")}</dt>
+            <dd className="tabular-nums">
+              {card.memoryDifficulty == null ? "—" : `${card.memoryDifficulty.toFixed(1)} / 10`}
+            </dd>
+            <dt className="text-ink-3">{flashcardsTranslator.t("ui.lapsesCount")}</dt>
+            <dd className="tabular-nums">
+              {flashcardsCount("count.reviews", extractCardSrs(card.data).lapses)}
             </dd>
           </dl>
           {card.status === "suspended" && (

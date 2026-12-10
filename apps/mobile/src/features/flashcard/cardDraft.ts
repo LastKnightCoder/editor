@@ -1,7 +1,16 @@
-// 建卡侧的轻量 id 工具。Slate JSON 的读写均由 @tau/editor 原生完成
-// （桌面端 utils/flashcard/index.ts 的纯文本转换链路未随移动端迁移）。
+// 建卡侧的轻量工具：id 生成与纯文本 ↔ Slate 段落兜底转换（用于旧卡 answer/explanation 升级到富文本）。
+
+import type { Descendant } from "slate";
 
 export const genId = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2, 10);
+
+export function textToDescendants(text: string): Descendant[] {
+  const lines = text ? text.split("\n") : [""];
+  return lines.map(line => ({
+    type: "paragraph",
+    children: [{ type: "formatted", text: line }],
+  })) as Descendant[];
+}

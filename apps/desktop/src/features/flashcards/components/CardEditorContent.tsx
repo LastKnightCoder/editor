@@ -2,8 +2,8 @@ import { flashcardsTranslator, useFlashcardsI18n } from "../i18n";
 import ReferenceEditor from "@/components/FlashcardEditor/components/ReferenceEditor";
 import RichTextEditor from "@/components/FlashcardEditor/components/RichTextEditor";
 import type { FlashcardData, FlashcardType } from "@/types";
-import { textToDescendants } from "@/utils/flashcard";
-import { Input, Segmented, Textarea } from "@tau/ui";
+import { extractPlainText, isEmptyContent, textToDescendants } from "@/utils/flashcard";
+import { Input, Segmented } from "@tau/ui";
 import { TYPE_MESSAGE, TYPE_ORDER } from "../model";
 import { TYPE_ICON } from "../typeIcons";
 
@@ -83,7 +83,7 @@ export function CardEditorContent({
         />
       </Field>
 
-      <AnswerFields form={form} patchData={patchData} />
+      <AnswerFields form={form} revision={revision} isDark={isDark} patchData={patchData} />
 
       <Field
         label={flashcardsTranslator.t("ui.hint")}
@@ -100,11 +100,24 @@ export function CardEditorContent({
         label={flashcardsTranslator.t("ui.explanation")}
         aux={flashcardsTranslator.t("ui.optionalShownAfterRevealingTheAnswer")}
       >
-        <Textarea
-          value={form.data.explanation ?? ""}
-          onChange={e => patchData({ explanation: e.target.value })}
+        <RichTextEditor
+          key={`explanation-${revision}`}
+          initialValue={
+            Array.isArray(form.data.explanationRich) && form.data.explanationRich.length > 0
+              ? form.data.explanationRich
+              : textToDescendants(form.data.explanation ?? "")
+          }
+          allowBlanks={false}
+          isDark={isDark}
           placeholder={flashcardsTranslator.t("ui.whyIsThisTheAnswer")}
-          rows={3}
+          minHeight="72px"
+          onChange={value => {
+            const empty = isEmptyContent(value);
+            patchData({
+              explanationRich: empty ? undefined : value,
+              explanation: empty ? "" : extractPlainText(value).trim(),
+            });
+          }}
         />
       </Field>
 

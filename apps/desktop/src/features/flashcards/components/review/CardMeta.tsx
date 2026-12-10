@@ -8,6 +8,7 @@ import { DeckMark, StatusDot, TypeChip } from "../FlashcardBits";
 export function CardMeta({
   card,
   deck,
+  relearnCount = 0,
   canUndo,
   busy,
   onEdit,
@@ -17,6 +18,7 @@ export function CardMeta({
 }: {
   card: Flashcard;
   deck: FlashcardDeck | undefined;
+  relearnCount?: number;
   canUndo: boolean;
   busy: boolean;
   onEdit(): void;
@@ -35,6 +37,11 @@ export function CardMeta({
       )}
       <TypeChip type={card.type} />
       <StatusDot status={card.status} />
+      {relearnCount > 0 && (
+        <span className="bg-warn-soft text-warn rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums">
+          {flashcardsTranslator.t("review.relearnBadge", { count: relearnCount + 1 })}
+        </span>
+      )}
       <span className="flex-1" />
       <IconButton
         aria-label={flashcardsTranslator.t("ui.editE")}

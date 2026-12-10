@@ -10,8 +10,14 @@
  */
 
 import { flashcardsTranslator, useFlashcardsI18n } from "../i18n";
+import {
+  DEFAULT_FLASHCARD_SCHEDULE,
+  resolveDeckSchedule,
+  type FlashcardScheduleConfig,
+} from "@tau/shared/flashcard-schedule";
+import type { ClozeReviewMode } from "@tau/shared/flashcard-cloze";
 import type { Flashcard, FlashcardDeck } from "@/types";
-import { Button, cn } from "@tau/ui";
+import { Button, Segmented, cn } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import { Layers, Shuffle, X } from "lucide-react";
 import { motion } from "motion/react";
@@ -37,6 +43,8 @@ export function ReviewSession({
   cardsById,
   decksById,
   scope,
+  globalSchedule = DEFAULT_FLASHCARD_SCHEDULE,
+  schedule = DEFAULT_FLASHCARD_SCHEDULE,
   mutations,
   onEdit,
   onExit,
@@ -45,19 +53,36 @@ export function ReviewSession({
   cardsById: Map<number, Flashcard>;
   decksById: Map<number, FlashcardDeck>;
   scope: FlashcardDeck | null;
+  globalSchedule?: FlashcardScheduleConfig;
+  schedule?: FlashcardScheduleConfig;
   mutations: FlashcardMutations;
   onEdit(card: Flashcard): void;
   onExit(reviewed: number): void;
 }) {
   useFlashcardsI18n();
-  const session = useReviewSession({ queue, cardsById, mutations, onExit });
+  const session = useReviewSession({
+    queue,
+    cardsById,
+    schedule,
+    mutations,
+    onExit,
+    scheduleForCard: card => resolveDeckSchedule(globalSchedule, decksById.get(card.deckId)?.meta),
+  });
   const {
     order,
     index,
     card,
+    relearnCount,
+    remainingBreakdown,
     displayOptions,
     shuffleOptions,
     toggleShuffleOptions,
+    clozeMode,
+    setClozeMode,
+    fuzzyCloze,
+    toggleFuzzyCloze,
+    tappedBlanks,
+    toggleTapBlank,
     revealed,
     answer,
     correct,
@@ -94,13 +119,19 @@ export function ReviewSession({
     onEdit,
   });
 
-  /* 新卡出现时聚焦首个作答输入（填空 / 问答） */
+  /* 新卡出现时聚焦首个作答输入（填空打字模式） */
   const stageRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (revealed) return;
-    const first = stageRef.current?.querySelector<HTMLElement>("[data-cloze] input");
+    if (revealed || clozeMode !== "type") return;
+    const first = stageRef.current?.querySelector<HTMLElement>(
+      "[data-cloze] input[data-cloze-input]"
+    );
     first?.focus();
-  }, [card?.id, revealed]);
+  }, [card?.id, revealed, clozeMode]);
+
+  const cardSchedule = card
+    ? resolveDeckSchedule(globalSchedule, decksById.get(card.deckId)?.meta)
+    : schedule;
 
   const total = order.length;
   const done = index >= total;
@@ -144,21 +175,77 @@ export function ReviewSession({
             )}
           </span>
           <span className="flex-1" />
-          <button
-            type="button"
-            aria-pressed={shuffleOptions}
-            title={flashcardsTranslator.t("ui.shuffleOptionsHint")}
-            onClick={toggleShuffleOptions}
-            className={cn(
-              "ease-tau-out inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors",
-              shuffleOptions
-                ? "bg-selected text-accent-text"
-                : "text-ink-3 hover:bg-hover hover:text-ink-2"
-            )}
-          >
-            <Shuffle className="size-[13px]" strokeWidth={1.75} />
-            {flashcardsTranslator.t("ui.shuffleOptions")}
-          </button>
+          {card?.type === "cloze" && (
+            <div className="flex items-center gap-1.5">
+              <Segmented
+                size="sm"
+                label={flashcardsTranslator.t("ui.cloze")}
+                value={clozeMode}
+                onValueChange={(v: ClozeReviewMode) => setClozeMode(v)}
+              >
+                <Segmented.Item value="type" label={flashcardsTranslator.t("ui.clozeModeType")} />
+                <Segmented.Item
+                  value="reveal"
+                  label={flashcardsTranslator.t("ui.clozeModeReveal")}
+                />
+              </Segmented>
+              {clozeMode === "type" && (
+                <button
+                  type="button"
+                  aria-pressed={fuzzyCloze}
+                  title={flashcardsTranslator.t("ui.clozeFuzzyHint")}
+                  onClick={toggleFuzzyCloze}
+                  className={cn(
+                    "ease-tau-out inline-flex h-7 items-center rounded-[8px] px-2 text-[11.5px] font-medium whitespace-nowrap transition-colors",
+                    fuzzyCloze
+                      ? "bg-selected text-accent-text"
+                      : "text-ink-3 hover:bg-hover hover:text-ink-2"
+                  )}
+                >
+                  {flashcardsTranslator.t("ui.clozeFuzzy")}
+                </button>
+              )}
+            </div>
+          )}
+          {(card?.type === "single-choice" || card?.type === "multiple-choice") && (
+            <button
+              type="button"
+              aria-pressed={shuffleOptions}
+              title={flashcardsTranslator.t("ui.shuffleOptionsHint")}
+              onClick={toggleShuffleOptions}
+              className={cn(
+                "ease-tau-out inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors",
+                shuffleOptions
+                  ? "bg-selected text-accent-text"
+                  : "text-ink-3 hover:bg-hover hover:text-ink-2"
+              )}
+            >
+              <Shuffle className="size-[13px]" strokeWidth={1.75} />
+              {flashcardsTranslator.t("ui.shuffleOptions")}
+            </button>
+          )}
+          <span className="bg-page inline-flex items-center gap-2.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium tabular-nums">
+            <span
+              className={cn("text-info", card?.status === "new" && "underline underline-offset-2")}
+            >
+              {flashcardsTranslator.t("review.queueNew", { count: remainingBreakdown.fresh })}
+            </span>
+            <span
+              className={cn(
+                "text-warn",
+                card?.status === "learning" && "underline underline-offset-2"
+              )}
+            >
+              {flashcardsTranslator.t("review.queueLearning", {
+                count: remainingBreakdown.learning,
+              })}
+            </span>
+            <span
+              className={cn("text-ok", card?.status === "review" && "underline underline-offset-2")}
+            >
+              {flashcardsTranslator.t("review.queueReview", { count: remainingBreakdown.review })}
+            </span>
+          </span>
           <span
             className="text-ink-3 flex gap-2.5 text-[11.5px] tabular-nums"
             aria-label={flashcardsTranslator.t("ui.ratingDistributionThisSession")}
@@ -206,6 +293,7 @@ export function ReviewSession({
                 <CardMeta
                   card={card}
                   deck={decksById.get(card.deckId)}
+                  relearnCount={relearnCount}
                   canUndo={history.length > 0}
                   busy={busy}
                   onEdit={() => onEdit(card)}
@@ -218,9 +306,13 @@ export function ReviewSession({
                   options={displayOptions}
                   answer={answer}
                   revealed={revealed}
+                  clozeMode={clozeMode}
+                  fuzzyCloze={fuzzyCloze}
+                  tappedBlanks={tappedBlanks}
                   hintShown={hintShown}
                   onShowHint={() => setHintShown(true)}
                   onAnswer={setAnswer}
+                  onToggleTapBlank={toggleTapBlank}
                   onPick={pickOption}
                   onSubmit={submit}
                 />
@@ -248,6 +340,7 @@ export function ReviewSession({
                 {revealed ? (
                   <RatingBar
                     card={card}
+                    schedule={cardSchedule}
                     suggestion={suggestion}
                     busy={busy}
                     onRate={r => void rate(r)}

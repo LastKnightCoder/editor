@@ -1,5 +1,6 @@
 import { readContractDictionaries } from "../content-contract-store";
 import { basename } from "node:path";
+import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import log from "electron-log";
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
@@ -25,13 +26,28 @@ import {
 } from "@/types";
 import ContentTable from "./content";
 import {
-  fsrsElapsedDays,
-  fsrsGradeOf,
-  fsrsIntervalMs,
-  fsrsSchedule,
-  fsrsStatusAfter,
-  type FsrsMemoryState,
-} from "@tau/shared/fsrs-schedule";
+  FLASHCARD_SCHEDULE_PREF_KEY,
+  extractCardSrs,
+  normalizeScheduleConfig,
+  resolveDeckSchedule,
+  scheduleCardReview,
+  withCardSrs,
+  type FlashcardScheduleConfig,
+  type FlashcardTodayUsage,
+} from "@tau/shared/flashcard-schedule";
+import type {
+  FlashcardProgressSnapshot,
+  FlashcardResetProgressResult,
+  FlashcardReviewDayStats,
+} from "@/types";
+
+import REVIEW_USAGE_SQL from "@tau/shared/flashcard-review-usage.sql?raw";
+import {
+  aggregateFlashcardTodayUsage,
+  encodeFlashcardReviewNotes,
+  flashcardUsageBounds,
+  type FlashcardReviewUsageRow,
+} from "@tau/shared/flashcard-review-usage";
 
 type DeckRow = {
   id: number;
@@ -101,6 +117,12 @@ class FlashcardTable {
       "flashcard:submit-review": this.submitReview.bind(this),
       "flashcard:undo-review": this.undoReview.bind(this),
       "flashcard:review-stats": this.getReviewStats.bind(this),
+      "flashcard:daily-stats": this.getDailyReviewStats.bind(this),
+      "flashcard:get-schedule": this.getScheduleConfig.bind(this),
+      "flashcard:save-schedule": this.saveScheduleConfig.bind(this),
+      "flashcard:today-usage": this.getTodayUsage.bind(this),
+      "flashcard:reset-card-progress": this.resetCardProgress.bind(this),
+      "flashcard:restore-card-progress": this.restoreCardProgress.bind(this),
     };
   }
 
@@ -495,6 +517,94 @@ class FlashcardTable {
     return { ratings, total, dueBuckets };
   }
 
+  /** 按本地日历日聚合复习历史（供热力图消费，与移动端 flashcard_review_stats 同口径） */
+  static getDailyReviewStats(
+    db: Database.Database,
+    params: { dayStarts: number[] }
+  ): FlashcardReviewDayStats[] {
+    const DAY_MS = 86_400_000;
+    const rawStarts = Array.isArray(params?.dayStarts) ? params.dayStarts : [];
+    const sorted = [...new Set(rawStarts)].sort((a, b) => a - b);
+    const byDay = new Map<number, FlashcardReviewDayStats>();
+    for (const dayStart of sorted) {
+      byDay.set(dayStart, { dayStart, count: 0, easy: 0, normal: 0, struggle: 0, hard: 0 });
+    }
+    if (sorted.length > 0) {
+      const first = sorted[0];
+      const last = sorted[sorted.length - 1];
+      const rows = db
+        .prepare(
+          `SELECT rating, review_time FROM flashcard_reviews WHERE review_time >= ? AND review_time < ?`
+        )
+        .all(first, last + DAY_MS + 3_600_000) as { rating: string; review_time: number }[];
+      for (const row of rows) {
+        let lo = 0;
+        let hi = sorted.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (sorted[mid] <= row.review_time) lo = mid + 1;
+          else hi = mid;
+        }
+        if (lo === 0) continue;
+        const stat = byDay.get(sorted[lo - 1]);
+        if (!stat) continue;
+        if (
+          row.rating === "easy" ||
+          row.rating === "normal" ||
+          row.rating === "struggle" ||
+          row.rating === "hard"
+        ) {
+          stat[row.rating] += 1;
+          stat.count += 1;
+        }
+      }
+    }
+    return rawStarts.map(
+      dayStart =>
+        byDay.get(dayStart) ?? { dayStart, count: 0, easy: 0, normal: 0, struggle: 0, hard: 0 }
+    );
+  }
+
+  /** 工作区级闪卡调度配置（存 workspace_preferences，随主库双端同步） */
+  static getScheduleConfig(db: Database.Database): FlashcardScheduleConfig {
+    const row = db
+      .prepare(`SELECT value FROM workspace_preferences WHERE key = ?`)
+      .get(FLASHCARD_SCHEDULE_PREF_KEY) as { value: string } | undefined;
+    if (!row?.value) return normalizeScheduleConfig(null);
+    return normalizeScheduleConfig(this.parseJSON<unknown>(row.value, null));
+  }
+
+  static saveScheduleConfig(
+    db: Database.Database,
+    patch: Partial<FlashcardScheduleConfig>,
+    ctx: CommandContext = fallbackCommandContext
+  ): FlashcardScheduleConfig {
+    const current = this.getScheduleConfig(db);
+    const next = normalizeScheduleConfig({ ...current, ...patch });
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO workspace_preferences (key, value, update_time) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, update_time = excluded.update_time`
+    ).run(FLASHCARD_SCHEDULE_PREF_KEY, JSON.stringify(next), now);
+    this.changed(db, ctx);
+    return next;
+  }
+
+  /** 按当前学习日切点聚合今日已学新卡数（首评落在今天）与已复习旧卡数 */
+  static getTodayUsage(
+    db: Database.Database,
+    params: { nowMs?: number } = {}
+  ): FlashcardTodayUsage {
+    const config = this.getScheduleConfig(db);
+    const nowMs = params.nowMs ?? Date.now();
+    const decks = this.listDecks(db);
+    const bounds = flashcardUsageBounds(decks, config, nowMs);
+    const rows = db
+      .prepare(REVIEW_USAGE_SQL)
+      .all(bounds.startMs, bounds.nextStartMs) as FlashcardReviewUsageRow[];
+    return aggregateFlashcardTodayUsage(rows, decks, config, nowMs);
+  }
+
   static getDeck(db: Database.Database, deckId: number): FlashcardDeck | null {
     const row = db.prepare(`SELECT * FROM flashcard_decks WHERE id = ?`).get(deckId) as
       | DeckRow
@@ -547,8 +657,10 @@ class FlashcardTable {
       payload.coverColor ?? existing.coverColor,
       payload.emoji ?? existing.emoji,
       payload.sortOrder ?? existing.sortOrder,
-      payload.meta
-        ? JSON.stringify(payload.meta)
+      payload.meta !== undefined
+        ? payload.meta === null
+          ? null
+          : JSON.stringify(payload.meta)
         : existing.meta
           ? JSON.stringify(existing.meta)
           : null,
@@ -763,6 +875,31 @@ class FlashcardTable {
 
     const promptJson = payload.prompt ? JSON.stringify(payload.prompt) : existingRow.prompt;
     const detailJson = payload.detail ? JSON.stringify(payload.detail) : existingRow.detail;
+    const existingData = this.parseJSON<Record<string, unknown>>(existingRow.data, {});
+    const srs = extractCardSrs(existingData);
+    let nextStatus = payload.status ?? existingRow.status;
+    if (nextStatus === "suspended" && existingRow.status !== "suspended") {
+      if (
+        existingRow.status === "new" ||
+        existingRow.status === "learning" ||
+        existingRow.status === "review"
+      ) {
+        srs.suspendedStatus = existingRow.status;
+        srs.suspensionToken = randomUUID();
+      }
+    } else if (payload.status !== undefined && nextStatus !== "suspended") {
+      if (existingRow.status !== "suspended" || srs.suspensionToken !== payload.suspensionToken) {
+        throw new Error("暂停状态已变化，无法恢复");
+      }
+      nextStatus = srs.suspendedStatus ?? nextStatus;
+      delete srs.suspendedStatus;
+      delete srs.suspensionToken;
+    }
+    // 内容编辑始终保留库中最新的学习步与遗忘次数，防止覆盖并发复习进度
+    const nextDataJson =
+      payload.data || payload.status !== undefined
+        ? JSON.stringify(withCardSrs(payload.data ? { ...payload.data } : existingData, srs))
+        : existingRow.data;
 
     db.prepare(
       `UPDATE flashcards SET
@@ -781,10 +918,10 @@ class FlashcardTable {
       payload.type ?? existingRow.type,
       promptJson,
       detailJson,
-      payload.data ? JSON.stringify(payload.data) : existingRow.data,
+      nextDataJson,
       payload.tags ? JSON.stringify(payload.tags) : existingRow.tags,
       payload.difficulty ?? existingRow.difficulty,
-      payload.status ?? existingRow.status,
+      nextStatus,
       now,
       payload.id
     );
@@ -857,21 +994,38 @@ class FlashcardTable {
     return rows.map(row => this.mapCardRow(row, referenceMap[row.id] ?? []));
   }
 
-  /** FSRS 调度：由当前记忆状态与评分推下一次复习安排（与移动端 fsrs crate 逐值一致） */
-  private static calculateSchedule(row: CardRow, rating: FlashcardReviewRating, now: number) {
-    const memory: FsrsMemoryState | null =
-      row.memory_stability != null && row.memory_difficulty != null
-        ? { stability: row.memory_stability, difficulty: row.memory_difficulty }
-        : null;
-    const elapsedDays = fsrsElapsedDays(row.last_review_time ?? null, now);
-    const next = fsrsSchedule(memory, elapsedDays, fsrsGradeOf(rating));
-    const interval = fsrsIntervalMs(next.intervalDays);
+  /** 统一调度（学习步 + FSRS-6 + Fuzz + 日切点对齐，与移动端 Rust 同式） */
+  private static calculateSchedule(
+    db: Database.Database,
+    row: CardRow,
+    rating: FlashcardReviewRating,
+    now: number
+  ) {
+    const globalConfig = this.getScheduleConfig(db);
+    const deckRow = db.prepare(`SELECT meta FROM flashcard_decks WHERE id = ?`).get(row.deck_id) as
+      | { meta: string | null }
+      | undefined;
+    const deckMeta = this.parseJSON<Record<string, unknown> | null>(deckRow?.meta, null);
+    const config = resolveDeckSchedule(globalConfig, deckMeta);
+    const existingData = this.parseJSON<Record<string, unknown>>(row.data, {});
+    const srs = extractCardSrs(existingData);
     return {
-      stability: next.stability,
-      difficulty: next.difficulty,
-      dueTime: now + interval,
-      interval,
-      status: fsrsStatusAfter(next.intervalDays),
+      existingData,
+      previousSrs: srs,
+      outcome: scheduleCardReview(
+        {
+          id: row.id,
+          status: (row.status || "new") as Flashcard["status"],
+          reviewCount: row.review_count ?? 0,
+          memoryStability: row.memory_stability ?? null,
+          memoryDifficulty: row.memory_difficulty ?? null,
+          lastReviewTime: row.last_review_time ?? null,
+          srs,
+        },
+        rating,
+        now,
+        config
+      ),
     };
   }
 
@@ -887,11 +1041,14 @@ class FlashcardTable {
       if (!row) return null;
 
       const now = Date.now();
-      const { stability, difficulty, dueTime, interval, status } = this.calculateSchedule(
+      const { existingData, previousSrs, outcome } = this.calculateSchedule(
+        db,
         row,
         payload.rating,
         now
       );
+      const { stability, difficulty, dueTime, intervalMs, status, srs, isInSessionStep } = outcome;
+      const nextData = JSON.stringify(withCardSrs(existingData, srs));
 
       db.prepare(
         `UPDATE flashcards SET
@@ -901,9 +1058,10 @@ class FlashcardTable {
         memory_stability = ?,
         memory_difficulty = ?,
         status = ?,
+        data = ?,
         update_time = ?
        WHERE id = ?`
-      ).run(dueTime, now, stability, difficulty, status, now, payload.cardId);
+      ).run(dueTime, now, stability, difficulty, status, nextData, now, payload.cardId);
 
       const review = db
         .prepare(
@@ -915,10 +1073,17 @@ class FlashcardTable {
           row.deck_id,
           payload.rating,
           now,
-          interval,
+          intervalMs,
           stability,
           difficulty,
-          payload.notes ?? null
+          encodeFlashcardReviewNotes(
+            {
+              status: row.status,
+              memoryStability: row.memory_stability,
+              data: existingData,
+            },
+            payload.notes
+          )
         );
       const reviewId = Number(review.lastInsertRowid);
 
@@ -926,6 +1091,7 @@ class FlashcardTable {
       if (!updated) throw new Error(`复习后卡片读取失败：${payload.cardId}`);
       return {
         ...updated,
+        isInSessionStep,
         undo: {
           cardId: row.id,
           reviewId,
@@ -936,6 +1102,7 @@ class FlashcardTable {
             lastReviewTime: row.last_review_time,
             reviewCount: row.review_count,
             status: row.status as Flashcard["status"],
+            srs: previousSrs,
           },
         },
       };
@@ -945,7 +1112,7 @@ class FlashcardTable {
   }
 
   /**
-   * 仅撤销凭据指向的最新评分；校验、删除记录与恢复排期在同一事务中完成。
+   * 仅撤销凭据指向的最新评分；校验、删除记录与恢复排期（含学习步状态）在同一事务中完成。
    */
   static undoReview(
     db: Database.Database,
@@ -977,6 +1144,9 @@ class FlashcardTable {
       ) {
         throw new Error("评分记录已变化，无法撤销");
       }
+      const existingData = this.parseJSON<Record<string, unknown>>(row.data, {});
+      const restoredSrs = previous.srs ?? { learning: null, lapses: 0 };
+      const nextData = JSON.stringify(withCardSrs(existingData, restoredSrs));
       db.prepare(`DELETE FROM flashcard_reviews WHERE id = ? AND card_id = ?`).run(
         payload.reviewId,
         payload.cardId
@@ -989,6 +1159,7 @@ class FlashcardTable {
           memory_stability = ?,
           memory_difficulty = ?,
           status = ?,
+          data = ?,
           update_time = ?
          WHERE id = ?`
       ).run(
@@ -998,12 +1169,110 @@ class FlashcardTable {
         previous.memoryStability,
         previous.memoryDifficulty,
         previous.status,
+        nextData,
         Date.now(),
         payload.cardId
       );
       return this.getFlashcard(db, payload.cardId);
     });
     const result = undo();
+    if (result) this.changed(db, ctx);
+    return result;
+  }
+
+  /** 重置单卡记忆进度为新卡，保留复习历史记录并返回快照供 Toast 撤销 */
+  static resetCardProgress(
+    db: Database.Database,
+    cardId: number,
+    ctx: CommandContext = fallbackCommandContext
+  ): FlashcardResetProgressResult | null {
+    const result = db.transaction(() => {
+      const row = db.prepare(`SELECT * FROM flashcards WHERE id = ?`).get(cardId) as
+        | CardRow
+        | undefined;
+      if (!row) return null;
+      const existingData = this.parseJSON<Record<string, unknown>>(row.data, {});
+      const previous: FlashcardProgressSnapshot = {
+        resetToken: randomUUID(),
+        cardId: row.id,
+        memoryStability: row.memory_stability,
+        memoryDifficulty: row.memory_difficulty,
+        dueTime: row.due_time,
+        lastReviewTime: row.last_review_time,
+        reviewCount: row.review_count,
+        status: row.status as Flashcard["status"],
+        srs: extractCardSrs(existingData),
+      };
+      const now = Date.now();
+      const nextData = JSON.stringify(
+        withCardSrs(existingData, { learning: null, lapses: 0, resetToken: previous.resetToken })
+      );
+      db.prepare(
+        `UPDATE flashcards SET
+          due_time = ?,
+          last_review_time = NULL,
+          review_count = 0,
+          memory_stability = NULL,
+          memory_difficulty = NULL,
+          status = 'new',
+          data = ?,
+          update_time = ?
+         WHERE id = ?`
+      ).run(now, nextData, now, cardId);
+      const updated = this.getFlashcard(db, cardId);
+      if (!updated) return null;
+      return { card: updated, previous };
+    })();
+    if (result) this.changed(db, ctx);
+    return result;
+  }
+
+  /** 撤销重置记忆进度，回写原快照 */
+  static restoreCardProgress(
+    db: Database.Database,
+    snapshot: FlashcardProgressSnapshot,
+    ctx: CommandContext = fallbackCommandContext
+  ): Flashcard | null {
+    const result = db.transaction(() => {
+      const row = db.prepare(`SELECT * FROM flashcards WHERE id = ?`).get(snapshot.cardId) as
+        | CardRow
+        | undefined;
+      if (!row) return null;
+      const existingData = this.parseJSON<Record<string, unknown>>(row.data, {});
+      if (
+        !snapshot.resetToken ||
+        extractCardSrs(existingData).resetToken !== snapshot.resetToken ||
+        row.status !== "new" ||
+        row.review_count !== 0 ||
+        row.last_review_time != null
+      ) {
+        throw new Error("卡片进度已变化，无法撤销重置");
+      }
+      const nextData = JSON.stringify(withCardSrs(existingData, snapshot.srs));
+      db.prepare(
+        `UPDATE flashcards SET
+          due_time = ?,
+          last_review_time = ?,
+          review_count = ?,
+          memory_stability = ?,
+          memory_difficulty = ?,
+          status = ?,
+          data = ?,
+          update_time = ?
+         WHERE id = ?`
+      ).run(
+        snapshot.dueTime,
+        snapshot.lastReviewTime,
+        snapshot.reviewCount,
+        snapshot.memoryStability,
+        snapshot.memoryDifficulty,
+        snapshot.status,
+        nextData,
+        Date.now(),
+        snapshot.cardId
+      );
+      return this.getFlashcard(db, snapshot.cardId);
+    })();
     if (result) this.changed(db, ctx);
     return result;
   }

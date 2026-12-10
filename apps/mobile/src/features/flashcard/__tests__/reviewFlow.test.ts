@@ -129,6 +129,24 @@ describe("canSubmitAnswer", () => {
     });
     expect(canSubmitAnswer(cloze, {})).toBe(false);
     expect(canSubmitAnswer(cloze, { cloze: { b1: "A" } })).toBe(true);
+    expect(canSubmitAnswer(cloze, {}, { clozeMode: "reveal" })).toBe(true);
+  });
+
+  it("填空题点击揭晓模式交由自评，打字模式支持模糊容错", () => {
+    const cloze = makeCard({
+      type: "cloze",
+      prompt: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "flashcard-blank", blankId: "b1", answer: "algorithm", placeholder: "" },
+          ],
+        },
+      ] as unknown[],
+    });
+    expect(checkAnswer(cloze, {}, { clozeMode: "reveal" })).toBeNull();
+    expect(checkAnswer(cloze, { cloze: { b1: "algoritm" } }, { fuzzyCloze: true })).toBe(true);
+    expect(checkAnswer(cloze, { cloze: { b1: "algoritm" } }, { fuzzyCloze: false })).toBe(false);
   });
 });
 

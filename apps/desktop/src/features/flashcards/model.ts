@@ -7,12 +7,19 @@
 
 import { type FlashcardsMessageKey } from "./i18n";
 import {
-  fsrsElapsedDays,
-  fsrsGradeOf,
-  fsrsIntervalMs,
-  fsrsSchedule,
-  type FsrsMemoryState,
-} from "@tau/shared/fsrs-schedule";
+  DEFAULT_FLASHCARD_SCHEDULE,
+  extractCardSrs,
+  scheduleCardReview,
+  resumedCardStatus,
+  type CardScheduleOutcome,
+  type FlashcardScheduleConfig,
+} from "@tau/shared/flashcard-schedule";
+import {
+  isClozeBlankAccepted,
+  judgeClozeBlank,
+  type ClozeJudgeVerdict,
+  type ClozeReviewMode,
+} from "@tau/shared/flashcard-cloze";
 import type { FlashcardBlankElement } from "@/editor-extensions/flashcard-blank/types";
 import type { Flashcard, FlashcardReviewRating, FlashcardStatus, FlashcardType } from "@/types";
 import type { Descendant } from "slate";
@@ -77,18 +84,39 @@ export const RATING_MESSAGE: Record<FlashcardReviewRating, FlashcardsMessageKey>
 
 /* ---------- 排期预估 ---------- */
 
-/** 评分后的下次间隔（毫秒），与主进程 calculateSchedule 同式（FSRS-6） */
-export function nextInterval(
-  card: Pick<Flashcard, "memoryStability" | "memoryDifficulty" | "lastReviewTime">,
+/** 评分后的完整调度预览（学习步 + FSRS-6 + Fuzz + 日切点，与主进程同式） */
+export function previewSchedule(
+  card: Pick<Flashcard, "memoryStability" | "memoryDifficulty" | "lastReviewTime"> &
+    Partial<Pick<Flashcard, "id" | "status" | "reviewCount" | "data">>,
   rating: FlashcardReviewRating,
+  config: FlashcardScheduleConfig = DEFAULT_FLASHCARD_SCHEDULE,
   now: number = Date.now()
+): CardScheduleOutcome {
+  return scheduleCardReview(
+    {
+      id: card.id ?? 0,
+      status: card.status ?? (card.memoryStability == null ? "new" : "review"),
+      reviewCount: card.reviewCount ?? (card.memoryStability == null ? 0 : 1),
+      memoryStability: card.memoryStability,
+      memoryDifficulty: card.memoryDifficulty,
+      lastReviewTime: card.lastReviewTime,
+      srs: extractCardSrs(card.data),
+    },
+    rating,
+    now,
+    config
+  );
+}
+
+/** 评分后的下次间隔（毫秒），与主进程 calculateSchedule 同式（学习步 + FSRS-6） */
+export function nextInterval(
+  card: Pick<Flashcard, "memoryStability" | "memoryDifficulty" | "lastReviewTime"> &
+    Partial<Pick<Flashcard, "id" | "status" | "reviewCount" | "data">>,
+  rating: FlashcardReviewRating,
+  now: number = Date.now(),
+  config?: FlashcardScheduleConfig
 ): number {
-  const memory: FsrsMemoryState | null =
-    card.memoryStability != null && card.memoryDifficulty != null
-      ? { stability: card.memoryStability, difficulty: card.memoryDifficulty }
-      : null;
-  const next = fsrsSchedule(memory, fsrsElapsedDays(card.lastReviewTime, now), fsrsGradeOf(rating));
-  return fsrsIntervalMs(next.intervalDays);
+  return previewSchedule(card, rating, config ?? DEFAULT_FLASHCARD_SCHEDULE, now).intervalMs;
 }
 
 /* ---------- 到期与队列 ---------- */
@@ -182,8 +210,7 @@ export function estimateMinutes(cards: Flashcard[]): number {
 
 /** 暂停后恢复的状态：新卡为 new，已学卡按稳定性（≥1 天间隔为巩固，同主进程评分规则） */
 export function resumedStatus(card: Flashcard): FlashcardStatus {
-  if (card.reviewCount === 0 || card.memoryStability == null) return "new";
-  return card.memoryStability >= 1 ? "review" : "learning";
+  return resumedCardStatus(card);
 }
 
 /* ---------- 作答 ---------- */
@@ -199,11 +226,16 @@ export function blanksOf(content: Descendant[]): FlashcardBlankElement[] {
   return out;
 }
 
-const normalize = (text: string) => text.trim().toLowerCase();
+export function blankVerdict(
+  blank: FlashcardBlankElement,
+  input: string,
+  fuzzy = true
+): ClozeJudgeVerdict {
+  return judgeClozeBlank(blank, input, { fuzzy });
+}
 
-export function blankCorrect(blank: FlashcardBlankElement, input: string): boolean {
-  const value = normalize(input);
-  return [blank.answer, ...(blank.alternativeAnswers ?? [])].some(a => normalize(a) === value);
+export function blankCorrect(blank: FlashcardBlankElement, input: string, fuzzy = true): boolean {
+  return isClozeBlankAccepted(blank, input, { fuzzy });
 }
 
 export interface ReviewAnswer {
@@ -214,21 +246,28 @@ export interface ReviewAnswer {
   qa?: string;
 }
 
-/** 客观题判对错；问答题无标准判定，返回 null */
-export function judgeAnswer(card: Flashcard, answer: ReviewAnswer): boolean | null {
-  const options = card.data.options ?? [];
+/** 客观题判对错；问答题或「点击揭晓」模式的填空题无标准判定，返回 null */
+export function judgeAnswer(
+  card: Flashcard,
+  answer: ReviewAnswer,
+  options?: { fuzzyCloze?: boolean; clozeMode?: ClozeReviewMode }
+): boolean | null {
+  const optionsList = card.data.options ?? [];
   switch (card.type) {
     case "single-choice":
-      return options.find(o => o.isCorrect)?.id === answer.single;
+      return optionsList.find(o => o.isCorrect)?.id === answer.single;
     case "multiple-choice": {
-      const want = options.filter(o => o.isCorrect).map(o => o.id);
+      const want = optionsList.filter(o => o.isCorrect).map(o => o.id);
       const got = answer.multi ?? [];
       return want.length === got.length && want.every(id => got.includes(id));
     }
     case "boolean":
       return answer.bool === (card.data.booleanAnswer ?? true);
     case "cloze":
-      return blanksOf(card.prompt).every(b => blankCorrect(b, answer.cloze?.[b.blankId] ?? ""));
+      if (options?.clozeMode === "reveal") return null;
+      return blanksOf(card.prompt).every(b =>
+        blankCorrect(b, answer.cloze?.[b.blankId] ?? "", options?.fuzzyCloze ?? true)
+      );
     default:
       return null;
   }
@@ -262,6 +301,7 @@ export function scheduleSnapshot(card: Flashcard) {
     lastReviewTime: card.lastReviewTime,
     reviewCount: card.reviewCount,
     status: card.status,
+    srs: extractCardSrs(card.data),
   };
 }
 

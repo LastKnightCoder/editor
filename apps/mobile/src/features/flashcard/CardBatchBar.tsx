@@ -1,10 +1,11 @@
+import { cardSuspensionPatch } from "@tau/shared/flashcard-schedule";
 // 卡片批量操作条（纸面浮条样式）：
 // 移动卡组 / 改难度 / 删除（删除二次确认）。执行为逐张调用既有单卡接口，
 // 完成后统一 invalidate + toast 并退出多选（onFinished）。
 
 import { flashcardTranslator, flashcardCount, useFlashcardI18n } from "./i18n";
 import { useState } from "react";
-import { ArrowLeftRight, SlidersHorizontal, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Pause, Play, SlidersHorizontal, Trash2 } from "lucide-react";
 import DeckIcon from "@tau/shared/deck-icon";
 import { BottomSheet } from "../../components/BottomSheet";
 import { MobileConfirmDialog } from "../../components/MobileConfirmDialog";
@@ -12,27 +13,37 @@ import { toast } from "../../components/toast";
 import * as tauri from "../../services/tauri";
 import { invalidateFlashcardQueries, useFlashcardDecks } from "./queries";
 import { FLASHCARD_DIFFICULTY_MESSAGE } from "./constants";
-import type { FlashcardDifficulty } from "./types";
+import type { Flashcard, FlashcardDifficulty } from "./types";
 
 type CardBatchBarProps = {
   open: boolean;
   /** 当前卡组（目标卡组列表中排除） */
   deckId: number;
   selectedIds: ReadonlySet<number>;
+  selectedCards?: readonly Flashcard[];
   /** 任一批量操作完成（已 invalidate 与 toast），父级退出多选态 */
   onFinished: () => void;
 };
 
-export function CardBatchBar({ open, deckId, selectedIds, onFinished }: CardBatchBarProps) {
+export function CardBatchBar({
+  open,
+  deckId,
+  selectedIds,
+  selectedCards = [],
+  onFinished,
+}: CardBatchBarProps) {
   useFlashcardI18n();
   const decksQuery = useFlashcardDecks();
   const [sheet, setSheet] = useState<"move" | "level" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const count = selectedIds.size;
+  const allSuspended =
+    selectedCards.length > 0 && selectedCards.every(card => card.status === "suspended");
+  const cardsById = new Map(selectedCards.map(card => [card.id, card]));
 
   const runBatch = async (
-    action: "move" | "level" | "delete",
+    action: "move" | "level" | "delete" | "suspend" | "resume",
     task: (id: number) => Promise<unknown>
   ) => {
     setBusy(true);
@@ -83,27 +94,46 @@ export function CardBatchBar({ open, deckId, selectedIds, onFinished }: CardBatc
           type="button"
           disabled={busy}
           onClick={() => setSheet("move")}
-          className="text-ink-1 bg-page flex flex-1 items-center justify-center gap-[7px] rounded-[15px] py-3 text-[13.5px] font-extrabold disabled:opacity-50"
+          className="text-ink-1 bg-page flex flex-1 items-center justify-center gap-1 rounded-[15px] py-3 text-[12.5px] font-extrabold disabled:opacity-50"
         >
-          <ArrowLeftRight size={16} className="flex-none" />
+          <ArrowLeftRight size={15} className="flex-none" />
           {flashcardTranslator.t("ui.moveToDeck2")}
         </button>
         <button
           type="button"
           disabled={busy}
-          onClick={() => setSheet("level")}
-          className="text-ink-1 bg-page flex flex-1 items-center justify-center gap-[7px] rounded-[15px] py-3 text-[13.5px] font-extrabold disabled:opacity-50"
+          onClick={() =>
+            void runBatch(allSuspended ? "resume" : "suspend", id => {
+              const card = cardsById.get(id);
+              if (!card) throw new Error("闪卡已不存在");
+              return tauri.flashcardUpdateCard(id, cardSuspensionPatch(card, !allSuspended));
+            })
+          }
+          className="text-ink-1 bg-page flex flex-1 items-center justify-center gap-1 rounded-[15px] py-3 text-[12.5px] font-extrabold disabled:opacity-50"
         >
-          <SlidersHorizontal size={16} className="flex-none" />
+          {allSuspended ? (
+            <Play size={15} className="flex-none" />
+          ) : (
+            <Pause size={15} className="flex-none" />
+          )}
+          {allSuspended ? flashcardTranslator.t("ui.resume") : flashcardTranslator.t("ui.suspend")}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setSheet("level")}
+          className="text-ink-1 bg-page flex flex-1 items-center justify-center gap-1 rounded-[15px] py-3 text-[12.5px] font-extrabold disabled:opacity-50"
+        >
+          <SlidersHorizontal size={15} className="flex-none" />
           {flashcardTranslator.t("ui.changeDifficulty")}
         </button>
         <button
           type="button"
           disabled={busy}
           onClick={() => setConfirmDelete(true)}
-          className="text-danger bg-page flex flex-1 items-center justify-center gap-[7px] rounded-[15px] py-3 text-[13.5px] font-extrabold disabled:opacity-50"
+          className="text-danger bg-page flex flex-1 items-center justify-center gap-1 rounded-[15px] py-3 text-[12.5px] font-extrabold disabled:opacity-50"
         >
-          <Trash2 size={16} className="flex-none" />
+          <Trash2 size={15} className="flex-none" />
           {flashcardTranslator.t("ui.delete")}
         </button>
       </div>

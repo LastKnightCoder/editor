@@ -2,18 +2,71 @@ use rusqlite::{params, Transaction};
 use tauri::AppHandle;
 
 use super::flashcard_common::{
-    empty_paragraph_text, format_db_error, now_millis, parse_card_row, query_card_by_id,
-    query_references_by_card_ids, release_references, ReferenceScope, CARD_COLUMNS,
+    empty_paragraph_text, extract_card_srs, format_db_error, now_millis, parse_card_row,
+    query_card_by_id, query_references_by_card_ids, release_references, with_card_srs,
+    ReferenceScope, CARD_COLUMNS,
 };
 use super::flashcard_types::{
-    CreateFlashcardPayload, DeleteFlashcardPayload, Flashcard, FlashcardReference,
-    FlashcardReferenceInput, GetFlashcardPayload, ListFlashcardsPayload, UpdateFlashcardPayload,
+    CreateFlashcardPayload, DeleteFlashcardPayload, Flashcard, FlashcardCardsPayload,
+    FlashcardPlanCard, FlashcardProgressSnapshot, FlashcardReference, FlashcardReferenceInput,
+    FlashcardResetProgressResult, FlashcardSrsState, GetFlashcardPayload, ListFlashcardsPayload,
+    ResetFlashcardProgressPayload, UpdateFlashcardPayload,
 };
 use crate::database::schema;
 
 // 索引一致性：卡片增删改后触发后台 reconcile（异步，不阻塞命令返回）
 
 // ── 卡片命令 ──
+
+#[tauri::command]
+pub fn flashcard_plan_candidates(app: AppHandle) -> Result<Vec<FlashcardPlanCard>, String> {
+    let conn = schema::open_active_database(&app)?;
+    let mut stmt = conn.prepare(
+        "SELECT id, deck_id, COALESCE(status, 'new'), due_time, memory_stability, create_time FROM flashcards WHERE COALESCE(status, 'new') != 'suspended'"
+    ).map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "prepare plan candidates", e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(FlashcardPlanCard {
+                id: row.get(0)?,
+                deck_id: row.get(1)?,
+                status: row.get(2)?,
+                due_time: row.get(3)?,
+                memory_stability: row.get(4)?,
+                create_time: row.get(5)?,
+            })
+        })
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "query plan candidates", e))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "parse plan candidates", e))
+}
+
+#[tauri::command]
+pub fn flashcard_get_cards(
+    app: AppHandle,
+    payload: FlashcardCardsPayload,
+) -> Result<Vec<Flashcard>, String> {
+    if payload.card_ids.len() > 500 {
+        return Err("FLASHCARD_QUERY_FAILED: 单次最多读取 500 张卡片".into());
+    }
+    let conn = schema::open_active_database(&app)?;
+    let ids = serde_json::to_string(&payload.card_ids)
+        .map_err(|e| format!("FLASHCARD_QUERY_FAILED: {e}"))?;
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT {CARD_COLUMNS} FROM flashcards WHERE id IN (SELECT value FROM json_each(?1))"
+        ))
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "prepare selected cards", e))?;
+    let mut cards = stmt
+        .query_map(params![ids], |row| parse_card_row(row, vec![]))
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "query selected cards", e))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "parse selected cards", e))?;
+    let mut references = query_references_by_card_ids(&conn, &payload.card_ids)?;
+    for card in &mut cards {
+        card.references = references.remove(&card.id).unwrap_or_default();
+    }
+    Ok(cards)
+}
 
 /// 卡片列表：按卡组取全量，筛选/搜索由前端在内存中完成（列表本就需要即时过滤）
 #[tauri::command]
@@ -234,7 +287,19 @@ pub fn flashcard_update_card(
     payload: UpdateFlashcardPayload,
 ) -> Result<Flashcard, String> {
     let mut conn = schema::open_active_database(&app)?;
-    let existing = query_card_by_id(&conn, payload.id)?
+    let card = update_card(&mut conn, payload)?;
+    crate::database::common::trigger_reconcile(&app);
+    Ok(card)
+}
+
+pub(crate) fn update_card(
+    conn: &mut rusqlite::Connection,
+    payload: UpdateFlashcardPayload,
+) -> Result<Flashcard, String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "begin transaction", e))?;
+    let existing = query_card_by_id(&tx, payload.id)?
         .ok_or_else(|| "FLASHCARD_NOT_FOUND: 卡片不存在".to_string())?;
     let card_type = payload.card_type.unwrap_or(existing.card_type);
     validate_card_type(&card_type)?;
@@ -249,17 +314,37 @@ pub fn flashcard_update_card(
         Some(_) => return Err("FLASHCARD_SAVE_FAILED: 背面补充必须是富文本数组".to_string()),
         None => serialize_value(&existing.detail)?,
     };
-    let data = match payload.data {
-        Some(value) => serialize_value(&value)?,
-        None => serialize_value(&existing.data)?,
+    // 内容编辑保留库内现有学习步与遗忘次数，防止覆盖并发复习进度
+    let mut existing_srs = extract_card_srs(&existing.data);
+    let mut next_status = match payload.status {
+        Some(ref s) => match s.as_str() {
+            "new" | "learning" | "review" | "suspended" => s.clone(),
+            other => return Err(format!("FLASHCARD_INVALID_STATUS: 未知状态 {other}")),
+        },
+        None => existing.status.clone(),
     };
+    if next_status == "suspended" && existing.status != "suspended" {
+        existing_srs.suspended_status = Some(existing.status.clone());
+        existing_srs.suspension_token = Some(uuid::Uuid::new_v4().to_string());
+    } else if payload.status.is_some() && next_status != "suspended" {
+        if existing.status != "suspended"
+            || existing_srs.suspension_token != payload.suspension_token
+        {
+            return Err("FLASHCARD_UNDO_STALE: 暂停状态已变化，无法恢复".into());
+        }
+        existing_srs.suspension_token = None;
+        if let Some(previous_status) = existing_srs.suspended_status.take() {
+            next_status = previous_status;
+        }
+    }
+    let data = serialize_value(&with_card_srs(
+        &payload.data.unwrap_or(existing.data),
+        &existing_srs,
+    ))?;
     let tags = serde_json::to_string(&payload.tags.unwrap_or(existing.tags))
         .map_err(|e| format!("FLASHCARD_SAVE_FAILED: Failed to serialize tags: {e}"))?;
     let next_deck_id = payload.deck_id.unwrap_or(existing.deck_id);
     let now = now_millis();
-    let tx = conn
-        .transaction()
-        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "begin transaction", e))?;
     // 换组时校验目标卡组存在（对齐 create 的孤儿卡防护）
     if next_deck_id != existing.deck_id {
         let deck_exists: bool = tx
@@ -276,11 +361,11 @@ pub fn flashcard_update_card(
     }
     let changed = tx
         .execute(
-            // 不触碰调度列（status/due_time/memory_*）：编辑内容不应重置复习进度
+            // status 仅在显式暂停/恢复时变更；due_time/memory_* 不触碰
             "UPDATE flashcards SET \
              deck_id = ?1, type = ?2, prompt = ?3, detail = ?4, data = ?5, tags = ?6, \
-             difficulty = ?7, update_time = ?8 \
-             WHERE id = ?9",
+             difficulty = ?7, status = ?8, update_time = ?9 \
+             WHERE id = ?10",
             params![
                 next_deck_id,
                 card_type,
@@ -289,6 +374,7 @@ pub fn flashcard_update_card(
                 data,
                 tags,
                 payload.difficulty.unwrap_or(existing.difficulty),
+                next_status,
                 now,
                 payload.id
             ],
@@ -299,7 +385,6 @@ pub fn flashcard_update_card(
     }
     tx.commit()
         .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "commit transaction", e))?;
-    crate::database::common::trigger_reconcile(&app);
     query_card_by_id(&conn, payload.id)?
         .ok_or_else(|| "FLASHCARD_NOT_FOUND: 更新后读取失败".to_string())
 }
@@ -329,4 +414,234 @@ pub fn flashcard_delete_card(
         .map_err(|e| format_db_error("FLASHCARD_DELETE_FAILED", "commit transaction", e))?;
     crate::database::common::trigger_reconcile(&app);
     Ok(payload.id)
+}
+
+#[tauri::command]
+pub fn flashcard_reset_card_progress(
+    app: AppHandle,
+    payload: ResetFlashcardProgressPayload,
+) -> Result<FlashcardResetProgressResult, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    reset_card_progress(&mut conn, payload.id)
+}
+
+pub(crate) fn reset_card_progress(
+    conn: &mut rusqlite::Connection,
+    id: i64,
+) -> Result<FlashcardResetProgressResult, String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "begin transaction", e))?;
+    let existing =
+        query_card_by_id(&tx, id)?.ok_or_else(|| "FLASHCARD_NOT_FOUND: 卡片不存在".to_string())?;
+    let previous = FlashcardProgressSnapshot {
+        reset_token: uuid::Uuid::new_v4().to_string(),
+        card_id: existing.id,
+        memory_stability: existing.memory_stability,
+        memory_difficulty: existing.memory_difficulty,
+        due_time: existing.due_time,
+        last_review_time: existing.last_review_time,
+        review_count: existing.review_count,
+        status: existing.status.clone(),
+        srs: extract_card_srs(&existing.data),
+    };
+    let now = now_millis();
+    let next_data = serialize_value(&with_card_srs(
+        &existing.data,
+        &FlashcardSrsState {
+            reset_token: Some(previous.reset_token.clone()),
+            ..FlashcardSrsState::default()
+        },
+    ))?;
+    tx.execute(
+        "UPDATE flashcards SET \
+         due_time = ?1, last_review_time = NULL, review_count = 0, \
+         memory_stability = NULL, memory_difficulty = NULL, status = 'new', \
+         data = ?2, update_time = ?1 \
+         WHERE id = ?3",
+        params![now, next_data, id],
+    )
+    .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "reset card progress", e))?;
+    tx.commit()
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "commit transaction", e))?;
+    let card = query_card_by_id(&conn, id)?
+        .ok_or_else(|| "FLASHCARD_NOT_FOUND: 重置后读取失败".to_string())?;
+    Ok(FlashcardResetProgressResult { card, previous })
+}
+
+#[tauri::command]
+pub fn flashcard_restore_card_progress(
+    app: AppHandle,
+    payload: FlashcardProgressSnapshot,
+) -> Result<Flashcard, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    restore_card_progress(&mut conn, payload)
+}
+
+pub(crate) fn restore_card_progress(
+    conn: &mut rusqlite::Connection,
+    payload: FlashcardProgressSnapshot,
+) -> Result<Flashcard, String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "begin transaction", e))?;
+    let existing = query_card_by_id(&tx, payload.card_id)?
+        .ok_or_else(|| "FLASHCARD_NOT_FOUND: 卡片不存在".to_string())?;
+    if extract_card_srs(&existing.data).reset_token.as_deref() != Some(payload.reset_token.as_str())
+        || existing.status != "new"
+        || existing.review_count != 0
+        || existing.last_review_time.is_some()
+    {
+        return Err("FLASHCARD_UNDO_STALE: 卡片进度已变化，无法撤销重置".into());
+    }
+    let next_data = serialize_value(&with_card_srs(&existing.data, &payload.srs))?;
+    tx.execute(
+        "UPDATE flashcards SET \
+         due_time = ?1, last_review_time = ?2, review_count = ?3, \
+         memory_stability = ?4, memory_difficulty = ?5, status = ?6, \
+         data = ?7, update_time = ?8 \
+         WHERE id = ?9",
+        params![
+            payload.due_time,
+            payload.last_review_time,
+            payload.review_count,
+            payload.memory_stability,
+            payload.memory_difficulty,
+            payload.status,
+            next_data,
+            now_millis(),
+            payload.card_id
+        ],
+    )
+    .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "restore card progress", e))?;
+    tx.commit()
+        .map_err(|e| format_db_error("FLASHCARD_UPDATE_FAILED", "commit transaction", e))?;
+    query_card_by_id(&conn, payload.card_id)?
+        .ok_or_else(|| "FLASHCARD_NOT_FOUND: 恢复后读取失败".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn database() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../../../packages/db-schema/schema/main.sql"
+        ))
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flashcard_decks (id,name,create_time,update_time) VALUES (1,'test',0,0)",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO flashcards (id,deck_id,type,prompt,data,due_time,create_time,update_time,status,review_count) VALUES (1,1,'qa','[]','{}',0,0,0,'review',3)", []).unwrap();
+        conn
+    }
+
+    #[test]
+    fn reset_receipts_are_single_use_and_cannot_overwrite_newer_progress() {
+        let mut conn = database();
+        let first = reset_card_progress(&mut conn, 1).unwrap();
+        let second = reset_card_progress(&mut conn, 1).unwrap();
+        assert!(restore_card_progress(&mut conn, first.previous).is_err());
+        let restored = restore_card_progress(&mut conn, second.previous.clone()).unwrap();
+        assert_eq!(restored.status, "new");
+        assert!(restore_card_progress(&mut conn, second.previous).is_err());
+        let reset = reset_card_progress(&mut conn, 1).unwrap();
+        conn.execute("UPDATE flashcards SET status='learning',review_count=1,last_review_time=123,data=?1 WHERE id=1",
+            params![json!({"srs":{"learning":{"kind":"new","stepIndex":1},"lapses":0}}).to_string()]).unwrap();
+        assert!(restore_card_progress(&mut conn, reset.previous).is_err());
+        let card = query_card_by_id(&conn, 1).unwrap().unwrap();
+        assert_eq!(card.last_review_time, Some(123));
+        assert_eq!(card.review_count, 1);
+    }
+
+    #[test]
+    fn suspend_and_edit_preserve_original_status_and_current_srs() {
+        let mut conn = database();
+        conn.execute(
+            "UPDATE flashcards SET status='learning',memory_stability=2,data=?1 WHERE id=1",
+            params![json!({"srs":{"learning":null,"lapses":2}}).to_string()],
+        )
+        .unwrap();
+        let pause = update_card(
+            &mut conn,
+            serde_json::from_value(json!({"id":1,"status":"suspended"})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(pause.data["srs"]["suspendedStatus"], "learning");
+        update_card(
+            &mut conn,
+            serde_json::from_value(json!({"id":1,"data":{"answer":"edited","srs":{"lapses":0}}}))
+                .unwrap(),
+        )
+        .unwrap();
+        let resume = update_card(
+            &mut conn,
+            serde_json::from_value(json!({"id":1,"status":"review","suspensionToken":pause.data["srs"]["suspensionToken"]})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resume.status, "learning");
+        assert_eq!(resume.data["answer"], "edited");
+        assert_eq!(resume.data["srs"]["lapses"], 2);
+        assert!(resume.data["srs"].get("suspendedStatus").is_none());
+        assert_eq!(resume.memory_stability, Some(2.0));
+        assert_eq!(resume.review_count, 3);
+    }
+    #[test]
+    fn suspension_receipts_reject_later_progress_and_later_suspensions() {
+        let mut conn = database();
+        let pause = update_card(
+            &mut conn,
+            serde_json::from_value(json!({"id":1,"status":"suspended"})).unwrap(),
+        )
+        .unwrap();
+        let token = pause.data["srs"]["suspensionToken"].clone();
+        assert!(update_card(
+            &mut conn,
+            serde_json::from_value(json!({"id":1,"status":"review","suspensionToken":"wrong"}))
+                .unwrap()
+        )
+        .is_err());
+        assert_eq!(
+            query_card_by_id(&conn, 1).unwrap().unwrap().status,
+            "suspended"
+        );
+        update_card(
+            &mut conn,
+            serde_json::from_value(json!({"id":1,"status":"review","suspensionToken":token}))
+                .unwrap(),
+        )
+        .unwrap();
+        conn.execute("UPDATE flashcards SET status='learning',review_count=4,last_review_time=123 WHERE id=1",[]).unwrap();
+        let before = query_card_by_id(&conn, 1).unwrap().unwrap();
+        assert!(update_card(
+            &mut conn,
+            serde_json::from_value(json!({"id":1,"status":"review","suspensionToken":token}))
+                .unwrap()
+        )
+        .is_err());
+        assert_eq!(
+            serde_json::to_value(query_card_by_id(&conn, 1).unwrap().unwrap()).unwrap(),
+            serde_json::to_value(before).unwrap()
+        );
+        let second = update_card(
+            &mut conn,
+            serde_json::from_value(json!({"id":1,"status":"suspended"})).unwrap(),
+        )
+        .unwrap();
+        assert_ne!(second.data["srs"]["suspensionToken"], token);
+        assert!(update_card(
+            &mut conn,
+            serde_json::from_value(json!({"id":1,"status":"review","suspensionToken":token}))
+                .unwrap()
+        )
+        .is_err());
+        let restored = update_card(&mut conn,serde_json::from_value(json!({"id":1,"status":"review","suspensionToken":second.data["srs"]["suspensionToken"]})).unwrap()).unwrap();
+        assert_eq!(restored.status, "learning");
+        assert_eq!(restored.review_count, 4);
+        assert!(update_card(&mut conn,serde_json::from_value(json!({"id":1,"status":"review","suspensionToken":second.data["srs"]["suspensionToken"]})).unwrap()).is_err());
+    }
 }

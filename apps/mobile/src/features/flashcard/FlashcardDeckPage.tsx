@@ -1,3 +1,4 @@
+import { cardSuspensionPatch } from "@tau/shared/flashcard-schedule";
 // 卡组详情页：概要条 + 搜索 + 状态筛选 + 卡片列表。
 // 批量操作（长按 + 菜单叠加）：
 // 长按任一卡 0.6s 或 ⋯ 菜单「批量管理」进入多选；底部纸面浮条见 CardBatchBar。
@@ -35,6 +36,7 @@ const STATUS_FILTERS: Array<{ key: StatusFilter; message: FlashcardMessageKey }>
   { key: "new", message: FLASHCARD_STATUS_MESSAGE.new },
   { key: "learning", message: FLASHCARD_STATUS_MESSAGE.learning },
   { key: "review", message: FLASHCARD_STATUS_MESSAGE.review },
+  { key: "suspended", message: FLASHCARD_STATUS_MESSAGE.suspended },
 ];
 
 const LONG_PRESS_MS = 600;
@@ -70,7 +72,13 @@ export function FlashcardDeckPage({
   const cardsQuery = useFlashcardCards({ deckId });
   const allCards = cardsQuery.data ?? [];
   const counts = useMemo(() => {
-    const byStatus = { all: 0, new: 0, learning: 0, review: 0 } as Record<StatusFilter, number>;
+    const byStatus = {
+      all: 0,
+      new: 0,
+      learning: 0,
+      review: 0,
+      suspended: 0,
+    } as Record<StatusFilter, number>;
     for (const card of allCards) {
       byStatus.all += 1;
       if (card.status in byStatus) byStatus[card.status as StatusFilter] += 1;
@@ -164,6 +172,23 @@ export function FlashcardDeckPage({
   const [editDeckOpen, setEditDeckOpen] = useState(false);
   const [deletingDeck, setDeletingDeck] = useState(false);
 
+  const toggleSuspendCard = async (target: Flashcard) => {
+    const patch = cardSuspensionPatch(target, target.status !== "suspended");
+    try {
+      await tauri.flashcardUpdateCard(target.id, patch);
+      invalidateFlashcardQueries();
+      toast({
+        type: "success",
+        text:
+          patch.status === "suspended"
+            ? flashcardTranslator.t("ui.cardSuspended")
+            : flashcardTranslator.t("ui.cardResumed"),
+      });
+    } catch (error) {
+      onError(error, flashcardTranslator.t("ui.couldNotUpdateCardStatus"));
+    }
+  };
+
   const moreItems: ActionSheetItem[] = moreCard
     ? [
         {
@@ -172,6 +197,18 @@ export function FlashcardDeckPage({
           onClick: () => {
             onEditCard(moreCard.id);
             setMoreCard(null);
+          },
+        },
+        {
+          label:
+            moreCard.status === "suspended"
+              ? flashcardTranslator.t("ui.resumeCard")
+              : flashcardTranslator.t("ui.suspendCard"),
+          icon: moreCard.status === "suspended" ? "▶" : "⏸",
+          onClick: () => {
+            const target = moreCard;
+            setMoreCard(null);
+            void toggleSuspendCard(target);
           },
         },
         {
@@ -447,7 +484,7 @@ export function FlashcardDeckPage({
                       : batchMode
                         ? "bg-surface shadow-card"
                         : "bg-surface shadow-card flex-col gap-2"
-                  }`}
+                  } ${card.status === "suspended" ? "opacity-60" : ""}`}
                   style={
                     isSelected ? { boxShadow: "inset 0 0 0 2px var(--tau-accent)" } : undefined
                   }
@@ -472,19 +509,29 @@ export function FlashcardDeckPage({
                         className="flex items-center gap-1.5 text-[11.5px] font-bold"
                         style={{
                           color:
-                            card.dueTime <= Date.now() ? "var(--tau-accent)" : "var(--tau-ink-2)",
+                            card.status === "suspended"
+                              ? "var(--tau-ink-3)"
+                              : card.dueTime <= Date.now()
+                                ? "var(--tau-accent)"
+                                : "var(--tau-ink-2)",
                         }}
                       >
                         <span
                           className="h-[7px] w-[7px] rounded-full"
                           style={{
                             background:
-                              card.dueTime <= Date.now() ? "var(--tau-accent)" : "var(--tau-ink-3)",
+                              card.status === "suspended"
+                                ? "var(--tau-ink-3)"
+                                : card.dueTime <= Date.now()
+                                  ? "var(--tau-accent)"
+                                  : "var(--tau-ink-3)",
                           }}
                         />
-                        {card.status === "new"
-                          ? flashcardTranslator.t("ui.new")
-                          : formatDueTime(card.dueTime, flashcardDisplayContext())}
+                        {card.status === "suspended"
+                          ? flashcardTranslator.t("ui.suspended2")
+                          : card.status === "new"
+                            ? flashcardTranslator.t("ui.new")
+                            : formatDueTime(card.dueTime, flashcardDisplayContext())}
                       </span>
                     </div>
                     <div className="text-ink-1 line-clamp-2 text-[14px] leading-[1.55] font-semibold">
@@ -522,11 +569,12 @@ export function FlashcardDeckPage({
         </div>
       </div>
 
-      {/* 批量操作条（含移动/难度/删除弹层） */}
+      {/* 批量操作条（含移动/暂停/难度/删除弹层） */}
       <CardBatchBar
         open={batchMode}
         deckId={deckId}
         selectedIds={selected}
+        selectedCards={allCards.filter(card => selected.has(card.id))}
         onFinished={exitBatch}
       />
 

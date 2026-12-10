@@ -100,6 +100,12 @@ Notebook 对话通过助手动作扩展位保存回答，只提取正文块并�
 
 ### 闪卡数据与制卡
 
+双端调度配置存于 `workspace_preferences` 的 `flashcards.schedule` 与卡组 `meta.schedule`，学习步和遗忘次数存于卡片 `data.srs`。内容编辑保留库内的调度状态；暂停时在 `srs.suspendedStatus` 保存原状态并生成唯一 `srs.suspensionToken`；恢复请求携带该凭据，后端在事务内核验当前暂停身份后采用原状态，拒绝过期操作；重置时生成唯一 `srs.resetToken`，撤销在事务内核验该凭据及未学习状态，评分后凭据失效。富文本答案和解析存于 `answerRich` / `explanationRich`，并按节点内容规则双写纯文本；非文本节点不按空字符串清除。
+
+新评分的 `flashcard_reviews.notes` 保存 `{ type: "tau.flashcard-review", usage: "new" | "review" | "learning", notes: string | null }`，原备注放在内层 `notes`。今日用量按评分时的类别及卡片去重，新卡重置后的首学仍计入新卡，学习步不消耗旧卡额度；没有类别标记的历史保留首次评分日的兼容口径。两端共用 `packages/shared/flashcard-review-usage.sql` 读取历史，全局与卡组分别按生效的本地学习日边界聚合；跨天到期时间按本地日历推进。两端 FSRS 使用双精度计算及相同的八位小数舍入顺序，间隔在阈值、Fuzz 和整数日决策前统一精度；Rust crate 的参考输出与共享 fixture 用于对账。
+
+今日计划由 `@tau/shared/flashcard-schedule` 统一预算，移动端先读取不含正文的全量候选，按预算和顺序选 ID 后批量读取本轮正文与引用，首页使用同一规划器。已到期卡与本轮新卡优先，未来学习卡仅在其余队列耗尽后按各卡组提前窗口取出；全库追加额度扩展继承的默认新卡上限，显式卡组新卡覆写仍生效。会话保留同一卡的多次出现，撤销暂停不去重已完成位置；编辑改变内容后废弃旧作答与判分。移动端评分撤销回退队列结构并合并最新卡片，不回退后续编辑或暂停；恢复暂停仅调整待学区间，续批与评分、撤销共用操作锁，过期加载结果不回写会话。
+
 闪卡的查询和写入统一在 `features/flashcards/queries.ts`：查询键按数据库分区，命令经 `bindDatabaseCommands` 绑定原库；卡组选择只读轻表；在途写入只回写原库缓存，切库后旧回调拒绝再写，跨窗口通知失效对应库。复习页挂载时按当前快照与页面时钟派生待复习队列，并将总数回写侧栏角标缓存；其余场景角标仍只读卡组轻表，不为计数加载全部卡片正文。快照加载失败记录所属数据库与原始异常（不记卡片正文）后抛给 react-query 管理重试；首屏失败展示具体原因与重试入口（不能只显示固定文案），已有快照的后台刷新失败保留当前内容。
 
 卡片、文章、项目文档与漫步的手动/AI 制卡统一走 `services/flashcard-creation.ts` 的 `openFlashcardCreation`，由 AppShell 常驻的 `features/flashcards/FlashcardCreationHost` 承载选卡组、编辑、生成预览与草稿编辑，来源页面不挂弹窗。请求固定内容快照、数据库与可选取消信号；同一窗口仅一个制卡会话，关闭回传已保存记录；切库或插件停用只清理请求，不撤销已提交写入。生成请求按版本丢弃迟到流，重置、切库与卸载释放短任务。

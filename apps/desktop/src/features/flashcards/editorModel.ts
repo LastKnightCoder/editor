@@ -61,6 +61,20 @@ export function formFromCard(card: Flashcard): FormState {
   };
 }
 
+export function changeFormType(form: FormState, type: FlashcardType): FormState {
+  if (form.type === type) return form;
+  return {
+    ...form,
+    type,
+    data: {
+      ...createEmptyFlashcardData(type),
+      hint: form.data.hint,
+      explanation: form.data.explanation,
+      explanationRich: form.data.explanationRich,
+    },
+  };
+}
+
 export function validate(form: FormState): FlashcardsError | null {
   if (isEmptyContent(form.prompt))
     return new FlashcardsError("题干不能为空", "ui.thePromptCannotBeEmpty");

@@ -1,3 +1,4 @@
+import type { PlanCardLike } from "@tau/shared/flashcard-schedule";
 import type { TodoReminderAnchor } from "@tau/shared/reminders";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import { countTextWords } from "@tau/db-schema/content-metrics";
@@ -68,9 +69,16 @@ import type {
   Flashcard,
   FlashcardDeck,
   FlashcardDifficulty,
+  FlashcardProgressSnapshot,
+  FlashcardResetProgressResult,
   FlashcardReviewDayStats,
   FlashcardReviewRating,
+  FlashcardReviewResult,
+  FlashcardScheduleConfig,
+  FlashcardStatus,
+  FlashcardTodayUsage,
   FlashcardType,
+  FlashcardUndoReviewPayload,
 } from "../features/flashcard/types";
 import type {
   Calendar,
@@ -1458,6 +1466,7 @@ export function flashcardUpdateDeck(
     description?: string;
     coverColor?: string;
     emoji?: string;
+    meta?: unknown;
   }
 ) {
   return trackedInvoke<FlashcardDeck>("flashcard_update_deck", {
@@ -1501,6 +1510,8 @@ export function flashcardUpdateCard(
     data?: Record<string, unknown>;
     tags?: string[];
     difficulty?: FlashcardDifficulty;
+    status?: FlashcardStatus;
+    suspensionToken?: string;
   }
 ) {
   return trackedInvoke<Flashcard>("flashcard_update_card", {
@@ -1512,13 +1523,12 @@ export function flashcardDeleteCard(id: number) {
   return trackedInvoke<number>("flashcard_delete_card", { payload: { id } });
 }
 
-export function flashcardGetReviewQueue(payload: { deckId?: number | null; limit?: number }) {
-  return trackedInvoke<Flashcard[]>("flashcard_get_review_queue", {
-    payload: {
-      deckId: payload.deckId ?? null,
-      limit: payload.limit ?? null,
-    },
-  });
+export function flashcardPlanCandidates() {
+  return trackedInvoke<PlanCardLike[]>("flashcard_plan_candidates");
+}
+
+export function flashcardGetCards(cardIds: number[]) {
+  return trackedInvoke<Flashcard[]>("flashcard_get_cards", { payload: { cardIds } });
 }
 
 export function flashcardReviewStats(dayStarts: number[]) {
@@ -1532,9 +1542,37 @@ export function flashcardSubmitReview(
   deckId: number,
   rating: FlashcardReviewRating
 ) {
-  return trackedInvoke<Flashcard>("flashcard_submit_review", {
+  return trackedInvoke<FlashcardReviewResult>("flashcard_submit_review", {
     payload: { cardId, deckId, rating, notes: null },
   });
+}
+
+export function flashcardUndoReview(payload: FlashcardUndoReviewPayload) {
+  return trackedInvoke<Flashcard>("flashcard_undo_review", { payload });
+}
+
+export function flashcardGetSchedule() {
+  return trackedInvoke<FlashcardScheduleConfig>("flashcard_get_schedule");
+}
+
+export function flashcardSaveSchedule(patch: Partial<FlashcardScheduleConfig>) {
+  return trackedInvoke<FlashcardScheduleConfig>("flashcard_save_schedule", { payload: patch });
+}
+
+export function flashcardTodayUsage(nowMs = Date.now()) {
+  return trackedInvoke<FlashcardTodayUsage>("flashcard_today_usage", {
+    payload: { nowMs },
+  });
+}
+
+export function flashcardResetCardProgress(id: number) {
+  return trackedInvoke<FlashcardResetProgressResult>("flashcard_reset_card_progress", {
+    payload: { id },
+  });
+}
+
+export function flashcardRestoreCardProgress(payload: FlashcardProgressSnapshot) {
+  return trackedInvoke<Flashcard>("flashcard_restore_card_progress", { payload });
 }
 
 /* ── 日历日程 ── */

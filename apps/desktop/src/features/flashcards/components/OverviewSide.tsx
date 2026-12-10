@@ -1,17 +1,20 @@
 import { flashcardsTranslator, flashcardsCount, useFlashcardsI18n } from "../i18n";
-import type { FlashcardReviewStats } from "@/types";
+import type { FlashcardReviewDayStats, FlashcardReviewStats } from "@/types";
 import { cn } from "@tau/ui";
 import { RATINGS } from "../model";
 
 import { RATING_BG } from "../reviewStyles";
 import { Block } from "./Block";
+import { DesktopReviewHeatmap } from "./DesktopReviewHeatmap";
 import { ForecastChart } from "./ForecastChart";
 export function OverviewSide({
   reviewStats,
+  dailyStats,
   forecast,
   now,
 }: {
   reviewStats: FlashcardReviewStats | null;
+  dailyStats: FlashcardReviewDayStats[];
   forecast: number[];
   now: number;
 }) {
@@ -20,6 +23,7 @@ export function OverviewSide({
   const remembered = reviewStats ? reviewStats.ratings.normal + reviewStats.ratings.easy : 0;
   return (
     <div className="flex flex-col gap-[22px] px-5 pt-[18px] pb-5">
+      {dailyStats.length > 0 && <DesktopReviewHeatmap stats={dailyStats} />}
       <Block
         title={flashcardsTranslator.t("ui.last7Days2")}
         meta={flashcardsCount("count.ratings", total)}
