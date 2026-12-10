@@ -13,17 +13,21 @@ import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
 import type {
   EbookChapterContent,
   EbookDocumentInfo,
+  EbookFormat,
   EbookIndexSearchResult,
   EbookIndexStatus,
   EbookOutlineNode,
 } from "@/types";
+import type { EbookParseOptions } from "@tau/epub-engine";
 import type { IpcMainInvokeEvent } from "electron";
 import type { Module } from "../types/module";
 import { resolveEmbeddingConfig, type ResolvedEmbeddingConfig } from "../utils/embedding-config";
 import databaseModule from "./database";
 import ebookIndexDBManager, { type EbookIndexChunkRecord } from "./ebook-index-db";
 import embeddingService, { type EmbeddingTarget } from "./embedding-service";
-import { extractEpubChapters, type ExtractedEpubChapter } from "./epub-parser";
+import { extractEbookChapters } from "./ebook-parser";
+import type { ExtractedEpubChapter } from "./epub-parser";
+import { cancelEbookIndexJobs, registerEbookIndexJob } from "./ebook-index-jobs";
 import EbookTable from "./tables/ebook";
 import userSettingModule from "./user-setting";
 
@@ -253,9 +257,11 @@ class EbookIndexQueue implements Module {
       const previousDbName = this.activeMainDbName;
       this.activeMainDbName = dbName;
       if (!previousDbName || previousDbName === dbName) return;
+      cancelEbookIndexJobs(previousDbName);
       ebookIndexDBManager.closeAllForMainDB(previousDbName);
     });
     databaseModule.onDatabaseClosing(dbName => {
+      cancelEbookIndexJobs(dbName);
       ebookIndexDBManager.closeAllForMainDB(dbName);
     });
     log.info("[EbookIndexQueue] Module initialized");
@@ -281,12 +287,31 @@ class EbookIndexQueue implements Module {
   private resolveLocalBookPath(
     mainDbName: string,
     bookId: number
-  ): { absPath: string | null; updateTime: number; isLocal: boolean } {
+  ): {
+    absPath: string | null;
+    updateTime: number;
+    isLocal: boolean;
+    format: EbookFormat;
+    parseOptions: EbookParseOptions | null;
+  } {
     const db = databaseModule.getDatabase(mainDbName);
-    if (!db) return { absPath: null, updateTime: 0, isLocal: false };
+    if (!db)
+      return {
+        absPath: null,
+        updateTime: 0,
+        isLocal: false,
+        format: "epub",
+        parseOptions: null,
+      };
     const book = EbookTable.getEbookById(db, bookId);
     if (!book || !book.isLocal || !book.filePath) {
-      return { absPath: null, updateTime: book?.updateTime ?? 0, isLocal: book?.isLocal ?? false };
+      return {
+        absPath: null,
+        updateTime: book?.updateTime ?? 0,
+        isLocal: book?.isLocal ?? false,
+        format: book?.format ?? "epub",
+        parseOptions: book?.parseOptions ?? null,
+      };
     }
     const context = { directory: dirname(db.name), home: os.homedir(), locationId: "local" };
     const absPath = resolveLibraryResourcePath(book.filePath, context);
@@ -294,6 +319,8 @@ class EbookIndexQueue implements Module {
       absPath: existsSync(absPath) ? absPath : null,
       updateTime: book.updateTime,
       isLocal: true,
+      format: book.format,
+      parseOptions: book.parseOptions ?? null,
     };
   }
 
@@ -453,6 +480,8 @@ class EbookIndexQueue implements Module {
         book.filePath,
         book.remoteUrl,
         book.contentHash,
+        book.format,
+        book.parseOptions ?? null,
       ]);
     const version = `${connectionId}:${sourceVersion(source)}`;
     const key = `${mainDbName.replace(/\.db$/, "")}:${bookId}`;
@@ -460,8 +489,11 @@ class EbookIndexQueue implements Module {
     if (existing?.db === db && existing.version === version && !params.forceRebuild)
       return await existing.promise;
     const token = Symbol(key);
+    const controller = new AbortController();
+    const release = registerEbookIndexJob(mainDbName, bookId, controller);
     const active = () => {
       if (
+        controller.signal.aborted ||
         this.inFlight.get(key)?.token !== token ||
         databaseModule.getDatabase(mainDbName) !== db ||
         !db.open
@@ -472,8 +504,9 @@ class EbookIndexQueue implements Module {
       return Boolean(current && sourceVersion(current) === sourceVersion(source));
     };
     const promise = Promise.resolve()
-      .then(() => this.runIndex(params, active))
+      .then(() => this.runIndex(params, active, controller.signal))
       .finally(() => {
+        release();
         if (this.inFlight.get(key)?.token === token) this.inFlight.delete(key);
       });
     this.inFlight.set(key, { token, version, db, promise });
@@ -482,7 +515,8 @@ class EbookIndexQueue implements Module {
 
   private async runIndex(
     params: EnsureEbookIndexParams,
-    active: () => boolean
+    active: () => boolean,
+    signal: AbortSignal
   ): Promise<EbookIndexStatus> {
     const assertActive = () => {
       if (!active()) throw new Error("电子书或索引任务已变更，请重新尝试");
@@ -498,6 +532,8 @@ class EbookIndexQueue implements Module {
       absPath: resolvedFromDb,
       updateTime,
       isLocal,
+      format,
+      parseOptions,
     } = this.resolveLocalBookPath(mainDbName, bookId);
     const absPath = isLocal
       ? resolvedFromDb
@@ -540,7 +576,7 @@ class EbookIndexQueue implements Module {
     this.broadcastStatus(mainDbName, building);
 
     try {
-      const chapters = await extractEpubChapters(absPath);
+      const chapters = await extractEbookChapters(absPath, format, parseOptions, signal);
       assertActive();
       const chunks = chunkEbookChapters(chapters);
 
@@ -552,7 +588,7 @@ class EbookIndexQueue implements Module {
           const vectors = await embeddingService.embedTexts(
             toEmbeddingTarget(embeddingConfig),
             chunks.map(chunk => chunk.content),
-            { interactive: false, databaseName: mainDbName }
+            { interactive: false, databaseName: mainDbName, signal }
           );
           assertActive();
           if (vectors.length === chunks.length) {

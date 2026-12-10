@@ -660,8 +660,9 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `chapter_count`      | `INTEGER`                                                                                        |
 | `cover_path`         | `TEXT`                                                                                           |
 | `content_hash`       | `TEXT`                                                                                           |
+| `parse_options`      | `TEXT`                                                                                           |
 
-非 PDF 电子书主表（首期 `format='epub'`，后续直接扩展 `mobi`/`azw3`/`fb2`/`cbz`/`txt`），在统一「电子书」入口中与 `pdfs` 合并展示。`tags` 为层级标签 JSON 数组，`reading_status` 与 `pdfs` 同口径，`progress` 为 `0.0–1.0`，`last_cfi` 记录上次阅读定位。
+非 PDF 电子书主表（支持 `epub`/`mobi`/`azw3`/`txt` 等格式），在统一「电子书」入口中与 `pdfs` 合并展示。`tags` 为层级标签 JSON 数组，`reading_status` 与 `pdfs` 同口径，`progress` 为 `0.0–1.0`，`last_cfi` 记录上次阅读定位，`parse_options` 保存每本书固化的格式解析参数（如 TXT 编码与分章规则 JSON）。
 
 ### `ebook_annotations`
 

@@ -30,6 +30,7 @@ import { usePage, usePageParams } from "@/page/PageProvider";
 import { BatchDeleteDialog } from "@/features/shared/list/BatchControls";
 import { useListI18n } from "@/features/shared/list/i18n";
 import { useBatchSelection } from "@/features/shared/list/useBatchSelection";
+import { useDatabaseConnectionId } from "@/hooks/useDatabaseCommands";
 import useSettingStore from "@/stores/useSettingStore";
 import { hasRemoteUploadTarget } from "@/services/resource-upload";
 import type { PdfReadingStatus } from "@/types";
@@ -63,9 +64,15 @@ import {
   usePdfTagTree,
   type PdfImportItem,
 } from "../queries";
-import { isEbookFile } from "@/features/ebooks/model";
+import { isEbookFile, isTxtFile } from "@/features/ebooks/model";
 import { useEbookActions, useEbookLibrary } from "@/features/ebooks/queries";
 import { EbookInfoDialog } from "@/features/ebooks/components/EbookInfoDialog";
+import {
+  TxtSplitDialog,
+  type TxtSplitSourceFile,
+} from "@/features/ebooks/components/TxtSplitDialog";
+import { useTxtSplitPrefs } from "@/features/ebooks/txtSplitPrefs";
+import { DEFAULT_TXT_PARSE_OPTIONS } from "@tau/epub-engine";
 import { usePdfPrefs } from "../prefs";
 import { enqueueThumbnail } from "../thumbnails";
 import { scanDataTransfer, scanDirectoryInput, type ScannedPdf } from "../import-scan";
@@ -92,6 +99,7 @@ export function PdfsView() {
   const params = usePageParams<{ id?: string }>();
   const tag = params.id || null;
   const activeDb = useSettingStore(state => state.setting.database.active);
+  const connectionId = useDatabaseConnectionId(activeDb);
   const { entries: pdfEntries, loading: pdfLoading } = usePdfLibrary();
   const { entries: ebookEntries, loading: ebookLoading } = useEbookLibrary();
   const { tree } = usePdfTagTree();
@@ -108,6 +116,23 @@ export function PdfsView() {
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState<"local" | "remote" | null>(null);
   const [folderImport, setFolderImport] = useState<ScannedPdf[] | null>(null);
+  const [pendingTxtImport, setPendingTxtImport] = useState<{
+    items: PdfImportItem[];
+    sources: TxtSplitSourceFile[];
+  } | null>(null);
+  const txtReadRequest = useRef(0);
+  useEffect(() => {
+    txtReadRequest.current += 1;
+    setPendingTxtImport(null);
+    setFolderImport(null);
+    return () => {
+      txtReadRequest.current += 1;
+    };
+  }, [activeDb, connectionId]);
+  const closeTxtImport = () => {
+    txtReadRequest.current += 1;
+    setPendingTxtImport(null);
+  };
   const [editing, setEditing] = useState<PdfEntry | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PdfEntry[] | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -166,7 +191,7 @@ export function PdfsView() {
   };
   const selection = useBatchSelection<string>(visibleKeys, {
     scopeKey: activeDb,
-    shortcutsEnabled: !editing && !pendingDelete && !adding && !folderImport,
+    shortcutsEnabled: !editing && !pendingDelete && !adding && !folderImport && !pendingTxtImport,
     onRequestDelete: () => {
       requestDelete(selectedEntriesRef.current, "keyboard");
     },
@@ -190,14 +215,61 @@ export function PdfsView() {
 
   const inheritTags = tag ? [tag] : [];
   const importUnifiedItems = (items: PdfImportItem[]) => {
+    const request = ++txtReadRequest.current;
+    setPendingTxtImport(null);
     const pdfItems = items.filter(({ file }) => isPdfFile(file));
     const ebookItems = items.filter(({ file }) => isEbookFile(file));
     if (pdfItems.length === 0 && ebookItems.length === 0) {
       toast.warning(ebookText("validation.supportedOnly"));
       return;
     }
+    const unconfiguredTxts = ebookItems.filter(
+      item => isTxtFile(item.file) && !item.parseOptions?.txt
+    );
+    const readyEbooks = ebookItems.filter(
+      item => !isTxtFile(item.file) || Boolean(item.parseOptions?.txt)
+    );
+
     if (pdfItems.length > 0) void pdfActions.importFiles(pdfItems, shouldUpload);
-    if (ebookItems.length > 0) void ebookActions.importFiles(ebookItems, shouldUpload);
+    if (readyEbooks.length > 0) void ebookActions.importFiles(readyEbooks, shouldUpload);
+
+    if (unconfiguredTxts.length > 0) {
+      const skipDialog = useTxtSplitPrefs.getState().skipSingleTxtDialog;
+      if (skipDialog && unconfiguredTxts.length === 1) {
+        void ebookActions.importFiles(
+          [
+            {
+              ...unconfiguredTxts[0],
+              parseOptions: { txt: DEFAULT_TXT_PARSE_OPTIONS },
+            },
+          ],
+          shouldUpload
+        );
+        return;
+      }
+      void (async () => {
+        try {
+          const sources: TxtSplitSourceFile[] = [];
+          for (let i = 0; i < unconfiguredTxts.length; i += 1) {
+            const f = unconfiguredTxts[i].file;
+            const bytes = new Uint8Array(await f.arrayBuffer());
+            if (request !== txtReadRequest.current) return;
+            sources.push({
+              id: String(i),
+              fileName: f.name,
+              bytes,
+              initialOptions: DEFAULT_TXT_PARSE_OPTIONS,
+            });
+          }
+          if (request === txtReadRequest.current)
+            setPendingTxtImport({ items: unconfiguredTxts, sources });
+        } catch (error) {
+          if (request !== txtReadRequest.current) return;
+          console.error("[ebooks] 读取 TXT 预览失败", error);
+          toast.error(pdfText("feedback.addFailed"));
+        }
+      })();
+    }
   };
   const importFiles = (files: File[]) =>
     importUnifiedItems(files.map(file => ({ file, tags: inheritTags })));
@@ -374,7 +446,16 @@ export function PdfsView() {
           dragDepth.current = 0;
           setDragging(false);
           // DataTransfer 只在事件同步阶段可读：先同步取 entry，再异步展开文件夹
-          void scanDataTransfer(e.dataTransfer).then(importScanned);
+          const request = ++txtReadRequest.current;
+          void scanDataTransfer(e.dataTransfer)
+            .then(scanned => {
+              if (request === txtReadRequest.current) importScanned(scanned);
+            })
+            .catch(error => {
+              if (request !== txtReadRequest.current) return;
+              console.error("[ebooks] 扫描导入文件失败", error);
+              toast.error(pdfText("feedback.addFailed"));
+            });
         }}
       >
         <div className="flex flex-none flex-col px-8 pt-5">
@@ -720,7 +801,7 @@ export function PdfsView() {
         onFolder={files => importScanned(scanDirectoryInput(files))}
         inheritTag={tag}
         onAddRemote={(url, fileName) =>
-          /\.epub$/i.test(fileName)
+          /\.(epub|mobi|azw3|txt)$/i.test(fileName)
             ? ebookActions.addRemote(url, fileName, inheritTags)
             : pdfActions.addRemote(url, fileName, inheritTags)
         }
@@ -850,6 +931,23 @@ export function PdfsView() {
           if (succeededCount > 1) {
             toast.success(pdfText("batch.deleted", { count: pdfValue(succeededCount) }));
           }
+        }}
+      />
+      <TxtSplitDialog
+        open={Boolean(pendingTxtImport)}
+        mode="import"
+        sources={pendingTxtImport?.sources ?? []}
+        onClose={closeTxtImport}
+        onConfirm={({ optionsById }) => {
+          if (!pendingTxtImport) return;
+          const configured: PdfImportItem[] = pendingTxtImport.items.map((item, idx) => ({
+            ...item,
+            parseOptions: {
+              txt: optionsById[String(idx)] ?? DEFAULT_TXT_PARSE_OPTIONS,
+            },
+          }));
+          closeTxtImport();
+          void ebookActions.importFiles(configured, shouldUpload);
         }}
       />
     </div>

@@ -56,6 +56,7 @@ export function EbookDetailView() {
   const title = book ? ebookDisplayTitle(book) : null;
   const leftOpen = useEbookReaderPrefs(s => s.leftOpen);
   const toggleLeft = useEbookReaderPrefs(s => s.toggleLeft);
+  const [resplitNonce, setResplitNonce] = useState(0);
   useSidebarCollapsedWhile(true);
 
   const breadcrumb = useMemo(
@@ -85,7 +86,13 @@ export function EbookDetailView() {
             <span className="text-ink-1 min-w-0 truncate font-medium">{title}</span>
           </>
         )}
-        {book && <EbookReaderMeta key={book.id} book={book} />}
+        {book && (
+          <EbookReaderMeta
+            key={book.id}
+            book={book}
+            onResplit={book.format === "txt" ? () => setResplitNonce(n => n + 1) : undefined}
+          />
+        )}
       </span>
     ),
     [navigator, title, book, leftOpen, toggleLeft]
@@ -98,7 +105,11 @@ export function EbookDetailView() {
     <div className="flex h-full min-h-0 w-full flex-col px-4 pt-1 pb-4">
       <div className="bg-surface shadow-card rounded-tau-lg flex min-h-0 flex-1 overflow-hidden">
         {book ? (
-          <EbookReaderPage book={book} annotationId={annotation ?? null} />
+          <EbookReaderPage
+            book={book}
+            annotationId={annotation ?? null}
+            resplitNonce={resplitNonce}
+          />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-center">
             <FileX className="text-ink-3 size-7" strokeWidth={1.5} />
@@ -119,7 +130,15 @@ export function EbookDetailView() {
   );
 }
 
-function EbookReaderPage({ book, annotationId }: { book: Ebook; annotationId: number | null }) {
+function EbookReaderPage({
+  book,
+  annotationId,
+  resplitNonce,
+}: {
+  book: Ebook;
+  annotationId: number | null;
+  resplitNonce: number;
+}) {
   usePdfI18n();
   useEbookI18n();
 
@@ -256,6 +275,8 @@ function EbookReaderPage({ book, annotationId }: { book: Ebook; annotationId: nu
     tags: book.tags ?? [],
   }));
 
+  const bookVersionRef = useRef(book.updateTime);
+  bookVersionRef.current = book.updateTime;
   const pendingLoc = useRef<EbookLocationSnapshot | null>(null);
   const saveTimer = useRef<number | null>(null);
 
@@ -264,12 +285,13 @@ function EbookReaderPage({ book, annotationId }: { book: Ebook; annotationId: nu
     saveTimer.current = null;
     const loc = pendingLoc.current;
     pendingLoc.current = null;
-    if (!loc || !isCurrentConnection()) return;
+    if (!loc || !isCurrentConnection() || bookVersionRef.current !== book.updateTime) return;
     const before = statusRef.current;
     const request = ++statusRequest.current;
     void commands
       .recordEbookProgress({
         id: book.id,
+        sourceUpdateTime: book.updateTime,
         cfi: loc.cfi || null,
         chapterTitle: loc.chapterTitle || null,
         progress: loc.progress,
@@ -278,7 +300,12 @@ function EbookReaderPage({ book, annotationId }: { book: Ebook; annotationId: nu
         linearChapterCount: loc.linearChapterCount,
       })
       .then(next => {
-        if (request !== statusRequest.current || !isCurrentConnection()) return;
+        if (
+          request !== statusRequest.current ||
+          !isCurrentConnection() ||
+          bookVersionRef.current !== book.updateTime
+        )
+          return;
         client.setQueryData<Ebook | null>(ebookDetailKey(database, book.id, connectionId), prev =>
           prev
             ? {
@@ -305,6 +332,7 @@ function EbookReaderPage({ book, annotationId }: { book: Ebook; annotationId: nu
       .catch(error => console.warn("[ebooks] 保存阅读进度失败", error));
   }, [
     book.id,
+    book.updateTime,
     connectionId,
     client,
     commands,
@@ -424,6 +452,7 @@ function EbookReaderPage({ book, annotationId }: { book: Ebook; annotationId: nu
       jumpAnnotationRequest={jumpAnnotationRequest}
       onProgressChange={onProgressChange}
       onAskAI={onAskAI}
+      resplitNonce={resplitNonce}
       onOpenChat={chatOpen ? undefined : () => useShellStore.getState().showAssist("chat")}
     />
   );

@@ -39,6 +39,7 @@ import useGlobalStateStore from "@/stores/useGlobalStateStore";
 import useSettingStore from "@/stores/useSettingStore";
 import { remoteResourceToLocal } from "@/utils/resouce";
 import type { Pdf, PdfLibraryItem, PdfMetaPatch } from "@/types";
+import type { EbookParseOptions } from "@tau/epub-engine";
 import type { PdfBatchUpdateInput } from "@/commands/pdf";
 import { normalizeTags } from "@/utils/tags";
 import {
@@ -247,6 +248,8 @@ export interface PdfImportItem {
   tags?: string[];
   /** 预览时已算好的内容哈希，避免重复读整份文件 */
   hash?: string;
+  /** 电子书固化的格式解析参数（如 TXT 编码与分章规则） */
+  parseOptions?: EbookParseOptions | null;
 }
 
 /** 内容哈希（SHA-256 十六进制），导入去重用 */

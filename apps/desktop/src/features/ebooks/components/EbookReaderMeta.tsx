@@ -5,7 +5,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, Check, ChevronDown, Info, Tag } from "lucide-react";
+import { Archive, ArchiveRestore, Check, ChevronDown, Info, Scissors, Tag } from "lucide-react";
 import { Popover, cn, toast } from "@tau/ui";
 import type { Ebook, EbookIndexStatus, EbookReadingStatus } from "@/types";
 import { pdfText, pdfValue, usePdfI18n } from "@/features/pdfs/i18n";
@@ -20,7 +20,7 @@ import { EbookInfoDialog } from "./EbookInfoDialog";
 
 const READER_STATUSES = ["done", "reading", "unread"] as const;
 
-export function EbookReaderMeta({ book }: { book: Ebook }) {
+export function EbookReaderMeta({ book, onResplit }: { book: Ebook; onResplit?: () => void }) {
   usePdfI18n();
   useEbookI18n();
   const { database } = useDatabaseReady();
@@ -194,6 +194,19 @@ export function EbookReaderMeta({ book }: { book: Ebook }) {
             <Info className="text-ink-2 size-[15px] shrink-0" strokeWidth={1.75} />
             <span className="flex-1 truncate">{ebookText("info.menu")}</span>
           </button>
+          {book.format === "txt" && onResplit && (
+            <button
+              type="button"
+              className={itemClass}
+              onClick={() => {
+                setMenuOpen(false);
+                onResplit();
+              }}
+            >
+              <Scissors className="text-ink-2 size-[15px] shrink-0" strokeWidth={1.75} />
+              <span className="flex-1 truncate">{ebookText("reader.resplitMenu")}</span>
+            </button>
+          )}
         </div>
       </Popover>
 

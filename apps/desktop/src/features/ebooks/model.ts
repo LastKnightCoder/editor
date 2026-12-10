@@ -16,11 +16,31 @@ import type { PdfEntry, PdfIndexState } from "@/features/pdfs/model";
 import type { AnnotationFilter } from "@/features/pdfs/reader/annotationModel";
 import { ebookDisplayTitle, ebookText } from "./i18n";
 
-const EBOOK_EXTENSIONS = [".epub"] as const;
+const EBOOK_EXTENSIONS = [".epub", ".mobi", ".azw3", ".txt"] as const;
+
+export function isTxtFile(file: Pick<File, "name" | "type">): boolean {
+  const lower = file.name.toLowerCase();
+  return lower.endsWith(".txt") || file.type === "text/plain";
+}
+
+export function isMobiOrAzw3File(file: Pick<File, "name" | "type">): boolean {
+  const lower = file.name.toLowerCase();
+  return (
+    lower.endsWith(".mobi") ||
+    lower.endsWith(".azw3") ||
+    file.type === "application/x-mobipocket-ebook"
+  );
+}
 
 export function isEbookFile(file: Pick<File, "name" | "type">): boolean {
   const lower = file.name.toLowerCase();
-  if (file.type === "application/epub+zip") return true;
+  if (
+    file.type === "application/epub+zip" ||
+    file.type === "application/x-mobipocket-ebook" ||
+    file.type === "text/plain"
+  ) {
+    return true;
+  }
   return EBOOK_EXTENSIONS.some(ext => lower.endsWith(ext));
 }
 

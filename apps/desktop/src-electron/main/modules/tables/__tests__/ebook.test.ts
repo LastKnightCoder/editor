@@ -6,6 +6,7 @@ import PdfTable from "../pdf";
 import EbookTable from "../ebook";
 import EbookMetaTable from "../ebook-meta";
 import CatalogSearchTable from "../catalog-search";
+import { registerEbookIndexJob, cancelEbookIndexJob } from "../../ebook-index-jobs";
 import EntityLineageTable from "../entity-lineage";
 
 describe("电子书主进程数据契约（状态机 / 去重 / update_time / 跨表标签 / 标注撤销）", () => {
@@ -282,5 +283,193 @@ describe("电子书主进程数据契约（状态机 / 去重 / update_time / �
       annotationId: ann.id,
       title: "数据密集型应用系统设计",
     });
+  });
+
+  it("TXT 电子书持久化 parse_options，事后调整分章规则会更新 parse_options 并推进 update_time 触发重载", () => {
+    const book = EbookTable.createEbook(db, {
+      format: "txt",
+      isLocal: true,
+      fileName: "diary.txt",
+      filePath: "/tmp/diary.txt",
+      remoteUrl: "",
+      parseOptions: {
+        txt: {
+          version: 1,
+          encoding: "auto",
+          chapterPattern: "^\\s*【\\d{4}年】.*$",
+          maxHeadingLength: 48,
+          maxChapterChars: 20000,
+          skipLeadingToc: true,
+          ruleLabel: "AI · 按年份分章",
+        },
+      },
+      chapterCount: 6,
+    });
+    db.prepare("UPDATE ebooks SET update_time = 10 WHERE id = ?").run(book.id);
+
+    const loaded = EbookTable.getEbookById(db, book.id);
+    expect(loaded?.format).toBe("txt");
+    expect(loaded?.parseOptions?.txt?.chapterPattern).toBe("^\\s*【\\d{4}年】.*$");
+    expect(loaded?.parseOptions?.txt?.skipLeadingToc).toBe(true);
+
+    const updated = EbookTable.updateParseOptions(db, {
+      id: book.id,
+      parseOptions: {
+        txt: {
+          version: 1,
+          encoding: "gb18030",
+          chapterPattern: "",
+          maxHeadingLength: 48,
+          maxChapterChars: 12000,
+          skipLeadingToc: false,
+          ruleLabel: "仅按字数",
+        },
+      },
+      chapterCount: 15,
+    });
+    expect(updated.updateTime).toBeGreaterThan(10);
+    expect(updated.chapterCount).toBe(15);
+    expect(updated.parseOptions?.txt?.encoding).toBe("gb18030");
+    expect(updated.parseOptions?.txt?.chapterPattern).toBe("");
+  });
+  it("重分章原子迁移定位、保留引文和批注，并拒绝旧版本进度覆盖", () => {
+    const id = createBook();
+    const ann = EbookTable.addAnnotation(db, {
+      bookId: id,
+      cfi: "old",
+      spineIndex: 3,
+      chapterTitle: "旧章",
+      progress: 0.5,
+      quoteText: "保留引文",
+      quoteContext: { prefix: "前文" },
+      color: EHighlightColor.Yellow,
+      style: "highlight",
+      notes: [],
+    });
+    const bookmark = EbookTable.addBookmark(db, {
+      bookId: id,
+      cfi: "old-bookmark",
+      spineIndex: 3,
+      chapterTitle: "旧章",
+      excerpt: "保留书签摘录",
+      progress: 0.5,
+    });
+    const controller = new AbortController();
+    const release = registerEbookIndexJob(db.name, id, controller);
+    const patch = {
+      id: ann.id,
+      expectedUpdateTime: ann.updateTime,
+      cfi: "epubcfi(/6/2)",
+      spineIndex: 0,
+      chapterTitle: "新章",
+      progress: 0.25,
+    };
+    const updated = EbookTable.updateParseOptions(db, {
+      id,
+      expectedUpdateTime: 1,
+      parseOptions: null,
+      chapterCount: 1,
+      anchors: {
+        annotations: [patch],
+        bookmarks: [{ ...patch, id: bookmark.id, expectedUpdateTime: bookmark.updateTime }],
+        lastCfi: patch.cfi,
+        lastChapterTitle: patch.chapterTitle,
+        progress: patch.progress,
+      },
+    });
+    release();
+    expect(controller.signal.aborted).toBe(true);
+    expect(EbookTable.getAnnotations(db, id)[0]).toMatchObject({
+      spineIndex: 0,
+      cfi: patch.cfi,
+      quoteText: ann.quoteText,
+      quoteContext: ann.quoteContext,
+      notes: ann.notes,
+    });
+    expect(EbookTable.getBookmarks(db, id)[0]).toMatchObject({
+      spineIndex: 0,
+      cfi: patch.cfi,
+      excerpt: bookmark.excerpt,
+    });
+    expect(() =>
+      EbookTable.recordProgress(db, {
+        id,
+        sourceUpdateTime: 1,
+        cfi: "old",
+        progress: 0.8,
+        chapterCount: 12,
+      })
+    ).toThrow("旧阅读进度");
+    expect(EbookTable.getEbookById(db, id)).toMatchObject({
+      lastCfi: patch.cfi,
+      chapterCount: 1,
+      updateTime: updated.updateTime,
+    });
+  });
+
+  it("迁移期间书签或标注变化时整个重分章事务回滚", () => {
+    const id = createBook();
+    const ann = EbookTable.addAnnotation(db, {
+      bookId: id,
+      cfi: "old",
+      spineIndex: 3,
+      chapterTitle: "旧章",
+      progress: 0.5,
+      quoteText: "原文",
+      quoteContext: {},
+      color: EHighlightColor.Yellow,
+      style: "highlight",
+      notes: [],
+    });
+    const bookmark = EbookTable.addBookmark(db, {
+      bookId: id,
+      cfi: "old-bookmark",
+      spineIndex: 3,
+      chapterTitle: "旧章",
+      excerpt: "原文",
+      progress: 0.5,
+    });
+    const patch = {
+      id: ann.id,
+      expectedUpdateTime: ann.updateTime,
+      cfi: "new",
+      spineIndex: 0,
+      chapterTitle: "新章",
+      progress: 0,
+    };
+    expect(() =>
+      EbookTable.updateParseOptions(db, {
+        id,
+        expectedUpdateTime: 1,
+        parseOptions: null,
+        chapterCount: 1,
+        anchors: {
+          annotations: [patch],
+          bookmarks: [{ ...patch, id: bookmark.id, expectedUpdateTime: bookmark.updateTime - 1 }],
+          lastCfi: "new",
+          lastChapterTitle: "新章",
+          progress: 0,
+        },
+      })
+    ).toThrow("标注或书签已变化");
+    expect(EbookTable.getAnnotations(db, id)[0].cfi).toBe("old");
+    expect(EbookTable.getBookmarks(db, id)[0].cfi).toBe("old-bookmark");
+    expect(EbookTable.getEbookById(db, id)?.updateTime).toBe(1);
+    expect(() =>
+      EbookTable.updateParseOptions(db, { id, expectedUpdateTime: 0, parseOptions: null })
+    ).toThrow("电子书已变化");
+    expect(() => EbookTable.updateParseOptions(db, { id, parseOptions: null })).toThrow("同时迁移");
+  });
+
+  it("旧索引任务的收尾不会解除新任务的取消登记", () => {
+    const old = new AbortController();
+    const current = new AbortController();
+    const releaseOld = registerEbookIndexJob(db.name, 7, old);
+    const releaseCurrent = registerEbookIndexJob(db.name, 7, current);
+    expect(old.signal.aborted).toBe(true);
+    releaseOld();
+    cancelEbookIndexJob(db.name, 7);
+    expect(current.signal.aborted).toBe(true);
+    releaseCurrent();
   });
 });

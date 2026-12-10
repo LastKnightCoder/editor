@@ -64,7 +64,9 @@ export function AddPdfDialog({
   const submitRemote = () => {
     if (!validUrl || !fileName || saving) return;
     setSaving(true);
-    const normalizedName = /\.(pdf|epub)$/i.test(fileName) ? fileName : `${fileName}.pdf`;
+    const normalizedName = /\.(pdf|epub|mobi|azw3|txt)$/i.test(fileName)
+      ? fileName
+      : `${fileName}.pdf`;
     onAddRemote(url.trim(), normalizedName)
       .then(onClose)
       .catch(() => toast.error(pdfText("feedback.addFailed")))
@@ -110,7 +112,7 @@ export function AddPdfDialog({
               children: (
                 <div className="flex flex-col gap-3 pt-3">
                   <FileDropZone
-                    accept="application/pdf,application/epub+zip,.pdf,.epub"
+                    accept="application/pdf,application/epub+zip,application/x-mobipocket-ebook,text/plain,.pdf,.epub,.mobi,.azw3,.txt"
                     onFiles={files => {
                       onFiles(files);
                       onClose();

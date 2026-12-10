@@ -330,7 +330,7 @@ function extFromMediaTypeOrHref(href: string, mediaType: string): string {
   return ext || ".jpg";
 }
 
-function extractPlainTextFromHtml(html: string): { title: string; text: string } {
+export function extractPlainTextFromHtml(html: string): { title: string; text: string } {
   const doc = parseHtml(html);
   const lines: string[] = [];
   let headingTitle = "";

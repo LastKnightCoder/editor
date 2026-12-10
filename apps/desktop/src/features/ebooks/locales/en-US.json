@@ -5,8 +5,8 @@
   "library.formatPdf": "PDF",
   "library.formatEpub": "EPUB",
   "library.dropTitle": "Drop to add ebooks",
-  "library.dropPrefix": "Drop PDF / EPUB files, or",
-  "library.emptyDropHint": "Or drag PDF, EPUB files, or a folder directly here",
+  "library.dropPrefix": "Drop PDF / EPUB / MOBI / AZW3 / TXT files, or",
+  "library.emptyDropHint": "Or drag PDF, EPUB, MOBI, AZW3, TXT files, or a folder directly here",
   "library.emptyFiltered": "No matching ebooks",
   "library.emptyUnsortedHint": "No untagged ebooks.",
   "library.deleteTitle": "Delete ebook",
@@ -94,5 +94,10 @@
   "feedback.bookmarkRemoved": "Bookmark removed",
   "feedback.exportedCard": "Converted to card",
   "feedback.indexStarted": "Indexing \"{{title}}\" for AI…",
-  "validation.supportedOnly": "Supports PDF and EPUB files"
+  "feedback.drmUnsupported": "\"{{name}}\" is Kindle DRM-protected and cannot be opened",
+  "reader.resplitMenu": "Adjust chapter split…",
+  "reader.resplitSaved": "Updated chapter split rule and rebuilding AI index",
+  "validation.supportedOnly": "Supports PDF, EPUB, MOBI, AZW3, and TXT files",
+  "reader.anchorUnavailable": "This location is no longer available. Use the contents to navigate; your text and notes are preserved.",
+  "reader.resplitUnresolved": "{{count}} locations could not be restored reliably. Their text and notes are preserved."
 }

@@ -213,6 +213,7 @@ export function ensureMainSchema(db: Database.Database): void {
         ["video_notes", VIDEO_NOTE_META_COLUMNS],
         ["audio_note_sources", AUDIO_NOTE_META_COLUMNS],
         ["pdfs", PDF_META_COLUMNS],
+        ["ebooks", [["parse_options", "TEXT"]]],
       ] as const) {
         if (!tables.some(entry => entry.name === table)) continue;
         const existing = db.pragma(`table_info(${table})`) as { name: string }[];

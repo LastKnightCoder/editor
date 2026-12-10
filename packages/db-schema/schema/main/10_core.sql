@@ -170,7 +170,8 @@ CREATE TABLE IF NOT EXISTS ebooks (
         progress REAL NOT NULL DEFAULT 0,
         chapter_count INTEGER,
         cover_path TEXT,
-        content_hash TEXT
+        content_hash TEXT,
+        parse_options TEXT
       );
 CREATE TABLE IF NOT EXISTS ebook_annotations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

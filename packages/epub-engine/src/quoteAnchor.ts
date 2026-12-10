@@ -78,54 +78,69 @@ export function extractQuoteContext(doc: Document, range: Range): EbookQuoteCont
   };
 }
 
+export interface TextQuoteMatch {
+  range: Range;
+  score: number;
+  ambiguous: boolean;
+  fraction: number;
+}
+
+/** 每个文档只建立一次文本索引，跨段落匹配时保持原始 DOM 偏移。 */
+export function createTextQuoteMatcher(doc: Document) {
+  const { fullText, segments } = doc.body
+    ? collectTextIndex(doc.body)
+    : { fullText: "", segments: [] };
+  const offsets = new Uint32Array(fullText.length);
+  const chars: string[] = [];
+  let whitespace = false;
+  for (let i = 0; i < fullText.length; i += 1) {
+    const isSpace = /\s/.test(fullText[i]);
+    if (!isSpace || !whitespace) {
+      offsets[chars.length] = i;
+      chars.push(isSpace ? " " : fullText[i]);
+    }
+    whitespace = isSpace;
+  }
+  const text = chars.join("");
+  return (exact: string, context?: EbookQuoteContext): TextQuoteMatch | null => {
+    const needle = collapseSpaces(exact).trim();
+    if (!needle) return null;
+    const prefix = collapseSpaces(context?.prefix ?? "").trim();
+    const suffix = collapseSpaces(context?.suffix ?? "").trim();
+    let bestIndex = -1;
+    let bestScore = -1;
+    let ambiguous = false;
+    for (let index = text.indexOf(needle); index >= 0; index = text.indexOf(needle, index + 1)) {
+      let score = 0;
+      const before = text.slice(Math.max(0, index - CONTEXT_WINDOW), index).trimEnd();
+      const after = text
+        .slice(index + needle.length, index + needle.length + CONTEXT_WINDOW)
+        .trimStart();
+      if (prefix) score += before.endsWith(prefix) ? 2 : before.endsWith(prefix.slice(-16)) ? 1 : 0;
+      if (suffix)
+        score += after.startsWith(suffix) ? 2 : after.startsWith(suffix.slice(0, 16)) ? 1 : 0;
+      if (score > bestScore) {
+        bestIndex = index;
+        bestScore = score;
+        ambiguous = false;
+      } else if (score === bestScore) ambiguous = true;
+    }
+    if (bestIndex < 0) return null;
+    const start = offsetToBoundary(segments, offsets[bestIndex], false);
+    const end = offsetToBoundary(segments, offsets[bestIndex + needle.length - 1] + 1, true);
+    if (!start || !end) return null;
+    const range = doc.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    return { range, score: bestScore, ambiguous, fraction: bestIndex / Math.max(1, text.length) };
+  };
+}
+
 /** Fallback text-quote locator when an EPUB CFI cannot be resolved in the chapter DOM. */
 export function findQuoteRangeInDocument(
   doc: Document,
   exact: string,
   context?: EbookQuoteContext
 ): Range | null {
-  const needle = exact.trim();
-  if (!needle || !doc.body) return null;
-  const { fullText, segments } = collectTextIndex(doc.body);
-  if (!fullText) return null;
-
-  const candidates: number[] = [];
-  let cursor = fullText.indexOf(needle);
-  while (cursor !== -1) {
-    candidates.push(cursor);
-    cursor = fullText.indexOf(needle, cursor + 1);
-  }
-  if (candidates.length === 0) return null;
-
-  let bestIndex = candidates[0];
-  if (candidates.length > 1 && (context?.prefix || context?.suffix)) {
-    let bestScore = -1;
-    for (const idx of candidates) {
-      let score = 0;
-      if (context.prefix) {
-        const before = collapseSpaces(fullText.slice(Math.max(0, idx - CONTEXT_WINDOW), idx));
-        if (before.endsWith(context.prefix)) score += 2;
-        else if (before.includes(context.prefix.slice(-16))) score += 1;
-      }
-      if (context.suffix) {
-        const after = collapseSpaces(
-          fullText.slice(idx + needle.length, idx + needle.length + CONTEXT_WINDOW)
-        );
-        if (after.startsWith(context.suffix)) score += 2;
-        else if (after.includes(context.suffix.slice(0, 16))) score += 1;
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        bestIndex = idx;
-      }
-    }
-  }
-
-  const start = offsetToBoundary(segments, bestIndex, false);
-  const end = offsetToBoundary(segments, bestIndex + needle.length, true);
-  if (!start || !end) return null;
-  const range = doc.createRange();
-  range.setStart(start.node, start.offset);
-  range.setEnd(end.node, end.offset);
-  return range;
+  return createTextQuoteMatcher(doc)(exact, context)?.range ?? null;
 }

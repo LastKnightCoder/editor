@@ -15,17 +15,24 @@ import type {
   EbookImportResult,
   EbookLibraryItem,
   EbookMetaPatch,
+  EbookParseOptionsUpdate,
   EbookReadingStatus,
   EbookRelatedItems,
   EHighlightColor,
 } from "@/types";
-import type { EbookMarkupStyle, EbookQuoteContext } from "@tau/epub-engine";
+import type { EbookMarkupStyle, EbookParseOptions, EbookQuoteContext } from "@tau/epub-engine";
+import {
+  DEFAULT_TXT_PARSE_OPTIONS,
+  parseEbookParseOptionsJson,
+  serializeEbookParseOptions,
+} from "@tau/epub-engine/txt";
 import { normalizeTags } from "@/utils/tags";
 import Operation from "./operation";
 import EntityLineageTable from "./entity-lineage";
 import EbookMetaTable from "./ebook-meta";
+import { cancelEbookIndexJob } from "../ebook-index-jobs";
 import ebookIndexDBManager from "../ebook-index-db";
-import { parseEpubMetadataAndCover } from "../epub-parser";
+import { isMobiDrmError, parseEbookMetadataAndCover } from "../ebook-parser";
 import { broadcastDatabaseChange } from "../database-notifications";
 import type { SqliteRow } from "../../types/table";
 
@@ -70,6 +77,7 @@ export default class EbookTable {
       "ebook:list": this.getEbookList.bind(this),
       "ebook:library": this.getEbookLibrary.bind(this),
       "ebook:update-file": this.updateEbookFile.bind(this),
+      "ebook:update-parse-options": this.updateParseOptions.bind(this),
       "ebook:delete": this.removeEbook.bind(this),
       "ebook:record-open": this.recordOpen.bind(this),
       "ebook:record-progress": this.recordProgress.bind(this),
@@ -146,6 +154,7 @@ export default class EbookTable {
       chapterCount: row.chapter_count == null ? null : Number(row.chapter_count),
       coverPath: (row.cover_path as string | null) ?? null,
       contentHash: (row.content_hash as string | null) ?? null,
+      parseOptions: parseEbookParseOptionsJson(row.parse_options as string | null),
     };
   }
 
@@ -204,16 +213,19 @@ export default class EbookTable {
 
   static createEbook(db: Database.Database, input: EbookCreateInput): Ebook {
     const now = Date.now();
+    const format = input.format ?? "epub";
+    const resolvedParseOptions: EbookParseOptions | null =
+      input.parseOptions ?? (format === "txt" ? { txt: DEFAULT_TXT_PARSE_OPTIONS } : null);
     const res = db
       .prepare(
         `INSERT INTO ebooks (
           format, create_time, update_time, is_local, file_name, file_path, remote_url,
           title, author, publisher, pub_year, isbn, language, summary, tags,
-          chapter_count, content_hash
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          chapter_count, content_hash, parse_options
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
-        input.format ?? "epub",
+        format,
         now,
         now,
         Number(input.isLocal),
@@ -229,7 +241,8 @@ export default class EbookTable {
         input.summary?.trim() || null,
         JSON.stringify(normalizeTags(input.tags ?? [], { hierarchical: true })),
         input.chapterCount ?? null,
-        input.contentHash || null
+        input.contentHash || null,
+        serializeEbookParseOptions(resolvedParseOptions)
       );
     const id = Number(res.lastInsertRowid);
     Operation.insertOperation(db, "ebook", "insert", id, now);
@@ -254,14 +267,25 @@ export default class EbookTable {
       return { book: this.getEbookById(db, existing.id)!, created: false };
     }
 
-    let enriched = { ...input };
+    const format = input.format ?? "epub";
+    const resolvedParseOptions: EbookParseOptions | null =
+      input.parseOptions ?? (format === "txt" ? { txt: DEFAULT_TXT_PARSE_OPTIONS } : null);
+    let enriched: EbookCreateInput = {
+      ...input,
+      format,
+      parseOptions: resolvedParseOptions,
+    };
     let coverAsset: { bytes: Buffer; ext: string } | null = null;
-    if (input.isLocal && input.filePath && (input.format ?? "epub") === "epub") {
+    if (
+      input.isLocal &&
+      input.filePath &&
+      (format === "epub" || format === "mobi" || format === "azw3" || format === "txt")
+    ) {
       const context = { directory: dirname(db.name), home: os.homedir(), locationId: "local" };
       const absPath = resolveLibraryResourcePath(input.filePath, context);
       if (existsSync(absPath)) {
         try {
-          const parsed = await parseEpubMetadataAndCover(absPath);
+          const parsed = await parseEbookMetadataAndCover(absPath, format, resolvedParseOptions);
           enriched = {
             ...enriched,
             title: enriched.title?.trim() || parsed.title,
@@ -275,8 +299,11 @@ export default class EbookTable {
           };
           coverAsset = parsed.cover;
         } catch (error) {
+          if (format === "mobi" || format === "azw3" || isMobiDrmError(error)) {
+            throw error;
+          }
           log.warn(
-            `[ebook] 解析 EPUB 元数据失败，使用基础字段入库`,
+            `[ebook] 解析 ${format.toUpperCase()} 元数据失败，使用基础字段入库`,
             { fileName: input.fileName },
             error
           );
@@ -335,6 +362,85 @@ export default class EbookTable {
     return this.getEbookById(db, patch.id)!;
   }
 
+  /** 更新每本书固化的格式解析参数（如 TXT 分章规则），会推进 update_time 触发阅读器重载与 AI 索引重建 */
+  static updateParseOptions(db: Database.Database, params: EbookParseOptionsUpdate): Ebook {
+    db.transaction(() => {
+      const existing = this.getEbookById(db, params.id);
+      if (!existing) throw new Error("电子书不存在或已被删除");
+      if (
+        params.expectedUpdateTime !== undefined &&
+        params.expectedUpdateTime !== existing.updateTime
+      )
+        throw new Error("电子书已变化，请重新调整分章规则");
+      const now = Math.max(Date.now(), existing.updateTime + 1);
+      const annotations = this.getAnnotations(db, params.id);
+      const bookmarks = this.getBookmarks(db, params.id);
+      if (!params.anchors && (annotations.length || bookmarks.length))
+        throw new Error("重新分章需要同时迁移标注与书签定位");
+      if (params.anchors) {
+        for (const [table, type, rows, patches] of [
+          ["ebook_annotations", "ebook-annotation", annotations, params.anchors.annotations],
+          ["ebook_bookmarks", "ebook-bookmark", bookmarks, params.anchors.bookmarks],
+        ] as const) {
+          const byId = new Map(patches.map(patch => [patch.id, patch]));
+          if (
+            rows.length !== patches.length ||
+            byId.size !== rows.length ||
+            rows.some(row => byId.get(row.id)?.expectedUpdateTime !== row.updateTime)
+          )
+            throw new Error("标注或书签已变化，请重新调整分章规则");
+          for (const row of rows) {
+            const patch = byId.get(row.id);
+            if (!patch) throw new Error("定位迁移结果不完整");
+            if (
+              !Number.isInteger(patch.spineIndex) ||
+              !Number.isFinite(patch.progress) ||
+              patch.progress < 0 ||
+              patch.progress > 1 ||
+              (patch.cfi
+                ? patch.spineIndex < 0 ||
+                  (params.chapterCount != null && patch.spineIndex >= params.chapterCount)
+                : patch.spineIndex !== -1)
+            )
+              throw new Error("定位迁移结果无效");
+            const updatedAt = Math.max(now, row.updateTime + 1);
+            db.prepare(
+              `UPDATE ${table} SET cfi = ?, spine_index = ?, chapter_title = ?, progress = ?, update_time = ? WHERE id = ? AND book_id = ?`
+            ).run(
+              patch.cfi,
+              patch.spineIndex,
+              patch.chapterTitle,
+              patch.progress,
+              updatedAt,
+              row.id,
+              params.id
+            );
+            Operation.insertOperation(db, type, "update", row.id, updatedAt);
+          }
+        }
+      }
+      const anchors = params.anchors;
+      db.prepare(
+        `UPDATE ebooks SET parse_options = ?, chapter_count = COALESCE(?, chapter_count), update_time = ?,
+         last_cfi = ?, last_chapter_title = ?, progress = ? WHERE id = ?`
+      ).run(
+        serializeEbookParseOptions(params.parseOptions),
+        params.chapterCount ?? null,
+        now,
+        anchors?.lastCfi ?? null,
+        anchors?.lastChapterTitle ?? null,
+        Math.max(0, Math.min(1, anchors?.progress ?? existing.progress)),
+        params.id
+      );
+      Operation.insertOperation(db, "ebook", "update", params.id, now);
+    }).immediate();
+    cancelEbookIndexJob(db.name, params.id);
+    notifyEbookChanged(db, { id: params.id });
+    const updated = this.getEbookById(db, params.id);
+    if (!updated) throw new Error("电子书已被删除");
+    return updated;
+  }
+
   static getEbookLibrary(db: Database.Database): EbookLibraryItem[] {
     const context = { directory: dirname(db.name), home: os.homedir(), locationId: "local" };
     const rows = db
@@ -384,6 +490,7 @@ export default class EbookTable {
     db: Database.Database,
     request: {
       id: number;
+      sourceUpdateTime?: number;
       cfi?: string | null;
       chapterTitle?: string | null;
       progress: number;
@@ -392,6 +499,11 @@ export default class EbookTable {
       linearChapterCount?: number;
     }
   ): EbookReadingStatus | null {
+    if (
+      request.sourceUpdateTime !== undefined &&
+      this.getEbookById(db, request.id)?.updateTime !== request.sourceUpdateTime
+    )
+      throw new Error("电子书版本已变化，旧阅读进度已失效");
     const clamped = Math.max(0, Math.min(1, Number(request.progress) || 0));
     const next = db.transaction(() => {
       db.prepare(
@@ -492,7 +604,9 @@ export default class EbookTable {
   }
 
   static updateAnnotation(db: Database.Database, annotation: EbookAnnotation): EbookAnnotation {
-    const now = Date.now();
+    const existing = this.getAnnotationById(db, annotation.id);
+    if (!existing) throw new Error("标注不存在或已被删除");
+    const now = Math.max(Date.now(), existing.updateTime + 1);
     db.prepare(
       `UPDATE ebook_annotations SET
         cfi = ?, spine_index = ?, chapter_title = ?, progress = ?,

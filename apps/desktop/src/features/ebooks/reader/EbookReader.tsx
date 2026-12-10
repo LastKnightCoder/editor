@@ -10,11 +10,16 @@ import {
   applyRendererLayout,
   buildEbookContentCss,
   createFoliateViewElement,
+  createTxtBookFromSplit,
+  decodeTxtBytes,
+  normalizeTxtParseOptions,
   drawFlashOutline,
   extractQuoteContext,
   findQuoteRangeInDocument,
   getOverlayerDrawer,
   isLikelyFootnoteAnchor,
+  isMobiDrmError,
+  isMobiDrmProtected,
   isSafeEbookExternalUrl,
   resolveEbookPalette,
   resolveFootnotePreview,
@@ -33,14 +38,18 @@ import { FileX, StickyNote } from "lucide-react";
 import { Loading, cn, toast } from "@tau/ui";
 import { createScopedCard } from "@/commands/card";
 import { recordLineage } from "@/commands/lineage";
-import { bindDatabaseCommands } from "@/services/command-context";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { initializeEbookLocation } from "./readerLocation";
+import { splitTxtInWorker } from "../txtSplitPreview";
+import { prepareTxtResplit } from "./resplitTxt";
+import { getDatabaseConnection, bindDatabaseCommands } from "@/services/command-context";
 import {
   captureMaterialActionScope,
   isMaterialActionActive,
 } from "@/services/material-action-scope";
 import { syncEbookAnnotationOverlays } from "./annotationOverlay";
 import { createEbookImageAction } from "./ebookImage";
-import { openExternal, showInFolder } from "@/commands";
+import { getEbookAnnotations, getEbookBookmarks, openExternal, showInFolder } from "@/commands";
 import { EntityPicker } from "@/components/EntityPicker";
 import InsertNoteToTreeModal from "@/components/InsertNoteToTreeModal";
 import { openContentInDock } from "@/features/content-dock/openInDock";
@@ -65,7 +74,8 @@ import { pdfText, usePdfI18n } from "@/features/pdfs/i18n";
 import { EHighlightColor, type Ebook, type EbookAnnotation, type Note } from "@/types";
 import { ebookDisplayTitle, ebookText, useEbookI18n } from "../i18n";
 import { ebookNotePlainText } from "../model";
-import { useEbookAnnotations, useEbookBookmarks, useEbookIndex } from "../queries";
+import { useEbookActions, useEbookAnnotations, useEbookBookmarks, useEbookIndex } from "../queries";
+import { TxtSplitDialog } from "../components/TxtSplitDialog";
 import { useEbookReaderPrefs } from "./readerPrefs";
 import type { EbookFileSource } from "./useEbookFile";
 import { useEbookRelatedActions, useEbookRelatedItems } from "./ebookRelated";
@@ -84,6 +94,8 @@ import { EbookFindBar, type EbookFindMatch } from "./components/EbookFindBar";
 import { EbookFootnoteCard, type EbookFootnoteState } from "./components/EbookFootnoteCard";
 import { EbookLightbox, type EbookLightboxImage } from "./components/EbookLightbox";
 import { EbookExportDialog } from "./components/EbookExportDialog";
+
+const RESPLIT_COMMANDS = { getEbookAnnotations, getEbookBookmarks };
 
 export interface EbookLocationSnapshot {
   cfi: string;
@@ -106,6 +118,7 @@ interface EbookReaderProps {
   onProgressChange: (loc: EbookLocationSnapshot) => void;
   onAskAI: (quote: EbookQuote, followUp?: PdfFollowUpContext) => void;
   onOpenChat?: () => void;
+  resplitNonce?: number;
 }
 
 interface ActiveToolbarState {
@@ -199,6 +212,7 @@ export function EbookReader({
   onProgressChange,
   onAskAI,
   onOpenChat,
+  resplitNonce = 0,
 }: EbookReaderProps) {
   usePdfI18n();
   useEbookI18n();
@@ -207,6 +221,10 @@ export function EbookReader({
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
   const databaseName = useSettingStore(s => s.setting.database.active);
+  const { commands: resplitCommands, connectionId } = useDatabaseCommands(
+    RESPLIT_COMMANDS,
+    databaseName
+  );
   const bookTitle = ebookDisplayTitle(book);
 
   const leftOpen = useEbookReaderPrefs(s => s.leftOpen);
@@ -239,6 +257,7 @@ export function EbookReader({
   const stageRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<FoliateViewElement | null>(null);
+  const openedBookRef = useRef<number | null>(null);
   const readerLifetimeRef = useRef<AbortController | null>(null);
   const boundDocsRef = useRef(new WeakSet<Document>());
   const flashTimerRef = useRef<number | null>(null);
@@ -278,7 +297,39 @@ export function EbookReader({
   const quickAiAbortRef = useRef<AbortController | null>(null);
   const [footnote, setFootnote] = useState<EbookFootnoteState | null>(null);
   const [lightbox, setLightbox] = useState<EbookLightboxImage | null>(null);
+  const ebookActions = useEbookActions();
   const [exportOpen, setExportOpen] = useState(false);
+  const [resplitOpen, setResplitOpen] = useState(false);
+  const resplitAbortRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      resplitAbortRef.current?.abort();
+    },
+    [book.id, book.updateTime, connectionId]
+  );
+  const resplitSources = useMemo(
+    () =>
+      file.bytes
+        ? [
+            {
+              id: String(book.id),
+              fileName: book.fileName,
+              bytes: file.bytes,
+              initialOptions: book.parseOptions?.txt ?? null,
+            },
+          ]
+        : [],
+    [book.id, book.fileName, book.parseOptions, file.bytes]
+  );
+  const prevResplitNonce = useRef(resplitNonce);
+  useEffect(() => {
+    if (resplitNonce !== prevResplitNonce.current) {
+      prevResplitNonce.current = resplitNonce;
+      if (book.format === "txt" && file.bytes) {
+        setResplitOpen(true);
+      }
+    }
+  }, [resplitNonce, book.format, file.bytes]);
   const [findOpen, setFindOpen] = useState(false);
   const [findSearching, setFindSearching] = useState(false);
   const [findMatches, setFindMatches] = useState<EbookFindMatch[]>([]);
@@ -380,7 +431,12 @@ export function EbookReader({
         try {
           const resolved = view.resolveCFI(ann.cfi);
           const anchor = resolved?.anchor(item.doc);
-          if (anchor instanceof Range) range = anchor;
+          if (
+            anchor instanceof Range &&
+            anchor.toString().replace(/\s+/g, " ").trim() ===
+              ann.quoteText.replace(/\s+/g, " ").trim()
+          )
+            range = anchor;
         } catch {
           range = null;
         }
@@ -424,6 +480,10 @@ export function EbookReader({
     ) => {
       const view = viewRef.current;
       if (!view) return;
+      if (typeof target === "string" && !target.trim()) {
+        toast.warning(ebookText("reader.anchorUnavailable"));
+        return;
+      }
       pushJumpOrigin();
       clearPopups();
       void view.goTo(target).then(() => {
@@ -537,6 +597,14 @@ export function EbookReader({
     };
     setOpenError(null);
     setViewReady(false);
+    setToolbar(null);
+    setEditingNote(null);
+    setFootnote(null);
+    setQuickAi(null);
+    quickAiAbortRef.current?.abort();
+    setJumpBackStack([]);
+    setJumpForwardStack([]);
+    setFindMatches([]);
 
     const view = createFoliateViewElement();
     view.style.display = "block";
@@ -822,18 +890,40 @@ export function EbookReader({
 
     void (async () => {
       try {
-        const epubFile = new File([bytes.slice().buffer], book.fileName, {
-          type: "application/epub+zip",
-        });
-        await view.open(epubFile);
+        if (book.format === "txt") {
+          const options = normalizeTxtParseOptions(book.parseOptions?.txt);
+          const decoded = decodeTxtBytes(bytes, options.encoding);
+          const split = await splitTxtInWorker(
+            decoded.text,
+            options,
+            decoded.detectedEncoding,
+            listeners.signal
+          );
+          if (cancelled) return;
+          await view.open(createTxtBookFromSplit(split, book.fileName));
+        } else if (book.format === "mobi" || book.format === "azw3") {
+          if (isMobiDrmProtected(bytes)) {
+            throw new Error(ebookText("feedback.drmUnsupported", { name: book.fileName }));
+          }
+          const mobiFile = new File([bytes.slice().buffer], book.fileName, {
+            type: "application/x-mobipocket-ebook",
+          });
+          await view.open(mobiFile);
+        } else {
+          const epubFile = new File([bytes.slice().buffer], book.fileName, {
+            type: "application/epub+zip",
+          });
+          await view.open(epubFile);
+        }
         if (cancelled) {
           view.close();
           view.remove();
           return;
         }
         setToc(view.book?.toc ?? []);
-        const startLoc = initialCfi || book.lastCfi || undefined;
-        await view.init(startLoc ? { lastLocation: startLoc } : { showTextStart: true });
+        const startLoc =
+          openedBookRef.current === book.id ? book.lastCfi : initialCfi || book.lastCfi;
+        await initializeEbookLocation(view, startLoc, book.progress);
         if (cancelled) {
           view.close();
           view.remove();
@@ -844,6 +934,7 @@ export function EbookReader({
         const css = buildEbookContentCss(typographyRef.current, palette);
         applyRendererLayout(view.renderer, typographyRef.current, css);
         syncAnnotationsToView();
+        openedBookRef.current = book.id;
         setViewReady(true);
       } catch (error) {
         if (cancelled) {
@@ -851,12 +942,18 @@ export function EbookReader({
           view.remove();
           return;
         }
-        console.error("[ebooks] 打开 EPUB 失败", error);
+        console.error(`[ebooks] 打开 ${book.format.toUpperCase()} 失败`, error);
         listeners.abort();
         view.close();
         view.remove();
         if (viewRef.current === view) viewRef.current = null;
-        setOpenError(error instanceof Error ? error.message : ebookText("reader.openFailed"));
+        setOpenError(
+          isMobiDrmError(error)
+            ? ebookText("feedback.drmUnsupported", { name: book.fileName })
+            : error instanceof Error
+              ? error.message
+              : ebookText("reader.openFailed")
+        );
       }
     })();
 
@@ -1663,6 +1760,7 @@ export function EbookReader({
           onToggleMargin={toggleMargin}
           onFullscreen={toggleFullscreen}
           onExport={() => setExportOpen(true)}
+          onResplit={book.format === "txt" && file.bytes ? () => setResplitOpen(true) : undefined}
           onReveal={file.resolvedPath ? () => void showInFolder(file.resolvedPath!) : undefined}
           onRebuildIndex={() => {
             toast.info(ebookText("feedback.indexStarted", { title: bookTitle }));
@@ -1807,6 +1905,67 @@ export function EbookReader({
         annotations={annotations}
         onClose={() => setExportOpen(false)}
       />
+
+      {book.format === "txt" && file.bytes && (
+        <TxtSplitDialog
+          open={resplitOpen}
+          mode="resplit"
+          annotationCount={annotations.length}
+          sources={resplitSources}
+          onClose={() => {
+            resplitAbortRef.current?.abort();
+            setResplitOpen(false);
+          }}
+          onConfirm={async ({ optionsById, chapterCountById }) => {
+            const nextTxt = optionsById[String(book.id)];
+            const nextCount = chapterCountById[String(book.id)];
+            if (!nextTxt) return;
+            const bytes = file.bytes;
+            if (!bytes) return;
+            resplitAbortRef.current?.abort();
+            const controller = new AbortController();
+            resplitAbortRef.current = controller;
+            const [freshAnnotations, freshBookmarks] = await Promise.all([
+              resplitCommands.getEbookAnnotations(book.id),
+              resplitCommands.getEbookBookmarks(book.id),
+            ]);
+            controller.signal.throwIfAborted();
+            const range = viewRef.current?.lastLocation?.range;
+            const doc = range?.startContainer.ownerDocument;
+            const anchors = await prepareTxtResplit(
+              bytes,
+              book.fileName,
+              nextTxt,
+              freshAnnotations,
+              freshBookmarks,
+              {
+                text: range?.toString().trim().slice(0, 120) ?? "",
+                context:
+                  range && doc ? { prefix: extractQuoteContext(doc, range).prefix } : undefined,
+                progress: locationRef.current.progress,
+              },
+              controller.signal
+            );
+            controller.signal.throwIfAborted();
+            await ebookActions.updateParseOptions({
+              id: book.id,
+              expectedUpdateTime: book.updateTime,
+              parseOptions: { txt: nextTxt },
+              chapterCount: nextCount,
+              anchors,
+            });
+            if (getDatabaseConnection(databaseName)?.connectionId !== connectionId) return;
+            setResplitOpen(false);
+            toast.success(ebookText("reader.resplitSaved"));
+            const unresolved = [...anchors.annotations, ...anchors.bookmarks].filter(
+              anchor => !anchor.cfi
+            ).length;
+            if (unresolved)
+              toast.warning(ebookText("reader.resplitUnresolved", { count: unresolved }));
+            void index.rebuild().catch(() => undefined);
+          }}
+        />
+      )}
 
       <InsertNoteToTreeModal
         mode="project"

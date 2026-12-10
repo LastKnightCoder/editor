@@ -29,6 +29,7 @@ import type {
   EbookLibraryItem,
   EbookMetaPatch,
   EbookOutlineNode,
+  EbookParseOptionsUpdate,
   EbookReadingStatus,
   EbookRelatedItems,
 } from "@/types";
@@ -55,6 +56,10 @@ export const updateEbookFile = async (patch: {
   remoteUrl?: string;
 }): Promise<Ebook> => await invoke("ebook:update-file", patch);
 
+/** 更新每本书固化的格式解析参数（如 TXT 编码与分章规则），会推进 update_time 触发阅读器重载 */
+export const updateEbookParseOptions = async (params: EbookParseOptionsUpdate): Promise<Ebook> =>
+  await invoke("ebook:update-parse-options", params);
+
 export const removeEbook = async (id: number): Promise<number> => await invoke("ebook:delete", id);
 
 export const recordEbookOpen = async (id: number): Promise<EbookReadingStatus | null> =>
@@ -62,6 +67,7 @@ export const recordEbookOpen = async (id: number): Promise<EbookReadingStatus | 
 
 export const recordEbookProgress = async (request: {
   id: number;
+  sourceUpdateTime?: number;
   cfi?: string | null;
   chapterTitle?: string | null;
   progress: number;

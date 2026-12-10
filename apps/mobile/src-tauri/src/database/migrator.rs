@@ -382,6 +382,7 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
             ("video_notes", VIDEO_NOTE_META_COLUMNS),
             ("audio_note_sources", AUDIO_NOTE_META_COLUMNS),
             ("pdfs", PDF_META_COLUMNS),
+            ("ebooks", &[("parse_options", "TEXT")][..]),
         ] {
             let existing: Vec<String> = tx
                 .prepare(&format!("PRAGMA table_info({table})"))

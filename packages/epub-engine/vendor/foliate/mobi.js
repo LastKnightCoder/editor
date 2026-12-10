@@ -1,8 +1,40 @@
+const MAX_TEXT_BYTES = 128 * 1024 * 1024;
+const MAX_RECORD_BYTES = 16 * 1024 * 1024;
+const MAX_INDEX_ENTRIES = 100000;
+const assertRange = (offset, length, size) => {
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > size)
+    throw new Error("Invalid MOBI record range");
+};
+
+const HTML_NAMED_ENTITIES = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+
 const unescapeHTML = (str) => {
   if (!str) return "";
-  const textarea = document.createElement("textarea");
-  textarea.innerHTML = str;
-  return textarea.value;
+  if (typeof document !== "undefined") {
+    const textarea = document.createElement("textarea");
+    textarea.innerHTML = str;
+    return textarea.value;
+  }
+  return String(str).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (full, entity) => {
+    const lower = entity.toLowerCase();
+    if (lower in HTML_NAMED_ENTITIES) return HTML_NAMED_ENTITIES[lower];
+    if (lower.startsWith("#x")) {
+      const cp = parseInt(lower.slice(2), 16);
+      return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : "\uFFFD";
+    }
+    if (lower.startsWith("#")) {
+      const cp = parseInt(lower.slice(1), 10);
+      return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : "\uFFFD";
+    }
+    return full;
+  });
 };
 
 const MIME = {
@@ -276,12 +308,14 @@ const MOBI_LANG = {
 };
 
 const concatTypedArray = (a, b) => {
+  if (a.length + b.length > MAX_TEXT_BYTES) throw new Error("MOBI decompressed text exceeds limit");
   const result = new a.constructor(a.length + b.length);
   result.set(a);
   result.set(b, a.length);
   return result;
 };
 const concatTypedArray3 = (a, b, c) => {
+  if (a.length + b.length + c.length > MAX_TEXT_BYTES) throw new Error("MOBI decompressed text exceeds limit");
   const result = new a.constructor(a.length + b.length + c.length);
   result.set(a);
   result.set(b, a.length);
@@ -338,37 +372,38 @@ const countBitsSet = (x) => {
 };
 
 const countUnsetEnd = (x) => {
+  if (!x) throw new Error("Invalid MOBI tag mask");
   let count = 0;
   while ((x & 1) === 0) ((x = x >> 1), count++);
   return count;
 };
 
 const decompressPalmDOC = (array) => {
-  let output = [];
+  if (array.length > MAX_RECORD_BYTES) throw new Error("MOBI text record exceeds limit");
+  const output = new Uint8Array(Math.min(MAX_RECORD_BYTES, array.length * 5 + 8));
+  let size = 0;
+  const append = value => {
+    if (size === output.length) throw new Error("MOBI decompressed record exceeds limit");
+    output[size++] = value;
+  };
   for (let i = 0; i < array.length; i++) {
     const byte = array[i];
-    if (byte === 0)
-      output.push(0); // uncompressed literal, just copy it
-    else if (byte <= 8)
-      // copy next 1-8 bytes
-      for (const x of array.subarray(i + 1, (i += byte) + 1)) output.push(x);
-    else if (byte <= 0b0111_1111)
-      output.push(byte); // uncompressed literal
-    else if (byte <= 0b1011_1111) {
-      // 1st and 2nd bits are 10, meaning this is a length-distance pair
-      // read next byte and combine it with current byte
-      const bytes = (byte << 8) | array[i++ + 1];
-      // the 3rd to 13th bits encode distance
-      const distance = (bytes & 0b0011_1111_1111_1111) >>> 3;
-      // the last 3 bits, plus 3, is the length to copy
-      const length = (bytes & 0b111) + 3;
-      for (let j = 0; j < length; j++)
-        output.push(output[output.length - distance]);
+    if (byte === 0 || (byte >= 9 && byte <= 0x7f)) append(byte);
+    else if (byte <= 8) {
+      assertRange(i + 1, byte, array.length);
+      for (let j = 0; j < byte; j++) append(array[++i]);
+    } else if (byte <= 0xbf) {
+      assertRange(i + 1, 1, array.length);
+      const pair = (byte << 8) | array[++i];
+      const distance = (pair & 0x3fff) >>> 3;
+      if (!distance || distance > size) throw new Error("Invalid PalmDOC back reference");
+      for (let j = 0; j < (pair & 7) + 3; j++) append(output[size - distance]);
+    } else {
+      append(32);
+      append(byte ^ 0x80);
     }
-    // compressed from space plus char
-    else output.push(32, byte ^ 0b1000_0000);
   }
-  return Uint8Array.from(output);
+  return output.slice(0, size);
 };
 
 const read32Bits = (byteArray, from) => {
@@ -385,67 +420,73 @@ const huffcdic = async (mobi, loadRecord) => {
   const huffRecord = await loadRecord(mobi.huffcdic);
   const { magic, offset1, offset2 } = getStruct(HUFF_HEADER, huffRecord);
   if (magic !== "HUFF") throw new Error("Invalid HUFF record");
-
-  // table1 is indexed by byte value
-  const table1 = Array.from({ length: 256 }, (_, i) => offset1 + i * 4)
-    .map((offset) => getUint(huffRecord.slice(offset, offset + 4)))
-    .map((x) => [x & 0b1000_0000, x & 0b1_1111, x >>> 8]);
-
-  // table2 is indexed by code length
-  const table2 = [null].concat(
-    Array.from({ length: 32 }, (_, i) => offset2 + i * 8).map((offset) => [
-      getUint(huffRecord.slice(offset, offset + 4)),
-      getUint(huffRecord.slice(offset + 4, offset + 8)),
-    ]),
-  );
-
+  assertRange(offset1, 256 * 4, huffRecord.byteLength);
+  assertRange(offset2, 32 * 8, huffRecord.byteLength);
+  const table1 = Array.from({ length: 256 }, (_, i) => {
+    const value = getUint(huffRecord.slice(offset1 + i * 4, offset1 + i * 4 + 4));
+    const length = value & 31;
+    if (!length) throw new Error("Invalid HUFF code length");
+    return [value & 0x80, length, value >>> 8];
+  });
+  const table2 = [null].concat(Array.from({ length: 32 }, (_, i) => [
+    getUint(huffRecord.slice(offset2 + i * 8, offset2 + i * 8 + 4)),
+    getUint(huffRecord.slice(offset2 + i * 8 + 4, offset2 + i * 8 + 8)),
+  ]));
   const dictionary = [];
   for (let i = 1; i < mobi.numHuffcdic; i++) {
     const record = await loadRecord(mobi.huffcdic + i);
     const cdic = getStruct(CDIC_HEADER, record);
-    if (cdic.magic !== "CDIC") throw new Error("Invalid CDIC record");
-    // `numEntries` is the total number of dictionary data across CDIC records
-    // so `n` here is the number of entries in *this* record
-    const n = Math.min(
-      1 << cdic.codeLength,
-      cdic.numEntries - dictionary.length,
-    );
+    if (cdic.magic !== "CDIC" || cdic.codeLength > 16 || cdic.numEntries > 65536)
+      throw new Error("Invalid CDIC dictionary");
+    const n = Math.min(2 ** cdic.codeLength, cdic.numEntries - dictionary.length);
+    assertRange(cdic.length, n * 2, record.byteLength);
     const buffer = record.slice(cdic.length);
-    for (let i = 0; i < n; i++) {
-      const offset = getUint(buffer.slice(i * 2, i * 2 + 2));
-      const x = getUint(buffer.slice(offset, offset + 2));
-      const length = x & 0x7fff;
-      const decompressed = x & 0x8000;
-      const value = new Uint8Array(
-        buffer.slice(offset + 2, offset + 2 + length),
-      );
-      dictionary.push([value, decompressed]);
+    for (let j = 0; j < n; j++) {
+      const offset = getUint(buffer.slice(j * 2, j * 2 + 2));
+      assertRange(offset, 2, buffer.byteLength);
+      const value = getUint(buffer.slice(offset, offset + 2));
+      const length = value & 0x7fff;
+      assertRange(offset + 2, length, buffer.byteLength);
+      dictionary.push([new Uint8Array(buffer.slice(offset + 2, offset + 2 + length)), value & 0x8000]);
     }
   }
-
-  const decompress = (byteArray) => {
-    let output = new Uint8Array();
-    const bitLength = byteArray.byteLength * 8;
-    for (let i = 0; i < bitLength; ) {
-      const bits = Number(read32Bits(byteArray, i));
+  const visiting = new Set();
+  let expandedBytes = 0;
+  const decompress = (bytes, depth = 0) => {
+    if (depth > 32) throw new Error("HUFF dictionary nesting exceeds limit");
+    const chunks = [];
+    let size = 0;
+    let operations = 0;
+    const bitLength = bytes.byteLength * 8;
+    for (let position = 0; position < bitLength; ) {
+      if (++operations > 1000000) throw new Error("HUFF record decoding exceeds work limit");
+      const bits = Number(read32Bits(bytes, position));
       let [found, codeLength, value] = table1[bits >>> 24];
       if (!found) {
-        while (bits >>> (32 - codeLength) < table2[codeLength][0])
-          codeLength += 1;
+        while (codeLength <= 32 && (bits >>> (32 - codeLength)) < table2[codeLength][0]) codeLength++;
+        if (codeLength > 32) throw new Error("Invalid HUFF code length");
         value = table2[codeLength][1];
       }
-      if ((i += codeLength) > bitLength) break;
-
+      position += codeLength;
+      if (position > bitLength) break;
       const code = value - (bits >>> (32 - codeLength));
+      if (!dictionary[code] || visiting.has(code)) throw new Error("Invalid recursive HUFF reference");
       let [result, decompressed] = dictionary[code];
       if (!decompressed) {
-        // the result is itself compressed
-        result = decompress(result);
-        // cache the result for next time
+        visiting.add(code);
+        result = decompress(result, depth + 1);
+        visiting.delete(code);
         dictionary[code] = [result, true];
       }
-      output = concatTypedArray(output, result);
+      size += result.byteLength;
+      if (size > MAX_RECORD_BYTES) throw new Error("HUFF decompressed record exceeds limit");
+      if (result.byteLength) chunks.push(result);
     }
+    expandedBytes += size;
+    if (expandedBytes > MAX_TEXT_BYTES) throw new Error("HUFF decompressed text exceeds limit");
+    const output = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.byteLength; }
     return output;
   };
   return decompress;
@@ -454,6 +495,8 @@ const huffcdic = async (mobi, loadRecord) => {
 const getIndexData = async (indxIndex, loadRecord) => {
   const indxRecord = await loadRecord(indxIndex);
   const indx = getStruct(INDX_HEADER, indxRecord);
+  if (indx.numRecords > MAX_INDEX_ENTRIES || indx.numCncx > MAX_INDEX_ENTRIES) throw new Error("MOBI index exceeds limit");
+  let valuesRemaining = 1000000;
   if (indx.magic !== "INDX") throw new Error("Invalid INDX record");
   const decoder = getDecoder(indx.encoding);
 
@@ -461,6 +504,9 @@ const getIndexData = async (indxIndex, loadRecord) => {
   const tagx = getStruct(TAGX_HEADER, tagxBuffer);
   if (tagx.magic !== "TAGX") throw new Error("Invalid TAGX section");
   const numTags = (tagx.length - 12) / 4;
+  if (!Number.isInteger(numTags) || numTags < 0 || numTags > 1024 || tagx.numControlBytes > 256)
+    throw new Error("Invalid TAGX table");
+  assertRange(0, tagx.length, tagxBuffer.byteLength);
   const tagTable = Array.from(
     { length: numTags },
     (_, i) => new Uint8Array(tagxBuffer.slice(12 + i * 4, 12 + i * 4 + 4)),
@@ -488,6 +534,8 @@ const getIndexData = async (indxIndex, loadRecord) => {
     const array = new Uint8Array(record);
     const indx = getStruct(INDX_HEADER, record);
     if (indx.magic !== "INDX") throw new Error("Invalid INDX record");
+    if (indx.numRecords > MAX_INDEX_ENTRIES || table.length + indx.numRecords > MAX_INDEX_ENTRIES) throw new Error("MOBI index exceeds limit");
+    assertRange(indx.idxt, 4 + indx.numRecords * 2, record.byteLength);
     for (let j = 0; j < indx.numRecords; j++) {
       const offsetOffset = indx.idxt + 4 + 2 * j;
       const offset = getUint(record.slice(offsetOffset, offsetOffset + 2));
@@ -521,6 +569,7 @@ const getIndexData = async (indxIndex, loadRecord) => {
         if (valueCount != null) {
           for (let i = 0; i < valueCount * numValues; i++) {
             const { value, length } = getVarLen(array, pos);
+            if (!length || --valuesRemaining < 0) throw new Error("Invalid or oversized MOBI index value");
             values.push(value);
             pos += length;
           }
@@ -528,6 +577,7 @@ const getIndexData = async (indxIndex, loadRecord) => {
           let count = 0;
           while (count < valueBytes) {
             const { value, length } = getVarLen(array, pos);
+            if (!length || --valuesRemaining < 0) throw new Error("Truncated or oversized MOBI variable-length value");
             values.push(value);
             pos += length;
             count += length;
@@ -569,10 +619,13 @@ const getEXTH = (buf, encoding) => {
   if (magic !== "EXTH") throw new Error("Invalid EXTH header");
   const decoder = getDecoder(encoding);
   const results = {};
+  if (count > Math.floor((buf.byteLength - 12) / 8)) throw new Error("Invalid EXTH record count");
   let offset = 12;
   for (let i = 0; i < count; i++) {
     const type = getUint(buf.slice(offset, offset + 4));
     const length = getUint(buf.slice(offset + 4, offset + 8));
+    if (length < 8) throw new Error("Invalid EXTH record length");
+    assertRange(offset, length, buf.byteLength);
     if (type in EXTH_RECORD_TYPE) {
       const [name, typ, many] = EXTH_RECORD_TYPE[type];
       const data = buf.slice(offset + 8, offset + length);
@@ -620,12 +673,20 @@ class PDB {
   async open(file) {
     this.#file = file;
     const pdb = getStruct(PDB_HEADER, await file.slice(0, 78).arrayBuffer());
+    if (file.size > 256 * 1024 * 1024) throw new Error("MOBI file exceeds limit");
+    if (!pdb.numRecords) throw new Error("MOBI has no records");
+    assertRange(78, pdb.numRecords * 8, file.size);
     this.pdb = pdb;
     const buffer = await file.slice(78, 78 + pdb.numRecords * 8).arrayBuffer();
     // get start and end offsets for each record
     this.#offsets = Array.from({ length: pdb.numRecords }, (_, i) =>
       getUint(buffer.slice(i * 8, i * 8 + 4)),
-    ).map((x, i, a) => [x, a[i + 1]]);
+    ).map((x, i, a) => {
+      const end = a[i + 1] ?? file.size;
+      if (x < 78 + pdb.numRecords * 8 || end < x) throw new Error("Invalid MOBI record offsets");
+      assertRange(x, end - x, file.size);
+      return [x, end];
+    });
   }
   loadRecord(index) {
     const offsets = this.#offsets[index];
@@ -645,6 +706,7 @@ export class MOBI extends PDB {
   #encoder;
   #decompress;
   #removeTrailingEntries;
+  #textBytes = 0;
   constructor({ unzlib }) {
     super();
     this.unzlib = unzlib;
@@ -665,6 +727,7 @@ export class MOBI extends PDB {
           isKF8 = true;
         } catch (e) {
           console.warn(e);
+          if (String(e?.message).includes("MOBI_DRM_ENCRYPTED")) throw e;
           console.warn("Failed to open KF8; falling back to MOBI");
         }
     }
@@ -673,6 +736,9 @@ export class MOBI extends PDB {
   }
   #getHeaders(buf) {
     const palmdoc = getStruct(PALMDOC_HEADER, buf);
+    if (palmdoc.encryption && palmdoc.encryption !== 0) {
+      throw new Error("MOBI_DRM_ENCRYPTED: 该文件受 Kindle DRM 加密保护，暂不支持解密阅读");
+    }
     const mobi = getStruct(MOBI_HEADER, buf);
     if (mobi.magic !== "MOBI") throw new Error("Missing MOBI header");
 
@@ -690,6 +756,11 @@ export class MOBI extends PDB {
   }
   async #setup() {
     const { palmdoc, mobi } = this.headers;
+    if (palmdoc.numTextRecords > this.pdb.numRecords - this.#start - 1)
+      throw new Error("Invalid MOBI text record count");
+    if (!MOBI_ENCODING[mobi.encoding]) throw new Error("Unsupported MOBI encoding");
+    if (palmdoc.compression === 17480 && (!mobi.numHuffcdic || mobi.huffcdic + mobi.numHuffcdic > this.pdb.numRecords - this.#start))
+      throw new Error("Invalid MOBI HUFF record range");
     this.#decoder = getDecoder(mobi.encoding);
     // `TextEncoder` only supports UTF-8
     // we are only encoding ASCII anyway, so I think it's fine
@@ -739,7 +810,14 @@ export class MOBI extends PDB {
     return this.loadRecord(index + 1)
       .then((buf) => new Uint8Array(buf))
       .then(this.#removeTrailingEntries)
-      .then(this.#decompress);
+      .then(data => {
+        if (data.byteLength > MAX_RECORD_BYTES) throw new Error("MOBI text record exceeds limit");
+        const result = this.#decompress(data);
+        this.#textBytes += result.byteLength;
+        if (result.byteLength > MAX_RECORD_BYTES || this.#textBytes > MAX_TEXT_BYTES)
+          throw new Error("MOBI decompressed text exceeds limit");
+        return result;
+      });
   }
   async loadResource(index) {
     const buf = await super.loadRecord(this.#resourceStart + index);
@@ -780,6 +858,20 @@ export class MOBI extends PDB {
       return new Blob([buf]);
     }
   }
+  async getCoverBytes() {
+    const { exth } = this.headers;
+    const offset =
+      exth?.coverOffset < 0xffffffff
+        ? exth?.coverOffset
+        : exth?.thumbnailOffset < 0xffffffff
+          ? exth?.thumbnailOffset
+          : null;
+    if (offset != null) {
+      const buf = await this.loadResource(offset);
+      return new Uint8Array(buf);
+    }
+    return null;
+  }
 }
 
 const mbpPagebreakRegex = /<\s*(?:mbp:)?pagebreak[^>]*>/gi;
@@ -812,8 +904,8 @@ function rawBytesToString(uint8Array) {
 }
 
 class MOBI6 {
-  parser = new DOMParser();
-  serializer = new XMLSerializer();
+  parser = typeof DOMParser !== "undefined" ? new DOMParser() : null;
+  serializer = typeof XMLSerializer !== "undefined" ? new XMLSerializer() : null;
   #resourceCache = new Map();
   #textCache = new Map();
   #cache = new Map();
@@ -866,55 +958,57 @@ class MOBI6 {
       size: section.end - section.start,
     }));
 
-    try {
-      this.landmarks = await this.getGuide();
-      const tocHref = this.landmarks.find(({ type }) =>
-        type?.includes("toc"),
-      )?.href;
-      if (tocHref) {
-        const { index } = this.resolveHref(tocHref);
-        const doc = await this.sections[index].createDocument();
-        let lastItem;
-        let lastLevel = 0;
-        let lastIndent = 0;
-        const lastLevelOfIndent = new Map();
-        const lastParentOfLevel = new Map();
-        this.toc = Array.from(doc.querySelectorAll("a[filepos]")).reduce(
-          (arr, a) => {
-            const indent = getIndent(a);
-            const item = {
-              label: a.innerText?.trim() ?? "",
-              href: `filepos:${a.getAttribute("filepos")}`,
-            };
-            const level =
-              indent > lastIndent
-                ? lastLevel + 1
-                : indent === lastIndent
-                  ? lastLevel
-                  : (lastLevelOfIndent.get(indent) ??
-                    Math.max(0, lastLevel - 1));
-            if (level > lastLevel) {
-              if (lastItem) {
-                lastItem.subitems ??= [];
-                lastItem.subitems.push(item);
-                lastParentOfLevel.set(level, lastItem);
-              } else arr.push(item);
-            } else {
-              const parent = lastParentOfLevel.get(level);
-              if (parent) parent.subitems.push(item);
-              else arr.push(item);
-            }
-            lastItem = item;
-            lastLevel = level;
-            lastIndent = indent;
-            lastLevelOfIndent.set(indent, level);
-            return arr;
-          },
-          [],
-        );
+    if (this.parser) {
+      try {
+        this.landmarks = await this.getGuide();
+        const tocHref = this.landmarks.find(({ type }) =>
+          type?.includes("toc"),
+        )?.href;
+        if (tocHref) {
+          const { index } = this.resolveHref(tocHref);
+          const doc = await this.sections[index].createDocument();
+          let lastItem;
+          let lastLevel = 0;
+          let lastIndent = 0;
+          const lastLevelOfIndent = new Map();
+          const lastParentOfLevel = new Map();
+          this.toc = Array.from(doc.querySelectorAll("a[filepos]")).reduce(
+            (arr, a) => {
+              const indent = getIndent(a);
+              const item = {
+                label: a.innerText?.trim() ?? "",
+                href: `filepos:${a.getAttribute("filepos")}`,
+              };
+              const level =
+                indent > lastIndent
+                  ? lastLevel + 1
+                  : indent === lastIndent
+                    ? lastLevel
+                    : (lastLevelOfIndent.get(indent) ??
+                      Math.max(0, lastLevel - 1));
+              if (level > lastLevel) {
+                if (lastItem) {
+                  lastItem.subitems ??= [];
+                  lastItem.subitems.push(item);
+                  lastParentOfLevel.set(level, lastItem);
+                } else arr.push(item);
+              } else {
+                const parent = lastParentOfLevel.get(level);
+                if (parent) parent.subitems.push(item);
+                else arr.push(item);
+              }
+              lastItem = item;
+              lastLevel = level;
+              lastIndent = indent;
+              lastLevelOfIndent.set(indent, level);
+              return arr;
+            },
+            [],
+          );
+        }
+      } catch (e) {
+        console.warn(e);
       }
-    } catch (e) {
-      console.warn(e);
     }
 
     // get list of all `filepos` references in the book,
@@ -928,7 +1022,14 @@ class MOBI6 {
 
     this.metadata = this.mobi.getMetadata();
     this.getCover = this.mobi.getCover.bind(this.mobi);
+    this.getCoverBytes = this.mobi.getCoverBytes.bind(this.mobi);
     return this;
+  }
+  async getRawSections() {
+    return this.#sections.map((section, index) => ({
+      index,
+      html: this.mobi.decode(section.raw),
+    }));
   }
   async getGuide() {
     const doc = await this.createDocument(this.#sections[0]);
@@ -1095,8 +1196,8 @@ const getPageSpread = (properties) => {
 };
 
 class KF8 {
-  parser = new DOMParser();
-  serializer = new XMLSerializer();
+  parser = typeof DOMParser !== "undefined" ? new DOMParser() : null;
+  serializer = typeof XMLSerializer !== "undefined" ? new XMLSerializer() : null;
   transformTarget = new EventTarget();
   #cache = new Map();
   #fragmentOffsets = new Map();
@@ -1121,6 +1222,8 @@ class KF8 {
       const fdstBuffer = await loadRecord(kf8.fdst);
       const fdst = getStruct(FDST_HEADER, fdstBuffer);
       if (fdst.magic !== "FDST") throw new Error("Missing FDST record");
+      if (fdst.numEntries > MAX_INDEX_ENTRIES) throw new Error("MOBI flow table exceeds limit");
+      assertRange(12, fdst.numEntries * 8, fdstBuffer.byteLength);
       const fdstTable = Array.from(
         { length: fdst.numEntries },
         (_, i) => 12 + i * 8,
@@ -1165,7 +1268,7 @@ class KF8 {
 
     const resources = await this.getResourcesByMagic(["RESC", "PAGE"]);
     const pageSpreads = new Map();
-    if (resources.RESC) {
+    if (resources.RESC && this.parser) {
       const buf = await this.mobi.loadRecord(resources.RESC);
       const str = this.mobi.decode(buf.slice(16)).replace(/\0/g, "");
       // the RESC record lacks the root `<package>` element
@@ -1215,11 +1318,11 @@ class KF8 {
     }
 
     const { exth } = this.mobi.headers;
-    this.dir = exth.pageProgressionDirection;
+    this.dir = exth?.pageProgressionDirection;
     this.rendition = {
-      layout: exth.fixedLayout === "true" ? "pre-paginated" : "reflowable",
+      layout: exth?.fixedLayout === "true" ? "pre-paginated" : "reflowable",
       viewport: Object.fromEntries(
-        exth.originalResolution
+        exth?.originalResolution
           ?.split("x")
           ?.slice(0, 2)
           ?.map((x, i) => [i ? "height" : "width", x]) ?? [],
@@ -1228,7 +1331,17 @@ class KF8 {
 
     this.metadata = this.mobi.getMetadata();
     this.getCover = this.mobi.getCover.bind(this.mobi);
+    this.getCoverBytes = this.mobi.getCoverBytes.bind(this.mobi);
     return this;
+  }
+  async getRawSections() {
+    const out = [];
+    for (let index = 0; index < this.#sections.length; index += 1) {
+      const section = this.#sections[index];
+      const html = section.frags.length ? await this.loadText(section) : "";
+      out.push({ index, html });
+    }
+    return out;
   }
   // is this really the only way of getting to RESC, PAGE, etc.?
   async getResourcesByMagic(keys) {

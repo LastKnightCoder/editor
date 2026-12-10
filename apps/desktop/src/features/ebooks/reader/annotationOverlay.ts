@@ -24,7 +24,13 @@ export function syncEbookAnnotationOverlays(
       try {
         const resolved = view.resolveCFI(ann.cfi);
         const anchor = resolved?.index === item.index ? resolved.anchor(item.doc) : null;
-        if (anchor && "startContainer" in anchor) range = anchor;
+        if (
+          anchor &&
+          "startContainer" in anchor &&
+          anchor.toString().replace(/\s+/g, " ").trim() ===
+            ann.quoteText.replace(/\s+/g, " ").trim()
+        )
+          range = anchor;
       } catch {
         // 文件修订后由原文与上下文恢复锚点。
       }

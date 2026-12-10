@@ -13,6 +13,7 @@ import { aiNotifyText } from "@/services/notifications/ai.i18n";
 import { isViewingPage, notifyAiTask } from "@/services/notifications/aiNotify";
 import { openPage } from "@/services/page-navigation";
 import { toast } from "@tau/ui";
+import { isMobiDrmError, isMobiDrmProtected, type EbookParseOptions } from "@tau/epub-engine";
 import {
   addEbookAnnotation,
   addEbookBookmark,
@@ -38,6 +39,7 @@ import {
   showInFolder,
   updateEbookAnnotation,
   updateEbookFile,
+  updateEbookParseOptions,
   type EbookBatchUpdateInput,
 } from "@/commands";
 import { hasRemoteUploadTarget, uploadRemoteResource } from "@/services/resource-upload";
@@ -64,6 +66,7 @@ import type {
   EbookAnnotation,
   EbookLibraryItem,
   EbookMetaPatch,
+  EbookParseOptionsUpdate,
 } from "@/types";
 import { ebookDisplayTitle, ebookText } from "./i18n";
 import { detectEbookFormat, isEbookFile, toUnifiedEbookEntry } from "./model";
@@ -86,6 +89,7 @@ const EBOOK_ACTION_COMMANDS = {
   batchUpdateEbooks,
   removeEbook,
   updateEbookFile,
+  updateEbookParseOptions,
   captureLibraryFiles,
   ensureEbookIndex,
 };
@@ -405,20 +409,31 @@ export function useEbookActions() {
   const invalidateMeta = () => invalidateEbookMeta(client, mainDbName);
   const invalidate = () => invalidateEbookLibraryAndIndex(client, mainDbName);
 
+  const mimeForFormat = (format: ReturnType<typeof detectEbookFormat>) => {
+    if (format === "mobi" || format === "azw3") return "application/x-mobipocket-ebook";
+    if (format === "txt") return "text/plain";
+    return "application/epub+zip";
+  };
+
   const importOne = async (
     file: File,
     bytes: Uint8Array,
     hash: string,
     tags: string[],
     upload: boolean,
-    context: LibraryFileContext
+    context: LibraryFileContext,
+    parseOptions?: EbookParseOptions | null
   ) => {
+    const format = detectEbookFormat(file.name);
+    if ((format === "mobi" || format === "azw3") && isMobiDrmProtected(bytes)) {
+      throw new Error("MOBI_DRM_ENCRYPTED: 该文件受 Kindle DRM 加密保护，暂不支持解密阅读");
+    }
     const bound = bindDatabaseCommands({ importEbook, removeFile }, context);
     let remoteUrl = "";
     if (upload && hasRemoteUploadTarget(useSettingStore.getState().setting.imageBed)) {
       try {
         remoteUrl = await uploadRemoteResource(
-          { name: file.name, mimeType: "application/epub+zip", content: bytes },
+          { name: file.name, mimeType: mimeForFormat(format), content: bytes },
           new AbortController().signal
         );
       } catch (error) {
@@ -426,23 +441,35 @@ export function useEbookActions() {
       }
     }
     const filePath = remoteUrl ? "" : await copyFileToLocal(file, file.name, context);
-    const result = await bound.importEbook({
-      format: detectEbookFormat(file.name),
-      fileName: file.name,
-      filePath,
-      isLocal: !remoteUrl,
-      remoteUrl,
-      tags,
-      contentHash: hash,
-    });
-    if (!result.created && filePath && filePath !== result.book.filePath) {
-      try {
-        await bound.removeFile(await resolveLocalMediaPath(filePath, context));
-      } catch (error) {
-        console.warn("[ebooks] 清理重复导入临时文件失败", error);
+    try {
+      const result = await bound.importEbook({
+        format,
+        fileName: file.name,
+        filePath,
+        isLocal: !remoteUrl,
+        remoteUrl,
+        tags,
+        contentHash: hash,
+        parseOptions: parseOptions ?? null,
+      });
+      if (!result.created && filePath && filePath !== result.book.filePath) {
+        try {
+          await bound.removeFile(await resolveLocalMediaPath(filePath, context));
+        } catch (error) {
+          console.warn("[ebooks] 清理重复导入临时文件失败", error);
+        }
       }
+      return result;
+    } catch (error) {
+      if (filePath) {
+        try {
+          await bound.removeFile(await resolveLocalMediaPath(filePath, context));
+        } catch {
+          // ignore
+        }
+      }
+      throw error;
     }
-    return result;
   };
 
   return {
@@ -475,7 +502,15 @@ export function useEbookActions() {
                 continue;
               }
             }
-            const res = await importOne(item.file, bytes, hash, tags, upload, context);
+            const res = await importOne(
+              item.file,
+              bytes,
+              hash,
+              tags,
+              upload,
+              context,
+              item.parseOptions
+            );
             existing.set(hash, res.book.id);
             if (res.created) {
               createdIds.push(res.book.id);
@@ -485,7 +520,11 @@ export function useEbookActions() {
             }
           } catch (error) {
             console.error("[ebooks] 添加失败", error);
-            toast.error(ebookText("feedback.addNamedFailed", { name: item.file.name }));
+            if (isMobiDrmError(error)) {
+              toast.error(ebookText("feedback.drmUnsupported", { name: item.file.name }));
+            } else {
+              toast.error(ebookText("feedback.addNamedFailed", { name: item.file.name }));
+            }
           }
         }
       } finally {
@@ -536,7 +575,11 @@ export function useEbookActions() {
         const bound = bindDatabaseCommands({ updateEbookFile }, context);
         const bytes = await files.readBinaryFile(await resolveEbookPath(raw, context));
         const url = await uploadRemoteResource(
-          { name: raw.fileName, mimeType: "application/epub+zip", content: new Uint8Array(bytes) },
+          {
+            name: raw.fileName,
+            mimeType: mimeForFormat(raw.format),
+            content: new Uint8Array(bytes),
+          },
           new AbortController().signal
         );
         if (!url) throw new Error("上传未返回地址");
@@ -563,12 +606,27 @@ export function useEbookActions() {
     async relocate(entry: PdfEntry) {
       const picked = await selectFile({
         properties: ["openFile"],
-        filters: [{ name: "EPUB", extensions: ["epub"] }],
+        filters: [{ name: "Ebooks", extensions: ["epub", "mobi", "azw3", "txt"] }],
       });
       const filePath = picked?.[0];
       if (!filePath) return;
       await commands.updateEbookFile({ id: entry.id, filePath });
       await invalidate();
+    },
+
+    async updateParseOptions(params: EbookParseOptionsUpdate) {
+      const updated = await commands.updateEbookParseOptions(params);
+      await Promise.all([
+        invalidate(),
+        client.invalidateQueries({
+          predicate: query =>
+            query.queryKey[0] === "ebooks" &&
+            (query.queryKey[1] === "annotations" || query.queryKey[1] === "bookmarks") &&
+            inDatabase(query.queryKey, mainDbName) &&
+            query.queryKey[3] === params.id,
+        }),
+      ]);
+      return updated;
     },
 
     async buildIndex(entry: PdfEntry) {

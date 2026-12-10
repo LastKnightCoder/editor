@@ -7,6 +7,10 @@ export * from "./overlayerDrawers";
 export * from "./themeCss";
 export * from "./quoteAnchor";
 export * from "./contentSecurity";
+export * from "./txtCore";
+export * from "./txtBook";
+export * from "./txtAnchors";
+export { isMobiBytes, isMobiDrmError, isMobiDrmProtected } from "./mobiCore";
 
 export const compareCfi = (a: string, b: string): number => {
   try {

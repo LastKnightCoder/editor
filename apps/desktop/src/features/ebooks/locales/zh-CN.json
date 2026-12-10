@@ -5,8 +5,8 @@
   "library.formatPdf": "PDF",
   "library.formatEpub": "EPUB",
   "library.dropTitle": "松开以添加电子书",
-  "library.dropPrefix": "拖入 PDF / EPUB，或",
-  "library.emptyDropHint": "也可以直接把 PDF、EPUB 或整个文件夹拖到这里",
+  "library.dropPrefix": "拖入 PDF / EPUB / MOBI / AZW3 / TXT，或",
+  "library.emptyDropHint": "也可以直接把 PDF、EPUB、MOBI、AZW3、TXT 或整个文件夹拖到这里",
   "library.emptyFiltered": "没有符合条件的电子书",
   "library.emptyUnsortedHint": "没有未打标签的电子书。",
   "library.deleteTitle": "删除电子书",
@@ -94,5 +94,10 @@
   "feedback.bookmarkRemoved": "已移除书签",
   "feedback.exportedCard": "已转为卡片",
   "feedback.indexStarted": "开始为「{{title}}」建立 AI 索引",
-  "validation.supportedOnly": "目前支持 PDF 与 EPUB 文件"
+  "feedback.drmUnsupported": "「{{name}}」含 Kindle DRM 加密，暂不支持解密阅读",
+  "reader.resplitMenu": "调整分章规则…",
+  "reader.resplitSaved": "已更新分章规则并开始重建 AI 索引",
+  "validation.supportedOnly": "目前支持 PDF、EPUB、MOBI、AZW3 与 TXT 文件",
+  "reader.anchorUnavailable": "原定位已失效，请从目录重新定位；原文与批注已保留",
+  "reader.resplitUnresolved": "有 {{count}} 处定位无法可靠恢复，原文和批注已保留"
 }

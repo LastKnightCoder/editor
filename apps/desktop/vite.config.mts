@@ -163,6 +163,7 @@ export default defineConfig(({ mode, command }) => {
             "plugin-backend-worker": "src-electron/main/workers/plugin-backend.worker.ts",
             // PDF 文本与目录抽取跑在 worker_threads 里，复用渲染端产出的单份 WASM
             "pdf-extract-worker": "src-electron/main/workers/pdf-extract.worker.ts",
+            "ebook-parse-worker": "src-electron/main/workers/ebook-parse.worker.ts",
           },
           onstart(args) {
             if (process.env.VSCODE_DEBUG) {

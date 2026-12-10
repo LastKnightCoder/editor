@@ -1,5 +1,5 @@
 import type { EHighlightColor, Note, PdfReadingStatus, PdfRelatedItems } from "./pdf";
-import type { EbookMarkupStyle, EbookQuoteContext } from "@tau/epub-engine";
+import type { EbookMarkupStyle, EbookParseOptions, EbookQuoteContext } from "@tau/epub-engine";
 
 export type EbookFormat = "epub" | "mobi" | "azw3" | "fb2" | "cbz" | "txt";
 export type EbookReadingStatus = PdfReadingStatus;
@@ -29,6 +29,7 @@ export interface Ebook {
   chapterCount?: number | null;
   coverPath?: string | null;
   contentHash?: string | null;
+  parseOptions?: EbookParseOptions | null;
 }
 
 export interface EbookCreateInput {
@@ -47,11 +48,35 @@ export interface EbookCreateInput {
   tags?: string[];
   chapterCount?: number | null;
   contentHash?: string | null;
+  parseOptions?: EbookParseOptions | null;
 }
 
 export interface EbookImportResult {
   book: Ebook;
   created: boolean;
+}
+
+export interface EbookAnchorPatch {
+  id: number;
+  expectedUpdateTime: number;
+  cfi: string;
+  spineIndex: number;
+  chapterTitle: string;
+  progress: number;
+}
+
+export interface EbookParseOptionsUpdate {
+  id: number;
+  parseOptions: EbookParseOptions | null;
+  chapterCount?: number | null;
+  expectedUpdateTime?: number;
+  anchors?: {
+    annotations: EbookAnchorPatch[];
+    bookmarks: EbookAnchorPatch[];
+    lastCfi: string | null;
+    lastChapterTitle: string | null;
+    progress: number;
+  };
 }
 
 /** 元数据补丁：这些改动不动 updateTime，防止保活阅读器重载整书 */

@@ -7,7 +7,9 @@
   "types": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./archive-limits": "./src/archiveLimits.ts"
+    "./archive-limits": "./src/archiveLimits.ts",
+    "./txt": "./src/txtCore.ts",
+    "./mobi": "./src/mobiCore.ts"
   },
   "scripts": {
     "check": "tsc --noEmit -p tsconfig.json"

@@ -35,6 +35,7 @@ import {
   Presentation,
   RefreshCw,
   RotateCcw,
+  Scissors,
   Search,
   Type,
 } from "lucide-react";
@@ -71,6 +72,7 @@ interface EbookHudProps {
   onToggleMargin: () => void;
   onFullscreen?: () => void;
   onExport: () => void;
+  onResplit?: () => void;
   onReveal?: () => void;
   onRebuildIndex?: () => void;
   hasJumpHistory: boolean;
@@ -600,6 +602,11 @@ export function EbookHud(props: EbookHudProps) {
             <Menu.Item icon={<Download size={14} />} onSelect={props.onExport}>
               {ebookText("export.title")}…
             </Menu.Item>
+            {props.onResplit && (
+              <Menu.Item icon={<Scissors size={14} />} onSelect={props.onResplit}>
+                {ebookText("reader.resplitMenu")}
+              </Menu.Item>
+            )}
             {props.onReveal && (
               <Menu.Item icon={<FolderOpen size={14} />} onSelect={props.onReveal}>
                 {pdfText("file.reveal")}
