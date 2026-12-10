@@ -14,6 +14,11 @@ import type {
   ContentEditRendererPayload,
 } from "@/services/content-editing";
 
+const cacheFiles = new Map<string, unknown>();
+vi.mock("@/commands/cache", () => ({
+  readCacheFile: vi.fn(async (filePath: string) => cacheFiles.get(filePath) ?? null),
+}));
+
 // 宿主组件只验证自身逻辑，不渲染真实编辑器，kit 也不必真实构造
 vi.mock("@/services/editorKit", () => ({
   createDesktopKit: () => ({}),
@@ -120,25 +125,34 @@ const createLongPayload = (): ContentEditRendererPayload => ({
   ],
 });
 
-const createProposalRecord = (): ContentEditProposalRecord => ({
-  proposalId: "proposal-1",
-  conversationKey: "main-chat:1",
-  contentId: 1,
-  sourceToolName: "replace_content_by_text",
-  status: "pending_review",
-  beforeMarkdown: "hello world",
-  beforeHash: "before",
-  afterHash: "after",
-  snapshotId: "snapshot-1",
-  snapshotSource: "active-session",
-  targetSource: "active-session",
-  proposalFilePath: "content-edit/proposals/proposal-1.json",
-  diffSummary: createPayload().diffSummary,
-  patches: createPayload().patches,
-  createdAt: Date.now(),
-  updatedAt: Date.now(),
-  feedbackHistory: [],
-});
+const createProposalRecord = (): ContentEditProposalRecord => {
+  const proposal: ContentEditProposalRecord = {
+    proposalId: "proposal-1",
+    conversationKey: "main-chat:1",
+    contentId: 1,
+    sourceToolName: "replace_content_by_text",
+    status: "pending_review",
+    beforeMarkdown: "hello world",
+    beforeHash: "before",
+    afterHash: "after",
+    snapshotId: "snapshot-1",
+    snapshotSource: "active-session",
+    targetSource: "active-session",
+    proposalFilePath: "content-edit/proposals/proposal-1.json",
+    diffSummary: createPayload().diffSummary,
+    patches: createPayload().patches,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    feedbackHistory: [],
+  };
+  cacheFiles.set(proposal.proposalFilePath, {
+    markdown: createPayload().proposedMarkdown,
+    beforeMarkdown: proposal.beforeMarkdown,
+    patches: proposal.patches,
+    feedbackHistory: [],
+  });
+  return proposal;
+};
 
 const mount = async (node: ReactNode) => {
   const container = document.createElement("div");
@@ -171,6 +185,7 @@ const resetStores = () => {
 
 describe("ContentEditProposalRenderer", () => {
   beforeEach(() => {
+    cacheFiles.clear();
     resetStores();
     vi.restoreAllMocks();
   });

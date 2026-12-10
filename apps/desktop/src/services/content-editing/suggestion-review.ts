@@ -9,7 +9,7 @@ import { useContentEditReviewSessionStore } from "./review-session-store";
 import { createCheckpointId, now } from "./review-session-helpers";
 import { invalidateContentSnapshots } from "./snapshot-store";
 import { watchProposal } from "./suggestion-watch";
-import type { ContentEditCheckpointRecord, ContentEditProposalRecord } from "./types";
+import type { ContentEditCheckpointRecord, ContentEditProposalIndex } from "./types";
 
 /** 条目都已有结果：没有待处理的，也没有正在提交的（applying 且带错误的是结果未确认，可按原身份重送） */
 export const suggestionsSettled = (items: ContentSuggestion[]) =>
@@ -20,7 +20,7 @@ export const suggestionsSettled = (items: ContentSuggestion[]) =>
  * 状态的唯一来源是主进程建议记录，这里只是投影。
  */
 const summarizeSuggestionProposal = (
-  proposal: ContentEditProposalRecord,
+  proposal: ContentEditProposalIndex,
   items: ContentSuggestion[]
 ) => {
   const accepted = items.filter(item => item.status === "accepted");
@@ -54,6 +54,7 @@ const summarizeSuggestionProposal = (
           : current.status,
     checkpointId: checkpoint?.checkpointId ?? current.checkpointId,
     commitPending: unsettled,
+    pendingSuggestions: items.some(item => item.status === "pending" || item.status === "applying"),
     lastError: failure?.error,
     updatedAt: now(),
   }));
@@ -84,7 +85,7 @@ const summarizeSuggestionProposal = (
 
 /** 同一操作最多补交一次；IPC 回应丢失时以主进程逐条记录为准。 */
 export async function reconcileSuggestionCommit(
-  proposal: ContentEditProposalRecord,
+  proposal: ContentEditProposalIndex,
   options: Pick<ApplyProposalParams, "signal" | "executionId" | "requireDirectPermission">
 ) {
   const { signal, executionId, requireDirectPermission } = options;
@@ -154,7 +155,7 @@ export async function reconcileSuggestionCommit(
 
 /** 接受选中的条目（缺省全部待处理）；已被另一视图处理的条目原样返回其结果。 */
 export const acceptSuggestions = async (
-  proposal: ContentEditProposalRecord,
+  proposal: ContentEditProposalIndex,
   params: ApplyProposalParams
 ) => {
   const commands = bindDatabaseCommands(
@@ -194,7 +195,7 @@ export const acceptSuggestions = async (
  */
 export const awaitSuggestionDecisions = (params: {
   context: ToolExecutionContext;
-  proposal: ContentEditProposalRecord;
+  proposal: ContentEditProposalIndex;
   sessionId: string;
   proposedMarkdown?: string;
 }) =>
@@ -254,7 +255,7 @@ export const awaitSuggestionDecisions = (params: {
  * 让出与过期的条目留在对话卡片里等用户决定，结果立即交给 Agent。
  */
 export const applyDirectSuggestions = async (
-  proposal: ContentEditProposalRecord,
+  proposal: ContentEditProposalIndex,
   signal?: AbortSignal,
   executionId?: string,
   requireDirectPermission?: boolean

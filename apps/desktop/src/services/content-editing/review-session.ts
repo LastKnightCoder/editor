@@ -8,6 +8,7 @@ export {
   getContentEditCheckpoint,
   getContentEditProposal,
   useContentEditReviewStore,
+  ensureContentEditReviewReady,
 } from "./proposal-store";
 export {
   autoApplyContentEditProposal,

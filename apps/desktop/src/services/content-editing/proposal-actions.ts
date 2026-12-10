@@ -33,17 +33,19 @@ import {
   getContentEditCheckpoint,
   getContentEditProposal,
   useContentEditReviewStore,
+  ensureContentEditReviewReady,
 } from "./proposal-store";
 import { acceptSuggestions, reconcileSuggestionCommit } from "./suggestion-review";
+import { cleanupContentEditHistory, retainContentEditProposal } from "./review-history";
 import type {
   ContentEditCheckpointRecord,
-  ContentEditProposalRecord,
+  ContentEditProposalIndex,
   ContentEditProposalStatus,
   EditOperation,
 } from "./types";
 
 /** 更新提案后立即回读；updateProposal 不删条目，读不到说明 store 被外部清空 */
-const requireProposal = (proposalId: string): ContentEditProposalRecord => {
+const requireProposal = (proposalId: string): ContentEditProposalIndex => {
   const proposal = getContentEditProposal(proposalId);
   if (!proposal) throw new Error(`提案 ${proposalId} 更新后丢失`);
   return proposal;
@@ -87,7 +89,9 @@ interface RejectProposalParams {
 }
 
 export const createContentEditProposal = async (params: CreateProposalParams) => {
+  await ensureContentEditReviewReady();
   params = { ...params, databaseName: params.databaseName ?? getChatDatabase() };
+  await cleanupContentEditHistory(params.databaseName ?? "");
   const request = await resolveEditRequest(params);
   const { resolvedTarget, databaseName, captured } = request;
   const conversationKey = buildConversationKey(params.conversationKey, resolvedTarget);
@@ -156,6 +160,9 @@ export const createContentEditProposal = async (params: CreateProposalParams) =>
     proposalId,
     {
       markdown: editResult.markdown,
+      beforeMarkdown: snapshot.markdown,
+      patches: editResult.patches,
+      feedbackHistory: [],
       baseline: snapshot.editState?.identity,
     },
     databaseName
@@ -168,14 +175,13 @@ export const createContentEditProposal = async (params: CreateProposalParams) =>
     excludeProposalId: proposalId,
   });
 
-  const proposal: ContentEditProposalRecord = {
+  const proposal: ContentEditProposalIndex = {
     databaseName: params.databaseName,
     proposalId,
     conversationKey,
     contentId: resolvedTarget.contentId,
     sourceToolName: params.sourceToolName,
     status: "pending_review",
-    beforeMarkdown: snapshot.markdown,
     beforeHash: snapshot.hash,
     afterHash: editResult.hash,
     snapshotId: snapshot.id,
@@ -185,12 +191,10 @@ export const createContentEditProposal = async (params: CreateProposalParams) =>
     diffSummary: measurePerf("review.diff-summary", () => buildDiffSummary(editResult.patches), {
       contentId: resolvedTarget.contentId,
     }),
-    patches: editResult.patches,
     createdAt: timestamp,
     updatedAt: timestamp,
-    feedbackHistory: [],
     agentLabel: params.agentLabel,
-    ...(scopedPlan ? { suggestions: true } : {}),
+    ...(scopedPlan ? { suggestions: true, pendingSuggestions: true } : {}),
   };
 
   let suggestions: ContentSuggestion[] | undefined;
@@ -236,7 +240,7 @@ export const createContentEditProposal = async (params: CreateProposalParams) =>
     proposal,
     suggestions,
     mode,
-    rendererPayload: buildRendererPayload({
+    rendererPayload: await buildRendererPayload({
       proposal,
       beforeMarkdown: snapshot.markdown,
     }),
@@ -244,120 +248,127 @@ export const createContentEditProposal = async (params: CreateProposalParams) =>
 };
 
 export const applyContentEditProposal = async (params: ApplyProposalParams) => {
-  const proposal = getContentEditProposal(params.proposalId);
-  if (!proposal) {
-    return {
-      success: false as const,
-      errorCode: "PROPOSAL_NOT_FOUND",
-      message: `未找到提案 ${params.proposalId}`,
-    };
-  }
+  await ensureContentEditReviewReady();
+  const release = retainContentEditProposal(params.proposalId);
+  try {
+    const proposal = getContentEditProposal(params.proposalId);
+    if (!proposal) {
+      return {
+        success: false as const,
+        errorCode: "PROPOSAL_NOT_FOUND",
+        message: `未找到提案 ${params.proposalId}`,
+      };
+    }
 
-  const cachePayload = await readProposalCache(proposal.proposalFilePath, proposal.databaseName);
-  if (typeof cachePayload?.markdown !== "string") {
+    const cachePayload = await readProposalCache(proposal.proposalFilePath, proposal.databaseName);
+    if (typeof cachePayload?.markdown !== "string") {
+      useContentEditReviewStore.getState().updateProposal(proposal.proposalId, current => ({
+        ...current,
+        lastError: "提案文件不存在或已损坏，无法应用",
+        updatedAt: now(),
+      }));
+      return {
+        success: false as const,
+        errorCode: "PROPOSAL_CACHE_MISSING",
+        message: "提案文件不存在或已损坏，无法应用",
+      };
+    }
+
+    const scope = { databaseName: proposal.databaseName, signal: params.signal };
+    if (proposal.suggestions) {
+      const decided = await acceptSuggestions(proposal, params);
+      if (!decided.success) return decided;
+      const applied = requireProposal(proposal.proposalId);
+      return {
+        success: true as const,
+        proposal: applied,
+        checkpoint: decided.checkpoint,
+        items: decided.items,
+        rendererPayload: await buildRendererPayload({ proposal: applied }),
+      };
+    }
+    const { snapshot } = await (cachePayload.baseline
+      ? loadSnapshotForContent(proposal.contentId, scope, true)
+      : loadSnapshotForContent(proposal.contentId, scope));
+    const baseline = cachePayload.baseline;
+    const identity = snapshot.editState?.identity;
+    if (
+      snapshot.hash !== proposal.beforeHash ||
+      (baseline &&
+        (identity?.documentId !== baseline.documentId ||
+          identity.baselineId !== baseline.baselineId ||
+          identity.epoch !== baseline.epoch))
+    ) {
+      useContentEditReviewStore.getState().updateProposal(proposal.proposalId, current => ({
+        ...current,
+        status: "apply_conflicted",
+        lastError: "内容在提案生成后已发生变化，无法直接应用",
+        updatedAt: now(),
+      }));
+      const conflicted = requireProposal(proposal.proposalId);
+      return {
+        success: false as const,
+        errorCode: "CONTENT_CONFLICT",
+        message: "内容在提案生成后已发生变化，无法直接应用",
+        rendererPayload: await buildRendererPayload({ proposal: conflicted }),
+      };
+    }
+
+    const checkpointId = createCheckpointId();
+    const checkpointFilePath = await persistCheckpointCache(
+      checkpointId,
+      {
+        content: snapshot.content,
+        markdown: snapshot.markdown,
+        hash: snapshot.hash,
+      },
+      proposal.databaseName
+    );
+    const checkpoint: ContentEditCheckpointRecord = {
+      databaseName: proposal.databaseName,
+      checkpointId,
+      proposalId: proposal.proposalId,
+      contentId: proposal.contentId,
+      beforeHash: snapshot.hash,
+      afterHash: proposal.afterHash,
+      filePath: checkpointFilePath,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    useContentEditReviewStore.getState().upsertCheckpoint(checkpoint);
+
+    const persisted = await persistContentFromMarkdown({
+      scope,
+      contentId: proposal.contentId,
+      markdown: cachePayload.markdown,
+      expectedRevision: snapshot.revision,
+      sourceUuid: `content-edit-proposal:${proposal.proposalId}`,
+    });
+    if (!proposal.databaseName || proposal.databaseName.replace(/\.db$/, "") === getChatDatabase())
+      updateSessionContentIfNeeded(proposal.contentId, persisted.content);
+
     useContentEditReviewStore.getState().updateProposal(proposal.proposalId, current => ({
       ...current,
-      lastError: "提案文件不存在或已损坏，无法应用",
+      status: "applied",
+      checkpointId,
       updatedAt: now(),
+      lastError: undefined,
     }));
-    return {
-      success: false as const,
-      errorCode: "PROPOSAL_CACHE_MISSING",
-      message: "提案文件不存在或已损坏，无法应用",
-    };
-  }
 
-  const scope = { databaseName: proposal.databaseName, signal: params.signal };
-  if (proposal.suggestions) {
-    const decided = await acceptSuggestions(proposal, params);
-    if (!decided.success) return decided;
     const applied = requireProposal(proposal.proposalId);
     return {
       success: true as const,
       proposal: applied,
-      checkpoint: decided.checkpoint,
-      items: decided.items,
-      rendererPayload: buildRendererPayload({ proposal: applied }),
+      checkpoint,
+      rendererPayload: await buildRendererPayload({ proposal: applied }),
     };
+  } finally {
+    release();
   }
-  const { snapshot } = await (cachePayload.baseline
-    ? loadSnapshotForContent(proposal.contentId, scope, true)
-    : loadSnapshotForContent(proposal.contentId, scope));
-  const baseline = cachePayload.baseline;
-  const identity = snapshot.editState?.identity;
-  if (
-    snapshot.hash !== proposal.beforeHash ||
-    (baseline &&
-      (identity?.documentId !== baseline.documentId ||
-        identity.baselineId !== baseline.baselineId ||
-        identity.epoch !== baseline.epoch))
-  ) {
-    useContentEditReviewStore.getState().updateProposal(proposal.proposalId, current => ({
-      ...current,
-      status: "apply_conflicted",
-      lastError: "内容在提案生成后已发生变化，无法直接应用",
-      updatedAt: now(),
-    }));
-    const conflicted = requireProposal(proposal.proposalId);
-    return {
-      success: false as const,
-      errorCode: "CONTENT_CONFLICT",
-      message: "内容在提案生成后已发生变化，无法直接应用",
-      rendererPayload: buildRendererPayload({ proposal: conflicted }),
-    };
-  }
-
-  const checkpointId = createCheckpointId();
-  const checkpointFilePath = await persistCheckpointCache(
-    checkpointId,
-    {
-      content: snapshot.content,
-      markdown: snapshot.markdown,
-      hash: snapshot.hash,
-    },
-    proposal.databaseName
-  );
-  const checkpoint: ContentEditCheckpointRecord = {
-    databaseName: proposal.databaseName,
-    checkpointId,
-    proposalId: proposal.proposalId,
-    contentId: proposal.contentId,
-    beforeHash: snapshot.hash,
-    afterHash: proposal.afterHash,
-    filePath: checkpointFilePath,
-    createdAt: now(),
-    updatedAt: now(),
-  };
-  useContentEditReviewStore.getState().upsertCheckpoint(checkpoint);
-
-  const persisted = await persistContentFromMarkdown({
-    scope,
-    contentId: proposal.contentId,
-    markdown: cachePayload.markdown,
-    expectedRevision: snapshot.revision,
-    sourceUuid: `content-edit-proposal:${proposal.proposalId}`,
-  });
-  if (!proposal.databaseName || proposal.databaseName.replace(/\.db$/, "") === getChatDatabase())
-    updateSessionContentIfNeeded(proposal.contentId, persisted.content);
-
-  useContentEditReviewStore.getState().updateProposal(proposal.proposalId, current => ({
-    ...current,
-    status: "applied",
-    checkpointId,
-    updatedAt: now(),
-    lastError: undefined,
-  }));
-
-  const applied = requireProposal(proposal.proposalId);
-  return {
-    success: true as const,
-    proposal: applied,
-    checkpoint,
-    rendererPayload: buildRendererPayload({ proposal: applied }),
-  };
 };
 
 export const rejectContentEditProposal = async (params: RejectProposalParams) => {
+  await ensureContentEditReviewReady();
   const proposal = getContentEditProposal(params.proposalId);
   if (!proposal) {
     return {
@@ -367,6 +378,16 @@ export const rejectContentEditProposal = async (params: RejectProposalParams) =>
     };
   }
 
+  if (params.feedback?.trim()) {
+    const cached = await readProposalCache(proposal.proposalFilePath, proposal.databaseName);
+    if (!cached) throw new Error("提案文件不存在或已损坏，无法保存修改意见");
+    await persistProposalCache(
+      proposal.proposalId,
+      { ...cached, feedbackHistory: [...cached.feedbackHistory, params.feedback.trim()] },
+      proposal.databaseName
+    );
+  }
+  let pendingSuggestions = proposal.pendingSuggestions;
   if (proposal.suggestions) {
     const commands = bindDatabaseCommands(
       { rejectContentSuggestions, supersedeContentSuggestions, listContentSuggestions },
@@ -385,14 +406,15 @@ export const rejectContentEditProposal = async (params: RejectProposalParams) =>
           params.feedback
         );
     }
+    pendingSuggestions = (
+      await commands.listContentSuggestions({ proposalId: proposal.proposalId })
+    ).some(item => item.status === "pending" || item.status === "applying");
   }
   const nextStatus = params.nextStatus || "rejected";
   useContentEditReviewStore.getState().updateProposal(proposal.proposalId, current => ({
     ...current,
     status: nextStatus,
-    feedbackHistory: params.feedback?.trim()
-      ? [...current.feedbackHistory, params.feedback.trim()]
-      : current.feedbackHistory,
+    pendingSuggestions,
     updatedAt: now(),
     lastError: undefined,
   }));
@@ -401,11 +423,12 @@ export const rejectContentEditProposal = async (params: RejectProposalParams) =>
   return {
     success: true as const,
     proposal: updated,
-    rendererPayload: buildRendererPayload({ proposal: updated }),
+    rendererPayload: await buildRendererPayload({ proposal: updated }),
   };
 };
 
 export const restoreContentCheckpoint = async (params: RestoreCheckpointParams) => {
+  await ensureContentEditReviewReady();
   const checkpoint = getContentEditCheckpoint(params.checkpointId);
   if (!checkpoint) {
     return {
@@ -415,75 +438,83 @@ export const restoreContentCheckpoint = async (params: RestoreCheckpointParams) 
     };
   }
 
-  if (checkpoint.suggestionIds) {
-    const outcomes = await bindDatabaseCommands(
-      { undoContentSuggestions },
-      checkpoint
-    ).undoContentSuggestions(checkpoint.contentId, checkpoint.suggestionIds);
-    const failed = outcomes.find(outcome => outcome.status !== "undone");
-    if (failed || !outcomes.length)
+  const release = retainContentEditProposal(checkpoint.proposalId);
+  try {
+    if (checkpoint.suggestionIds) {
+      const outcomes = await bindDatabaseCommands(
+        { undoContentSuggestions },
+        checkpoint
+      ).undoContentSuggestions(checkpoint.contentId, checkpoint.suggestionIds);
+      const failed = outcomes.find(outcome => outcome.status !== "undone");
+      if (failed || !outcomes.length)
+        return {
+          success: false as const,
+          errorCode: "SCOPE_CONFLICT",
+          message: failed?.error ?? "没有可撤销的修改",
+        };
+      return finishRestore(checkpoint);
+    }
+
+    const checkpointExists = await cacheFileExists(
+      checkpoint.filePath,
+      checkpoint.databaseName ? { databaseName: checkpoint.databaseName } : undefined
+    );
+    if (!checkpointExists) {
+      useContentEditReviewStore.getState().updateCheckpoint(checkpoint.checkpointId, current => ({
+        ...current,
+        lastRestoreError: "检查点文件已丢失，无法恢复",
+        updatedAt: now(),
+      }));
       return {
         success: false as const,
-        errorCode: "SCOPE_CONFLICT",
-        message: failed?.error ?? "没有可撤销的修改",
+        errorCode: "CHECKPOINT_CACHE_MISSING",
+        message: "检查点文件已丢失，无法恢复",
       };
+    }
+
+    const checkpointPayload = await readCheckpointCache(
+      checkpoint.filePath,
+      checkpoint.databaseName
+    );
+    if (!checkpointPayload) {
+      return {
+        success: false as const,
+        errorCode: "CHECKPOINT_CACHE_INVALID",
+        message: "检查点文件已损坏，无法恢复",
+      };
+    }
+
+    const { snapshot } = await loadSnapshotForContent(checkpoint.contentId, checkpoint);
+    if (!params.force && snapshot.hash !== checkpoint.afterHash) {
+      return {
+        success: false as const,
+        errorCode: "RESTORE_CONFLICT",
+        message: "当前内容在 AI 应用后又发生了修改，恢复会覆盖后续更改",
+        currentHash: snapshot.hash,
+        expectedHash: checkpoint.afterHash,
+      };
+    }
+
+    const persisted = await persistContentValue({
+      scope: checkpoint,
+      contentId: checkpoint.contentId,
+      content: checkpointPayload.content,
+      expectedRevision: snapshot.revision,
+      sourceUuid: `content-edit-restore:${checkpoint.checkpointId}`,
+    });
+    if (
+      !checkpoint.databaseName ||
+      checkpoint.databaseName.replace(/\.db$/, "") === getChatDatabase()
+    )
+      updateSessionContentIfNeeded(checkpoint.contentId, persisted.content);
+
     return finishRestore(checkpoint);
+  } finally {
+    release();
   }
-
-  const checkpointExists = await cacheFileExists(
-    checkpoint.filePath,
-    checkpoint.databaseName ? { databaseName: checkpoint.databaseName } : undefined
-  );
-  if (!checkpointExists) {
-    useContentEditReviewStore.getState().updateCheckpoint(checkpoint.checkpointId, current => ({
-      ...current,
-      lastRestoreError: "检查点文件已丢失，无法恢复",
-      updatedAt: now(),
-    }));
-    return {
-      success: false as const,
-      errorCode: "CHECKPOINT_CACHE_MISSING",
-      message: "检查点文件已丢失，无法恢复",
-    };
-  }
-
-  const checkpointPayload = await readCheckpointCache(checkpoint.filePath, checkpoint.databaseName);
-  if (!checkpointPayload) {
-    return {
-      success: false as const,
-      errorCode: "CHECKPOINT_CACHE_INVALID",
-      message: "检查点文件已损坏，无法恢复",
-    };
-  }
-
-  const { snapshot } = await loadSnapshotForContent(checkpoint.contentId, checkpoint);
-  if (!params.force && snapshot.hash !== checkpoint.afterHash) {
-    return {
-      success: false as const,
-      errorCode: "RESTORE_CONFLICT",
-      message: "当前内容在 AI 应用后又发生了修改，恢复会覆盖后续更改",
-      currentHash: snapshot.hash,
-      expectedHash: checkpoint.afterHash,
-    };
-  }
-
-  const persisted = await persistContentValue({
-    scope: checkpoint,
-    contentId: checkpoint.contentId,
-    content: checkpointPayload.content,
-    expectedRevision: snapshot.revision,
-    sourceUuid: `content-edit-restore:${checkpoint.checkpointId}`,
-  });
-  if (
-    !checkpoint.databaseName ||
-    checkpoint.databaseName.replace(/\.db$/, "") === getChatDatabase()
-  )
-    updateSessionContentIfNeeded(checkpoint.contentId, persisted.content);
-
-  return finishRestore(checkpoint);
 };
 
-const finishRestore = (checkpoint: ContentEditCheckpointRecord) => {
+const finishRestore = async (checkpoint: ContentEditCheckpointRecord) => {
   useContentEditReviewStore.getState().updateCheckpoint(checkpoint.checkpointId, current => ({
     ...current,
     restoredAt: now(),
@@ -508,7 +539,7 @@ const finishRestore = (checkpoint: ContentEditCheckpointRecord) => {
     checkpoint: getContentEditCheckpoint(checkpoint.checkpointId),
     proposal: updatedProposal,
     rendererPayload: updatedProposal
-      ? buildRendererPayload({ proposal: updatedProposal })
+      ? await buildRendererPayload({ proposal: updatedProposal })
       : undefined,
   };
 };

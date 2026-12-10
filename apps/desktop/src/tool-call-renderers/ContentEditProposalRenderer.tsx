@@ -11,7 +11,7 @@ import {
   markdownToContent,
   restoreContentCheckpoint,
   submitContentEditReviewDecisionByExecution,
-  type ContentEditProposalRecord,
+  type ContentEditProposalIndex,
   type ContentEditRendererPayload,
   useContentEditReviewSessionStore,
   useContentEditReviewStore,
@@ -22,6 +22,8 @@ import { generateChangePreviews } from "@/utils/review-change-preview";
 import { buildMergedReviewContent } from "@/utils/review-merged-content";
 import { SuggestionProposalCard } from "./SuggestionProposalCard";
 import { measurePerf } from "@/utils/perf-trace";
+import { readProposalCache } from "@/services/content-editing/review-session-helpers";
+import type { ContentEditProposalCachePayload } from "@/services/content-editing/types";
 
 import { useReviewToolI18n, reviewFeedback, reviewFailure } from "./review.i18n";
 
@@ -156,14 +158,50 @@ const ContentEditProposalRenderer = ({ execution, isDark }: ToolCallCustomRender
   const liveProposal = useContentEditReviewStore(state =>
     proposalId ? state.proposals[proposalId] : undefined
   );
+  const [cachedProposal, setCachedProposal] = useState<{
+    proposalId: string;
+    payload: ContentEditProposalCachePayload;
+  } | null>(null);
+  const proposalFilePath = liveProposal?.proposalFilePath;
+  const cacheDatabaseName = liveProposal?.databaseName;
+  const suggestions = liveProposal?.suggestions;
+  const hasPreview =
+    session?.payload.beforeMarkdown !== undefined && session.payload.proposedMarkdown !== undefined;
+  useEffect(() => {
+    let disposed = false;
+    setCachedProposal(null);
+    if (!proposalId || !proposalFilePath || suggestions || hasPreview) return;
+    void readProposalCache(proposalFilePath, cacheDatabaseName)
+      .then(payload => {
+        if (!disposed && payload) setCachedProposal({ proposalId, payload });
+      })
+      .catch(error =>
+        console.warn("[content-edit-cache] 提案预览读取失败", {
+          proposalId,
+          error,
+        })
+      );
+    return () => {
+      disposed = true;
+    };
+  }, [proposalId, proposalFilePath, cacheDatabaseName, suggestions, hasPreview]);
+  const cached =
+    cachedProposal && cachedProposal.proposalId === proposalId ? cachedProposal.payload : null;
 
   const proposal = useMemo(() => {
     if (session) {
       const merged = {
         ...session.payload,
         ...liveProposal,
+        ...(cached
+          ? {
+              beforeMarkdown: cached.beforeMarkdown,
+              proposedMarkdown: cached.markdown,
+              patches: cached.patches,
+            }
+          : {}),
       };
-      return merged as ContentEditRendererPayload & Partial<ContentEditProposalRecord>;
+      return merged as ContentEditRendererPayload & Partial<ContentEditProposalIndex>;
     }
 
     if (!outputResult?.proposal) {
@@ -179,21 +217,21 @@ const ContentEditProposalRenderer = ({ execution, isDark }: ToolCallCustomRender
       status:
         (liveProposal?.status as ContentEditRendererPayload["status"]) ||
         (outputResult.action === "applied" ? "applied" : "rejected"),
-      beforeMarkdown: liveProposal?.beforeMarkdown,
+      beforeMarkdown: cached?.beforeMarkdown,
       beforeHash: liveProposal?.beforeHash || "",
       afterHash: liveProposal?.afterHash || "",
       snapshotId: liveProposal?.snapshotId || "",
       diffSummary: outputResult.proposal.diffSummary,
-      patches: outputResult.proposal.patches,
+      patches: cached?.patches ?? outputResult.proposal.patches,
       checkpointId: outputResult.checkpointId || liveProposal?.checkpointId,
       targetSource: liveProposal?.targetSource || "active-session",
       lastError: liveProposal?.lastError,
       createdAt: liveProposal?.createdAt || outputResult.submittedAt,
       updatedAt: liveProposal?.updatedAt || outputResult.submittedAt,
-      proposedMarkdown: outputResult.proposal.proposedMarkdown,
+      proposedMarkdown: cached?.markdown ?? outputResult.proposal.proposedMarkdown,
     };
-    return merged as ContentEditRendererPayload & Partial<ContentEditProposalRecord>;
-  }, [liveProposal, outputResult, session]);
+    return merged as ContentEditRendererPayload & Partial<ContentEditProposalIndex>;
+  }, [cached, liveProposal, outputResult, session]);
 
   const previewContent = useMemo(() => {
     if (!proposal?.proposedMarkdown) {

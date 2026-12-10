@@ -3,7 +3,7 @@ import { computeCharDiff } from "@/utils/char-diff";
 import type {
   ContentEditCheckpointCachePayload,
   ContentEditProposalCachePayload,
-  ContentEditProposalRecord,
+  AppliedPatch,
   ResolvedContentTarget,
 } from "./types";
 
@@ -43,11 +43,11 @@ export const buildConversationKey = (
   return `content-edit:${resolvedTarget.contentId}`;
 };
 
-export const buildDiffSummary = (patches: ContentEditProposalRecord["patches"]) => {
+export const buildDiffSummary = (patches: AppliedPatch[]) => {
   let insertedChars = 0;
   let deletedChars = 0;
 
-  const accumulatePatchDelta = (patch: ContentEditProposalRecord["patches"][number]) => {
+  const accumulatePatchDelta = (patch: AppliedPatch) => {
     if (patch.op === "insert") {
       insertedChars += patch.afterText.length;
       return;
@@ -103,10 +103,17 @@ export const persistProposalCache = async (
 };
 
 export const readProposalCache = async (proposalFilePath: string, databaseName?: string) => {
-  return (await readCacheFile(
-    proposalFilePath,
-    databaseName ? { databaseName } : undefined
-  )) as ContentEditProposalCachePayload | null;
+  const value = await readCacheFile(proposalFilePath, databaseName ? { databaseName } : undefined);
+  if (!value || typeof value !== "object") return null;
+  const payload = value as Partial<ContentEditProposalCachePayload>;
+  if (payload.markdown !== undefined && typeof payload.markdown !== "string") return null;
+  if (payload.beforeMarkdown !== undefined && typeof payload.beforeMarkdown !== "string")
+    return null;
+  return {
+    ...payload,
+    patches: Array.isArray(payload.patches) ? payload.patches : [],
+    feedbackHistory: Array.isArray(payload.feedbackHistory) ? payload.feedbackHistory : [],
+  } satisfies ContentEditProposalCachePayload;
 };
 
 export const persistCheckpointCache = async (

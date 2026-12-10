@@ -48,7 +48,7 @@ async function bootstrap() {
     { default: App },
     { initializeTooling },
     { initToolCallRenderers },
-    { useContentEditReviewSessionStore, initSuggestionFollowUps },
+    { useContentEditReviewSessionStore, initSuggestionFollowUps, ensureContentEditReviewReady },
     { queryClient },
     { initializeContentPlugins },
     { DesktopPluginServicesProvider },
@@ -69,7 +69,12 @@ async function bootstrap() {
   useBackendWebsocketStore.getState().initClient();
   initializeTooling();
   initToolCallRenderers();
-  useContentEditReviewSessionStore.getState().cleanupStalePendingSessions();
+  try {
+    await ensureContentEditReviewReady();
+    useContentEditReviewSessionStore.getState().cleanupStalePendingSessions();
+  } catch (error) {
+    console.warn("[content-edit-cache] 提案缓存初始化失败，将在编辑时重试", error);
+  }
   initSuggestionFollowUps();
 
   renderStartup("正在装配编辑器扩展…");

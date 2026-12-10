@@ -1,4 +1,5 @@
 import { invoke } from "@/electron";
+import type { LegacyContentEditCache } from "./contracts/content-edit-cache";
 import {
   bindDatabaseCommands,
   currentCommandScope,
@@ -38,3 +39,10 @@ export const cacheFileExists = async (
 ): Promise<boolean> => {
   return request("cache-file-exists", [filePath], scope);
 };
+
+export const deleteCacheFile = async (filePath: string, scope = currentCommandScope()) =>
+  request<void>("delete-cache-file", [filePath], scope);
+
+/** 旧索引跨资料库迁移，不改变窗口当前连接。 */
+export const migrateContentEditCaches = (entries: LegacyContentEditCache[]) =>
+  invoke<void>("migrate-content-edit-caches", entries);

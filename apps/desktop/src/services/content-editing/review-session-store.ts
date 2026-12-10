@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { now } from "./review-session-helpers";
+import { reviewIndexStorage } from "./review-index-storage";
 import { useContentEditReviewStore } from "./proposal-store";
 import type {
   ContentEditRendererPayload,
@@ -47,10 +48,23 @@ interface ContentEditReviewSessionState {
   ) => ContentEditReviewSessionRecord | undefined;
   getRecord: (sessionId: string) => ContentEditReviewSessionRecord | undefined;
   removeRecord: (sessionId: string) => void;
+  removeHistory: (sessionIds: string[]) => void;
   cleanupStalePendingSessions: () => void;
 }
 
 const REVIEW_SESSION_STORAGE_KEY = "content-edit-review-tool-session";
+
+const sessionIndex = (record: ContentEditReviewSessionRecord): ContentEditReviewSessionRecord => ({
+  ...record,
+  rawInput: JSON.stringify({ toolName: record.toolName, proposalId: record.proposalId }),
+  payload: {
+    ...record.payload,
+    patches: [],
+    beforeMarkdown: undefined,
+    proposedMarkdown: undefined,
+  },
+  decision: record.decision ? { ...record.decision, feedback: undefined } : undefined,
+});
 
 const liveReviewResolvers = new Map<string, PendingReviewResolver>();
 
@@ -279,6 +293,13 @@ export const useContentEditReviewSessionStore = create<ContentEditReviewSessionS
           return { records: next };
         });
       },
+      removeHistory: sessionIds => {
+        if (!sessionIds.length) return;
+        const ids = new Set(sessionIds);
+        set(state => ({
+          records: Object.fromEntries(Object.entries(state.records).filter(([id]) => !ids.has(id))),
+        }));
+      },
       cleanupStalePendingSessions: () => {
         const records = get().records;
         const staleSessionIds: string[] = [];
@@ -315,9 +336,19 @@ export const useContentEditReviewSessionStore = create<ContentEditReviewSessionS
     }),
     {
       name: REVIEW_SESSION_STORAGE_KEY,
-      version: 1,
+      version: 2,
+      storage: reviewIndexStorage<Pick<ContentEditReviewSessionState, "records">>(),
       partialize: state => ({
-        records: state.records,
+        records: Object.fromEntries(
+          Object.entries(state.records).map(([id, record]) => [id, sessionIndex(record)])
+        ),
+      }),
+      migrate: persisted => ({
+        records: Object.fromEntries(
+          Object.entries(
+            (persisted as { records: ContentEditReviewSessionState["records"] }).records ?? {}
+          ).map(([id, record]) => [id, sessionIndex(record)])
+        ),
       }),
     }
   )

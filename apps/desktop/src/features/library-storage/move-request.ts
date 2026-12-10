@@ -4,7 +4,9 @@ import { libraryDisplayName } from "./move-state";
 
 /** 本库尚未处理的内容修改提案与检查点，迁移时一并带走。 */
 async function recoveryCacheFilesOf(name: string): Promise<string[]> {
-  const { useContentEditReviewStore } = await import("@/services/content-editing/proposal-store");
+  const { useContentEditReviewStore, ensureContentEditReviewReady } =
+    await import("@/services/content-editing/proposal-store");
+  await ensureContentEditReviewReady();
   const review = useContentEditReviewStore.getState();
   const sameLibrary = (databaseName: string | undefined) =>
     !databaseName || libraryDisplayName(databaseName) === libraryDisplayName(name);

@@ -8,14 +8,14 @@ import {
 } from "./review-session-store";
 import { awaitSuggestionDecisions } from "./suggestion-review";
 import type {
-  ContentEditProposalRecord,
+  ContentEditProposalIndex,
   ContentEditRendererPayload,
   ContentEditReviewDecision,
 } from "./types";
 
 export const createPendingContentEditReview = async (params: {
   context: ToolExecutionContext;
-  proposal: ContentEditProposalRecord;
+  proposal: ContentEditProposalIndex;
   matched?: ContentEditRendererPayload["matched"];
 }) => {
   console.log("[createPendingContentEditReview] 开始创建待审核会话", {
@@ -29,9 +29,9 @@ export const createPendingContentEditReview = async (params: {
     params.proposal.databaseName
   );
   const proposedMarkdown = proposalCache?.markdown;
-  const payload = buildRendererPayload({
+  const payload = await buildRendererPayload({
     proposal: params.proposal,
-    beforeMarkdown: params.proposal.beforeMarkdown,
+    beforeMarkdown: proposalCache?.beforeMarkdown,
     proposedMarkdown,
     matched: params.matched,
   });
@@ -172,7 +172,7 @@ export const createPendingContentEditReview = async (params: {
 
 /** 工具权限模式为「自动允许编辑 / 跳过确认」时：不弹审阅卡，直接应用并返回同构结果 */
 export const autoApplyContentEditProposal = async (
-  proposal: ContentEditProposalRecord,
+  proposal: ContentEditProposalIndex,
   signal?: AbortSignal,
   executionId?: string,
   requireDirectPermission?: boolean
@@ -189,7 +189,7 @@ export const autoApplyContentEditProposal = async (
       content: JSON.stringify(applyResult, null, 2),
     };
   }
-  const result = createReviewToolResult({
+  const result = await createReviewToolResult({
     action: "applied",
     proposal: applyResult.proposal,
     proposedMarkdown: proposalCache?.markdown,

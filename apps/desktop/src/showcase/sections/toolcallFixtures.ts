@@ -8,7 +8,6 @@
 import type { ToolCallExecutionState } from "@tau/shared";
 import {
   useContentEditReviewSessionStore,
-  useContentEditReviewStore,
   type ContentEditRendererPayload,
 } from "@/services/content-editing";
 
@@ -641,27 +640,33 @@ export const contentEditApplied: ToolCallExecutionState = {
   timestamp: NOW - 30 * MIN,
 };
 
-// 改动高亮视图需要前文 markdown，经 proposal 记录补齐（不设 checkpointId，
-// 避免样板间出现会触发 IPC 的「撤销」按钮）
-useContentEditReviewStore.getState().upsertProposal({
-  proposalId: "proposal_showcase_applied",
+// 完成态也保留本窗口的预览，不发起磁盘读取或正文写入。
+const appliedReview = useContentEditReviewSessionStore.getState().createPending({
+  toolCallId: contentEditApplied.toolCallId,
+  toolName: contentEditApplied.toolName,
   conversationKey: "content-edit:1024",
-  contentId: 1024,
-  sourceToolName: "replace_content_by_text",
-  status: "applied",
-  beforeMarkdown: EDIT_BEFORE_MARKDOWN,
-  beforeHash: "fx-before",
-  afterHash: "fx-after",
-  snapshotId: "",
-  snapshotSource: "database",
-  targetSource: "active-session",
-  proposalFilePath: "showcase://content-edit/applied",
-  diffSummary: editDiffSummary,
-  patches: editPatches,
-  createdAt: NOW - 90 * MIN,
-  updatedAt: NOW - 30 * MIN,
-  feedbackHistory: [],
+  rawInput: contentEditApplied.input,
+  proposalId: "proposal_showcase_applied",
+  payload: {
+    kind: "content-edit-proposal",
+    proposalId: "proposal_showcase_applied",
+    conversationKey: "content-edit:1024",
+    contentId: 1024,
+    sourceToolName: "replace_content_by_text",
+    status: "applied",
+    beforeMarkdown: EDIT_BEFORE_MARKDOWN,
+    beforeHash: "fx-before",
+    afterHash: "fx-after",
+    snapshotId: "",
+    targetSource: "active-session",
+    diffSummary: editDiffSummary,
+    patches: editPatches,
+    createdAt: NOW - 90 * MIN,
+    updatedAt: NOW - 30 * MIN,
+    proposedMarkdown: EDIT_AFTER_MARKDOWN,
+  },
 });
+useContentEditReviewSessionStore.getState().completeSession(appliedReview.sessionId);
 
 /* ────────────────────────── 对话交互与执行 ────────────────────────── */
 

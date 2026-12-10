@@ -4,9 +4,9 @@ import {
   getActiveEditingSessionByContentId,
   updateActiveEditingSessionContent,
 } from "./active-editor-session";
-import { now } from "./review-session-helpers";
+import { now, readProposalCache } from "./review-session-helpers";
 import type {
-  ContentEditProposalRecord,
+  ContentEditProposalIndex,
   ContentEditRendererPayload,
   ContentEditReviewToolResult,
   ContentSnapshot,
@@ -21,13 +21,14 @@ export const updateSessionContentIfNeeded = (
   updateActiveEditingSessionContent(session.id, content);
 };
 
-export const buildRendererPayload = (payload: {
-  proposal: ContentEditProposalRecord;
+export const buildRendererPayload = async (payload: {
+  proposal: ContentEditProposalIndex;
   beforeMarkdown?: string;
   proposedMarkdown?: string;
   matched?: ContentEditRendererPayload["matched"];
 }) => {
   const { proposal, beforeMarkdown, proposedMarkdown, matched } = payload;
+  const cached = await readReviewCache(proposal);
   return {
     kind: "content-edit-proposal",
     proposalId: proposal.proposalId,
@@ -39,17 +40,29 @@ export const buildRendererPayload = (payload: {
     afterHash: proposal.afterHash,
     snapshotId: proposal.snapshotId,
     diffSummary: proposal.diffSummary,
-    patches: proposal.patches,
+    patches: cached?.patches ?? [],
     checkpointId: proposal.checkpointId,
     targetSource: proposal.targetSource,
     lastError: proposal.lastError,
     createdAt: proposal.createdAt,
     updatedAt: proposal.updatedAt,
-    beforeMarkdown,
-    proposedMarkdown,
+    beforeMarkdown: beforeMarkdown ?? cached?.beforeMarkdown,
+    proposedMarkdown: proposedMarkdown ?? cached?.markdown,
     matched,
   } satisfies ContentEditRendererPayload;
 };
+
+async function readReviewCache(proposal: ContentEditProposalIndex) {
+  try {
+    return await readProposalCache(proposal.proposalFilePath, proposal.databaseName);
+  } catch (error) {
+    console.warn("[content-edit-cache] 提案预览读取失败", {
+      proposalId: proposal.proposalId,
+      error,
+    });
+    return null;
+  }
+}
 
 /** 逐条结果的一句话说明：告诉 Agent 哪些已落地、哪些要按意见重做、哪些要重读后再提 */
 const describeSuggestionItems = (
@@ -79,15 +92,16 @@ const describeSuggestionItems = (
   return `用户已处理全部建议：${parts.join("；") || "没有可处理的条目"}`;
 };
 
-export const createReviewToolResult = (payload: {
+export const createReviewToolResult = async (payload: {
   action: ContentEditReviewToolResult["action"];
-  proposal: ContentEditProposalRecord;
+  proposal: ContentEditProposalIndex;
   proposedMarkdown?: string;
   feedback?: string;
   items?: ContentEditReviewToolResult["items"];
   /** 按直接改权限落地，不经审阅 */
   direct?: boolean;
-}): ToolExecutionResult => {
+}): Promise<ToolExecutionResult> => {
+  const cached = await readReviewCache(payload.proposal);
   const result: ContentEditReviewToolResult = {
     type: "content-edit-review-result",
     action: payload.action,
@@ -110,7 +124,7 @@ export const createReviewToolResult = (payload: {
       sourceToolName: payload.proposal.sourceToolName,
       proposedMarkdown: payload.proposedMarkdown,
       diffSummary: payload.proposal.diffSummary,
-      patches: payload.proposal.patches,
+      patches: cached?.patches ?? [],
     },
   };
   return {

@@ -162,10 +162,21 @@ export interface ContentEditProposalRecord {
   feedbackHistory: string[];
   lastError?: string;
   commitPending?: boolean;
+  pendingSuggestions?: boolean;
   agentLabel?: string;
   /** 已拆成逐条建议，状态以主进程建议记录为准 */
   suggestions?: boolean;
 }
+
+export type ContentEditProposalIndex = Omit<
+  ContentEditProposalRecord,
+  "beforeMarkdown" | "patches" | "feedbackHistory"
+>;
+
+export type ContentEditProposalDetails = Pick<
+  ContentEditProposalRecord,
+  "beforeMarkdown" | "patches" | "feedbackHistory"
+>;
 
 export interface ContentEditCheckpointRecord {
   databaseName?: string;
@@ -183,8 +194,8 @@ export interface ContentEditCheckpointRecord {
   lastRestoreError?: string;
 }
 
-export interface ContentEditProposalCachePayload {
-  markdown: string;
+export interface ContentEditProposalCachePayload extends ContentEditProposalDetails {
+  markdown?: string;
   baseline?: import("@tau/collaboration").ScopedContentBaseline;
 }
 

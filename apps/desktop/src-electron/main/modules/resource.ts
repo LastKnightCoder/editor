@@ -1,5 +1,5 @@
-import { ipcMain, dialog, shell, type OpenDialogOptions } from "electron";
-import { basename, parse, extname, join, resolve } from "node:path";
+import { ipcMain, dialog, shell, BrowserWindow, type OpenDialogOptions } from "electron";
+import { basename, parse, extname, join, resolve, dirname } from "node:path";
 import { exec } from "node:child_process";
 import { getFonts } from "font-list";
 import { promises as fs } from "node:fs";
@@ -7,9 +7,11 @@ import PathUtil from "../utils/PathUtil";
 import { Module } from "../types/module";
 import crypto from "node:crypto";
 import sharp from "sharp";
-import { libraryExecution } from "../services/library-storage/host";
+import { libraryExecution, libraryRegistry } from "../services/library-storage/host";
 import { libraryRequestHandler } from "../services/library-storage/request";
 import { containsPath } from "../services/library-storage/files";
+import databaseModule from "./database";
+import type { LegacyContentEditCache } from "@/commands/contracts/content-edit-cache";
 
 class ResourceModule implements Module {
   name = "resource";
@@ -78,6 +80,55 @@ class ResourceModule implements Module {
       libraryRequestHandler(async (_, filePath: string) => {
         return this.deleteCacheFile(filePath);
       })
+    );
+
+    ipcMain.handle(
+      "migrate-content-edit-caches",
+      async (event, entries: LegacyContentEditCache[]) => {
+        if (!Array.isArray(entries)) throw new Error("旧提案缓存无效");
+        const window = BrowserWindow.fromWebContents(event.sender);
+        for (const entry of entries) {
+          if (
+            !entry ||
+            !/^content-edit\/proposals\/[A-Za-z\d_.-]+\.json$/.test(entry.proposalFilePath) ||
+            !Array.isArray(entry.patches) ||
+            !Array.isArray(entry.feedbackHistory) ||
+            (entry.beforeMarkdown !== undefined && typeof entry.beforeMarkdown !== "string")
+          )
+            throw new Error("旧提案缓存无效");
+          const name =
+            entry.databaseName || (window && databaseModule.windowToDatabase.get(window.id));
+          if (!name) throw new Error("旧提案所属资料库尚未确认，请打开原资料库后重试");
+          const location = libraryRegistry.location(name);
+          await libraryExecution.run(location.name, location.locationId, async () => {
+            const cached = await this.readCacheFile(entry.proposalFilePath);
+            if (!cached && (await this.cacheFileExists(entry.proposalFilePath))) {
+              const backup = this.cachePath(
+                `content-edit/discarded/${basename(entry.proposalFilePath)}.${crypto.randomUUID()}.json`
+              );
+              await fs.mkdir(dirname(backup), { recursive: true });
+              await fs.copyFile(this.cachePath(entry.proposalFilePath), backup);
+              console.warn("[content-edit-cache] 旧缓存不可读，已保留原文件", {
+                databaseName: name,
+                backup,
+              });
+            }
+            const payload =
+              cached && typeof cached === "object" ? (cached as Record<string, unknown>) : {};
+            await this.writeCacheFile(entry.proposalFilePath, {
+              ...payload,
+              beforeMarkdown:
+                typeof payload.beforeMarkdown === "string"
+                  ? payload.beforeMarkdown
+                  : entry.beforeMarkdown,
+              patches: Array.isArray(payload.patches) ? payload.patches : entry.patches,
+              feedbackHistory: Array.isArray(payload.feedbackHistory)
+                ? payload.feedbackHistory
+                : entry.feedbackHistory,
+            });
+          });
+        }
+      }
     );
 
     ipcMain.handle("compress-image", async (_, buffer: Uint8Array, mimeType: string) => {
@@ -159,7 +210,15 @@ class ResourceModule implements Module {
       const parentDir = join(fullPath, "..");
       await fs.mkdir(parentDir, { recursive: true });
 
-      await fs.writeFile(fullPath, JSON.stringify(data), "utf-8");
+      const temporary = `${fullPath}.${crypto.randomUUID()}.tmp`;
+      try {
+        await fs.writeFile(temporary, JSON.stringify(data), "utf-8");
+        await fs.rename(temporary, fullPath);
+      } finally {
+        await fs
+          .rm(temporary, { force: true })
+          .catch(error => console.warn("清理缓存临时文件失败:", error));
+      }
     } catch (error) {
       console.error("写入缓存文件失败:", error);
       throw error;
@@ -195,8 +254,9 @@ class ResourceModule implements Module {
       const fullPath = this.cachePath(filePath);
       await fs.unlink(fullPath);
     } catch (error) {
-      // 文件不存在或删除失败，忽略错误
+      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return;
       console.warn("删除缓存文件失败:", error);
+      throw error;
     }
   }
 
