@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import org.json.JSONArray
@@ -34,6 +35,9 @@ object ReminderStore {
   /** 不排期、立即发出的通知（反馈回复） */
   const val CHANNEL_INSTANT = "tau_instant"
   const val EXTRA_KEY = "tau_reminder_key"
+  const val EXTRA_AT = "tau_reminder_at"
+  const val EXTRA_ARMED_ELAPSED = "tau_reminder_armed_elapsed"
+  const val EXTRA_ARMED_UPTIME = "tau_reminder_armed_uptime"
   const val EXTRA_ACTION = "tau_reminder_action"
   const val EXTRA_OWNER = "tau_reminder_owner"
   const val ACTION_TAP = "tap"
@@ -206,13 +210,8 @@ object ReminderStore {
     update(CHANNEL_POMODORO, channels?.pomodoro, "番茄专注", "倒计时专注结束")
   }
 
-  private fun alarmIntent(context: Context, key: String): PendingIntent {
-    val intent = Intent(context, ReminderAlarmReceiver::class.java).putExtra(EXTRA_KEY, key)
-    return PendingIntent.getBroadcast(
-      context, notificationId(key), intent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-  }
+  private fun alarmIntent(context: Context, key: String): Intent =
+    Intent(context, ReminderAlarmReceiver::class.java).putExtra(EXTRA_KEY, key)
 
   fun canExact(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
@@ -222,22 +221,48 @@ object ReminderStore {
   /** 番茄用用户可见闹钟唤醒设备，其余准点提醒允许空闲触发；无权限时仍由系统决定延后。 */
   fun arm(context: Context, entry: ReminderEntry) {
     val manager = context.getSystemService(AlarmManager::class.java)
-    val pending = alarmIntent(context, entry.key)
     val exact = canExact(context)
-    if (entry.kind == "pomodoro") NotifyDiagnostics.record(context,
-      "alarm-arm key=${entry.key} at=${entry.at} in_ms=${entry.at - System.currentTimeMillis()} exact=$exact")
-    when {
-      exact && entry.kind == "pomodoro" -> manager.setAlarmClock(
-        AlarmManager.AlarmClockInfo(entry.at, launchIntent(context, entry, ACTION_TAP)), pending,
-      )
-      exact -> manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, entry.at, pending)
-      else -> manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, entry.at, pending)
+    val mode = when {
+      exact && entry.kind == "pomodoro" -> "alarm-clock"
+      exact -> "exact-allow-idle"
+      else -> "allow-idle"
     }
+    val startedAt = SystemClock.elapsedRealtime()
+    val intent = alarmIntent(context, entry.key)
+      .putExtra(EXTRA_AT, entry.at)
+      .putExtra(EXTRA_ARMED_ELAPSED, startedAt)
+      .putExtra(EXTRA_ARMED_UPTIME, SystemClock.uptimeMillis())
+    val pending = PendingIntent.getBroadcast(
+      context, notificationId(entry.key), intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    if (entry.kind == "pomodoro") NotifyDiagnostics.record(context,
+      "alarm-arm key=${entry.key} at=${entry.at} in_ms=${entry.at - System.currentTimeMillis()} exact=$exact mode=$mode ${NotifyDiagnostics.runtimeState(context)}")
+    try {
+      when {
+        exact && entry.kind == "pomodoro" -> manager.setAlarmClock(
+          AlarmManager.AlarmClockInfo(entry.at, launchIntent(context, entry, ACTION_TAP)), pending,
+        )
+        exact -> manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, entry.at, pending)
+        else -> manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, entry.at, pending)
+      }
+    } catch (error: Exception) {
+      NotifyDiagnostics.record(context,
+        "alarm-arm-failed key=${entry.key} at=${entry.at} mode=$mode error=${error.javaClass.simpleName}", "warn")
+      throw error
+    }
+    if (entry.kind == "pomodoro") NotifyDiagnostics.record(context,
+      "alarm-armed key=${entry.key} at=${entry.at} mode=$mode registration_ms=${SystemClock.elapsedRealtime() - startedAt} next_alarm_at=${manager.nextAlarmClock?.triggerTime}")
   }
 
   fun disarm(context: Context, key: String) {
     if (key.startsWith("pomodoro:")) NotifyDiagnostics.record(context, "alarm-cancel key=$key")
-    context.getSystemService(AlarmManager::class.java).cancel(alarmIntent(context, key))
+    // 撤销时保留已在投递中的 Intent 元数据，以便识别迟到的广播。
+    val pending = PendingIntent.getBroadcast(
+      context, notificationId(key), alarmIntent(context, key),
+      PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+    ) ?: return
+    context.getSystemService(AlarmManager::class.java).cancel(pending)
   }
 
   @Synchronized

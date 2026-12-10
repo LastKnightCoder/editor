@@ -21,6 +21,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 
 /**
@@ -86,6 +87,7 @@ class PomodoroLiveService : Service() {
     /** 番茄到点闹钟在后台触发时调用：更新循环横幅翻页或收起已完成的单次倒计时横幅 */
     fun onAlarmFired(context: Context, onComplete: () -> Unit) {
       val service = instance
+      NotifyDiagnostics.record(context, "pomodoro-live-alarm-enter service=${service != null}")
       if (service == null) {
         NotifyDiagnostics.record(context, "pomodoro-live-settle-skipped reason=no-service")
         onComplete()
@@ -97,7 +99,9 @@ class PomodoroLiveService : Service() {
   }
 
   private val main = Handler(Looper.getMainLooper())
-  private val worker = Executors.newSingleThreadExecutor()
+  private val worker = Executors.newSingleThreadScheduledExecutor()
+  @Volatile
+  private var lastMainHealthAt = SystemClock.elapsedRealtime()
   private var current: PomodoroLiveSnapshot? = null
   private var expiryGuard: Runnable? = null
 
@@ -106,10 +110,31 @@ class PomodoroLiveService : Service() {
   override fun onCreate() {
     super.onCreate()
     instance = this
+    NotifyDiagnostics.record(this, "pomodoro-live-created ${NotifyDiagnostics.runtimeState(this)}")
+    scheduleHealthCheck()
+  }
+
+  private fun scheduleHealthCheck() {
+    var lastElapsed = SystemClock.elapsedRealtime()
+    var lastUptime = SystemClock.uptimeMillis()
+    // 不唤醒 CPU；比较工作线程和主线程的进展，区分休眠、进程停顿与主线程阻塞。
+    worker.scheduleWithFixedDelay({
+      if (instance !== this) return@scheduleWithFixedDelay
+      val nowElapsed = SystemClock.elapsedRealtime()
+      val nowUptime = SystemClock.uptimeMillis()
+      val gap = nowElapsed - lastElapsed
+      val sleep = gap - (nowUptime - lastUptime)
+      lastElapsed = nowElapsed
+      lastUptime = nowUptime
+      NotifyDiagnostics.record(this,
+        "pomodoro-live-health worker_gap_ms=$gap sleep_gap_ms=$sleep main_ack_age_ms=${nowElapsed - lastMainHealthAt} ${NotifyDiagnostics.runtimeState(this)}")
+      main.post { lastMainHealthAt = SystemClock.elapsedRealtime() }
+    }, 60L, 60L, TimeUnit.SECONDS)
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val action = intent?.action ?: return START_NOT_STICKY
+    NotifyDiagnostics.record(this, "pomodoro-live-command action=$action start_id=$startId")
     when (action) {
       ACTION_SYNC -> {
         val raw = intent.getStringExtra(EXTRA_SNAPSHOT)
@@ -138,10 +163,9 @@ class PomodoroLiveService : Service() {
     notifyChanged: Boolean = true,
     onComplete: () -> Unit = {},
   ) {
-    val wakeLock = getSystemService(PowerManager::class.java)
-      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:pomodoro-settle")
-    // AlarmReceiver 返回后仍需完成 SQLite 结算和横幅刷新，不长期阻止设备休眠。
-    wakeLock.acquire(10_000L)
+    val queuedAt = SystemClock.elapsedRealtime()
+    NotifyDiagnostics.record(this, "pomodoro-live-action-queued action=$nativeAction")
+    val wakeLock = acquireSettleWakeLock()
     val finish = {
       try {
         onComplete()
@@ -152,20 +176,30 @@ class PomodoroLiveService : Service() {
     try {
       worker.execute {
         try {
+          NotifyDiagnostics.record(this,
+            "pomodoro-live-action-start action=$nativeAction queue_ms=${SystemClock.elapsedRealtime() - queuedAt}")
+          // sync 也会在 Rust 里结算阶段，先投递到期提醒，避免重排把旧阶段的提醒清掉。
+          if (nativeAction == "sync" || nativeAction == "settle_due") deliverDueReminders()
+          val nativeStartedAt = SystemClock.elapsedRealtime()
           val response = PomodoroLiveBridge.dispatch(nativeAction)
           NotifyDiagnostics.record(
             this,
-            "pomodoro-live-action action=$nativeAction ok=${response?.ok} active=${response?.live != null} alarms=${response?.alarms?.size ?: 0}",
+            "pomodoro-live-action action=$nativeAction ok=${response?.ok} active=${response?.live != null} alarms=${response?.alarms?.size ?: 0} native_ms=${SystemClock.elapsedRealtime() - nativeStartedAt} error=${response?.error?.substringBefore(':') ?: if (response == null) "no-response" else "none"}",
             if (response?.ok != true) "warn" else "info",
           )
-          if (response != null) {
-            val ui = ReminderStore.loadPomodoroLiveUi(this)
-            ReminderStore.replacePomodoroAlarms(this, response.alarms, ui)
+          if (response?.ok != true) {
+            finish()
+            return@execute
           }
+          val ui = ReminderStore.loadPomodoroLiveUi(this)
+          ReminderStore.replacePomodoroAlarms(this, response.alarms, ui)
+          val renderQueuedAt = SystemClock.elapsedRealtime()
           main.post {
             try {
               if (instance === this) {
-                val live = response?.live
+                NotifyDiagnostics.record(this,
+                  "pomodoro-live-render-start action=$nativeAction queue_ms=${SystemClock.elapsedRealtime() - renderQueuedAt}")
+                val live = response.live
                 if (live == null) stopForegroundAndSelf() else render(live)
                 if (notifyChanged) LocalNotifyPlugin.notifyPomodoroChanged()
               }
@@ -194,7 +228,26 @@ class PomodoroLiveService : Service() {
     } else {
       startForeground(NOTIFICATION_ID, notification)
     }
+    NotifyDiagnostics.record(this,
+      "pomodoro-live-rendered session=${snapshot.sessionId} status=${snapshot.status} phase=${snapshot.phase} target_at=${snapshot.targetAt} remain_ms=${snapshot.remainMs}")
     scheduleExpiryGuard(snapshot)
+  }
+
+  private fun acquireSettleWakeLock(): PowerManager.WakeLock =
+    getSystemService(PowerManager::class.java)
+      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:pomodoro-settle")
+      .apply { acquire(10_000L) }
+
+  private fun deliverDueReminders(): Int {
+    val overdue = ReminderStore.takeDuePomodoroEntries(this, System.currentTimeMillis())
+    val plugin = LocalNotifyPlugin.instance
+    for (entry in overdue) {
+      val inApp = plugin != null && plugin.deliverInForeground(entry)
+      if (!inApp) ReminderStore.show(this, entry)
+    }
+    if (overdue.isNotEmpty()) NotifyDiagnostics.record(this,
+      "pomodoro-live-overdue entries=${overdue.size} foreground=${plugin?.isInForeground() == true}")
+    return overdue.size
   }
 
   private fun freezeExpiredCountdown() {
@@ -210,22 +263,38 @@ class PomodoroLiveService : Service() {
     expiryGuard = null
     if (!snapshot.isRunning || !snapshot.isCountdown) return
     val targetAt = snapshot.targetAt ?: return
+    val scheduledElapsed = SystemClock.elapsedRealtime()
+    val scheduledUptime = SystemClock.uptimeMillis()
     val delayMs = (targetAt - System.currentTimeMillis()).coerceAtLeast(0L)
+    NotifyDiagnostics.record(this, "pomodoro-live-expiry-scheduled at=$targetAt in_ms=$delayMs")
     val guard = Runnable {
+      val elapsed = SystemClock.elapsedRealtime() - scheduledElapsed
+      val awake = SystemClock.uptimeMillis() - scheduledUptime
+      NotifyDiagnostics.record(this,
+        "pomodoro-live-expiry-enter at=$targetAt delay_ms=${System.currentTimeMillis() - targetAt} since_schedule_ms=$elapsed sleep_since_schedule_ms=${elapsed - awake} ${NotifyDiagnostics.runtimeState(this)}")
       freezeExpiredCountdown()
-      worker.execute {
-        val now = System.currentTimeMillis()
-        val overdue = ReminderStore.takeDuePomodoroEntries(this, now)
-        val plugin = LocalNotifyPlugin.instance
-        for (entry in overdue) {
-          val inApp = plugin != null && plugin.deliverInForeground(entry)
-          if (!inApp) ReminderStore.show(this, entry)
+      val wakeLock = acquireSettleWakeLock()
+      val queuedAt = SystemClock.elapsedRealtime()
+      try {
+        worker.execute {
+          try {
+            val count = deliverDueReminders()
+            val foreground = LocalNotifyPlugin.instance?.isInForeground() == true
+            NotifyDiagnostics.record(this,
+              "pomodoro-live-expiry at=$targetAt delay_ms=${System.currentTimeMillis() - targetAt} queue_ms=${SystemClock.elapsedRealtime() - queuedAt} entries=$count foreground=$foreground")
+            // 前台页面还负责提示音和完成态，后台不依赖 WebView 结算。
+            if (!foreground) dispatchNative("settle_due")
+          } catch (error: Exception) {
+            NotifyDiagnostics.record(this,
+              "pomodoro-live-expiry-failed at=$targetAt error=${error.javaClass.simpleName}", "warn")
+          } finally {
+            if (wakeLock.isHeld) wakeLock.release()
+          }
         }
-        NotifyDiagnostics.record(this, "pomodoro-live-expiry at=$targetAt delay_ms=${now - targetAt} entries=${overdue.size} foreground=${plugin?.isInForeground() == true}")
-        // 前台由前端控制器自行收尾，后台不依赖 WebView 结算。
-        if (plugin == null || !plugin.isInForeground()) {
-          dispatchNative("settle_due")
-        }
+      } catch (error: Exception) {
+        if (wakeLock.isHeld) wakeLock.release()
+        NotifyDiagnostics.record(this,
+          "pomodoro-live-expiry-dispatch-failed at=$targetAt error=${error.javaClass.simpleName}", "warn")
       }
     }
     expiryGuard = guard
@@ -384,6 +453,7 @@ class PomodoroLiveService : Service() {
   }
 
   private fun stopForegroundAndSelf() {
+    NotifyDiagnostics.record(this, "pomodoro-live-stop session=${current?.sessionId}")
     expiryGuard?.let { main.removeCallbacks(it) }
     expiryGuard = null
     current = null
@@ -393,11 +463,17 @@ class PomodoroLiveService : Service() {
   }
 
   override fun onDestroy() {
+    NotifyDiagnostics.record(this, "pomodoro-live-destroyed session=${current?.sessionId}")
     expiryGuard?.let { main.removeCallbacks(it) }
     expiryGuard = null
     if (instance === this) instance = null
     worker.shutdown()
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     super.onDestroy()
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    NotifyDiagnostics.record(this, "pomodoro-live-task-removed ${NotifyDiagnostics.runtimeState(this)}")
+    super.onTaskRemoved(rootIntent)
   }
 }

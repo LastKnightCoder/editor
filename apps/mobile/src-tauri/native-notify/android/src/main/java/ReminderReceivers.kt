@@ -3,15 +3,26 @@ package app.tauri.local_notify
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.core.app.NotificationManagerCompat
 
 /** 闹钟到点：前台且开启应用内横幅时交给前端展示，否则发系统通知 */
 class ReminderAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    val receivedElapsed = SystemClock.elapsedRealtime()
     val key = intent.getStringExtra(ReminderStore.EXTRA_KEY) ?: return
+    val at = if (intent.hasExtra(ReminderStore.EXTRA_AT)) intent.getLongExtra(ReminderStore.EXTRA_AT, 0L) else null
+    val elapsedSinceArm = if (intent.hasExtra(ReminderStore.EXTRA_ARMED_ELAPSED)) {
+      receivedElapsed - intent.getLongExtra(ReminderStore.EXTRA_ARMED_ELAPSED, 0L)
+    } else null
+    val awakeSinceArm = if (intent.hasExtra(ReminderStore.EXTRA_ARMED_UPTIME)) {
+      SystemClock.uptimeMillis() - intent.getLongExtra(ReminderStore.EXTRA_ARMED_UPTIME, 0L)
+    } else null
+    NotifyDiagnostics.record(context,
+      "alarm-receive-enter key=$key at=$at delay_ms=${at?.let { System.currentTimeMillis() - it }} since_arm_ms=$elapsedSinceArm sleep_since_arm_ms=${if (elapsedSinceArm != null && awakeSinceArm != null) elapsedSinceArm - awakeSinceArm else null}")
     val entry = ReminderStore.takeEntry(context, key)
     NotifyDiagnostics.record(context,
-      "alarm-received key=$key found=${entry != null} at=${entry?.at} delay_ms=${entry?.let { System.currentTimeMillis() - it.at }}")
+      "alarm-received key=$key found=${entry != null} at=${entry?.at ?: at} take_ms=${SystemClock.elapsedRealtime() - receivedElapsed} ${NotifyDiagnostics.runtimeState(context)}")
     if (entry == null) return
     val plugin = LocalNotifyPlugin.instance
     val inApp = plugin != null && plugin.deliverInForeground(entry)

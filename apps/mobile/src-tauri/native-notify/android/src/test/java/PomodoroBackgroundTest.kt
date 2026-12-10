@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Looper
 import android.os.PowerManager
 import android.webkit.WebView
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 import androidx.activity.ComponentActivity
 import app.tauri.plugin.Invoke
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -152,6 +154,69 @@ class PomodoroBackgroundTest {
   }
 
   @Test
+  fun `到期排期被兜底取走后迟到广播仍保留原定时间供排障`() {
+    val entry = reminder(System.currentTimeMillis())
+    ReminderStore.save(context, mapOf(entry.key to entry))
+    ReminderStore.arm(context, entry)
+    val manager = context.getSystemService(AlarmManager::class.java)
+    val pending = shadowOf(manager).scheduledAlarms.single().operation
+    ReminderStore.takeDuePomodoroEntries(context, entry.at)
+    val intent = shadowOf(pending).savedIntent
+    assertEquals(entry.at, intent.getLongExtra(ReminderStore.EXTRA_AT, -1L))
+
+    NotifyDiagnostics.take(context)
+    ReminderAlarmReceiver().onReceive(context, intent)
+    val diagnostics = NotifyDiagnostics.take(context)
+    val messages = (0 until diagnostics.length()).map { diagnostics.getJSONObject(it).getString("message") }
+    assertTrue(messages.any { it.startsWith("alarm-receive-enter ") && it.contains("at=${entry.at} ") })
+    assertTrue(messages.any { it.startsWith("alarm-received ") && it.contains("found=false ") })
+    assertTrue(context.getSystemService(NotificationManager::class.java).activeNotifications.isEmpty())
+  }
+
+  @Test
+  fun `同步阶段前先投递旧阶段到期提醒且迟到闹钟不重复通知`() {
+    // 恢复时的新阶段快照可能先于旧阶段的到期回调到达，不能直接重排丢掉旧提醒。
+    val due = reminder(System.currentTimeMillis() - 120_000L)
+    ReminderStore.save(context, mapOf(due.key to due))
+    val controller = Robolectric.buildService(PomodoroLiveService::class.java).create()
+    val service = controller.get()
+    try {
+      syncService(service)
+      awaitWorker(service)
+      val manager = context.getSystemService(NotificationManager::class.java)
+      assertTrue(manager.activeNotifications.any { it.id == ReminderStore.notificationId(due.key) })
+      assertTrue(ReminderStore.entries(context).isEmpty())
+
+      manager.cancel(ReminderStore.notificationId(due.key))
+      ReminderAlarmReceiver().onReceive(context, Intent().putExtra(ReminderStore.EXTRA_KEY, due.key))
+      assertFalse(manager.activeNotifications.any { it.id == ReminderStore.notificationId(due.key) })
+    } finally {
+      controller.destroy()
+    }
+  }
+
+  @Test
+  fun `原生桥暂时不可用时保留计时横幅和未到期闹钟`() {
+    val future = reminder(System.currentTimeMillis() + 600_000L)
+    ReminderStore.save(context, mapOf(future.key to future))
+    ReminderStore.arm(context, future)
+    val controller = Robolectric.buildService(PomodoroLiveService::class.java).create()
+    val service = controller.get()
+    try {
+      // JVM 环境没有 Rust 动态库，走真实的原生桥不可用分支。
+      syncService(service)
+      awaitWorker(service)
+      shadowOf(Looper.getMainLooper()).idle()
+      val manager = context.getSystemService(NotificationManager::class.java)
+      assertTrue(manager.activeNotifications.any { it.notification.flags and android.app.Notification.FLAG_FOREGROUND_SERVICE != 0 })
+      assertEquals(setOf(future.key), ReminderStore.entries(context).keys)
+      assertEquals(future.at, context.getSystemService(AlarmManager::class.java).nextAlarmClock.triggerTime)
+    } finally {
+      controller.destroy()
+    }
+  }
+
+  @Test
   fun `过期倒计时快照停在零而暂停和等待状态保持各自时长`() {
     val now = System.currentTimeMillis()
     val snapshot = PomodoroLiveSnapshot.fromJson(JSONObject()
@@ -175,6 +240,26 @@ class PomodoroBackgroundTest {
     val countup = snapshot.copy(mode = "countup", remainMs = null, targetAt = now)
     assertEquals(900_000L, countup.clockMs(now + 900_000L))
     assertTrue(countup.usesChronometer(now + 900_000L))
+  }
+
+  private fun syncService(service: PomodoroLiveService) {
+    val snapshot = JSONObject()
+      .put("sessionId", 17L)
+      .put("owner", "pomodoro:17")
+      .put("status", "running")
+      .put("mode", "countdown")
+      .put("phase", "focus")
+      .put("remainMs", 600_000L)
+      .put("targetAt", System.currentTimeMillis() + 600_000L)
+    service.onStartCommand(Intent(context, PomodoroLiveService::class.java)
+      .setAction("app.tauri.local_notify.POMO_SYNC")
+      .putExtra("snapshot", snapshot.toString()), 0, 1)
+  }
+
+  private fun awaitWorker(service: PomodoroLiveService) {
+    val field = PomodoroLiveService::class.java.getDeclaredField("worker").apply { isAccessible = true }
+    val worker = field.get(service) as ExecutorService
+    worker.submit {}.get(10, TimeUnit.SECONDS)
   }
 
   private fun reminder(at: Long) = ReminderEntry(

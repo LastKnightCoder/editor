@@ -73,6 +73,8 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity), Defa
 
   override fun load(webView: WebView) {
     instance = this
+    NotifyDiagnostics.record(activity,
+      "notify-load manufacturer=${Build.MANUFACTURER} model=${Build.MODEL} sdk=${Build.VERSION.SDK_INT} android=${Build.VERSION.RELEASE} ${NotifyDiagnostics.runtimeState(activity)}")
     // 直接观察 Activity，避免依赖 Tauri 对插件生命周期的转发。
     (activity as LifecycleOwner).lifecycle.addObserver(this)
     ReminderStore.ensureChannels(activity)
@@ -85,11 +87,13 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity), Defa
 
   override fun onResume(owner: LifecycleOwner) {
     foreground = true
+    NotifyDiagnostics.record(activity, "lifecycle-enter foreground=true ${NotifyDiagnostics.runtimeState(activity)}")
     NotifyDiagnostics.record(activity, "lifecycle foreground=true pending=${ReminderStore.entries(activity).size}")
   }
 
   override fun onPause(owner: LifecycleOwner) {
     foreground = false
+    NotifyDiagnostics.record(activity, "lifecycle-enter foreground=false ${NotifyDiagnostics.runtimeState(activity)}")
     NotifyDiagnostics.record(activity, "lifecycle foreground=false pending=${ReminderStore.entries(activity).size}")
   }
 
