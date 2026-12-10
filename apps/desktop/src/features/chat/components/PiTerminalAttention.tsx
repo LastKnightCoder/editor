@@ -33,7 +33,7 @@ export function PiTerminalAttention() {
       trigger={
         <button
           type="button"
-          className="bg-warn-soft text-warn text-tau-meta flex h-[30px] items-center gap-[7px] rounded-full pr-[11px] pl-[9px] font-medium"
+          className="app-region-no-drag bg-warn-soft text-warn text-tau-meta flex h-[30px] items-center gap-[7px] rounded-full pr-[11px] pl-[9px] font-medium"
         >
           <MessageCircleQuestion size={15} strokeWidth={1.75} />
           {t("terminal.attention")}

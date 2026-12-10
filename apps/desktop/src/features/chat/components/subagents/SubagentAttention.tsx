@@ -17,9 +17,11 @@ export function SubagentAttention({ showRunning }: { showRunning: boolean }) {
   const [open, setOpen] = useState(false);
   const pending = items.filter(item => needsUser(item.status) && item.interactions);
   const running = items.filter(item => item.status === "running").length;
+  const showRunningCount = showRunning && running > 0;
+  if (!showRunningCount && pending.length === 0) return null;
   return (
-    <div className="flex items-center gap-1.5">
-      {showRunning && running > 0 && (
+    <div className="app-region-no-drag flex items-center gap-1.5">
+      {showRunningCount && (
         <span className="text-tau-meta text-ink-2 flex h-[30px] items-center gap-[7px] px-2.5">
           <Spinner className="size-3 border-[1.5px]" />
           <span className="tabular-nums">{running}</span> 个子任务进行中
