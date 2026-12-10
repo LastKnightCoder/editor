@@ -11,5 +11,6 @@
   "alternative.remove": "Remove alternative answer {index}",
   "alternative.add": "+ Add alternative answer",
   "cancel": "Cancel",
-  "save": "Save"
+  "save": "Save",
+  "group.label": "Group (blanks in the same group are tested together)"
 }

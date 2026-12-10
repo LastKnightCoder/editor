@@ -37,6 +37,12 @@ export const HOST_TOOL_GROUPS = [
     ],
   },
   {
+    id: "host:flashcards",
+    name: "闪卡与复习诊断",
+    description: "查询卡组与薄弱点诊断、准备专项练习入口，或在确认后管理闪卡",
+    tools: ["flashcard_query", "flashcard_prepare_practice", "flashcard_manage"],
+  },
+  {
     id: "host:images",
     name: "图片生成",
     description: "用「图片生成」里选用的插件生成或编辑图片",

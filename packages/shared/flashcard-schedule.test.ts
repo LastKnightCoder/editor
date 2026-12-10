@@ -1,3 +1,4 @@
+import { normalizeDeckScheduleOverride, normalizeScheduleConfig } from "./flashcard-schedule";
 import { describe, expect, it } from "vitest";
 import scheduleFixture from "./flashcard-schedule.fixture.json";
 import {
@@ -379,4 +380,15 @@ describe("每日限额与卡组覆写预算规划", () => {
     expect(plan.remainingNewPool).toBe(2);
     expect(plan.queueIds).not.toContain(7);
   });
+});
+
+it("normalizes schedule fields (burySiblings & TTS) with backward-compatible defaults", () => {
+  const legacy = normalizeScheduleConfig({ dailyNewLimit: 15 });
+  expect(legacy.burySiblings).toBe(true);
+  expect(legacy.ttsAutoPlayFront).toBe(false);
+  expect(legacy.ttsRate).toBe(1);
+
+  const override = normalizeDeckScheduleOverride({ burySiblings: false, ttsRate: 2.5 });
+  expect(override).toEqual({ burySiblings: false, ttsRate: 1.6 });
+  expect(DEFAULT_FLASHCARD_SCHEDULE.burySiblings).toBe(true);
 });

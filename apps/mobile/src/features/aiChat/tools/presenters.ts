@@ -13,10 +13,12 @@ import {
   Database,
   FileText,
   Image,
+  Layers,
   ListTodo,
   MessageCircleQuestion,
   Plug,
   Search,
+  Sparkles,
   SquarePen,
   Trash2,
   type LucideIcon,
@@ -213,6 +215,66 @@ const SPECS: Record<string, ToolSpec> = {
       confirm: (_input, context) => context.t("confirm.deleteEvent"),
       doneKey: "done.deleteEvent",
       danger: true,
+    },
+  },
+  flashcard_query: {
+    icon: Layers,
+    labelKey: "tool.flashcard_query",
+    subject: (input, _output, context) => {
+      const scope = str(input.scope);
+      if (scope === "diagnosis") return context.t("flashcard.scopeDiagnosis");
+      if (scope === "decks") return context.t("flashcard.scopeDecks");
+      return str(input.search)?.trim() || str(input.tag)?.trim() || undefined;
+    },
+    meta: (output, _input, context) => {
+      const diag = output.diagnosis as Data | undefined;
+      if (diag && typeof diag === "object") {
+        const ret = diag.retention as
+          | {
+              "30d"?: { total?: { rate?: number | null } };
+              all?: { total?: { rate?: number | null } };
+            }
+          | undefined;
+        const rawRate = ret?.["30d"]?.total?.rate ?? ret?.all?.total?.rate;
+        const pct = typeof rawRate === "number" ? `${Math.round(rawRate)}%` : "—";
+        const leeches = Array.isArray(diag.leeches) ? diag.leeches.length : 0;
+        return context.t("flashcard.diagnosisMeta", { retention: pct, leeches });
+      }
+      if (Array.isArray(output.decks)) {
+        return countOr(output.decks.length, "count.decks", "count.none", context);
+      }
+      if (Array.isArray(output.cards)) {
+        return countOr(output.cards.length, "count.cards", "count.none", context);
+      }
+      return undefined;
+    },
+  },
+  flashcard_prepare_practice: {
+    icon: Sparkles,
+    labelKey: "tool.flashcard_prepare_practice",
+    subject: titleOf,
+    meta: (output, _input, context) => countOr(output.count, "count.cards", "count.none", context),
+  },
+  flashcard_manage: {
+    icon: Layers,
+    labelKey: "tool.flashcard_manage",
+    subject: (input, output) => str(output?.deckName) ?? str(input.name)?.trim() ?? undefined,
+    write: {
+      confirm: (input, context) => {
+        const action = str(input.action);
+        if (action === "create_cards") return context.t("confirm.flashcardCreateCards");
+        if (action === "update_card") return context.t("confirm.flashcardUpdateCard");
+        if (action === "set_suspended")
+          return context.t(
+            input.suspended === false
+              ? "confirm.flashcardResumeCard"
+              : "confirm.flashcardSuspendCard"
+          );
+        if (action === "delete_card") return context.t("confirm.flashcardDeleteCard");
+        if (action === "create_deck") return context.t("confirm.flashcardCreateDeck");
+        return context.t("confirm.flashcardManage");
+      },
+      doneKey: "done.flashcardManage",
     },
   },
 };

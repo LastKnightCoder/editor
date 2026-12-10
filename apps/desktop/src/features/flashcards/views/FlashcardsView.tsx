@@ -31,7 +31,12 @@ import {
 import type { Flashcard, FlashcardDeck, FlashcardDifficulty, FlashcardType } from "@/types";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, FadeScroll, IconButton, Loading, toast } from "@tau/ui";
-import { BarChart3, FolderPlus, Plus, SlidersHorizontal } from "lucide-react";
+import { BarChart3, FolderPlus, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
+import { sendToChat } from "@/features/chat/chatSend";
+import {
+  consumeFlashcardPractice,
+  usePendingFlashcardPractice,
+} from "@/services/flashcard-practice-bridge";
 import { MotionConfig } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BatchTagsDialog } from "../components/BatchTagsDialog";
@@ -269,6 +274,30 @@ export function FlashcardsView() {
     navigator.push("review", {});
   }, [params.deckId, params.cardId, derived, navigator]);
 
+  const pendingPractice = usePendingFlashcardPractice();
+  useEffect(() => {
+    if (!pendingPractice || !derived) return;
+    consumeFlashcardPractice(pendingPractice.id);
+    void launchHydratedReview(pendingPractice.cardIds, {
+      scopeId: pendingPractice.deckId ?? null,
+      mode: "practice",
+      title: pendingPractice.title,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 消费外部专项练习请求并立即进入练习队列
+  }, [pendingPractice, derived !== null]);
+
+  const openAiWeaknessDiagnosis = (targetDeck: FlashcardDeck | null) => {
+    const scopeText = targetDeck
+      ? flashcardsTranslator.t("diagnosis.promptDeck", {
+          deck: targetDeck.name,
+          deckId: targetDeck.id,
+        })
+      : flashcardsTranslator.t("diagnosis.promptGlobal");
+    void sendToChat({
+      content: [{ type: "text", text: scopeText }],
+    });
+  };
+
   /* 选中的卡组被删除后回到总览 */
   useEffect(() => {
     if (snapshot && deckId != null && !snapshot.decks.some(d => d.id === deckId)) setDeckId(null);
@@ -326,7 +355,10 @@ export function FlashcardsView() {
       },
       async undoReview(payload: Parameters<typeof mutations.undoReview>[0]) {
         const restored = await mutations.undoReview(payload);
-        syncReviewCards([restored]);
+        const siblings = payload.buriedSiblings?.length
+          ? await mutations.getCardsByIds(payload.buriedSiblings.map(item => item.cardId))
+          : [];
+        syncReviewCards([restored, ...siblings]);
         return restored;
       },
       async buryCard(cardId: number, buriedUntil: number | null) {
@@ -834,6 +866,15 @@ export function FlashcardsView() {
                 })}
               </span>
               <Button
+                variant="ghost"
+                size="sm"
+                icon={Sparkles}
+                className="shrink-0 whitespace-nowrap"
+                onClick={() => openAiWeaknessDiagnosis(deck)}
+              >
+                {flashcardsTranslator.t("diagnosis.button")}
+              </Button>
+              <Button
                 variant={statsOpen ? "soft" : "ghost"}
                 size="sm"
                 icon={BarChart3}
@@ -1006,6 +1047,10 @@ export function FlashcardsView() {
                       setStatsOpen(false);
                       setCustomStudy({ deckId: deck.id, preset: "leech" });
                     }}
+                    onAiDiagnose={() => {
+                      setStatsOpen(false);
+                      openAiWeaknessDiagnosis(deck);
+                    }}
                   />
                 ) : (
                   <OverviewSide
@@ -1022,6 +1067,10 @@ export function FlashcardsView() {
                     onDrillLeeches={() => {
                       setStatsOpen(false);
                       setCustomStudy({ deckId: null, preset: "leech" });
+                    }}
+                    onAiDiagnose={() => {
+                      setStatsOpen(false);
+                      openAiWeaknessDiagnosis(null);
                     }}
                   />
                 )}

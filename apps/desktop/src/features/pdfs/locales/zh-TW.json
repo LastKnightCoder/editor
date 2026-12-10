@@ -547,5 +547,7 @@
   "reader.editTags": "編輯標籤",
   "reader.addTags": "補標籤",
   "reader.autoReading": "已標為在讀",
-  "reader.autoDone": "讀到最後一頁，已標為已讀"
+  "reader.autoDone": "讀到最後一頁，已標為已讀",
+  "card.flashcard": "劃詞製卡",
+  "card.flashcardFailed": "劃詞製卡失敗"
 }

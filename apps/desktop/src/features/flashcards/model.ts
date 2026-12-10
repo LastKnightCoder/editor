@@ -224,7 +224,10 @@ export function resumedStatus(card: Flashcard): FlashcardStatus {
 
 /* ---------- 作答 ---------- */
 
-export function blanksOf(content: Descendant[]): FlashcardBlankElement[] {
+export function blanksOf(
+  content: Descendant[],
+  activeGroup?: number | null
+): FlashcardBlankElement[] {
   const out: FlashcardBlankElement[] = [];
   const walk = (node: unknown) => {
     const el = node as { type?: string; children?: unknown[] };
@@ -232,6 +235,10 @@ export function blanksOf(content: Descendant[]): FlashcardBlankElement[] {
     el.children?.forEach(walk);
   };
   content.forEach(walk);
+  if (typeof activeGroup === "number") {
+    const filtered = out.filter(b => (b.group ?? 1) === activeGroup);
+    if (filtered.length > 0) return filtered;
+  }
   return out;
 }
 
@@ -274,7 +281,7 @@ export function judgeAnswer(
       return answer.bool === (card.data.booleanAnswer ?? true);
     case "cloze":
       if (options?.clozeMode === "reveal") return null;
-      return blanksOf(card.prompt).every(b =>
+      return blanksOf(card.prompt, card.data.clozeGroup).every(b =>
         blankCorrect(b, answer.cloze?.[b.blankId] ?? "", options?.fuzzyCloze ?? true)
       );
     default:

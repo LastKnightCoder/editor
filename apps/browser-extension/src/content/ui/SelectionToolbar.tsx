@@ -1,8 +1,10 @@
 import { useActionsI18n } from "../actions.i18n";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  Check,
   ChevronDown,
   Copy,
+  GraduationCap,
   Languages,
   Layers,
   List,
@@ -15,6 +17,7 @@ import {
 import {
   COMPANION_METHODS,
   HIGHLIGHT_COLORS,
+  type CompanionFlashcardDeck,
   type HighlightColor,
 } from "@tau/shared/browser-companion";
 import { cn } from "@tau/ui";
@@ -22,6 +25,8 @@ import { hostSupportsMethod } from "../../shared/compat";
 import { HIGHLIGHT_HEX } from "../page/highlights";
 import { useCompanion } from "../state/store";
 import { useController, useEscLayer } from "./context";
+
+type FlashcardQuickMode = "cloze" | "qa" | "reversible";
 
 export function Swatch({
   color,
@@ -52,7 +57,7 @@ const TOOLBAR_GAP = 8;
 
 /**
  * 选区工具条：只属于「选中」这个意图——选中文字或点中已有标注才出现，悬停正文什么都不出。
- * 新选区：五色高亮、批注、问 AI、摘录、复制；已有标注：换色、批注、问 AI、删除。
+ * 新选区：五色高亮、批注、问 AI、摘录、制闪卡、复制；已有标注：换色、批注、问 AI、转卡片、制闪卡、删除。
  */
 export function SelectionToolbar() {
   const { t } = useActionsI18n();
@@ -62,16 +67,66 @@ export function SelectionToolbar() {
   const status = useCompanion(state => state.status);
   const canToCard =
     status.state !== "ready" || hostSupportsMethod(status, COMPANION_METHODS.annotationsToCard);
+  const canToFlashcard =
+    status.state !== "ready" || hostSupportsMethod(status, COMPANION_METHODS.flashcardsCreate);
   const shortcuts = useCompanion(state => state.readingPrefs.selectionShortcuts);
   const ref = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState(false);
+  const [flashcardMenu, setFlashcardMenu] = useState(false);
+  const [fcMode, setFcMode] = useState<FlashcardQuickMode>("cloze");
+  const [fcDecks, setFcDecks] = useState<CompanionFlashcardDeck[]>([]);
+  const [fcDecksLoading, setFcDecksLoading] = useState(false);
+  const [fcDeckId, setFcDeckId] = useState<number | undefined>(() =>
+    typeof controller.getLastFlashcardDeckId === "function"
+      ? (controller.getLastFlashcardDeckId() ?? undefined)
+      : undefined
+  );
+  const [fcAnswer, setFcAnswer] = useState("");
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
 
-  useEscLayer(Boolean(selection), () => (menu ? setMenu(false) : controller.clearSelection()));
+  useEscLayer(Boolean(selection), () => {
+    if (flashcardMenu) return setFlashcardMenu(false);
+    if (menu) return setMenu(false);
+    return controller.clearSelection();
+  });
 
   useLayoutEffect(() => {
     setMenu(false);
+    setFlashcardMenu(false);
+    setFcAnswer("");
   }, [selection?.annotationId, selection?.text]);
+
+  useEffect(() => {
+    if (!flashcardMenu) return;
+    let cancelled = false;
+    setFcDecksLoading(true);
+    const loadDecks =
+      typeof controller.listFlashcardDecks === "function"
+        ? controller.listFlashcardDecks()
+        : Promise.resolve([]);
+    void loadDecks
+      .then(list => {
+        if (cancelled) return;
+        setFcDecks(list);
+        if (list.length > 0) {
+          const remembered =
+            typeof controller.getLastFlashcardDeckId === "function"
+              ? controller.getLastFlashcardDeckId()
+              : null;
+          setFcDeckId(prev => {
+            if (prev && list.some(d => d.id === prev)) return prev;
+            if (remembered && list.some(d => d.id === remembered)) return remembered;
+            return list[0].id;
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFcDecksLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [flashcardMenu, controller]);
 
   useLayoutEffect(() => {
     if (!selection || !ref.current) return setPosition(null);
@@ -90,6 +145,137 @@ export function SelectionToolbar() {
   const current = selection.annotationId
     ? annotations.find(item => item.id === selection.annotationId)
     : undefined;
+
+  const submitFlashcard = () => {
+    const annId = selection.annotationId;
+    const text = selection.text;
+    const answer =
+      fcMode === "cloze" ? undefined : fcAnswer.trim() || current?.note?.trim() || undefined;
+    const targetDeckId = fcDeckId;
+    const mode = fcMode;
+    setFlashcardMenu(false);
+    if (annId) {
+      void controller.annotationToFlashcard(annId, { deckId: targetDeckId, mode, answer });
+    } else {
+      void controller.selectionToFlashcard({ text, deckId: targetDeckId, mode, answer });
+    }
+    controller.clearSelection();
+  };
+
+  const renderFlashcardTrigger = () =>
+    canToFlashcard ? (
+      <div className="relative">
+        <ToolButton
+          icon={GraduationCap}
+          tooltip={t("flashcard.create")}
+          onClick={() => {
+            setMenu(false);
+            setFlashcardMenu(open => {
+              const next = !open;
+              if (next && current?.note && !fcAnswer) setFcAnswer(current.note);
+              return next;
+            });
+          }}
+        >
+          {t("flashcard.create")}
+          <ChevronDown size={13} strokeWidth={1.8} className="text-ink-3 -ml-0.5" />
+        </ToolButton>
+        {flashcardMenu && (
+          <div
+            role="dialog"
+            aria-label={t("flashcard.create")}
+            onMouseDown={event => event.stopPropagation()}
+            className="bg-surface shadow-float border-line-1 rounded-tau-md absolute top-[38px] right-0 z-20 flex w-[248px] flex-col gap-2 border p-2.5 text-[12px]"
+          >
+            <div className="bg-hover grid grid-cols-3 gap-0.5 rounded-[7px] p-0.5">
+              {(
+                [
+                  ["cloze", t("flashcard.modeCloze")],
+                  ["qa", t("flashcard.modeQa")],
+                  ["reversible", t("flashcard.modeReversible")],
+                ] as const
+              ).map(([modeKey, label]) => (
+                <button
+                  key={modeKey}
+                  type="button"
+                  onClick={() => setFcMode(modeKey)}
+                  className={cn(
+                    "h-6 rounded-[5px] px-1.5 text-[11.5px] font-medium transition-colors",
+                    fcMode === modeKey
+                      ? "bg-surface text-ink-1 shadow-xs"
+                      : "text-ink-3 hover:text-ink-1"
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {fcMode !== "cloze" && (
+              <input
+                type="text"
+                value={fcAnswer}
+                onChange={event => setFcAnswer(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    submitFlashcard();
+                  }
+                }}
+                placeholder={t("flashcard.answerPlaceholder")}
+                className="border-line-1 bg-surface text-ink-1 placeholder:text-ink-4 focus:border-accent h-7 w-full rounded-[6px] border px-2 text-[12px] outline-none"
+              />
+            )}
+
+            <div className="flex flex-col gap-1">
+              <div className="text-ink-3 px-1 text-[11px] font-medium">
+                {t("flashcard.selectDeck")}
+              </div>
+              <div className="max-h-[140px] overflow-y-auto rounded-[6px] border border-[var(--tau-line-2)] p-0.5">
+                {fcDecksLoading ? (
+                  <div className="text-ink-3 px-2 py-2 text-center text-[11.5px]">
+                    {t("flashcard.loadingDecks")}
+                  </div>
+                ) : fcDecks.length === 0 ? (
+                  <div className="text-ink-3 px-2 py-2 text-[11.5px]">
+                    {t("flashcard.defaultDeck")}
+                  </div>
+                ) : (
+                  fcDecks.map(deck => {
+                    const active = fcDeckId === deck.id;
+                    return (
+                      <button
+                        key={deck.id}
+                        type="button"
+                        onClick={() => setFcDeckId(deck.id)}
+                        className={cn(
+                          "flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1 text-left text-[11.5px] transition-colors",
+                          active
+                            ? "bg-selected text-accent-text font-medium"
+                            : "text-ink-2 hover:bg-hover hover:text-ink-1"
+                        )}
+                      >
+                        <span className="shrink-0">{deck.emoji || "🧠"}</span>
+                        <span className="min-w-0 flex-1 truncate">{deck.path || deck.name}</span>
+                        {active && <Check size={12} strokeWidth={2} className="shrink-0" />}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={submitFlashcard}
+              className="bg-accent text-on-accent h-7 w-full rounded-[7px] text-[12px] font-medium transition-opacity hover:opacity-95"
+            >
+              {t("flashcard.confirm")}
+            </button>
+          </div>
+        )}
+      </div>
+    ) : null;
 
   return (
     <div
@@ -127,7 +313,10 @@ export function SelectionToolbar() {
           accent
           tooltip={t("ask")}
           shortcut={shortcuts ? "A" : undefined}
-          onClick={() => setMenu(open => !open)}
+          onClick={() => {
+            setFlashcardMenu(false);
+            setMenu(open => !open);
+          }}
         >
           {t("ask")}
           <ChevronDown size={13} strokeWidth={1.8} className="text-ink-3 -ml-0.5" />
@@ -168,6 +357,7 @@ export function SelectionToolbar() {
               {t("annotations.toCard")}
             </ToolButton>
           )}
+          {renderFlashcardTrigger()}
           <Divider />
           <ToolButton
             icon={Trash2}
@@ -192,6 +382,7 @@ export function SelectionToolbar() {
           >
             {t("excerpt")}
           </ToolButton>
+          {renderFlashcardTrigger()}
           <Divider />
           <ToolButton icon={Copy} label={t("copy")} onClick={() => controller.copySelection()} />
         </>

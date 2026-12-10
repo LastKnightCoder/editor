@@ -60,6 +60,8 @@ export const COMPANION_METHODS = {
   annotationsList: "annotations.list",
   annotationsSync: "annotations.sync",
   annotationsToCard: "annotations.toCard",
+  flashcardsDecks: "flashcards.decks",
+  flashcardsCreate: "flashcards.create",
   noteSave: "note.save",
   noteOpen: "note.open",
   /** 某网页已保存的笔记卡片（跨端回显）与最近卡片标签建议 */
@@ -107,6 +109,8 @@ export const METHOD_SCOPES: Readonly<Record<string, CompanionScope>> = {
   [COMPANION_METHODS.annotationsList]: "annotations",
   [COMPANION_METHODS.annotationsSync]: "annotations",
   [COMPANION_METHODS.annotationsToCard]: "notes",
+  [COMPANION_METHODS.flashcardsDecks]: "notes",
+  [COMPANION_METHODS.flashcardsCreate]: "notes",
   [COMPANION_METHODS.libraryPages]: "annotations",
   [COMPANION_METHODS.librarySites]: "annotations",
   [COMPANION_METHODS.libraryFeed]: "annotations",
@@ -711,4 +715,30 @@ export interface NotebookBatchImportResult {
   title: string;
   importedCount: number;
   created: boolean;
+}
+
+// ———————— 伴读划词直制闪卡 ————————
+
+export interface CompanionFlashcardDeck {
+  id: number;
+  name: string;
+  path: string;
+  emoji: string;
+}
+
+export interface CompanionFlashcardCreateParams {
+  deckId?: number;
+  mode?: "cloze" | "qa" | "reversible";
+  text: string;
+  contextText?: string;
+  answer?: string;
+  url: string;
+  title: string;
+}
+
+export interface CompanionFlashcardCreateResult {
+  cardId: number;
+  deckId: number;
+  deckName: string;
+  createdCount?: number;
 }

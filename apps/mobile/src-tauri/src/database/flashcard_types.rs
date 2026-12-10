@@ -119,6 +119,14 @@ pub struct FlashcardScheduleConfig {
     pub leech_threshold: u32,
     #[serde(default = "default_leech_action")]
     pub leech_action: String,
+    #[serde(default = "default_bury_siblings")]
+    pub bury_siblings: bool,
+    #[serde(default)]
+    pub tts_auto_play_front: bool,
+    #[serde(default)]
+    pub tts_auto_play_back: bool,
+    #[serde(default = "default_tts_rate")]
+    pub tts_rate: f64,
 }
 
 fn default_leech_threshold() -> u32 {
@@ -127,6 +135,14 @@ fn default_leech_threshold() -> u32 {
 
 fn default_leech_action() -> String {
     "tag".into()
+}
+
+fn default_bury_siblings() -> bool {
+    true
+}
+
+fn default_tts_rate() -> f64 {
+    1.0
 }
 
 impl Default for FlashcardScheduleConfig {
@@ -144,6 +160,10 @@ impl Default for FlashcardScheduleConfig {
             learn_ahead_minutes: 20,
             leech_threshold: 8,
             leech_action: "tag".into(),
+            bury_siblings: true,
+            tts_auto_play_front: false,
+            tts_auto_play_back: false,
+            tts_rate: 1.0,
         }
     }
 }
@@ -175,11 +195,22 @@ pub struct FlashcardUndoPrevious {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct BuriedSiblingUndo {
+    pub card_id: i64,
+    pub previous_buried_until: Option<i64>,
+    #[serde(default)]
+    pub applied_buried_until: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct FlashcardUndoReviewPayload {
     pub card_id: i64,
     pub review_id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leech_auto_suspended: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buried_siblings: Option<Vec<BuriedSiblingUndo>>,
     pub previous: FlashcardUndoPrevious,
 }
 
@@ -192,6 +223,8 @@ pub struct FlashcardReviewResult {
     pub is_in_session_step: bool,
     pub leech_triggered: bool,
     pub leech_auto_suspended: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buried_sibling_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -448,6 +481,70 @@ pub struct RestoreRescheduledPayload {
 #[serde(rename_all = "camelCase")]
 pub struct RetentionStatsPayload {
     pub deck_ids: Option<Vec<i64>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListSiblingsPayload {
+    pub sibling_group_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosisPayload {
+    pub deck_id: Option<i64>,
+    pub window_days: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardDiagnosisLeechItem {
+    pub id: i64,
+    pub deck_id: i64,
+    pub deck_name: String,
+    #[serde(rename = "type")]
+    pub card_type: String,
+    pub prompt_preview: String,
+    pub lapses: u32,
+    pub review_count: i64,
+    pub stability: Option<f64>,
+    pub status: String,
+    pub tags: Vec<String>,
+    pub source_anchor: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardDiagnosisRecentWrongItem {
+    pub id: i64,
+    pub deck_id: i64,
+    pub deck_name: String,
+    pub prompt_preview: String,
+    pub wrong_count: i64,
+    pub lapses: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardDiagnosisWeakTag {
+    pub tag: String,
+    pub wrong_count: i64,
+    pub leech_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardDiagnosisReport {
+    pub scope_deck_id: Option<i64>,
+    pub scope_deck_name: Option<String>,
+    pub window_days: i64,
+    pub target_retention: f64,
+    pub retention: FlashcardRetentionStats,
+    pub leech_threshold: u32,
+    pub leeches: Vec<FlashcardDiagnosisLeechItem>,
+    pub recent_wrong_card_ids: Vec<i64>,
+    pub recent_wrong_cards: Vec<FlashcardDiagnosisRecentWrongItem>,
+    pub weak_tags: Vec<FlashcardDiagnosisWeakTag>,
 }
 
 #[cfg(test)]

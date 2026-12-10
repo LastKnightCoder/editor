@@ -94,7 +94,7 @@
 
 `context.flashcards` 支持 listDecks、createDeck、createCard、手动与 AI openCreate、generate 和 generateAndSave。SDK 在查询牌组时要求 flashcards:read，直接创建牌组和闪卡要求 flashcards:write，移动适配器在异步准备参考资料后复验写权限。AI 生成通过 context.ai.requestCapability("flashcardGeneration") 取得宿主能力，沿用逐能力授权与 llmUsageSettings.flashcardGeneration 模型分配；不隐式回退。构建、中心与原生授权存储共用权限范围。
 
-原生 plugin_flashcards 固定工作区 token，核对活动库后复用现有闪卡事务；不新增表，不修改复习调度。正文参考先检查插件读取资格，写入事务再核验创建身份并增持引用；自定义参考资料按正文契约创建独立 contents 行，任何参考失败则整张卡片回滚。返回 SDK 公开字段，不交付复习统计等宿主内部字段。
+原生 plugin_flashcards 固定工作区 token，核对活动库后复用现有闪卡事务；不新增表，不修改复习调度。正文参考先检查插件读取资格，写入事务再核验创建身份并增持引用；自定义参考资料按正文契约创建独立 contents 行，分组子卡和双向卡按逻辑候选在同一事务内创建，任何参考或子卡失败则整批回滚。窗口内合并原卡也经同一工作区 token 与请求生命周期校验，取消或切库不允许后续写入。返回 SDK 公开字段，不交付复习统计等宿主内部字段。
 
 手动建卡是独立 pluginFlashcardCreate 页面，复用 CardCreatePage、CardEditPage 和牌组表单，可选择或新建牌组、选择五种题型并修改预填题干。请求固定发起插件与工作区，单会话互斥；保存由用户确认，不要求插件整类闪卡写权限，引用其他正文仍需读取权限。未指定 references 时把输入 content 作为自定义来源；显式空数组不添加来源。保存后返回 completed 与真实卡片，退出返回 cancelled 与已保存卡片；停用或切库撤销请求，旧页面不能继续保存，已经提交的数据不回滚。
 

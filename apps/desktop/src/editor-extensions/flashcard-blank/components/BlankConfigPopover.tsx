@@ -15,6 +15,7 @@ const BlankConfigPopover = ({ element, onClose }: BlankConfigPopoverProps) => {
   const [placeholder, setPlaceholder] = useState(element.placeholder || "");
   const [answer, setAnswer] = useState(element.answer || "");
   const [alternatives, setAlternatives] = useState<string[]>(element.alternativeAnswers || []);
+  const [group, setGroup] = useState<number>(element.group ?? 1);
 
   const handleSave = () => {
     const path = ReactEditor.findPath(editor, element);
@@ -24,6 +25,7 @@ const BlankConfigPopover = ({ element, onClose }: BlankConfigPopoverProps) => {
         placeholder: placeholder.trim(),
         answer: answer.trim(),
         alternativeAnswers: alternatives.filter(alt => alt.trim()).map(alt => alt.trim()),
+        group,
       } as Partial<FlashcardBlankElement>,
       { at: path }
     );
@@ -62,6 +64,49 @@ const BlankConfigPopover = ({ element, onClose }: BlankConfigPopoverProps) => {
       }}
       onClick={e => e.stopPropagation()}
     >
+      <div className="form-section" style={{ marginBottom: "12px" }}>
+        <label
+          className="form-label"
+          style={{
+            display: "block",
+            fontSize: "13px",
+            fontWeight: "500",
+            marginBottom: "6px",
+            color: "var(--ed-text)",
+          }}
+        >
+          {t("group.label")}
+        </label>
+        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+          {[1, 2, 3, 4, 5, 6].map(g => (
+            <button
+              key={g}
+              type="button"
+              onClick={() => setGroup(g)}
+              style={{
+                padding: "3px 9px",
+                borderRadius: "6px",
+                fontSize: "12px",
+                fontWeight: group === g ? 600 : 500,
+                border:
+                  group === g
+                    ? "1px solid var(--ed-accent, var(--tau-accent))"
+                    : "1px solid var(--ed-border)",
+                backgroundColor:
+                  group === g ? "var(--ed-accent-soft, var(--tau-accent-soft))" : "transparent",
+                color:
+                  group === g
+                    ? "var(--ed-accent, var(--tau-accent-text))"
+                    : "var(--ed-text-secondary)",
+                cursor: "pointer",
+              }}
+            >
+              c{g}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="form-section" style={{ marginBottom: "12px" }}>
         <label
           className="form-label"

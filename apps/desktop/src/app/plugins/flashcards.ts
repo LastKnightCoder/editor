@@ -136,8 +136,13 @@ export function createDesktopFlashcards(databaseName: string): FlashcardsAdapter
         resolved,
         current,
         ai
-          ? (content, signal) =>
-              generateFlashcardDrafts({ ...resolved, content }, { ...current, signal }, ai)
+          ? (content, signal, genOptions) =>
+              generateFlashcardDrafts(
+                { ...resolved, content },
+                { ...current, signal },
+                ai,
+                genOptions
+              )
           : undefined
       );
     },

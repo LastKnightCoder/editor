@@ -6,6 +6,8 @@ export interface FlashcardBlankElement {
   placeholder: string;
   answer: string;
   alternativeAnswers?: string[];
+  /** 分组填空组号（1..6，默认 1） */
+  group?: number;
   uuid: string;
   children: Descendant[];
 }

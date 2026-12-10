@@ -21,6 +21,9 @@ import {
   FlashcardBuryResult,
   FlashcardRescheduleResult,
   FlashcardRetentionStats,
+  FlashcardSourceAnchor,
+  FlashcardSourceContextSnippet,
+  FlashcardDiagnosisReport,
   ImportQuizFlashcardsInput,
   ImportQuizFlashcardsResult,
 } from "@/types";
@@ -97,6 +100,14 @@ export async function createFlashcard(payload: CreateFlashcardInput): Promise<Fl
     ...payload,
     references: await prepareReferences(payload.references),
   });
+}
+
+export async function createFlashcards(cards: CreateFlashcardInput[]): Promise<Flashcard[]> {
+  const command = bindDatabaseCommands({ invoke }, currentCommandScope());
+  const prepared = await Promise.all(
+    cards.map(async card => ({ ...card, references: await prepareReferences(card.references) }))
+  );
+  return command.invoke("flashcard:create-cards", { cards: prepared });
 }
 
 export async function updateFlashcard(payload: UpdateFlashcardInput): Promise<Flashcard | null> {
@@ -196,4 +207,28 @@ export function getFlashcardRetentionStats(params?: {
   deckIds?: number[];
 }): Promise<FlashcardRetentionStats> {
   return invoke("flashcard:retention-stats", params ?? {});
+}
+
+export function getFlashcardSourceContext(
+  anchor: FlashcardSourceAnchor
+): Promise<FlashcardSourceContextSnippet> {
+  return invoke("flashcard:get-source-context", anchor);
+}
+
+export function getFlashcardDiagnosis(params?: {
+  deckId?: number;
+  windowDays?: number;
+}): Promise<FlashcardDiagnosisReport> {
+  return invoke("flashcard:get-diagnosis", params ?? {});
+}
+
+export function listFlashcardSiblings(siblingGroupId: string): Promise<Flashcard[]> {
+  return invoke("flashcard:list-siblings", siblingGroupId);
+}
+
+export function computeFlashcardSemanticDedup(params: {
+  candidates: Array<{ id: string; text: string }>;
+  existing: Array<{ id: number; text: string }>;
+}): Promise<Record<string, Record<number, number>>> {
+  return invoke("flashcard:compute-semantic-dedup", params);
 }

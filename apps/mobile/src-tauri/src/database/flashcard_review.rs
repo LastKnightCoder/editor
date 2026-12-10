@@ -10,7 +10,9 @@ use super::flashcard_common::{
 };
 use super::flashcard_schedule::{calculate_schedule_with_config, study_day_bounds};
 use super::flashcard_types::{
-    Flashcard, FlashcardRetentionStats, FlashcardReviewDayStats, FlashcardReviewResult,
+    BuriedSiblingUndo, DiagnosisPayload, Flashcard, FlashcardDiagnosisLeechItem,
+    FlashcardDiagnosisRecentWrongItem, FlashcardDiagnosisReport, FlashcardDiagnosisWeakTag,
+    FlashcardRetentionStats, FlashcardReviewDayStats, FlashcardReviewResult,
     FlashcardReviewStatsPayload, FlashcardScheduleConfig, FlashcardSrsState, FlashcardTodayUsage,
     FlashcardTodayUsagePayload, FlashcardUndoPrevious, FlashcardUndoReviewPayload, RetentionBucket,
     RetentionStatsPayload, RetentionWindowStats, SubmitFlashcardReviewPayload,
@@ -195,14 +197,21 @@ pub(crate) fn today_usage(conn: &Connection, now: i64) -> Result<FlashcardTodayU
 
 // ── 复习链路 ──
 
-/// 提交一次复习：同一事务内完成「读调度配置 → 算学习步/FSRS → 写卡片与 srs → 写历史 → 返回 undo 凭据」。
+/// 提交一次复习：同一事务内完成「读调度配置 → 算学习步/FSRS → 写卡片与 srs → 同源卡自动搁置 → 写历史 → 返回 undo 凭据」。
 #[tauri::command]
 pub fn flashcard_submit_review(
     app: AppHandle,
     payload: SubmitFlashcardReviewPayload,
 ) -> Result<FlashcardReviewResult, String> {
     let mut conn = schema::open_active_database(&app)?;
-    let now = now_millis();
+    submit_review_on_conn(&mut conn, payload, now_millis())
+}
+
+fn submit_review_on_conn(
+    conn: &mut Connection,
+    payload: SubmitFlashcardReviewPayload,
+    now: i64,
+) -> Result<FlashcardReviewResult, String> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| format_db_error("FLASHCARD_REVIEW_FAILED", "begin transaction", e))?;
@@ -259,6 +268,80 @@ pub fn flashcard_submit_review(
         ],
     )
     .map_err(|e| format_db_error("FLASHCARD_REVIEW_FAILED", "update card schedule", e))?;
+
+    // 同源卡自动搁置（分组 Cloze / 双向联卡共享 siblingGroupId，同日复习只出 1 张）
+    let mut buried_siblings: Vec<BuriedSiblingUndo> = Vec::new();
+    let mut buried_sibling_ids: Vec<i64> = Vec::new();
+    if config.bury_siblings {
+        if let Some(group_id) = card
+            .data
+            .get("siblingGroupId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Some((_, next_start_ms)) = study_day_bounds(now, config.day_cutoff_hour) {
+                let siblings: Vec<(i64, String)> = {
+                    let mut stmt = tx
+                        .prepare(
+                            "SELECT id, data FROM flashcards \
+                             WHERE id != ?1 AND status != 'suspended' \
+                               AND json_valid(data) \
+                               AND json_extract(data, '$.siblingGroupId') = ?2",
+                        )
+                        .map_err(|e| {
+                            format_db_error("FLASHCARD_REVIEW_FAILED", "prepare siblings", e)
+                        })?;
+                    let rows = stmt
+                        .query_map(params![card.id, group_id], |row| {
+                            Ok((
+                                row.get::<_, i64>(0)?,
+                                row.get::<_, Option<String>>(1)?
+                                    .unwrap_or_else(|| "{}".into()),
+                            ))
+                        })
+                        .map_err(|e| {
+                            format_db_error("FLASHCARD_REVIEW_FAILED", "query siblings", e)
+                        })?;
+                    rows.collect::<Result<Vec<_>, _>>().map_err(|e| {
+                        format_db_error("FLASHCARD_REVIEW_FAILED", "collect siblings", e)
+                    })?
+                };
+                for (sib_id, sib_data_raw) in siblings {
+                    let sib_data: Value = serde_json::from_str(&sib_data_raw)
+                        .unwrap_or_else(|_| serde_json::json!({}));
+                    let mut sib_srs = extract_card_srs(&sib_data);
+                    if sib_srs
+                        .buried_until
+                        .map(|v| v >= next_start_ms)
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                    let prev_buried = sib_srs.buried_until;
+                    sib_srs.buried_until = Some(next_start_ms);
+                    let updated_sib_data = serde_json::to_string(&with_card_srs(
+                        &sib_data, &sib_srs,
+                    ))
+                    .map_err(|e| format!("FLASHCARD_REVIEW_FAILED: serialize sibling data: {e}"))?;
+                    tx.execute(
+                        "UPDATE flashcards SET data = ?1, update_time = ?2 WHERE id = ?3",
+                        params![updated_sib_data, now, sib_id],
+                    )
+                    .map_err(|e| {
+                        format_db_error("FLASHCARD_REVIEW_FAILED", "bury sibling card", e)
+                    })?;
+                    buried_siblings.push(BuriedSiblingUndo {
+                        card_id: sib_id,
+                        previous_buried_until: prev_buried,
+                        applied_buried_until: Some(next_start_ms),
+                    });
+                    buried_sibling_ids.push(sib_id);
+                }
+            }
+        }
+    }
+
     let usage_kind = if card.status == "new" || card.memory_stability.is_none() {
         "new"
     } else if card.status == "learning" || previous_srs.learning.is_some() {
@@ -285,7 +368,7 @@ pub fn flashcard_submit_review(
     let review_id = tx.last_insert_rowid();
     tx.commit()
         .map_err(|e| format_db_error("FLASHCARD_REVIEW_FAILED", "commit transaction", e))?;
-    let updated = query_card_by_id(&conn, payload.card_id)?
+    let updated = query_card_by_id(conn, payload.card_id)?
         .ok_or_else(|| "FLASHCARD_NOT_FOUND: 复习后读取失败".to_string())?;
     Ok(FlashcardReviewResult {
         card: updated,
@@ -296,6 +379,7 @@ pub fn flashcard_submit_review(
         },
         leech_triggered,
         leech_auto_suspended,
+        buried_sibling_ids,
         undo: FlashcardUndoReviewPayload {
             card_id: card.id,
             review_id,
@@ -303,6 +387,11 @@ pub fn flashcard_submit_review(
                 Some(true)
             } else {
                 None
+            },
+            buried_siblings: if buried_siblings.is_empty() {
+                None
+            } else {
+                Some(buried_siblings)
             },
             previous: FlashcardUndoPrevious {
                 memory_stability: card.memory_stability,
@@ -317,13 +406,21 @@ pub fn flashcard_submit_review(
     })
 }
 
-/// 撤销凭据指向的最新评分（与桌面 FlashcardTable.undoReview 同构）
+/// 撤销凭据指向的最新评分（与桌面 FlashcardTable.undoReview 同构，含同源卡搁置状态回滚）
 #[tauri::command]
 pub fn flashcard_undo_review(
     app: AppHandle,
     payload: FlashcardUndoReviewPayload,
 ) -> Result<Flashcard, String> {
     let mut conn = schema::open_active_database(&app)?;
+    undo_review_on_conn(&mut conn, payload, now_millis())
+}
+
+fn undo_review_on_conn(
+    conn: &mut Connection,
+    payload: FlashcardUndoReviewPayload,
+    now: i64,
+) -> Result<Flashcard, String> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| format_db_error("FLASHCARD_UNDO_FAILED", "begin transaction", e))?;
@@ -383,14 +480,46 @@ pub fn flashcard_undo_review(
             prev.memory_difficulty,
             prev.status,
             next_data,
-            now_millis(),
+            now,
             payload.card_id
         ],
     )
     .map_err(|e| format_db_error("FLASHCARD_UNDO_FAILED", "restore card", e))?;
+
+    if let Some(ref siblings) = payload.buried_siblings {
+        for item in siblings {
+            let sib_raw: Option<String> = tx
+                .query_row(
+                    "SELECT data FROM flashcards WHERE id = ?1",
+                    params![item.card_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| format_db_error("FLASHCARD_UNDO_FAILED", "query sibling", e))?
+                .flatten();
+            let Some(raw) = sib_raw else { continue };
+            let sib_data: Value =
+                serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+            let mut sib_srs = extract_card_srs(&sib_data);
+            if item.applied_buried_until.is_none()
+                || sib_srs.buried_until != item.applied_buried_until
+            {
+                continue;
+            }
+            sib_srs.buried_until = item.previous_buried_until;
+            let restored_sib = serde_json::to_string(&with_card_srs(&sib_data, &sib_srs))
+                .map_err(|e| format!("FLASHCARD_UNDO_FAILED: serialize sibling data: {e}"))?;
+            tx.execute(
+                "UPDATE flashcards SET data = ?1, update_time = ?2 WHERE id = ?3",
+                params![restored_sib, now, item.card_id],
+            )
+            .map_err(|e| format_db_error("FLASHCARD_UNDO_FAILED", "restore sibling bury", e))?;
+        }
+    }
+
     tx.commit()
         .map_err(|e| format_db_error("FLASHCARD_UNDO_FAILED", "commit transaction", e))?;
-    query_card_by_id(&conn, payload.card_id)?
+    query_card_by_id(conn, payload.card_id)?
         .ok_or_else(|| "FLASHCARD_NOT_FOUND: 撤销后读取失败".to_string())
 }
 
@@ -606,6 +735,297 @@ fn compute_retention_stats(
     })
 }
 
+fn extract_prompt_preview(raw: &str) -> String {
+    fn walk(val: &Value, out: &mut String) {
+        if out.chars().count() >= 120 {
+            return;
+        }
+        match val {
+            Value::Array(items) => {
+                for item in items {
+                    walk(item, out);
+                }
+            }
+            Value::Object(map) => {
+                if map.get("type").and_then(|v| v.as_str()) == Some("flashcard-blank") {
+                    if let Some(ans) = map.get("answer").and_then(|v| v.as_str()) {
+                        out.push('[');
+                        out.push_str(ans);
+                        out.push(']');
+                        return;
+                    }
+                }
+                if let Some(text) = map.get("text").and_then(|v| v.as_str()) {
+                    out.push_str(text);
+                }
+                if let Some(children) = map.get("children") {
+                    walk(children, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let parsed: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+    let mut text = String::new();
+    walk(&parsed, &mut text);
+    let compact: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    compact.chars().take(120).collect()
+}
+
+/// 闪卡薄弱点诊断聚合报告（与桌面端 FlashcardTable.getDiagnosis 字段 1:1 对齐）
+#[tauri::command]
+pub fn flashcard_diagnosis(
+    app: AppHandle,
+    payload: Option<DiagnosisPayload>,
+) -> Result<FlashcardDiagnosisReport, String> {
+    let conn = schema::open_active_database(&app)?;
+    let deck_id = payload
+        .as_ref()
+        .and_then(|p| p.deck_id)
+        .filter(|id| *id > 0);
+    let window_days = payload
+        .as_ref()
+        .and_then(|p| p.window_days)
+        .unwrap_or(30)
+        .clamp(7, 365);
+    compute_diagnosis(&conn, deck_id, window_days, now_millis())
+}
+
+fn compute_diagnosis(
+    conn: &Connection,
+    scope_deck_id: Option<i64>,
+    window_days: i64,
+    now: i64,
+) -> Result<FlashcardDiagnosisReport, String> {
+    let global_cfg = read_schedule_config(conn)?;
+
+    let mut deck_stmt = conn
+        .prepare("SELECT id, name, meta FROM flashcard_decks")
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "prepare diagnosis decks", e))?;
+    let deck_rows: Vec<(i64, String, Option<Value>)> = deck_stmt
+        .query_map([], |row| {
+            let meta_raw: Option<String> = row.get(2)?;
+            let meta = meta_raw.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            Ok((row.get(0)?, row.get(1)?, meta))
+        })
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "query diagnosis decks", e))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "parse diagnosis decks", e))?;
+
+    let mut deck_name_map: HashMap<i64, String> = HashMap::new();
+    let mut deck_meta_map: HashMap<i64, Option<Value>> = HashMap::new();
+    let mut children_map: HashMap<i64, Vec<i64>> = HashMap::new();
+    for (id, name, meta) in deck_rows {
+        if let Some(parent_id) = extract_deck_parent_id(meta.as_ref()) {
+            children_map.entry(parent_id).or_default().push(id);
+        }
+        deck_name_map.insert(id, name);
+        deck_meta_map.insert(id, meta);
+    }
+
+    let scope_ids: Option<HashSet<i64>> = scope_deck_id.map(|root| {
+        let mut out = HashSet::new();
+        let mut stack = vec![root];
+        while let Some(curr) = stack.pop() {
+            if out.insert(curr) {
+                if let Some(kids) = children_map.get(&curr) {
+                    stack.extend(kids.iter().copied());
+                }
+            }
+        }
+        out
+    });
+    let scope_deck_name = scope_deck_id.and_then(|id| deck_name_map.get(&id).cloned());
+    let scope_cfg = match scope_deck_id {
+        Some(id) => resolve_deck_schedule(conn, id)?,
+        None => global_cfg.clone(),
+    };
+    let mut deck_cfg_cache: HashMap<i64, FlashcardScheduleConfig> = HashMap::new();
+
+    let retention = compute_retention_stats(conn, scope_ids.clone(), now)?;
+
+    let mut card_stmt = conn
+        .prepare(
+            "SELECT id, deck_id, type, prompt, data, tags, review_count, memory_stability, COALESCE(status, 'new') \
+             FROM flashcards",
+        )
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "prepare diagnosis cards", e))?;
+    let card_rows = card_stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, Option<f64>>(7)?,
+                row.get::<_, String>(8)?,
+            ))
+        })
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "query diagnosis cards", e))?;
+
+    struct CardMeta {
+        deck_id: i64,
+        deck_name: String,
+        prompt_preview: String,
+        lapses: u32,
+        status: String,
+        tags: Vec<String>,
+    }
+
+    let mut card_meta_map: HashMap<i64, CardMeta> = HashMap::new();
+    let mut leeches: Vec<FlashcardDiagnosisLeechItem> = Vec::new();
+    let mut tag_stats: HashMap<String, (i64, i64)> = HashMap::new(); // (wrong_count, leech_count)
+
+    for row in card_rows {
+        let (
+            id,
+            deck_id,
+            card_type,
+            prompt_raw,
+            data_raw,
+            tags_raw,
+            review_count,
+            stability,
+            status,
+        ) =
+            row.map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "parse diagnosis card", e))?;
+        if let Some(ref set) = scope_ids {
+            if !set.contains(&deck_id) {
+                continue;
+            }
+        }
+        let data: Value = serde_json::from_str(&data_raw).unwrap_or(Value::Null);
+        let srs = extract_card_srs(&data);
+        let tags: Vec<String> = serde_json::from_str(&tags_raw).unwrap_or_default();
+        let deck_name = deck_name_map.get(&deck_id).cloned().unwrap_or_default();
+        let prompt_preview = extract_prompt_preview(&prompt_raw);
+        let deck_cfg = match deck_cfg_cache.get(&deck_id) {
+            Some(cfg) => cfg.clone(),
+            None => {
+                let resolved = resolve_deck_schedule(conn, deck_id)?;
+                deck_cfg_cache.insert(deck_id, resolved.clone());
+                resolved
+            }
+        };
+
+        if deck_cfg.leech_threshold > 0 && srs.lapses >= deck_cfg.leech_threshold {
+            leeches.push(FlashcardDiagnosisLeechItem {
+                id,
+                deck_id,
+                deck_name: deck_name.clone(),
+                card_type,
+                prompt_preview: prompt_preview.clone(),
+                lapses: srs.lapses,
+                review_count,
+                stability,
+                status: status.clone(),
+                tags: tags.clone(),
+                source_anchor: super::flashcard_common::extract_source_anchor(&data),
+            });
+            for tag in &tags {
+                let entry = tag_stats.entry(tag.clone()).or_insert((0, 0));
+                entry.1 += 1;
+            }
+        }
+
+        card_meta_map.insert(
+            id,
+            CardMeta {
+                deck_id,
+                deck_name,
+                prompt_preview,
+                lapses: srs.lapses,
+                status,
+                tags,
+            },
+        );
+    }
+
+    leeches.sort_by(|a, b| b.lapses.cmp(&a.lapses).then_with(|| a.id.cmp(&b.id)));
+    leeches.truncate(15);
+
+    let since_ms = now - window_days.min(14) * 86_400_000;
+    let scope_json = scope_ids
+        .as_ref()
+        .map(|ids| serde_json::to_string(&ids.iter().copied().collect::<Vec<_>>()))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let mut wrong_stmt = conn
+        .prepare(
+            "SELECT card_id, COUNT(*) AS wrong_count FROM flashcard_reviews \
+         WHERE rating = 'hard' AND review_time >= ?1 AND card_id IN ( \
+           SELECT id FROM flashcards WHERE status != 'suspended' \
+           AND (?2 IS NULL OR deck_id IN (SELECT value FROM json_each(?2)))) \
+         GROUP BY card_id ORDER BY wrong_count DESC, MAX(review_time) DESC LIMIT 30",
+        )
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "prepare diagnosis wrong", e))?;
+    let wrong_rows = wrong_stmt
+        .query_map(params![since_ms, scope_json], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "query diagnosis wrong", e))?;
+
+    let mut recent_wrong_cards: Vec<FlashcardDiagnosisRecentWrongItem> = Vec::new();
+    for row in wrong_rows {
+        let (card_id, wrong_count) =
+            row.map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "parse diagnosis wrong", e))?;
+        let Some(meta) = card_meta_map.get(&card_id) else {
+            continue;
+        };
+        if meta.status == "suspended" {
+            continue;
+        }
+        recent_wrong_cards.push(FlashcardDiagnosisRecentWrongItem {
+            id: card_id,
+            deck_id: meta.deck_id,
+            deck_name: meta.deck_name.clone(),
+            prompt_preview: meta.prompt_preview.clone(),
+            wrong_count,
+            lapses: meta.lapses,
+        });
+        for tag in &meta.tags {
+            let entry = tag_stats.entry(tag.clone()).or_insert((0, 0));
+            entry.0 += wrong_count;
+        }
+    }
+
+    let recent_wrong_card_ids: Vec<i64> = recent_wrong_cards.iter().map(|c| c.id).collect();
+    recent_wrong_cards.truncate(15);
+
+    let mut weak_tags: Vec<FlashcardDiagnosisWeakTag> = tag_stats
+        .into_iter()
+        .map(
+            |(tag, (wrong_count, leech_count))| FlashcardDiagnosisWeakTag {
+                tag,
+                wrong_count,
+                leech_count,
+            },
+        )
+        .collect();
+    weak_tags.sort_by(|a, b| {
+        (b.wrong_count + b.leech_count * 2)
+            .cmp(&(a.wrong_count + a.leech_count * 2))
+            .then_with(|| a.tag.cmp(&b.tag))
+    });
+    weak_tags.truncate(10);
+
+    Ok(FlashcardDiagnosisReport {
+        scope_deck_id,
+        scope_deck_name,
+        window_days,
+        target_retention: scope_cfg.desired_retention,
+        retention,
+        leech_threshold: scope_cfg.leech_threshold,
+        leeches,
+        recent_wrong_card_ids,
+        recent_wrong_cards,
+        weak_tags,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,5 +1175,135 @@ mod tests {
         assert_eq!(stats.d30.total.total, 2);
         assert_eq!(stats.d30.total.pass, 1);
         assert_eq!(stats.recent_wrong_card_ids, vec![1]);
+    }
+
+    #[test]
+    fn sibling_auto_bury_and_undo_restore_are_atomic() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../../../packages/db-schema/schema/main.sql"
+        ))
+        .unwrap();
+        conn.execute_batch(
+            r#"
+            INSERT INTO flashcard_decks (id,name,create_time,update_time) VALUES (1,'OS',0,0);
+            INSERT INTO flashcards (id,deck_id,type,prompt,data,status,due_time,create_time,update_time) VALUES
+              (1,1,'cloze','[]','{"siblingGroupId":"g1","clozeGroup":1}','new',0,0,0),
+              (2,1,'cloze','[]','{"siblingGroupId":"g1","clozeGroup":2}','new',0,0,0),
+              (3,1,'cloze','[]','{"siblingGroupId":"g1","clozeGroup":3}','suspended',0,0,0);
+            "#,
+        )
+        .unwrap();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 10, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let res = submit_review_on_conn(
+            &mut conn,
+            SubmitFlashcardReviewPayload {
+                card_id: 1,
+                deck_id: 1,
+                rating: "normal".into(),
+                notes: None,
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(res.buried_sibling_ids, vec![2]);
+        let c2 = query_card_by_id(&conn, 2).unwrap().unwrap();
+        assert!(extract_card_srs(&c2.data).buried_until.is_some());
+        let c3 = query_card_by_id(&conn, 3).unwrap().unwrap();
+        assert!(extract_card_srs(&c3.data).buried_until.is_none());
+
+        undo_review_on_conn(&mut conn, res.undo, now + 1000).unwrap();
+        let c2_restored = query_card_by_id(&conn, 2).unwrap().unwrap();
+        assert!(extract_card_srs(&c2_restored.data).buried_until.is_none());
+    }
+
+    #[test]
+    fn diagnosis_aggregates_leeches_recent_wrong_and_weak_tags() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../../../packages/db-schema/schema/main.sql"
+        ))
+        .unwrap();
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 10, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        conn.execute_batch(
+            r#"
+            INSERT INTO flashcard_decks (id,name,create_time,update_time) VALUES (1,'OS',0,0);
+            INSERT INTO flashcards (id,deck_id,type,prompt,data,tags,status,due_time,review_count,create_time,update_time) VALUES
+              (10,1,'qa','[{"type":"paragraph","children":[{"text":"TLB 缺失处理"}]}]','{"srs":{"lapses":9}}','["内存","OS"]','review',0,12,0,0),
+              (11,1,'qa','[{"type":"paragraph","children":[{"text":"暂停水蛭"}]}]','{"srs":{"lapses":10}}','["OS"]','suspended',0,15,0,0);
+            "#,
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO flashcard_reviews (card_id,deck_id,rating,review_time,interval) VALUES (10,1,'hard',?1,600000)",
+            params![now - 86_400_000],
+        )
+        .unwrap();
+
+        let report = compute_diagnosis(&conn, Some(1), 30, now).unwrap();
+        assert_eq!(report.scope_deck_id, Some(1));
+        assert_eq!(report.leeches.len(), 2);
+        assert_eq!(
+            report.leeches.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![11, 10]
+        );
+        assert_eq!(
+            report
+                .leeches
+                .iter()
+                .find(|c| c.id == 10)
+                .unwrap()
+                .prompt_preview,
+            "TLB 缺失处理"
+        );
+        assert_eq!(report.recent_wrong_card_ids, vec![10]);
+        assert!(report
+            .weak_tags
+            .iter()
+            .any(|t| t.tag == "内存" && t.leech_count == 1 && t.wrong_count == 1));
+    }
+    #[test]
+    fn undo_keeps_a_later_manual_sibling_bury() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!(
+            "../../../../../packages/db-schema/schema/main.sql"
+        ))
+        .unwrap();
+        conn.execute_batch(r#"INSERT INTO flashcard_decks(id,name,create_time,update_time) VALUES(1,'OS',0,0);
+        INSERT INTO flashcards(id,deck_id,type,prompt,data,status,due_time,create_time,update_time) VALUES
+        (1,1,'qa','[]','{"siblingGroupId":"pair"}','new',0,0,0),
+        (2,1,'qa','[]','{"siblingGroupId":"pair"}','new',0,0,0);"#).unwrap();
+        let now = now_millis();
+        let review = submit_review_on_conn(
+            &mut conn,
+            SubmitFlashcardReviewPayload {
+                card_id: 1,
+                deck_id: 1,
+                rating: "normal".into(),
+                notes: None,
+            },
+            now,
+        )
+        .unwrap();
+        let until = now + 7 * 86_400_000;
+        let card = query_card_by_id(&conn, 2).unwrap().unwrap();
+        let mut srs = extract_card_srs(&card.data);
+        srs.buried_until = Some(until);
+        conn.execute(
+            "UPDATE flashcards SET data=?1 WHERE id=2",
+            params![with_card_srs(&card.data, &srs).to_string()],
+        )
+        .unwrap();
+        undo_review_on_conn(&mut conn, review.undo, now + 1000).unwrap();
+        assert_eq!(
+            extract_card_srs(&query_card_by_id(&conn, 2).unwrap().unwrap().data).buried_until,
+            Some(until)
+        );
     }
 }

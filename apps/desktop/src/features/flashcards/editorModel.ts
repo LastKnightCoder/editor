@@ -25,6 +25,12 @@ export interface FormState {
   difficulty: FlashcardDifficulty;
   tags: string[];
   references: FormReference[];
+  /** 新建含多组 Cloze（c1/c2…）时是否拆分为独立同源子卡 */
+  splitClozeGroups: boolean;
+  /** 新建问答题时是否同时生成反向卡（答案 → 题干） */
+  createReversible: boolean;
+  /** 编辑双向卡时是否同步更新对侧反向卡 */
+  syncReversibleSibling: boolean;
 }
 
 export function emptyForm(deckId: number, type: FlashcardType): FormState {
@@ -37,6 +43,9 @@ export function emptyForm(deckId: number, type: FlashcardType): FormState {
     difficulty: "standard",
     tags: [],
     references: [],
+    splitClozeGroups: true,
+    createReversible: false,
+    syncReversibleSibling: true,
   };
 }
 
@@ -58,6 +67,9 @@ export function formFromCard(card: Flashcard): FormState {
         contracts: ref.refType === "custom" ? ref.content?.contracts : undefined,
       })
     ),
+    splitClozeGroups: false,
+    createReversible: false,
+    syncReversibleSibling: card.data?.reversiblePair?.syncOnEdit ?? true,
   };
 }
 

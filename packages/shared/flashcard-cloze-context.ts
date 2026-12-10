@@ -15,6 +15,8 @@ export interface ClozeReviewContextValue {
   revealed: boolean;
   fuzzy: boolean;
   values: Readonly<Record<string, string>>;
+  /** 分组填空当前卡片考察的组号（缺省表示全挖兼容旧卡；设定时非本组空直接作为明文语境渲染） */
+  activeGroup?: number;
   /** 「点击揭晓」模式下，单个空在整卡翻面前是否已被点击展开 */
   tappedBlanks?: Readonly<Record<string, boolean>>;
   onChange(blankId: string, value: string): void;

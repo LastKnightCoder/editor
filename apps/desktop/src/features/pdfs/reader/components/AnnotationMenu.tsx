@@ -53,6 +53,7 @@ export function AnnotationMenu({ recordForAnnotation }: AnnotationMenuProps) {
           onSelectStyle={style => reader.setStyle(record, style)}
           onNote={() => reader.openNote(record)}
           onToCard={() => reader.toCard(record)}
+          onToFlashcard={() => reader.toFlashcard(record)}
           insertToDocLabel={reader.insertToDocLabel}
           onInsertToDoc={
             reader.insertRecordToDoc ? () => reader.insertRecordToDoc?.(record) : undefined

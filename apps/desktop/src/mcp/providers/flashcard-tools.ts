@@ -1,18 +1,21 @@
+import { cardSuspensionPatch } from "@tau/shared/flashcard-schedule";
 import {
-  createFlashcard,
+  createFlashcards,
   createFlashcardDeck,
   deleteFlashcard,
   deleteFlashcardDeck,
   getFlashcard,
   getFlashcardDeck,
+  getFlashcardDiagnosis,
   getFlashcardReviewQueue,
   getFlashcardReviewStats,
+  getFlashcardsByIds,
   listFlashcardDecks,
   listFlashcards,
   updateFlashcard,
   updateFlashcardDeck,
 } from "@/commands/flashcard";
-import { DAY_MS, resumedStatus, startOfDay } from "@/features/flashcards/model";
+import { DAY_MS, startOfDay } from "@/features/flashcards/model";
 import { invalidateFlashcardViews } from "@/features/flashcards/queries";
 import { assertFlashcardDraft } from "@/features/flashcards/validateDraft";
 import { queryClient } from "@/queryClient";
@@ -32,8 +35,14 @@ import type {
   ToolParameterSchema,
   UpdateFlashcardInput,
 } from "@/types";
+import { expandFlashcardDraft } from "@tau/shared/flashcard-variants";
+import { toast } from "@tau/ui";
+import { flashcardsTranslator } from "@/features/flashcards/i18n";
 import { extractPlainText, parseTextWithBlanks, textToDescendants } from "@/utils/flashcard";
 import type { MCPProviderDefinition } from "./types";
+
+export const FLASHCARD_PRACTICE_RENDERER_KEY = "flashcard_practice";
+export const FLASHCARD_OPERATION_RENDERER_KEY = "flashcard_operation";
 
 const MAX_BATCH_CREATE = 20;
 const FLASHCARD_TYPES: readonly FlashcardType[] = [
@@ -58,11 +67,13 @@ const flashcardCommands = {
   deleteFlashcardDeck,
   listFlashcards,
   getFlashcard,
-  createFlashcard,
+  getFlashcardsByIds,
+  createFlashcards,
   updateFlashcard,
   deleteFlashcard,
   getFlashcardReviewQueue,
   getFlashcardReviewStats,
+  getFlashcardDiagnosis,
 };
 
 const normalizeDb = (name?: string) => (name ?? "").replace(/\.db$/, "");
@@ -145,10 +156,10 @@ const buildCardData = (raw: Record<string, unknown>): FlashcardData => {
   return data;
 };
 
-const buildCreateCardInput = (
+const buildCreateCardInputs = (
   deckId: number,
   raw: Record<string, unknown>
-): CreateFlashcardInput => {
+): CreateFlashcardInput[] => {
   const type = raw.type as FlashcardType;
   if (!FLASHCARD_TYPES.includes(type)) {
     throw new Error(`不支持的闪卡题型：${String(raw.type ?? "")}`);
@@ -164,20 +175,33 @@ const buildCreateCardInput = (
         : (() => {
             throw new Error(`无效的难度：${String(raw.difficulty)}`);
           })();
-  const input: CreateFlashcardInput = {
+  const prompt = buildPromptDescendants(type, raw.prompt);
+  const detail =
+    typeof raw.detail === "string" && raw.detail.trim() ? textToDescendants(raw.detail) : undefined;
+  const data = buildCardData(raw);
+  const tags = parseTags(raw.tags);
+  const references = raw.references !== undefined ? parseReferences(raw.references) : undefined;
+
+  const baseInput: CreateFlashcardInput = {
     deckId,
     type,
-    prompt: buildPromptDescendants(type, raw.prompt),
-    ...(typeof raw.detail === "string" && raw.detail.trim()
-      ? { detail: textToDescendants(raw.detail) }
-      : {}),
-    data: buildCardData(raw),
-    tags: parseTags(raw.tags),
+    prompt,
+    ...(detail ? { detail } : {}),
+    data,
+    tags,
     difficulty,
-    ...(raw.references !== undefined ? { references: parseReferences(raw.references) } : {}),
+    ...(references ? { references } : {}),
   };
-  assertFlashcardDraft(input);
-  return input;
+  assertFlashcardDraft(baseInput);
+
+  return expandFlashcardDraft(
+    { ...baseInput, data },
+    {
+      reversible: raw.reversible === true,
+      textToNodes: textToDescendants,
+      plainText: extractPlainText,
+    }
+  );
 };
 
 const formatCardSummary = (card: Flashcard) => ({
@@ -224,15 +248,21 @@ const cardDraftItemSchema: ToolParameterSchema = {
       type: "string",
       enum: [...FLASHCARD_TYPES],
       description:
-        "题型：qa（问答）、cloze（填空，题干用 {{blank:答案}} 标空）、single-choice、multiple-choice、boolean。",
+        "题型：qa（问答）、cloze（填空，支持 {{c1::答案}} 分组或 {{blank:答案}}）、single-choice、multiple-choice、boolean。",
     },
     prompt: {
       type: "string",
       minLength: 1,
-      description: "题干文本；cloze 填空题用 {{blank:答案}} 标出至少一个空。",
+      description:
+        "题干文本；cloze 填空题用 {{c1::答案}} / {{c2::答案}}（多组自动拆分独立子卡）或 {{blank:答案}} 标空。",
     },
     detail: { type: "string", description: "可选补充说明。" },
     answer: { type: "string", description: "qa 问答题的参考答案。" },
+    reversible: {
+      type: "boolean",
+      description:
+        "qa 问答题设为 true 时自动生成正反两张双向联卡（独立 FSRS 排期，同日自动搁置）。",
+    },
     booleanAnswer: { type: "boolean", description: "boolean 判断题的正确答案。" },
     options: cardOptionsSchema,
     hint: { type: "string", description: "可选提示。" },
@@ -258,9 +288,12 @@ const cardDraftItemSchema: ToolParameterSchema = {
   additionalProperties: false,
 };
 
-const refreshIfActive = (databaseName: string) => {
+const refreshIfActive = (databaseName: string, toastMessage?: string) => {
   if (isActiveDatabase(databaseName)) {
     void invalidateFlashcardViews(queryClient, databaseName);
+    if (toastMessage && typeof document !== "undefined") {
+      toast.success(toastMessage);
+    }
   }
 };
 
@@ -270,20 +303,20 @@ const createTools = (): ToolDefinition[] => [
     displayName: "查询闪卡卡组、队列与统计",
     risk: "read",
     description:
-      "查询闪卡卡组列表及各组待复习计数、按条件筛选闪卡列表、获取待复习队列或查看近期复习统计（评分分布与未来 7 天到期预测）。复习答题请在复习台页面完成。",
+      "只读查询闪卡卡组列表及各组待复习计数、按条件筛选闪卡、获取待复习队列、近期复习统计，或获取薄弱点诊断聚合数据（留存率、易忘卡排行、薄弱标签与近期高频错题）。复习答题请在复习台完成。",
     parameters: {
       type: "object",
       properties: {
         scope: {
           type: "string",
-          enum: ["decks", "cards", "due_queue", "stats"],
+          enum: ["decks", "cards", "due_queue", "stats", "diagnosis"],
           description:
-            "查询范围：decks 卡组列表；cards 卡片检索；due_queue 待复习队列；stats 复习统计。",
+            "查询范围：decks 卡组列表；cards 卡片检索；due_queue 待复习队列；stats 复习统计；diagnosis 薄弱点诊断聚合数据。",
         },
         deckId: {
           type: "integer",
           minimum: 1,
-          description: "scope=cards / due_queue 时可选卡组 ID。",
+          description: "scope=cards / due_queue / diagnosis 时可选卡组 ID。",
         },
         search: {
           type: "string",
@@ -313,6 +346,12 @@ const createTools = (): ToolDefinition[] => [
           minimum: 1,
           maximum: 365,
           description: "scope=stats 时统计最近 N 天（含今天），默认 7。",
+        },
+        windowDays: {
+          type: "integer",
+          minimum: 7,
+          maximum: 365,
+          description: "scope=diagnosis 时统计窗口天数，默认 30。",
         },
       } as Record<string, ToolParameterSchema>,
       required: ["scope"],
@@ -398,13 +437,116 @@ const createTools = (): ToolDefinition[] => [
         const since = startOfDay(Date.now()) - (days - 1) * DAY_MS;
         const stats = await commands.getFlashcardReviewStats({ since });
         return {
-          content: JSON.stringify({ success: true, sinceDays: days, stats }),
+          content: JSON.stringify({ success: true, scope, sinceDays: days, stats }),
+        };
+      }
+
+      if (scope === "diagnosis") {
+        const deckId =
+          args.deckId !== undefined ? (parsePositiveInt(args.deckId) ?? undefined) : undefined;
+        const windowDays = Math.min(
+          Math.max(typeof args.windowDays === "number" ? Math.floor(args.windowDays) : 30, 7),
+          365
+        );
+        const diagnosis = await commands.getFlashcardDiagnosis({ deckId, windowDays });
+        return {
+          content: JSON.stringify({ success: true, scope, diagnosis }),
         };
       }
 
       return {
         content: JSON.stringify({ success: false, error: `不支持的 scope：${scope}` }),
         isParameterError: true,
+      };
+    },
+  },
+  {
+    name: "flashcard_prepare_practice",
+    displayName: "准备专项练习入口",
+    risk: "read",
+    description:
+      "基于已查到的真实闪卡 ID 列表准备一组「专项练习」入口卡片（纯只读、不修改 FSRS 排期、不写入任何数据），供用户在聊天卡片中一键进入专项练习。如需创建、拆分、修改或暂停闪卡，请使用 flashcard_manage。",
+    parameters: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          minLength: 1,
+          description: "专项练习标题，例如「内存管理易忘卡专攻」。",
+        },
+        cardIds: {
+          type: "array",
+          items: { type: "integer", minimum: 1 },
+          minItems: 1,
+          maxItems: 100,
+          description: "要纳入专项练习的真实闪卡 ID 列表（须来自 flashcard_query 结果）。",
+        },
+        reason: {
+          type: "string",
+          description: "可选简短说明（一句话概述练习重点）。",
+        },
+      } as Record<string, ToolParameterSchema>,
+      required: ["title", "cardIds"],
+      additionalProperties: false,
+    },
+    executor: async (args, context) => {
+      const databaseName = requireDatabase(context);
+      const title = typeof args.title === "string" ? args.title.trim() : "";
+      const rawIds = Array.isArray(args.cardIds) ? args.cardIds : [];
+      const requestedIds = [
+        ...new Set(
+          rawIds
+            .map(parsePositiveInt)
+            .filter((id): id is number => id !== null)
+            .slice(0, 100)
+        ),
+      ];
+      if (!title || requestedIds.length === 0) {
+        return {
+          content: JSON.stringify({
+            success: false,
+            error: "必须提供非空 title 与至少一个有效正整数 cardIds",
+          }),
+          isParameterError: true,
+        };
+      }
+      const commands = bindDatabaseCommands(flashcardCommands, context);
+      const found = await commands.getFlashcardsByIds(requestedIds, {
+        includeReferenceContent: false,
+      });
+      const validSet = new Set(found.map(card => card.id));
+      const validIds = requestedIds.filter(id => validSet.has(id));
+      if (validIds.length === 0) {
+        return {
+          content: JSON.stringify({
+            success: false,
+            error: "提供的 cardIds 均不存在或已删除，请先通过 flashcard_query 获取真实卡片 ID",
+          }),
+          isParameterError: true,
+        };
+      }
+      const reason =
+        typeof args.reason === "string" && args.reason.trim() ? args.reason.trim() : undefined;
+      return {
+        content: JSON.stringify({
+          success: true,
+          title,
+          cardIds: validIds,
+          count: validIds.length,
+          ...(reason ? { reason } : {}),
+        }),
+        metadata: {
+          render: {
+            rendererKey: FLASHCARD_PRACTICE_RENDERER_KEY,
+            payload: {
+              title,
+              cardIds: validIds,
+              count: validIds.length,
+              reason,
+              databaseName,
+            },
+          },
+        },
       };
     },
   },
@@ -500,8 +642,16 @@ const createTools = (): ToolDefinition[] => [
               ...(typeof args.emoji === "string" ? { emoji: args.emoji } : {}),
               ...(typeof args.coverColor === "string" ? { coverColor: args.coverColor } : {}),
             });
-            refreshIfActive(databaseName);
-            return { content: JSON.stringify({ success: true, action, deck }) };
+            refreshIfActive(databaseName, flashcardsTranslator.t("tools.opCreateDeck"));
+            return {
+              content: JSON.stringify({ success: true, action, deck }),
+              metadata: {
+                render: {
+                  rendererKey: FLASHCARD_OPERATION_RENDERER_KEY,
+                  payload: { action, deckId: deck.id, deckName: deck.name },
+                },
+              },
+            };
           }
 
           case "update_deck": {
@@ -529,8 +679,16 @@ const createTools = (): ToolDefinition[] => [
                 content: JSON.stringify({ success: false, error: `卡组 ${id} 不存在或已删除` }),
               };
             }
-            refreshIfActive(databaseName);
-            return { content: JSON.stringify({ success: true, action, deck: updated }) };
+            refreshIfActive(databaseName, flashcardsTranslator.t("tools.opUpdateDeck"));
+            return {
+              content: JSON.stringify({ success: true, action, deck: updated }),
+              metadata: {
+                render: {
+                  rendererKey: FLASHCARD_OPERATION_RENDERER_KEY,
+                  payload: { action, deckId: updated.id, deckName: updated.name },
+                },
+              },
+            };
           }
 
           case "delete_deck": {
@@ -550,9 +708,15 @@ const createTools = (): ToolDefinition[] => [
                 content: JSON.stringify({ success: false, error: `卡组 ${id} 不存在或已删除` }),
               };
             }
-            refreshIfActive(databaseName);
+            refreshIfActive(databaseName, flashcardsTranslator.t("tools.opDeleteDeck"));
             return {
               content: JSON.stringify({ success: true, action, deckId: id, deleted: true }),
+              metadata: {
+                render: {
+                  rendererKey: FLASHCARD_OPERATION_RENDERER_KEY,
+                  payload: { action, deckId: id },
+                },
+              },
             };
           }
 
@@ -583,7 +747,7 @@ const createTools = (): ToolDefinition[] => [
               };
             }
 
-            const prepared: Array<{ index: number; input: CreateFlashcardInput }> = [];
+            const prepared: Array<{ index: number; inputs: CreateFlashcardInput[] }> = [];
             const failed: Array<{ index: number; error: string }> = [];
             for (const [index, raw] of args.cards.entries()) {
               if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -593,7 +757,7 @@ const createTools = (): ToolDefinition[] => [
               try {
                 prepared.push({
                   index,
-                  input: buildCreateCardInput(deckId, raw as Record<string, unknown>),
+                  inputs: buildCreateCardInputs(deckId, raw as Record<string, unknown>),
                 });
               } catch (error) {
                 failed.push({
@@ -615,8 +779,8 @@ const createTools = (): ToolDefinition[] => [
               for (const item of prepared) {
                 context?.signal?.throwIfAborted();
                 try {
-                  const card = await commands.createFlashcard(item.input);
-                  created.push(formatCardSummary(card));
+                  const cards = await commands.createFlashcards(item.inputs);
+                  created.push(...cards.map(formatCardSummary));
                 } catch (error) {
                   failed.push({
                     index: item.index,
@@ -625,7 +789,12 @@ const createTools = (): ToolDefinition[] => [
                 }
               }
             } finally {
-              if (created.length > 0) refreshIfActive(databaseName);
+              if (created.length > 0) {
+                refreshIfActive(
+                  databaseName,
+                  flashcardsTranslator.t("tools.opCreateCards", { count: created.length })
+                );
+              }
             }
 
             return {
@@ -633,11 +802,29 @@ const createTools = (): ToolDefinition[] => [
                 success: created.length > 0 && failed.length === 0,
                 action,
                 deckId,
+                deckName: deck.name,
                 createdCount: created.length,
                 failedCount: failed.length,
                 created,
                 failed,
               }),
+              metadata: {
+                render: {
+                  rendererKey: FLASHCARD_OPERATION_RENDERER_KEY,
+                  payload: {
+                    action,
+                    deckId,
+                    deckName: deck.name,
+                    createdCount: created.length,
+                    failedCount: failed.length,
+                    items: created.slice(0, 6).map(c => ({
+                      id: c.id,
+                      type: c.type,
+                      promptText: c.promptText,
+                    })),
+                  },
+                },
+              },
             };
           }
 
@@ -712,9 +899,20 @@ const createTools = (): ToolDefinition[] => [
                 content: JSON.stringify({ success: false, error: `闪卡 ${cardId} 更新失败` }),
               };
             }
-            refreshIfActive(databaseName);
+            refreshIfActive(databaseName, flashcardsTranslator.t("tools.opUpdateCard"));
+            const summary = formatCardSummary(updated);
             return {
-              content: JSON.stringify({ success: true, action, card: formatCardSummary(updated) }),
+              content: JSON.stringify({ success: true, action, card: summary }),
+              metadata: {
+                render: {
+                  rendererKey: FLASHCARD_OPERATION_RENDERER_KEY,
+                  payload: {
+                    action,
+                    deckId: summary.deckId,
+                    items: [{ id: summary.id, type: summary.type, promptText: summary.promptText }],
+                  },
+                },
+              },
             };
           }
 
@@ -735,16 +933,35 @@ const createTools = (): ToolDefinition[] => [
                 content: JSON.stringify({ success: false, error: `闪卡 ${cardId} 不存在或已删除` }),
               };
             }
-            const status = args.suspended ? "suspended" : resumedStatus(existing);
-            const updated = await commands.updateFlashcard({ id: cardId, status });
+            const updated = await commands.updateFlashcard({
+              id: cardId,
+              ...cardSuspensionPatch(existing, args.suspended),
+            });
             if (!updated) {
               return {
                 content: JSON.stringify({ success: false, error: `闪卡 ${cardId} 更新失败` }),
               };
             }
-            refreshIfActive(databaseName);
+            refreshIfActive(
+              databaseName,
+              args.suspended
+                ? flashcardsTranslator.t("tools.opSuspendCard")
+                : flashcardsTranslator.t("tools.opResumeCard")
+            );
+            const summary = formatCardSummary(updated);
             return {
-              content: JSON.stringify({ success: true, action, card: formatCardSummary(updated) }),
+              content: JSON.stringify({ success: true, action, card: summary }),
+              metadata: {
+                render: {
+                  rendererKey: FLASHCARD_OPERATION_RENDERER_KEY,
+                  payload: {
+                    action,
+                    deckId: summary.deckId,
+                    suspended: args.suspended,
+                    items: [{ id: summary.id, type: summary.type, promptText: summary.promptText }],
+                  },
+                },
+              },
             };
           }
 
@@ -765,8 +982,16 @@ const createTools = (): ToolDefinition[] => [
                 content: JSON.stringify({ success: false, error: `闪卡 ${cardId} 不存在或已删除` }),
               };
             }
-            refreshIfActive(databaseName);
-            return { content: JSON.stringify({ success: true, action, cardId, deleted: true }) };
+            refreshIfActive(databaseName, flashcardsTranslator.t("tools.opDeleteCard"));
+            return {
+              content: JSON.stringify({ success: true, action, cardId, deleted: true }),
+              metadata: {
+                render: {
+                  rendererKey: FLASHCARD_OPERATION_RENDERER_KEY,
+                  payload: { action, cardId },
+                },
+              },
+            };
           }
 
           default:

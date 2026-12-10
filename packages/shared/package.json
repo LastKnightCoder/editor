@@ -70,7 +70,10 @@
     "./sync-large-files": "./sync-large-files.ts",
     "./file-attachment": "./file-attachment.ts",
     "./document-media-notice": "./document-media-notice.ts",
-    "./upgrade-prompt": "./upgrade-prompt.ts"
+    "./upgrade-prompt": "./upgrade-prompt.ts",
+    "./flashcard-source-anchor": "./flashcard-source-anchor.ts",
+    "./flashcard-variants": "./flashcard-variants.ts",
+    "./flashcard-generation": "./flashcard-generation.ts"
   },
   "peerDependencies": {
     "react": "19.1.x",

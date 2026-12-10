@@ -2,11 +2,14 @@ import { flashcardsTranslator, flashcardsCount, useFlashcardsI18n } from "../i18
 import { useState, useEffect, useRef } from "react";
 import { useMemoizedFn } from "ahooks";
 import { toast } from "@tau/ui";
+import { expandFlashcardDraft } from "@tau/shared/flashcard-variants";
+import { mergeFlashcardDataPreservingSrs } from "@tau/shared/flashcard-generation";
 
 import useConversationFlashcardStore from "@/stores/useConversationFlashcardStore";
 import { useFlashcardMutations } from "../queries";
 import useSettingStore from "@/stores/useSettingStore";
 import useFlashcardGeneration, { GeneratedFlashcard } from "../hooks/useFlashcardGeneration";
+import { useFlashcardAiDedup } from "../hooks/useFlashcardAiDedup";
 import useLLMConfig from "@/hooks/useLLMConfig";
 import { configureLlmAction } from "@/services/prerequisites";
 import useTheme from "@/hooks/useTheme";
@@ -14,6 +17,7 @@ import DeckSelectorModal from "@/features/flashcards/components/DeckSelectorDial
 import FlashcardGenerationModal from "@/features/flashcards/components/FlashcardGenerationDialog";
 import GeneratedFlashcardEditModal from "@/features/flashcards/components/GeneratedFlashcardEditDialog";
 import { importFromMarkdown } from "@/utils/markdown";
+import { extractPlainText, textToDescendants } from "@/utils/flashcard";
 import type { FlashcardDeck, FlashcardReferenceInput } from "@/types";
 
 const ConversationFlashcardModal = () => {
@@ -29,6 +33,9 @@ const ConversationFlashcardModal = () => {
   const [generationModalOpen, setGenerationModalOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<GeneratedFlashcard | null>(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const saving = useRef(false);
+  const saved = useRef(new Set<string>());
 
   // LLM 配置
   const {
@@ -49,11 +56,34 @@ const ConversationFlashcardModal = () => {
     selectAll,
     deselectAll,
     updateCard,
+    removeCard,
     reset: resetGeneration,
   } = useFlashcardGeneration(provider, model, undefined, flashcardThinkingLevel);
 
-  const { createCard: createFlashcard } = useFlashcardMutations();
+  const mutations = useFlashcardMutations();
   const database = useSettingStore(state => state.setting.database.active);
+
+  const {
+    genOptions,
+    dedupReady,
+    setGenOptions,
+    availableDecks,
+    dedupMatches,
+    resolutions,
+    setCardResolution,
+    keepOnlyNovel,
+    markAllAdd,
+    markAllSkip,
+    resetManualResolutions,
+    resetAll: resetDedup,
+  } = useFlashcardAiDedup({
+    open: generationModalOpen,
+    database,
+    selectedDeck,
+    generatedCards,
+    isGenerating,
+  });
+
   const previousDatabase = useRef(database);
   useEffect(() => {
     if (previousDatabase.current === database) return;
@@ -64,8 +94,9 @@ const ConversationFlashcardModal = () => {
     setGenerationModalOpen(false);
     setEditingCard(null);
     setEditModalOpen(false);
+    resetDedup();
     reset();
-  }, [database, resetGeneration, reset]);
+  }, [database, resetGeneration, resetDedup, reset]);
 
   // 当 store 被触发打开时，显示卡组选择器
   useEffect(() => {
@@ -84,13 +115,44 @@ const ConversationFlashcardModal = () => {
   const handleDeckSelect = useMemoizedFn((deck: FlashcardDeck) => {
     setSelectedDeck(deck);
     setDeckSelectorOpen(false);
+    resetManualResolutions();
     setGenerationModalOpen(true);
 
-    // 将 Markdown 转换为 Descendant[] 并开始生成
     if (conversationContent) {
       const descendants = importFromMarkdown(conversationContent);
-      startGeneration(descendants);
+      startGeneration(descendants, genOptions);
     }
+  });
+
+  const handleSelectDeckInline = useMemoizedFn((deckId: number) => {
+    const found = availableDecks.find(d => d.id === deckId);
+    if (found) {
+      setSelectedDeck(found);
+      resetManualResolutions();
+    }
+  });
+
+  const handleRegenerate = useMemoizedFn(() => {
+    if (saving.current || !conversationContent) return;
+    resetManualResolutions();
+    saved.current.clear();
+    startGeneration(importFromMarkdown(conversationContent), genOptions);
+  });
+
+  const handleToggleCard = useMemoizedFn((cardId: string) => {
+    const current = resolutions[cardId] ?? "add";
+    setCardResolution(cardId, current === "skip" ? "add" : "skip");
+    toggleCardSelection(cardId);
+  });
+
+  const handleSelectAll = useMemoizedFn(() => {
+    markAllAdd();
+    selectAll();
+  });
+
+  const handleDeselectAll = useMemoizedFn(() => {
+    markAllSkip();
+    deselectAll();
   });
 
   const handleDeckSelectorCancel = useMemoizedFn(() => {
@@ -98,16 +160,22 @@ const ConversationFlashcardModal = () => {
     reset();
   });
 
-  // 确认 AI 生成的闪卡
+  // 确认 AI 生成的闪卡（支持分组 Cloze 拆分、双向联卡与保 FSRS 进度合并更新）
   const handleConfirmGeneration = useMemoizedFn(async () => {
-    if (!selectedDeck) return;
+    if (!selectedDeck || saving.current || !dedupReady) return;
 
-    const selectedCards = generatedCards.filter(c => c.selected);
-    if (selectedCards.length === 0) {
+    const activeCards = generatedCards.filter(c => {
+      if (saved.current.has(c.id)) return false;
+      const res = resolutions[c.id] ?? (c.selected ? "add" : "skip");
+      return res === "add" || res === "merge";
+    });
+    if (activeCards.length === 0) {
       toast.warning(flashcardsTranslator.t("ui.selectAtLeastOneFlashcard"));
       return;
     }
 
+    saving.current = true;
+    setIsSaving(true);
     try {
       const reference: FlashcardReferenceInput = {
         refType: "custom",
@@ -115,37 +183,97 @@ const ConversationFlashcardModal = () => {
         customContent: conversationContent ? importFromMarkdown(conversationContent) : [],
       };
 
-      let successCount = 0;
+      let addedCount = 0;
+      let mergedCount = 0;
+      let handledCount = 0;
 
-      for (const card of selectedCards) {
+      for (const card of activeCards) {
         if (useSettingStore.getState().setting.database.active !== database) return;
+        const resolution = resolutions[card.id] ?? "add";
+        const match = dedupMatches[card.id];
         try {
-          await createFlashcard({
-            deckId: selectedDeck.id,
-            type: card.type,
-            prompt: card.prompt,
-            detail: card.detail,
-            difficulty: card.difficulty,
-            tags: card.tags,
-            data: card.data,
-            references: [reference],
-          });
-          successCount++;
+          if (
+            resolution === "merge" &&
+            match?.matchedCard &&
+            typeof mutations.getCard === "function" &&
+            typeof mutations.updateCard === "function"
+          ) {
+            const fullExisting = await mutations.getCard(match.matchedCard.id);
+            if (fullExisting) {
+              const merged = mergeFlashcardDataPreservingSrs(
+                fullExisting.data as Record<string, unknown>,
+                card.data as Record<string, unknown>,
+                fullExisting.tags,
+                card.tags
+              );
+              await mutations.updateCard({
+                id: fullExisting.id,
+                data: merged.data,
+                tags: merged.tags,
+              });
+              mergedCount++;
+              handledCount++;
+              saved.current.add(card.id);
+              removeCard(card.id);
+              continue;
+            }
+          }
+
+          const created = await mutations.createCards(
+            expandFlashcardDraft(
+              {
+                deckId: selectedDeck.id,
+                type: card.type,
+                prompt: card.prompt,
+                detail: card.detail,
+                difficulty: card.difficulty,
+                tags: card.tags,
+                data: card.data,
+                references: [reference],
+              },
+              {
+                reversible: card.reversible,
+                textToNodes: textToDescendants,
+                plainText: extractPlainText,
+              }
+            )
+          );
+          saved.current.add(card.id);
+          removeCard(card.id);
+          handledCount++;
+          addedCount += created.length;
         } catch (err) {
           console.error("创建闪卡失败:", err);
         }
       }
 
       if (useSettingStore.getState().setting.database.active !== database) return;
-      toast.success(flashcardsCount("creation.saved", successCount));
+      if (handledCount !== activeCards.length) {
+        toast.error(flashcardsCount("creation.partial", addedCount + mergedCount));
+        return;
+      }
+      if (mergedCount > 0) {
+        toast.success(
+          flashcardsTranslator.t("generation.savedWithMerge", {
+            added: addedCount,
+            merged: mergedCount,
+          })
+        );
+      } else {
+        toast.success(flashcardsCount("creation.saved", addedCount));
+      }
       handleCloseAll();
     } catch (err) {
       toast.error(flashcardsTranslator.t("ui.couldNotCreateFlashcards"));
       console.error(err);
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
     }
   });
 
   const handleCancelGeneration = useMemoizedFn(() => {
+    if (saving.current) return;
     stopGeneration();
     handleCloseAll();
   });
@@ -156,12 +284,15 @@ const ConversationFlashcardModal = () => {
     setSelectedDeck(null);
     setEditingCard(null);
     setEditModalOpen(false);
+    resetDedup();
+    saved.current.clear();
     resetGeneration();
     reset();
   });
 
   // 更换卡组
   const handleChangeDeck = useMemoizedFn(() => {
+    if (saving.current) return;
     setGenerationModalOpen(false);
     resetGeneration();
     setDeckSelectorOpen(true);
@@ -208,12 +339,23 @@ const ConversationFlashcardModal = () => {
         error={error}
         generatedCards={generatedCards}
         selectedDeck={selectedDeck}
-        onToggleCard={toggleCardSelection}
-        onSelectAll={selectAll}
-        onDeselectAll={deselectAll}
-        onConfirm={handleConfirmGeneration}
+        decks={availableDecks}
+        onSelectDeck={handleSelectDeckInline}
+        genOptions={genOptions}
+        onChangeGenOptions={setGenOptions}
+        onRegenerate={handleRegenerate}
+        dedupMatches={dedupMatches}
+        resolutions={resolutions}
+        onSetResolution={setCardResolution}
+        onKeepOnlyNovel={keepOnlyNovel}
+        onToggleCard={handleToggleCard}
+        onSelectAll={handleSelectAll}
+        onDeselectAll={handleDeselectAll}
+        onConfirm={() => void handleConfirmGeneration()}
         onChangeDeck={handleChangeDeck}
         onEditCard={handleEditCard}
+        isSaving={isSaving}
+        dedupReady={dedupReady}
       />
 
       {/* 编辑闪卡弹窗 */}

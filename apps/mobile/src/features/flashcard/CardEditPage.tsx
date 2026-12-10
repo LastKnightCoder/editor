@@ -5,6 +5,8 @@
 import { flashcardTranslator, flashcardCount, useFlashcardI18n } from "./i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { extractCardSrs, cardSuspensionPatch } from "@tau/shared/flashcard-schedule";
+import { expandFlashcardDraft } from "@tau/shared/flashcard-variants";
+import { extractClozeGroupsFromNodes } from "@tau/shared/flashcard-cloze";
 import { getMobileFlashcardKit } from "../../services/editorKit";
 import { Editor, type EditorRef } from "@tau/editor";
 import type { Descendant } from "slate";
@@ -144,6 +146,9 @@ export function CardEditPage({
   );
   const [tags, setTags] = useState<string[]>(() => [...(initialDraft?.tags ?? [])]);
   const [tagDraft, setTagDraft] = useState("");
+  const [splitClozeGroups, setSplitClozeGroups] = useState(true);
+  const [createReversible, setCreateReversible] = useState(false);
+  const [syncReversibleSibling, setSyncReversibleSibling] = useState(true);
   const [saving, setSaving] = useState(false);
   const [statusBusy, setStatusBusy] = useState(false);
   const savingRef = useRef(false);
@@ -203,6 +208,7 @@ export function CardEditPage({
         );
         setDifficulty(item.difficulty);
         setTags(item.tags);
+        setSyncReversibleSibling(item.data.reversiblePair?.syncOnEdit ?? true);
         setLoaded(true);
       })
       .catch(error => {
@@ -216,6 +222,10 @@ export function CardEditPage({
 
   const clozeBlanks = useMemo(
     () => (cardType === "cloze" ? extractBlanks(promptValue) : []),
+    [cardType, promptValue]
+  );
+  const clozeGroups = useMemo(
+    () => (cardType === "cloze" ? extractClozeGroupsFromNodes(promptValue) : []),
     [cardType, promptValue]
   );
 
@@ -328,6 +338,9 @@ export function CardEditPage({
         : mobileContentMetrics.extractText(explanationValue).trim(),
       explanationRich: explanationEmpty ? undefined : explanationValue,
       hint: hintText.trim(),
+      ...(card?.data.reversiblePair
+        ? { reversiblePair: { ...card.data.reversiblePair, syncOnEdit: syncReversibleSibling } }
+        : {}),
     };
     switch (cardType) {
       case "single-choice":
@@ -424,23 +437,73 @@ export function CardEditPage({
         difficulty,
         tags,
       };
+      let savedToast = isEditing
+        ? flashcardTranslator.t("ui.saved")
+        : flashcardTranslator.t("ui.flashcardCreated2");
+
       if (isEditing) {
         await tauri.flashcardUpdateCard(cardId, payload);
+        if (
+          cardType === "qa" &&
+          syncReversibleSibling &&
+          card?.data.reversiblePair &&
+          card.data.siblingGroupId
+        ) {
+          try {
+            const siblings = await tauri.flashcardListSiblings(card.data.siblingGroupId);
+            const opposite = siblings.find(
+              item => item.id !== cardId && item.type === "qa" && item.data.reversiblePair
+            );
+            if (opposite) {
+              const promptPlain = mobileContentMetrics.extractText(promptValue).trim();
+              await tauri.flashcardUpdateCard(opposite.id, {
+                type: "qa",
+                prompt: answerValue,
+                detail: detailValue,
+                difficulty,
+                tags,
+                data: {
+                  ...opposite.data,
+                  answer: promptPlain,
+                  answerRich: promptValue,
+                  hint: payload.data.hint,
+                  explanation: payload.data.explanation,
+                  explanationRich: payload.data.explanationRich,
+                  referenceNotes: payload.data.referenceNotes,
+                  siblingGroupId: card.data.siblingGroupId,
+                  reversiblePair: opposite.data.reversiblePair,
+                },
+              });
+            }
+          } catch {
+            // 反向卡同步失败不阻断当前卡片保存
+          }
+        }
       } else if (createCard) {
         await createCard({ deckId, ...payload });
       } else {
-        await tauri.flashcardCreateCard({
-          deckId,
-          ...payload,
-          references: reference ? [reference] : undefined,
-        });
+        const inputs = expandFlashcardDraft(
+          { deckId, ...payload, references: reference ? [reference] : undefined },
+          {
+            splitClozeGroups,
+            reversible: createReversible,
+            textToNodes: textToDescendants,
+            plainText: mobileContentMetrics.extractText,
+          }
+        );
+        if (inputs.length === 1) await tauri.flashcardCreateCard(inputs[0]);
+        else await tauri.flashcardCreateCards(inputs);
+        if (inputs.length > 1) {
+          savedToast = flashcardTranslator.t(
+            cardType === "cloze" ? "blank.splitCreated" : "reversible.savedPair",
+            { count: inputs.length }
+          );
+        }
       }
       invalidateFlashcardQueries();
       toast({
         type: "success",
-        text: isEditing
-          ? flashcardTranslator.t("ui.saved")
-          : flashcardTranslator.t("ui.flashcardCreated2"),
+        text: savedToast,
       });
       onSaved();
     } catch (error) {
@@ -492,16 +555,30 @@ export function CardEditPage({
           {/* 题干（主角卡）：题型徽标 + 无底色编辑器 */}
           <div className="shadow-card bg-surface rounded-[22px] p-4">
             {isEditing ? (
-              <span
-                className="mb-2 inline-flex items-center gap-1 rounded-[9px] px-2.5 py-1 text-[11px] font-extrabold"
-                style={{
-                  background: FLASHCARD_TYPE_TONE[cardType].soft,
-                  color: FLASHCARD_TYPE_TONE[cardType].color,
-                }}
-              >
-                {FLASHCARD_TYPE_TONE[cardType].icon}{" "}
-                {flashcardTranslator.t(FLASHCARD_TYPE_META[cardType].labelKey)}
-              </span>
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <span
+                  className="inline-flex items-center gap-1 rounded-[9px] px-2.5 py-1 text-[11px] font-extrabold"
+                  style={{
+                    background: FLASHCARD_TYPE_TONE[cardType].soft,
+                    color: FLASHCARD_TYPE_TONE[cardType].color,
+                  }}
+                >
+                  {FLASHCARD_TYPE_TONE[cardType].icon}{" "}
+                  {flashcardTranslator.t(FLASHCARD_TYPE_META[cardType].labelKey)}
+                </span>
+                {cardType === "cloze" && card?.data.clozeGroup != null ? (
+                  <span className="border-line-1 bg-surface text-ink-2 rounded-[9px] border px-2 py-0.5 text-[11px] font-extrabold">
+                    {flashcardTranslator.t("blank.groupBadge", { group: card.data.clozeGroup })}
+                  </span>
+                ) : null}
+                {cardType === "qa" && card?.data.reversiblePair ? (
+                  <span className="border-line-1 bg-surface text-ink-2 rounded-[9px] border px-2 py-0.5 text-[11px] font-extrabold">
+                    {card.data.reversiblePair.direction === "reverse"
+                      ? flashcardTranslator.t("reversible.reverseBadge")
+                      : flashcardTranslator.t("reversible.forwardBadge")}
+                  </span>
+                ) : null}
+              </div>
             ) : (
               // 新建态：题型在这里切换（各入口直达编辑页时不再绕选题型页；
               // 切换后已填的题型专属内容保留在草稿里，切回即恢复）
@@ -568,6 +645,34 @@ export function CardEditPage({
                   {flashcardCount("blank.editHint", clozeBlanks.length)}
                 </span>
               </div>
+            ) : null}
+            {!isEditing && !createCard && cardType === "cloze" && clozeGroups.length > 1 ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={splitClozeGroups}
+                onClick={() => setSplitClozeGroups(prev => !prev)}
+                className="border-line-1 bg-surface mt-3 flex w-full items-center justify-between gap-2 rounded-[14px] border px-3 py-2.5 text-left"
+              >
+                <span className="text-ink-1 text-[12.5px] font-bold">
+                  {flashcardTranslator.t("blank.splitLabel", {
+                    count: clozeGroups.length,
+                    groups: clozeGroups.map(g => `c${g}`).join(" / "),
+                  })}
+                </span>
+                <span
+                  aria-hidden
+                  className={`relative inline-flex h-5 w-9 flex-none items-center rounded-full transition-colors ${
+                    splitClozeGroups ? "bg-accent" : "bg-line-1"
+                  }`}
+                >
+                  <span
+                    className={`bg-surface inline-block h-4 w-4 rounded-full shadow transition-transform ${
+                      splitClozeGroups ? "translate-x-4.5" : "translate-x-0.5"
+                    }`}
+                  />
+                </span>
+              </button>
             ) : null}
           </div>
 
@@ -681,6 +786,56 @@ export function CardEditPage({
                 }}
                 onSelectionChange={toolbarController.syncSelection}
               />
+              {!isEditing && !createCard ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={createReversible}
+                  onClick={() => setCreateReversible(prev => !prev)}
+                  className="border-line-1 bg-surface mt-3 flex w-full items-center justify-between gap-2 rounded-[14px] border px-3 py-2.5 text-left"
+                >
+                  <span className="text-ink-1 text-[12.5px] font-bold">
+                    {flashcardTranslator.t("reversible.createLabel")}
+                  </span>
+                  <span
+                    aria-hidden
+                    className={`relative inline-flex h-5 w-9 flex-none items-center rounded-full transition-colors ${
+                      createReversible ? "bg-accent" : "bg-line-1"
+                    }`}
+                  >
+                    <span
+                      className={`bg-surface inline-block h-4 w-4 rounded-full shadow transition-transform ${
+                        createReversible ? "translate-x-4.5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </span>
+                </button>
+              ) : null}
+              {isEditing && card?.data.reversiblePair && card?.data.siblingGroupId ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={syncReversibleSibling}
+                  onClick={() => setSyncReversibleSibling(prev => !prev)}
+                  className="border-line-1 bg-surface mt-3 flex w-full items-center justify-between gap-2 rounded-[14px] border px-3 py-2.5 text-left"
+                >
+                  <span className="text-ink-1 text-[12.5px] font-bold">
+                    {flashcardTranslator.t("reversible.syncLabel")}
+                  </span>
+                  <span
+                    aria-hidden
+                    className={`relative inline-flex h-5 w-9 flex-none items-center rounded-full transition-colors ${
+                      syncReversibleSibling ? "bg-accent" : "bg-line-1"
+                    }`}
+                  >
+                    <span
+                      className={`bg-surface inline-block h-4 w-4 rounded-full shadow transition-transform ${
+                        syncReversibleSibling ? "translate-x-4.5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </span>
+                </button>
+              ) : null}
             </div>
           ) : null}
           {cardType === "qa" || cardType === "cloze" ? (

@@ -1,5 +1,5 @@
 /**
- * 闪卡填空判分（精确 / 宽松容错）与作答模式偏好（桌面与移动共用）。
+ * 闪卡填空标记解析、分组、判分与作答模式偏好（桌面与移动共用）。
  */
 
 export type ClozeJudgeVerdict = "exact" | "fuzzy" | "wrong";
@@ -160,4 +160,126 @@ export function writeFuzzyClozePreference(
   } catch {
     // ignore
   }
+}
+
+export const MAX_CLOZE_GROUP = 6;
+export function normalizeClozeGroup(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 1;
+  return Math.min(MAX_CLOZE_GROUP, Math.max(1, Math.round(value)));
+}
+export interface ParsedClozeSegment {
+  kind: "text" | "blank";
+  text: string;
+  answer?: string;
+  placeholder?: string;
+  group?: number;
+}
+
+/**
+ * 解析填空标记，同时兼容：
+ * - 分组语法：`{{c1::答案}}` / `{{c2::答案::提示}}`
+ * - 既有语法：`{{blank:答案}}`（默认归入 c1）
+ */
+export function parseClozeTextSegments(input: string): ParsedClozeSegment[] {
+  const pattern = /\{\{(?:c([1-6])::([^}]+)|blank:([^}]+))\}\}/gi;
+  const out: ParsedClozeSegment[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(input)) !== null) {
+    if (match.index > cursor) {
+      out.push({ kind: "text", text: input.slice(cursor, match.index) });
+    }
+    if (match[1] && match[2] !== undefined) {
+      const group = normalizeClozeGroup(Number(match[1]));
+      const parts = match[2].split("::");
+      const answer = (parts[0] ?? "").trim();
+      const placeholder = parts[1]?.trim() || "";
+      if (answer) {
+        out.push({ kind: "blank", text: answer, answer, placeholder, group });
+      }
+    } else if (match[3] !== undefined) {
+      const answer = match[3].trim();
+      if (answer) {
+        out.push({ kind: "blank", text: answer, answer, placeholder: "", group: 1 });
+      }
+    }
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < input.length) {
+    out.push({ kind: "text", text: input.slice(cursor) });
+  }
+  return out;
+}
+export interface BlankNodeLike {
+  type?: string;
+  blankId?: string;
+  answer?: string;
+  placeholder?: string;
+  alternativeAnswers?: string[];
+  group?: number;
+  children?: unknown[];
+}
+export interface ExtractedBlankInfo {
+  blankId: string;
+  answer: string;
+  placeholder: string;
+  alternativeAnswers: string[];
+  group: number;
+}
+export function extractBlanksFromNodes(nodes: readonly unknown[]): ExtractedBlankInfo[] {
+  const out: ExtractedBlankInfo[] = [];
+  const walk = (list: readonly unknown[]) => {
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const node = item as BlankNodeLike;
+      if (node.type === "flashcard-blank" && typeof node.blankId === "string") {
+        out.push({
+          blankId: node.blankId,
+          answer: typeof node.answer === "string" ? node.answer : "",
+          placeholder: typeof node.placeholder === "string" ? node.placeholder : "",
+          alternativeAnswers: Array.isArray(node.alternativeAnswers)
+            ? node.alternativeAnswers.filter((v): v is string => typeof v === "string")
+            : [],
+          group: normalizeClozeGroup(node.group),
+        });
+      } else if (Array.isArray(node.children)) {
+        walk(node.children);
+      }
+    }
+  };
+  walk(nodes);
+  return out;
+}
+export function extractClozeGroupsFromNodes(nodes: readonly unknown[]): number[] {
+  const groups = new Set<number>();
+  for (const blank of extractBlanksFromNodes(nodes)) {
+    groups.add(blank.group);
+  }
+  return [...groups].sort((a, b) => a - b);
+}
+export function extractActiveBlanksFromNodes(
+  nodes: readonly unknown[],
+  activeGroup?: number | null
+): ExtractedBlankInfo[] {
+  const all = extractBlanksFromNodes(nodes);
+  if (activeGroup == null) return all;
+  const g = normalizeClozeGroup(activeGroup);
+  const filtered = all.filter(b => b.group === g);
+  // 防御：如果旧卡/编辑后目标组已无空，则退回全部空避免不可作答
+  return filtered.length > 0 ? filtered : all;
+}
+export function resolveActiveClozeGroup(
+  nodes: readonly unknown[],
+  group?: number | null
+): number | undefined {
+  if (group == null) return undefined;
+  const normalized = normalizeClozeGroup(group);
+  return extractClozeGroupsFromNodes(nodes).includes(normalized) ? normalized : undefined;
+}
+
+export function extractClozeGroup(data: unknown): number | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const raw = (data as Record<string, unknown>).clozeGroup;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  return normalizeClozeGroup(raw);
 }

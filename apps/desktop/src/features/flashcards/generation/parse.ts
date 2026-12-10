@@ -43,9 +43,11 @@ export const parseFlashcardResponse = (jsonStr: string): GeneratedFlashcard[] =>
   return parsed.map(card => {
     if (!card || typeof card !== "object")
       throw new FlashcardsError("闪卡结果格式无效", "ui.invalidFlashcardResultFormat");
+    const rawType = card.type === "reversible" ? "qa" : card.type || "qa";
+    const isReversible = Boolean(card.reversible || card.type === "reversible");
     let promptDescendants: Descendant[];
     if (typeof card.prompt === "string") {
-      if (card.type === "cloze") {
+      if (rawType === "cloze") {
         promptDescendants = parseTextWithBlanks(card.prompt);
       } else {
         promptDescendants = textToDescendants(card.prompt);
@@ -54,9 +56,9 @@ export const parseFlashcardResponse = (jsonStr: string): GeneratedFlashcard[] =>
       promptDescendants = card.prompt || textToDescendants("");
     }
 
-    const draft = {
+    const draft: GeneratedFlashcard = {
       id: generateId(),
-      type: card.type || "qa",
+      type: rawType,
       prompt: promptDescendants,
       detail:
         typeof card.detail === "string"
@@ -66,6 +68,7 @@ export const parseFlashcardResponse = (jsonStr: string): GeneratedFlashcard[] =>
       tags: card.tags || [],
       data: card.data || {},
       selected: true,
+      ...(isReversible && rawType === "qa" ? { reversible: true } : {}),
     };
     assertFlashcardDraft(draft);
     return draft;

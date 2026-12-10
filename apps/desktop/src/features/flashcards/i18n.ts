@@ -40,3 +40,10 @@ export function flashcardsErrorText(error: unknown): string {
       ? error.message
       : String(error);
 }
+
+export function flashcardToolTitle(name: string): string | undefined {
+  if (name === "flashcard_query") return flashcardsTranslator.t("tools.queryTitle");
+  if (name === "flashcard_prepare_practice") return flashcardsTranslator.t("tools.practiceTitle");
+  if (name === "flashcard_manage") return flashcardsTranslator.t("tools.manageTitle");
+  return undefined;
+}

@@ -55,6 +55,7 @@ export function CardFront({
             revealed={revealed}
             mode={clozeMode}
             fuzzy={fuzzyCloze}
+            activeGroup={card.data.clozeGroup}
             tappedBlanks={tappedBlanks}
             onChange={(id, value) => onAnswer({ cloze: { ...(answer.cloze ?? {}), [id]: value } })}
             onToggleTap={onToggleTapBlank}

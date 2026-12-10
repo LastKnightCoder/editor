@@ -17,6 +17,7 @@ import { invalidateFlashcardQueries } from "./queries";
 
 const inputClass = "input-base w-full px-3.5 py-2.5 font-semibold placeholder:font-medium";
 const CUTOFF_HOURS = [0, 2, 3, 4, 5, 6, 8, 10, 12] as const;
+const TTS_RATES = [0.8, 1, 1.25, 1.5] as const;
 
 type ScheduleSettingsSheetProps = {
   open: boolean;
@@ -45,6 +46,10 @@ export function ScheduleSettingsSheet({
   const [enableFuzz, setEnableFuzz] = useState(schedule.enableFuzz);
   const [leechThreshold, setLeechThreshold] = useState(schedule.leechThreshold);
   const [leechAction, setLeechAction] = useState<FlashcardLeechAction>(schedule.leechAction);
+  const [burySiblings, setBurySiblings] = useState(schedule.burySiblings);
+  const [ttsAutoPlayFront, setTtsAutoPlayFront] = useState(schedule.ttsAutoPlayFront);
+  const [ttsAutoPlayBack, setTtsAutoPlayBack] = useState(schedule.ttsAutoPlayBack);
+  const [ttsRate, setTtsRate] = useState(schedule.ttsRate);
   const [saving, setSaving] = useState(false);
 
   const wasOpenRef = useRef(false);
@@ -59,6 +64,10 @@ export function ScheduleSettingsSheet({
       setEnableFuzz(schedule.enableFuzz);
       setLeechThreshold(schedule.leechThreshold);
       setLeechAction(schedule.leechAction);
+      setBurySiblings(schedule.burySiblings);
+      setTtsAutoPlayFront(schedule.ttsAutoPlayFront);
+      setTtsAutoPlayBack(schedule.ttsAutoPlayBack);
+      setTtsRate(schedule.ttsRate);
     }
     wasOpenRef.current = open;
   }, [open, schedule]);
@@ -79,6 +88,10 @@ export function ScheduleSettingsSheet({
         enableFuzz,
         leechThreshold: Math.max(0, Math.min(99, Math.round(leechThreshold))),
         leechAction,
+        burySiblings,
+        ttsAutoPlayFront,
+        ttsAutoPlayBack,
+        ttsRate,
       });
       invalidateFlashcardQueries();
       toast({ type: "success", text: flashcardTranslator.t("ui.scheduleSaved") });
@@ -243,7 +256,7 @@ export function ScheduleSettingsSheet({
           </div>
         </div>
 
-        <label className="bg-page flex items-center justify-between rounded-[14px] px-3.5 py-3">
+        <label className="border-line-1 bg-surface flex items-center justify-between rounded-[14px] border px-3.5 py-3">
           <span className="text-ink-1 text-[13px] font-bold">
             {flashcardTranslator.t("ui.enableFuzz")}
           </span>
@@ -254,6 +267,70 @@ export function ScheduleSettingsSheet({
             className="h-4 w-4 accent-[var(--tau-accent)]"
           />
         </label>
+
+        <label className="border-line-1 bg-surface flex items-center justify-between rounded-[14px] border px-3.5 py-3">
+          <span className="text-ink-1 text-[13px] font-bold">
+            {flashcardTranslator.t("schedule.burySiblings")}
+          </span>
+          <input
+            type="checkbox"
+            checked={burySiblings}
+            onChange={event => setBurySiblings(event.target.checked)}
+            className="h-4 w-4 accent-[var(--tau-accent)]"
+          />
+        </label>
+
+        <div className="border-line-1 bg-surface flex flex-col gap-3 rounded-[14px] border p-3.5">
+          <div className="text-ink-2 text-[12px] font-extrabold">
+            {flashcardTranslator.t("tts.section")}
+          </div>
+          <label className="flex items-center justify-between">
+            <span className="text-ink-1 text-[13px] font-bold">
+              {flashcardTranslator.t("tts.autoPlayFront")}
+            </span>
+            <input
+              type="checkbox"
+              checked={ttsAutoPlayFront}
+              onChange={event => setTtsAutoPlayFront(event.target.checked)}
+              className="h-4 w-4 accent-[var(--tau-accent)]"
+            />
+          </label>
+          <label className="flex items-center justify-between">
+            <span className="text-ink-1 text-[13px] font-bold">
+              {flashcardTranslator.t("tts.autoPlayBack")}
+            </span>
+            <input
+              type="checkbox"
+              checked={ttsAutoPlayBack}
+              onChange={event => setTtsAutoPlayBack(event.target.checked)}
+              className="h-4 w-4 accent-[var(--tau-accent)]"
+            />
+          </label>
+          <div>
+            <div className="text-ink-2 mb-1.5 text-[11.5px] font-extrabold">
+              {flashcardTranslator.t("tts.rate")}
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {TTS_RATES.map(rate => {
+                const active = Math.abs(ttsRate - rate) < 0.05;
+                return (
+                  <button
+                    key={rate}
+                    type="button"
+                    onClick={() => setTtsRate(rate)}
+                    className={`rounded-[10px] border py-1.5 text-[12px] font-extrabold tabular-nums transition-colors ${
+                      active
+                        ? "border-accent bg-accent-soft text-accent"
+                        : "border-line-1 bg-surface text-ink-2"
+                    }`}
+                  >
+                    {rate}x
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
 
         <button
           type="button"

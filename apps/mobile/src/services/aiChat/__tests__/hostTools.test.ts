@@ -1,10 +1,23 @@
+import { FLASHCARD_TOOLS } from "../flashcardTools";
 import { expect, it, vi } from "vitest";
 import type { AiToolExecutionContext } from "@tau/ai/contracts";
 import { AiToolRegistry } from "@tau/ai/tools";
 import { AiSkillRegistry } from "@tau/ai/skills";
 
-const reads = vi.hoisted(() => ({ search: vi.fn() }));
-vi.mock("../../tauri", () => ({ searchAllContent: reads.search }));
+const reads = vi.hoisted(() => ({
+  search: vi.fn(),
+  flashcardListDecks: vi.fn(),
+  flashcardCreateCards: vi.fn(),
+  flashcardGetCard: vi.fn(),
+  flashcardUpdateCard: vi.fn(),
+}));
+vi.mock("../../tauri", () => ({
+  searchAllContent: reads.search,
+  flashcardListDecks: reads.flashcardListDecks,
+  flashcardCreateCards: reads.flashcardCreateCards,
+  flashcardGetCard: reads.flashcardGetCard,
+  flashcardUpdateCard: reads.flashcardUpdateCard,
+}));
 vi.mock("../../image-generation", () => ({
   generateMobileImageResources: vi.fn(async () => [
     { url: "/resources/result.png", mimeType: "image/png", fileName: "result.png" },
@@ -77,6 +90,9 @@ it("注册与桌面同名的宿主工具，读写风险分级，释放后全部�
       "query_todos",
       "create_todo",
       "delete_calendar_event",
+      "flashcard_query",
+      "flashcard_prepare_practice",
+      "flashcard_manage",
       "ask-question",
       "generate_image",
       "edit_image",
@@ -92,6 +108,9 @@ it("注册与桌面同名的宿主工具，读写风险分级，释放后全部�
     update_todo: "write",
     delete_todo: "write",
     create_calendar_event: "write",
+    flashcard_query: "read",
+    flashcard_prepare_practice: "read",
+    flashcard_manage: "write",
   });
   dispose();
   expect(registry.list()).toEqual([]);
@@ -163,4 +182,41 @@ it("系统提示带会话日期，并说明写入需确认", () => {
   expect(prompt).toContain("今天日期：2026-10-30");
   expect(prompt).toContain("星期五");
   expect(prompt).toContain("请用户确认");
+});
+
+it("管理工具拒绝无挖空题干，恢复暂停时携带匹配令牌", async () => {
+  const manage = FLASHCARD_TOOLS.find(tool => tool.name === "flashcard_manage");
+  if (!manage) throw new Error("manage missing");
+  reads.flashcardListDecks.mockResolvedValue([{ id: 1, name: "OS" }]);
+  const rejected = await manage.execute(
+    { action: "create_cards", deckId: 1, cards: [{ type: "cloze", prompt: "没有挖空" }] },
+    context()
+  );
+  expect(JSON.parse(rejected.content)).toMatchObject({ success: false });
+  expect(reads.flashcardCreateCards).not.toHaveBeenCalled();
+  const card = {
+    id: 9,
+    deckId: 1,
+    type: "qa",
+    prompt: [],
+    detail: [],
+    tags: [],
+    reviewCount: 1,
+    memoryStability: 3,
+    status: "suspended",
+    data: {
+      srs: { lapses: 0, learning: null, suspendedStatus: "review", suspensionToken: "pause-1" },
+    },
+  };
+  reads.flashcardGetCard.mockResolvedValue(card);
+  reads.flashcardUpdateCard.mockResolvedValue({ ...card, status: "review" });
+  const resumed = await manage.execute(
+    { action: "set_suspended", cardId: 9, suspended: false },
+    context()
+  );
+  expect(JSON.parse(resumed.content)).toMatchObject({ success: true });
+  expect(reads.flashcardUpdateCard).toHaveBeenCalledWith(9, {
+    status: "review",
+    suspensionToken: "pause-1",
+  });
 });

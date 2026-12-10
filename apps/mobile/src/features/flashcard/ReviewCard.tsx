@@ -2,8 +2,13 @@
 // 3D 翻面外壳（flipper + ghost 堆叠）在 FlashcardReviewPage 中，这里只管面内容。
 
 import { flashcardTranslator, flashcardErrorText, useFlashcardI18n } from "./i18n";
-import { ChevronRight, FileText, Lightbulb, Paperclip } from "lucide-react";
+import { ChevronRight, ExternalLink, FileText, Lightbulb, Paperclip } from "lucide-react";
 import type { ClozeReviewMode } from "@tau/shared/flashcard-cloze";
+import {
+  extractSourceAnchor,
+  formatSourceAnchorLocation,
+  type FlashcardSourceAnchor,
+} from "@tau/shared/flashcard-source-anchor";
 import { ClozePrompt, RichContent } from "./RichContent";
 import type { ReviewAnswer } from "./reviewFlow";
 import { FLASHCARD_TYPE_META } from "./constants";
@@ -24,7 +29,9 @@ export interface ReviewCardFaceProps {
 }
 
 /** 揭示态不需要再改作答 */
-export type ReviewCardBackProps = Omit<ReviewCardFaceProps, "onAnswerChange">;
+export type ReviewCardBackProps = Omit<ReviewCardFaceProps, "onAnswerChange"> & {
+  onOpenSourceAnchor?: (anchor: FlashcardSourceAnchor) => void;
+};
 
 function formatCitationLocation(citation: FlashcardCitation): string {
   if (typeof citation.startLine === "number" && citation.startLine > 0) {
@@ -51,12 +58,27 @@ function TypeTag({
   relearnCount?: number;
 }) {
   useFlashcardI18n();
+  const siblingLabel =
+    card.type === "cloze" && card.data.clozeGroup != null
+      ? flashcardTranslator.t("blank.groupBadge", { group: card.data.clozeGroup })
+      : card.type === "qa" && card.data.reversiblePair
+        ? card.data.reversiblePair.direction === "reverse"
+          ? flashcardTranslator.t("reversible.reverseBadge")
+          : flashcardTranslator.t("reversible.forwardBadge")
+        : null;
   return (
-    <div className="flex items-center justify-between gap-2">
-      <span className="bg-accent-soft text-accent-text rounded-full px-2.5 py-1 text-[10.5px] font-extrabold">
-        {flashcardTranslator.t(FLASHCARD_TYPE_META[card.type].labelKey)}
-        {extra ? ` · ${extra}` : ""}
-      </span>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="bg-accent-soft text-accent-text rounded-full px-2.5 py-1 text-[10.5px] font-extrabold">
+          {flashcardTranslator.t(FLASHCARD_TYPE_META[card.type].labelKey)}
+          {extra ? ` · ${extra}` : ""}
+        </span>
+        {siblingLabel ? (
+          <span className="border-line-1 bg-surface text-ink-2 rounded-full border px-2.5 py-0.5 text-[10.5px] font-extrabold">
+            {siblingLabel}
+          </span>
+        ) : null}
+      </div>
       {relearnCount && relearnCount > 0 ? (
         <span className="bg-tag-4-soft text-tag-4 rounded-full px-2.5 py-1 text-[10.5px] font-extrabold">
           {flashcardTranslator.t("review.relearnBadge", { count: relearnCount })}
@@ -198,6 +220,7 @@ export function ReviewCardFront({
             revealed={false}
             mode={clozeMode}
             fuzzy={fuzzyCloze}
+            activeGroup={card.data.clozeGroup}
             tappedBlanks={tappedBlanks}
             onToggleTap={onToggleTapBlank}
             onChange={(blankId, value) =>
@@ -228,11 +251,13 @@ export function ReviewCardBack({
   judgement,
   clozeMode = "reveal",
   fuzzyCloze = true,
+  onOpenSourceAnchor,
 }: ReviewCardBackProps & {
   isCorrect: boolean | null;
   judgement?: ReturnType<typeof useAnswerJudgement>;
 }) {
   useFlashcardI18n();
+  const sourceAnchor = extractSourceAnchor(card.data);
   const explanation = card.data.explanation?.trim();
   const explanationRich =
     Array.isArray(card.data.explanationRich) && !isEditorContentEmpty(card.data.explanationRich)
@@ -329,6 +354,7 @@ export function ReviewCardBack({
               revealed
               mode={clozeMode}
               fuzzy={fuzzyCloze}
+              activeGroup={card.data.clozeGroup}
               onChange={() => undefined}
             />
           </div>
@@ -448,6 +474,33 @@ export function ReviewCardBack({
           ) : (
             explanation
           )}
+        </div>
+      ) : null}
+      {sourceAnchor ? (
+        <div className="border-line-1 mt-3.5 border-t border-dashed pt-3">
+          <div className="text-ink-2 mb-1.5 text-[11.5px] font-extrabold">
+            {flashcardTranslator.t("source.label")}
+          </div>
+          <button
+            type="button"
+            onClick={event => {
+              event.stopPropagation();
+              onOpenSourceAnchor?.(sourceAnchor);
+            }}
+            className="border-line-1 bg-surface active:bg-hover flex w-full items-center gap-2 rounded-[12px] border px-3 py-2 text-left"
+          >
+            <FileText size={13} className="text-accent flex-none" />
+            <span className="text-ink-1 min-w-0 flex-1 truncate text-[12px] font-bold">
+              {sourceAnchor.title}
+              {formatSourceAnchorLocation(sourceAnchor)
+                ? ` · ${formatSourceAnchorLocation(sourceAnchor)}`
+                : ""}
+            </span>
+            <span className="text-accent inline-flex flex-none items-center gap-0.5 text-[11.5px] font-extrabold">
+              {flashcardTranslator.t("source.jump")}
+              <ExternalLink size={11} />
+            </span>
+          </button>
         </div>
       ) : null}
       {citations.length > 0 ? (

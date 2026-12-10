@@ -1,16 +1,22 @@
 import { flashcardsTranslator, useFlashcardsI18n } from "../../i18n";
 import { extractCardSrs, isCardLeech } from "@tau/shared/flashcard-schedule";
+import type { FlashcardSourceAnchor } from "@tau/shared/flashcard-source-anchor";
 import type { Flashcard, FlashcardDeck } from "@/types";
-import { Button, IconButton, Menu } from "@tau/ui";
+import { Button, IconButton, Menu, cn } from "@tau/ui";
 import {
+  BookOpen,
   CalendarClock,
   EyeOff,
+  FileText,
   Flame,
+  Globe,
   MoreHorizontal,
   Pause,
   Pencil,
   SkipForward,
+  Square,
   Undo2,
+  Volume2,
 } from "lucide-react";
 import { MOD } from "../../overlay";
 import { DeckMark, StatusDot, TypeChip } from "../FlashcardBits";
@@ -20,8 +26,17 @@ export function CardMeta({
   deck,
   relearnCount = 0,
   leechThreshold = 8,
+  siblingsAutoBury = false,
+  sourceAnchor = null,
+  sourceAnchorOpen = false,
+  onToggleSourceAnchor,
   canUndo,
   busy,
+  ttsSpeaking = false,
+  ttsLoading = false,
+  ttsRate = 1,
+  onToggleSpeak,
+  onCycleTtsRate,
   onEdit,
   onBury,
   onReschedule,
@@ -33,8 +48,17 @@ export function CardMeta({
   deck: FlashcardDeck | undefined;
   relearnCount?: number;
   leechThreshold?: number;
+  siblingsAutoBury?: boolean;
+  sourceAnchor?: FlashcardSourceAnchor | null;
+  sourceAnchorOpen?: boolean;
+  onToggleSourceAnchor?(): void;
   canUndo: boolean;
   busy: boolean;
+  ttsSpeaking?: boolean;
+  ttsLoading?: boolean;
+  ttsRate?: number;
+  onToggleSpeak?(): void;
+  onCycleTtsRate?(): void;
   onEdit(): void;
   onBury?(): void;
   onReschedule?(): void;
@@ -45,6 +69,12 @@ export function CardMeta({
   useFlashcardsI18n();
   const isLeech = isCardLeech(card, leechThreshold);
   const lapses = extractCardSrs(card.data).lapses;
+  const AnchorIcon =
+    sourceAnchor?.kind === "web-url"
+      ? Globe
+      : sourceAnchor?.kind === "material"
+        ? BookOpen
+        : FileText;
   return (
     <div className="mb-4 flex flex-col gap-2.5">
       {isLeech && (
@@ -75,6 +105,23 @@ export function CardMeta({
           </span>
         )}
         <TypeChip type={card.type} />
+        {card.type === "cloze" && card.data.clozeGroup != null && (
+          <span className="bg-accent-soft text-accent-text rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums">
+            {flashcardsTranslator.t("blank.groupBadge", { group: card.data.clozeGroup })}
+          </span>
+        )}
+        {card.type === "qa" && card.data.reversiblePair && (
+          <span className="bg-accent-soft text-accent-text rounded-full px-2 py-0.5 text-[11px] font-medium">
+            {card.data.reversiblePair.direction === "reverse"
+              ? flashcardsTranslator.t("reversible.reverseBadge")
+              : flashcardsTranslator.t("reversible.forwardBadge")}
+          </span>
+        )}
+        {siblingsAutoBury && (
+          <span className="bg-hover text-ink-3 rounded-full px-2 py-0.5 text-[11px]">
+            {flashcardsTranslator.t("review.siblingsBuryBadge")}
+          </span>
+        )}
         <StatusDot status={card.status} />
         {relearnCount > 0 && (
           <span className="bg-warn-soft text-warn rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums">
@@ -82,6 +129,65 @@ export function CardMeta({
           </span>
         )}
         <span className="flex-1" />
+        {sourceAnchor && onToggleSourceAnchor && (
+          <button
+            type="button"
+            onClick={onToggleSourceAnchor}
+            disabled={busy}
+            title={sourceAnchor.title}
+            aria-pressed={sourceAnchorOpen}
+            className={cn(
+              "ease-tau-out inline-flex h-6 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11.5px] font-medium transition-colors",
+              sourceAnchorOpen
+                ? "bg-selected text-accent-text"
+                : "text-ink-3 hover:bg-hover hover:text-ink-1"
+            )}
+          >
+            <AnchorIcon className="size-3.5" strokeWidth={1.75} />
+            <span>{flashcardsTranslator.t("source.contextButton")}</span>
+          </button>
+        )}
+        {onToggleSpeak && (
+          <div className="inline-flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={onToggleSpeak}
+              disabled={busy}
+              title={flashcardsTranslator.t("tts.shortcut")}
+              aria-pressed={ttsSpeaking}
+              className={cn(
+                "ease-tau-out inline-flex h-6 cursor-pointer items-center gap-1 rounded-[7px] px-2 text-[11.5px] font-medium transition-colors",
+                ttsSpeaking || ttsLoading
+                  ? "bg-selected text-accent-text"
+                  : "text-ink-3 hover:bg-hover hover:text-ink-1"
+              )}
+            >
+              {ttsSpeaking ? (
+                <Square className="size-3 fill-current" strokeWidth={1.75} />
+              ) : (
+                <Volume2 className="size-3.5" strokeWidth={1.75} />
+              )}
+              <span>
+                {ttsLoading
+                  ? flashcardsTranslator.t("tts.loading")
+                  : ttsSpeaking
+                    ? flashcardsTranslator.t("tts.stop")
+                    : flashcardsTranslator.t("tts.speak")}
+              </span>
+            </button>
+            {onCycleTtsRate && (
+              <button
+                type="button"
+                onClick={onCycleTtsRate}
+                disabled={busy}
+                title={flashcardsTranslator.t("tts.rateTooltip")}
+                className="text-ink-3 hover:bg-hover hover:text-ink-1 ease-tau-out inline-flex h-6 cursor-pointer items-center rounded-[7px] px-1.5 text-[11px] font-medium tabular-nums transition-colors"
+              >
+                {`${ttsRate}x`}
+              </button>
+            )}
+          </div>
+        )}
         {onBury && (
           <IconButton
             aria-label={flashcardsTranslator.t("review.buryHint")}

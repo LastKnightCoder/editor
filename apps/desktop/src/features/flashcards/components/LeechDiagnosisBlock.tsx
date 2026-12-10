@@ -14,6 +14,7 @@ export function LeechDiagnosisBlock({
   onEditCard,
   onRescheduleCard,
   onDrillLeeches,
+  onAiDiagnose,
 }: {
   cards: Flashcard[];
   leechIds: ReadonlySet<number>;
@@ -21,6 +22,7 @@ export function LeechDiagnosisBlock({
   onEditCard(card: Flashcard): void;
   onRescheduleCard?(card: Flashcard): void;
   onDrillLeeches(): void;
+  onAiDiagnose?(): void;
 }) {
   useFlashcardsI18n();
   const ctx = flashcardsDisplayContext();
@@ -88,11 +90,18 @@ export function LeechDiagnosisBlock({
               );
             })}
           </div>
-          {drillableCount > 0 && (
-            <Button size="sm" variant="soft" icon={Sparkles} onClick={onDrillLeeches}>
-              {flashcardsTranslator.t("leech.drillButton", { amount: drillableCount })}
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onAiDiagnose && (
+              <Button size="sm" variant="primary" icon={Sparkles} onClick={onAiDiagnose}>
+                {flashcardsTranslator.t("diagnosis.button")}
+              </Button>
+            )}
+            {drillableCount > 0 && (
+              <Button size="sm" variant="secondary" onClick={onDrillLeeches}>
+                {flashcardsTranslator.t("leech.drillButton", { amount: drillableCount })}
+              </Button>
+            )}
+          </div>
         </div>
       )}
     </Block>

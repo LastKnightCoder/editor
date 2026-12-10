@@ -22,9 +22,15 @@ vi.mock("@/utils/markdown", () => ({
   getMarkdown: () => "原文",
 }));
 const mocks = vi.hoisted(() => ({ createCard: vi.fn(), start: vi.fn() }));
-vi.mock("../queries", () => ({ useFlashcardMutations: () => ({ createCard: mocks.createCard }) }));
+vi.mock("../queries", () => ({
+  useFlashcardMutations: () => ({
+    createCards: (inputs: unknown[]) => Promise.all(inputs.map(input => mocks.createCard(input))),
+  }),
+}));
 vi.mock("@/commands/flashcard", () => ({
   getFlashcardDeck: async () => ({ id: 7, name: "目标组" }),
+  listFlashcardDecks: async () => [{ id: 7, name: "目标组" }],
+  listFlashcards: async () => [],
 }));
 vi.mock("../hooks/useFlashcardGeneration", () => ({
   default: () => ({
@@ -84,6 +90,14 @@ vi.mock("../components/FlashcardGenerationDialog", () => ({
 }));
 vi.mock("../components/GeneratedFlashcardEditDialog", () => ({ default: () => null }));
 
+import useSettingStore from "@/stores/useSettingStore";
+import {
+  openQuickCaptureFlashcard,
+  closeQuickCaptureFlashcard,
+  useQuickCaptureFlashcardRequest,
+  assertQuickCaptureFlashcardRequest,
+  type QuickCaptureFlashcardRequest,
+} from "@/services/flashcard-quick-capture";
 import { FlashcardCreationHost } from "../FlashcardCreationHost";
 import { flashcardCreationRequests, openFlashcardCreation } from "@/services/flashcard-creation";
 
@@ -165,4 +179,34 @@ describe("全局制卡窗口行为", () => {
     expect(await result).toEqual({ status: "cancelled", cards: [] });
     expect(flashcardCreationRequests.getSnapshot()).toBeNull();
   });
+});
+
+it("快速制卡在切库时关闭并拒绝原请求的保存", async () => {
+  let capture: QuickCaptureFlashcardRequest | null = null;
+  function Probe() {
+    capture = useQuickCaptureFlashcardRequest();
+    return null;
+  }
+  container = document.createElement("div");
+  root = createRoot(container);
+  try {
+    await act(async () => {
+      root?.render(<Probe />);
+      openQuickCaptureFlashcard({
+        selectedText: "原库内容",
+        sourceAnchor: { kind: "entity", entityKind: "card", entityId: 1, title: "来源" },
+      });
+    });
+    const original = capture;
+    if (!original) throw new Error("capture missing");
+    await act(async () =>
+      useSettingStore.setState(state => ({
+        setting: { ...state.setting, database: { ...state.setting.database, active: "other" } },
+      }))
+    );
+    expect(capture).toBeNull();
+    expect(() => assertQuickCaptureFlashcardRequest(original)).toThrow();
+  } finally {
+    closeQuickCaptureFlashcard();
+  }
 });

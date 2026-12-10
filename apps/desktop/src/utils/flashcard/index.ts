@@ -1,6 +1,7 @@
 import { FlashcardType, FlashcardData } from "@/types";
 import type { Descendant } from "slate";
 import { isContentEmpty } from "@tau/db-schema/content-metrics";
+import { parseClozeTextSegments } from "@tau/shared/flashcard-cloze";
 import { desktopContentMetrics } from "../../../shared/content-metrics";
 
 const genId = () => {
@@ -106,47 +107,35 @@ export const parseTextWithBlanks = (text: string): Descendant[] => {
     return [{ type: "paragraph", children: [{ type: "formatted", text: "" }] }];
   }
 
-  const blankPattern = /\{\{blank:([^}]+)\}\}/g;
-  if (!blankPattern.test(text)) {
-    // No blanks, return as normal text
+  const hasMarker = /\{\{(?:c[1-6]::|blank:)[^}]+\}\}/i.test(text);
+  if (!hasMarker) {
     return textToDescendants(text);
   }
 
-  // Split text by lines to preserve paragraph structure
   const lines = text.split("\n");
   const paragraphs: Descendant[] = [];
 
   lines.forEach(line => {
-    // 行内节点按开放形状收集（blank 节点与声明类型的必选字段存在既有出入），入段落时统一断言
     const children: Array<Record<string, unknown>> = [];
-    let lastIndex = 0;
-    const lineBlankPattern = /\{\{blank:([^}]+)\}\}/g;
-    let match;
+    const segments = parseClozeTextSegments(line);
 
-    while ((match = lineBlankPattern.exec(line)) !== null) {
-      if (match.index > lastIndex) {
-        const textBefore = line.slice(lastIndex, match.index);
-        children.push({ type: "formatted", text: textBefore });
+    for (const seg of segments) {
+      if (seg.kind === "text") {
+        if (seg.text) children.push({ type: "formatted", text: seg.text });
+      } else {
+        const answer = seg.answer ?? seg.text;
+        children.push({
+          type: "flashcard-blank",
+          blankId: genId(),
+          answer,
+          placeholder: seg.placeholder ?? "",
+          alternativeAnswers: [],
+          group: seg.group ?? 1,
+          children: [{ type: "formatted", text: answer }],
+        });
       }
-
-      const answer = match[1].trim();
-      children.push({
-        type: "flashcard-blank",
-        blankId: genId(),
-        answer,
-        placeholder: "",
-        alternativeAnswers: [],
-        children: [{ type: "formatted", text: answer }],
-      });
-
-      lastIndex = match.index + match[0].length;
     }
 
-    if (lastIndex < line.length) {
-      children.push({ type: "formatted", text: line.slice(lastIndex) });
-    }
-
-    // If no children were added (empty line), add empty text node
     if (children.length === 0) {
       children.push({ type: "formatted", text: "" });
     }

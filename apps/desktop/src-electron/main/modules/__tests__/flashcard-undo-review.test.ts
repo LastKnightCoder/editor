@@ -572,4 +572,152 @@ describe("闪卡撤销评分", () => {
     const fullCard = must(FlashcardTable.getFlashcard(db, card.id), "full card");
     expect(fullCard.references[0].content?.content).toBeTruthy();
   });
+
+  it("评分同源子卡时同事务自动搁置其余同源卡，撤销评分同步恢复其搁置状态", () => {
+    const groupId = "sib-group-1";
+    const c1 = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "cloze",
+      prompt: paragraph("TLB 命中后直接返回物理地址") as never,
+      data: { siblingGroupId: groupId, clozeGroup: 1 },
+    });
+    const c2 = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "cloze",
+      prompt: paragraph("TLB 命中后直接返回物理地址") as never,
+      data: { siblingGroupId: groupId, clozeGroup: 2 },
+    });
+    const suspendedSibling = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "cloze",
+      prompt: paragraph("TLB 命中后直接返回物理地址") as never,
+      data: { siblingGroupId: groupId, clozeGroup: 3 },
+    });
+    FlashcardTable.updateFlashcard(db, { id: suspendedSibling.id, status: "suspended" });
+
+    const outcome = must(
+      FlashcardTable.submitReview(db, { cardId: c1.id, deckId, rating: "normal" }),
+      "submit sibling c1"
+    );
+    expect(outcome.buriedSiblingIds).toEqual([c2.id]);
+    expect(outcome.undo.buriedSiblings).toEqual([
+      { cardId: c2.id, previousBuriedUntil: null, appliedBuriedUntil: expect.any(Number) },
+    ]);
+
+    const c2After = must(FlashcardTable.getFlashcard(db, c2.id), "c2 after bury");
+    expect(typeof c2After.data.srs?.buriedUntil).toBe("number");
+    const suspendedAfter = must(
+      FlashcardTable.getFlashcard(db, suspendedSibling.id),
+      "suspended sibling"
+    );
+    expect(suspendedAfter.data.srs?.buriedUntil ?? null).toBeNull();
+
+    must(FlashcardTable.undoReview(db, outcome.undo), "undo sibling review");
+    const c2Restored = must(FlashcardTable.getFlashcard(db, c2.id), "c2 after undo");
+    expect(c2Restored.data.srs?.buriedUntil ?? null).toBeNull();
+  });
+  it("撤销评分保留同源卡随后设置的手动搁置", () => {
+    const inputs = [1, 2].map(group => ({
+      deckId,
+      type: "qa" as const,
+      prompt: paragraph(`组 ${group}`) as never,
+      data: { answer: "答案", siblingGroupId: "pair" },
+    }));
+    const [a, b] = FlashcardTable.createFlashcards(db, { cards: inputs });
+    const review = must(
+      FlashcardTable.submitReview(db, { cardId: a.id, deckId, rating: "normal" }),
+      "review"
+    );
+    const until = Date.now() + 7 * 86400000;
+    FlashcardTable.buryCard(db, { cardId: b.id, buriedUntil: until });
+    FlashcardTable.undoReview(db, review.undo);
+    expect(FlashcardTable.getFlashcard(db, b.id)?.data.srs?.buriedUntil).toBe(until);
+  });
+
+  it("逻辑候选的后续子卡写入失败时整批回滚，重试没有残留子卡", () => {
+    const cards = [1, 2].map(clozeGroup => ({
+      deckId,
+      type: "cloze" as const,
+      prompt: paragraph("题干") as never,
+      data: { siblingGroupId: "pair", clozeGroup },
+    }));
+    db.exec(
+      "CREATE TRIGGER reject_c2 BEFORE INSERT ON flashcards WHEN json_extract(NEW.data, '$.clozeGroup') = 2 BEGIN SELECT RAISE(ABORT, 'injected'); END;"
+    );
+    expect(() => FlashcardTable.createFlashcards(db, { cards })).toThrow("injected");
+    expect(FlashcardTable.listFlashcards(db, {})).toEqual([]);
+    db.exec("DROP TRIGGER reject_c2");
+    expect(FlashcardTable.createFlashcards(db, { cards }).map(c => c.data.clozeGroup)).toEqual([
+      1, 2,
+    ]);
+  });
+
+  it("原处语境读取拆块正文与 PDF 的真实选文和批注格式", () => {
+    db.prepare(
+      "INSERT INTO contents(id,content,create_time,update_time) VALUES(900,NULL,0,0)"
+    ).run();
+    db.prepare(
+      "INSERT INTO content_document_blocks(content_id,block_id,position,content,count) VALUES(900,'before',0,?,1),(900,'hit',1,?,1)"
+    ).run(JSON.stringify(paragraph("前文")[0]), JSON.stringify(paragraph("命中正文")[0]));
+    db.prepare(
+      "INSERT INTO cards(id,content_id,create_time,update_time) VALUES(900,900,0,0)"
+    ).run();
+    const anchor = {
+      kind: "entity" as const,
+      entityKind: "card" as const,
+      entityId: 900,
+      block: 1,
+      title: "来源",
+      excerpt: "旧摘要",
+    };
+    expect(FlashcardTable.getSourceBlockContext(db, anchor)).toMatchObject({
+      prevBlock: "前文",
+      hitBlock: "命中正文",
+    });
+    expect(FlashcardTable.getSourceBlockContext(db, { ...anchor, block: 99 }).hitBlock).toBe(
+      "旧摘要"
+    );
+    db.prepare(
+      "INSERT INTO pdf_annotations(id,pdf_id,page_num,annotation_payload,notes,create_time,update_time) VALUES(900,1,2,?,?,0,0)"
+    ).run(
+      JSON.stringify({ custom: { text: "完整选文" } }),
+      JSON.stringify([{ id: "note", note: paragraph("批注正文") }])
+    );
+    expect(
+      FlashcardTable.getSourceBlockContext(db, {
+        kind: "material",
+        materialKind: "pdf-annotation",
+        materialId: 900,
+        title: "PDF",
+      })
+    ).toMatchObject({ hitBlock: "完整选文", nextBlock: "批注正文" });
+  });
+
+  it("卡组错题排名在范围筛选后截断，暂停水蛭仍可被诊断", () => {
+    const other = FlashcardTable.createDeck(db, { name: "其他组" });
+    for (let i = 0; i < 31; i++) {
+      const card = FlashcardTable.createFlashcard(db, {
+        deckId: other.id,
+        type: "qa",
+        prompt: paragraph("其他") as never,
+        data: {},
+      });
+      for (let n = 0; n < 2; n++)
+        db.prepare(
+          "INSERT INTO flashcard_reviews(card_id,deck_id,rating,review_time,interval) VALUES(?,?,'hard',?,1)"
+        ).run(card.id, other.id, Date.now());
+    }
+    const card = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "qa",
+      prompt: paragraph("目标") as never,
+      data: { srs: { learning: null, lapses: 9 } },
+    });
+    db.prepare(
+      "INSERT INTO flashcard_reviews(card_id,deck_id,rating,review_time,interval) VALUES(?,?,'hard',?,1)"
+    ).run(card.id, deckId, Date.now());
+    expect(FlashcardTable.getDiagnosis(db, { deckId }).recentWrongCardIds).toEqual([card.id]);
+    FlashcardTable.updateFlashcard(db, { id: card.id, status: "suspended" });
+    expect(FlashcardTable.getDiagnosis(db, { deckId }).leeches.map(c => c.id)).toEqual([card.id]);
+  });
 });

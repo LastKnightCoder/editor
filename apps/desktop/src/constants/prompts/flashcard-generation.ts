@@ -1,3 +1,5 @@
+import type { AiFlashcardGenerationOptions } from "@tau/shared/flashcard-generation";
+
 export const FLASHCARD_GENERATION_PROMPT = `
 ## 角色设定
 你是一位专业的教育内容设计师，擅长基于间隔重复学习法创建高效的闪卡。你的任务是分析提供的内容，生成高质量的闪卡帮助学习者记忆和理解材料。
@@ -142,3 +144,73 @@ ${content}
 
 只输出 JSON 数组，不要有其他内容。
 `;
+
+const GRANULARITY_GUIDE: Record<AiFlashcardGenerationOptions["granularity"], string> = {
+  concise: "生成 3-5 张闪卡，只提炼最高频、最核心的概念或结论，避免细枝末节。",
+  standard: "生成 6-10 张闪卡，覆盖核心概念、关键机制与易错细节。",
+  deep: "生成 10-15 张闪卡，深入拆解原理推导、边界条件、反例与对比辨析。",
+};
+
+const STYLE_GUIDE: Record<AiFlashcardGenerationOptions["style"], string> = {
+  reasoning: "侧重概念理解、因果推导与原理解释。",
+  contrast: "侧重易混淆概念辨析、对比与适用场景权衡。",
+  exam: "侧重高频考点、易错陷阱与精确作答。",
+  formula: "侧重定义、公式、参数与关键步骤的精确记忆。",
+};
+
+export const buildFlashcardGenerationSystemPrompt = (
+  options?: AiFlashcardGenerationOptions
+): string => {
+  if (!options) return FLASHCARD_GENERATION_PROMPT;
+  const types = options.types.length > 0 ? options.types : ["qa", "cloze"];
+  const typeHints: string[] = [];
+  if (types.includes("qa")) typeHints.push("- qa（问答题）");
+  if (types.includes("cloze")) {
+    typeHints.push(
+      "- cloze（填空题）：单空用 {{blank:答案}}；若同一句话包含多个独立可考概念，可用分组语法 {{c1::答案1}}、{{c2::答案2}}（可附提示 {{c1::答案::提示}}），系统会自动拆分为独立同源子卡"
+    );
+  }
+  if (types.includes("reversible")) {
+    typeHints.push(
+      '- 双向记忆卡：对适合正反互考的术语/定义/双语对，输出 "type": "qa" 且附加 "reversible": true，系统会自动生成正反联卡'
+    );
+  }
+  if (types.includes("single-choice")) typeHints.push("- single-choice（单选题）");
+  if (types.includes("multiple-choice")) typeHints.push("- multiple-choice（多选题）");
+  if (types.includes("boolean")) typeHints.push("- boolean（判断题）");
+
+  return `${FLASHCARD_GENERATION_PROMPT}
+
+## 本次生成控制参数
+1. **粒度与数量**：${GRANULARITY_GUIDE[options.granularity]}
+2. **允许题型**（仅使用以下指定题型）：
+${typeHints.join("\n")}
+3. **命题风格**：${STYLE_GUIDE[options.style]}
+${options.extraInstruction?.trim() ? `4. **用户补充要求**：${options.extraInstruction.trim()}` : ""}
+`;
+};
+
+export const buildFlashcardGenerationUserPrompt = (
+  content: string,
+  options?: AiFlashcardGenerationOptions
+): string => {
+  if (!options) return FLASHCARD_GENERATION_USER_PROMPT(content);
+  const extra = options.extraInstruction?.trim()
+    ? `\n- 务必满足用户要求：${options.extraInstruction.trim()}`
+    : "";
+  return `
+请分析以下内容并按控制参数生成闪卡：
+
+---
+${content}
+---
+
+**重要提醒**：
+- ${GRANULARITY_GUIDE[options.granularity]}
+- ${STYLE_GUIDE[options.style]}
+- 题目中不要出现"根据原文"、"根据上述材料"等引用性表述
+- 题目应该脱离参考资料的环境，独立完整${extra}
+
+只输出 JSON 数组，不要有其他内容。
+`;
+};

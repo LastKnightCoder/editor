@@ -127,3 +127,25 @@ describe("闪卡生成生命周期", () => {
     expect(runs[1].cancel).toHaveBeenCalledOnce();
   });
 });
+
+it("插件生成收到用户控制参数，返回的双向标志保持到候选", async () => {
+  const options = {
+    granularity: "deep" as const,
+    types: ["reversible" as const],
+    style: "contrast" as const,
+    extraInstruction: "重点对比",
+    enableDedup: true,
+  };
+  const generate = vi.fn<FlashcardGenerator>(async () => [
+    {
+      type: "qa",
+      prompt: [{ type: "paragraph", children: [{ type: "formatted", text: "术语" }] }],
+      data: { answer: "定义" },
+      reversible: true,
+    },
+  ]);
+  mount(generate);
+  await act(async () => generation.startGeneration([], options));
+  expect(generate.mock.calls[0][2]).toEqual(options);
+  expect(generation.generatedCards[0].reversible).toBe(true);
+});

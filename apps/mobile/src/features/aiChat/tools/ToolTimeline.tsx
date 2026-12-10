@@ -32,7 +32,10 @@ type Item =
 function classify(execution: ToolCallExecutionState, isDark: boolean): Item {
   if (execution.toolName === ASK_QUESTION_TOOL_NAME) return { kind: "card", node: null };
   if (execution.status === "awaiting-approval") return { kind: "card", node: null };
-  if (isWriteTool(execution.toolName) && hasResultCard(execution))
+  if (
+    (isWriteTool(execution.toolName) || execution.toolName === "flashcard_prepare_practice") &&
+    hasResultCard(execution)
+  )
     return { kind: "card", node: <ResultCard execution={execution} /> };
   if (IMAGE_TOOLS.has(execution.toolName)) {
     const running = execution.status === "pending" || execution.status === "executing";

@@ -3,6 +3,10 @@
 
 import { FlashcardReviewPage } from "../FlashcardReviewPage";
 import { useAppContext } from "../../../app/AppContext";
+import { toast } from "../../../components/toast";
+import { flashcardTranslator } from "../i18n";
+import { isFlashcardWebUrl, type FlashcardSourceAnchor } from "@tau/shared/flashcard-source-anchor";
+import { openUrl as tauriOpenUrl } from "@tauri-apps/plugin-opener";
 import {
   createPageSchema,
   definePage,
@@ -27,6 +31,47 @@ function FlashcardReviewScreen() {
   const navigator = useNavigator();
   const app = useAppContext();
 
+  const handleOpenSourceAnchor = (anchor: FlashcardSourceAnchor) => {
+    const locationRequestId = String(Date.now());
+    if (anchor.kind === "entity") {
+      if (anchor.entityKind === "card") {
+        navigator.push("contentDetail", {
+          cardId: anchor.entityId,
+          block: anchor.block,
+          taskId: anchor.taskId,
+          locationRequestId,
+          contentTitle: anchor.title,
+          contentType: "card",
+        });
+        return;
+      }
+      if (anchor.entityKind === "article") {
+        navigator.push("articleEditor", {
+          articleId: anchor.entityId,
+          block: anchor.block,
+          locationRequestId,
+        });
+        return;
+      }
+      if (anchor.entityKind === "project-item") {
+        navigator.push("projectDocEditor", {
+          itemId: anchor.entityId,
+          block: anchor.block,
+          locationRequestId,
+          projectTitle: anchor.title,
+        });
+        return;
+      }
+    }
+    if (anchor.kind === "web-url" && isFlashcardWebUrl(anchor.url)) {
+      void tauriOpenUrl(anchor.url).catch(() => {
+        toast({ type: "warning", text: flashcardTranslator.t("source.jumpFailed") });
+      });
+      return;
+    }
+    toast({ type: "info", text: flashcardTranslator.t("source.desktopHint") });
+  };
+
   return (
     <FlashcardReviewPage
       deckId={params.deckId}
@@ -39,6 +84,7 @@ function FlashcardReviewScreen() {
       onEditCard={card =>
         navigator.push("flashcardCardEdit", { deckId: card.deckId, cardId: card.id })
       }
+      onOpenSourceAnchor={handleOpenSourceAnchor}
       onError={(error, fallback) => app.presentError(error, fallback)}
     />
   );

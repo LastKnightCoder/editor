@@ -92,5 +92,19 @@
   "image.ask": "Ask about image",
   "image.excerpt": "Excerpt",
   "toast.toCardUnsupported": "Creating cards from highlights requires a newer Tau desktop app",
-  "toast.imageAskUnsupported": "Asking AI about images requires a newer Tau desktop app"
+  "toast.imageAskUnsupported": "Asking AI about images requires a newer Tau desktop app",
+  "flashcard.create": "Flashcard",
+  "flashcard.modeCloze": "Cloze",
+  "flashcard.modeQa": "Q&A",
+  "flashcard.modeReversible": "Reversible",
+  "flashcard.selectDeck": "Deck",
+  "flashcard.loadingDecks": "Loading decks…",
+  "flashcard.defaultDeck": "Will save into default Companion deck",
+  "flashcard.answerPlaceholder": "Optional answer (defaults to paragraph)",
+  "flashcard.confirm": "Save to deck",
+  "toast.toFlashcardDone": "Saved flashcard to \"{{deck}}\"",
+  "toast.toFlashcardDoneCount": "Saved {{count}} linked cards to \"{{deck}}\"",
+  "toast.toFlashcardFailed": "Could not create flashcard",
+  "toast.toFlashcardOffline": "Connect to Tau to create a flashcard",
+  "toast.toFlashcardUnsupported": "Creating flashcards requires a newer Tau desktop app"
 }

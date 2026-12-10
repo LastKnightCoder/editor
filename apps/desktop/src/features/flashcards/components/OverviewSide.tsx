@@ -28,6 +28,7 @@ export function OverviewSide({
   onEditCard,
   onRescheduleCard,
   onDrillLeeches,
+  onAiDiagnose,
 }: {
   reviewStats: FlashcardReviewStats | null;
   retentionStats: FlashcardRetentionStats | null;
@@ -40,6 +41,7 @@ export function OverviewSide({
   onEditCard(card: Flashcard): void;
   onRescheduleCard?(card: Flashcard): void;
   onDrillLeeches(): void;
+  onAiDiagnose?(): void;
 }) {
   useFlashcardsI18n();
   const total = reviewStats?.total ?? 0;
@@ -100,6 +102,7 @@ export function OverviewSide({
         onEditCard={onEditCard}
         onRescheduleCard={onRescheduleCard}
         onDrillLeeches={onDrillLeeches}
+        onAiDiagnose={onAiDiagnose}
       />
     </div>
   );

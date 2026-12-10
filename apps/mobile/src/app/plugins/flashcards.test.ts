@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { definePlugin, type PluginContext, type PluginFlashcardDraft } from "@tau/plugins";
 import { PluginHost, createMemoryStorage } from "@tau/plugins/host";
-import { createMobileFlashcards, validateMobileFlashcard } from "./flashcards";
+import { createMobileFlashcards } from "./flashcards";
+import { validateMobileFlashcard } from "../../features/flashcard/validateDraft";
 import type { MobileDataAdapter } from "./data";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -378,4 +379,57 @@ it.each([
   expect(() =>
     validateMobileFlashcard(input as PluginFlashcardDraft & { deckId: number })
   ).toThrow();
+});
+
+it.each(["dismiss", "dispose"])("合并原卡读取期间 %s 请求后不再写入", async action => {
+  const { service, context } = setup();
+  const pending = service.adapter.openCreate(context, { mode: "ai" });
+  const current = request(service);
+  let finish: (value: unknown) => void = () => undefined;
+  vi.mocked(invoke).mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      })
+  );
+  const merging = current.merge(9, draft);
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+  expect(invoke).toHaveBeenCalledWith(
+    "plugin_flashcards",
+    expect.objectContaining({ database: "one.db", token: "session-one", method: "getCard" })
+  );
+  if (action === "dismiss") current.dismiss();
+  else service.dispose();
+  finish({ ...draft, id: 9, tags: [] });
+  await expect(merging).rejects.toThrow();
+  await expect(pending).resolves.toMatchObject({ status: "cancelled" });
+  expect(vi.mocked(invoke).mock.calls.map(call => (call[1] as { method: string }).method)).toEqual([
+    "getCard",
+  ]);
+});
+
+it("多张同源子卡只经一次带工作区身份的原子创建提交", async () => {
+  const { service, context } = setup();
+  const pending = service.adapter.openCreate(context);
+  const current = request(service);
+  vi.mocked(invoke).mockResolvedValue([
+    { ...draft, id: 9 },
+    { ...draft, id: 10 },
+  ]);
+  await current.saveMany([draft, draft]);
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(invoke).toHaveBeenCalledWith(
+    "plugin_flashcards",
+    expect.objectContaining({
+      database: "one.db",
+      token: "session-one",
+      method: "createCards",
+      payload: [expect.objectContaining({ deckId: 1 }), expect.objectContaining({ deckId: 1 })],
+    })
+  );
+  current.complete();
+  await expect(pending).resolves.toMatchObject({
+    status: "completed",
+    cards: [{ id: 9 }, { id: 10 }],
+  });
 });

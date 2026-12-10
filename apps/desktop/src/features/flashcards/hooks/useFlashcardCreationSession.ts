@@ -5,9 +5,14 @@ import { configureLlmAction } from "@/services/prerequisites";
 import { Descendant } from "slate";
 
 import { toast } from "@tau/ui";
+import { expandFlashcardDraft } from "@tau/shared/flashcard-variants";
+import { mergeFlashcardDataPreservingSrs } from "@tau/shared/flashcard-generation";
+import { type FlashcardSourceAnchor } from "@tau/shared/flashcard-source-anchor";
+import { extractPlainText, textToDescendants } from "@/utils/flashcard";
 
 import useLLMConfig from "@/hooks/useLLMConfig";
 import useFlashcardGeneration, { GeneratedFlashcard } from "./useFlashcardGeneration";
+import { useFlashcardAiDedup } from "./useFlashcardAiDedup";
 import { useFlashcardMutations } from "../queries";
 import useSettingStore from "@/stores/useSettingStore";
 import type { Flashcard, FlashcardDeck, FlashcardReferenceInput } from "@/types";
@@ -17,6 +22,7 @@ interface UseFlashcardCreationOptions {
   mode: "manual" | "ai";
   getContent: () => Descendant[];
   getReferences: () => FlashcardReferenceInput[];
+  getSourceAnchor?: () => FlashcardSourceAnchor | undefined;
   onCreated(card: Flashcard): void;
   onFinish(completed: boolean): void;
   assertActive(): void;
@@ -65,8 +71,31 @@ export default function useFlashcardCreation(options: UseFlashcardCreationOption
     flashcardThinkingLevel
   );
 
-  const { createCard: createFlashcard } = useFlashcardMutations();
+  const mutations = useFlashcardMutations();
   const database = useSettingStore(state => state.setting.database.active);
+
+  // AI 制卡可控参数与词面、语义去重状态
+  const {
+    genOptions,
+    dedupReady,
+    setGenOptions,
+    availableDecks,
+    dedupMatches,
+    resolutions,
+    setCardResolution,
+    keepOnlyNovel,
+    markAllAdd,
+    markAllSkip,
+    resetManualResolutions,
+    resetAll: resetDedup,
+  } = useFlashcardAiDedup({
+    open: aiGenerationModalOpen,
+    database,
+    selectedDeck,
+    generatedCards,
+    isGenerating,
+  });
+
   const previousDatabase = useRef(database);
   useEffect(() => {
     if (previousDatabase.current === database) return;
@@ -78,7 +107,39 @@ export default function useFlashcardCreation(options: UseFlashcardCreationOption
     setAiGenerationModalOpen(false);
     setEditingGeneratedCard(null);
     setGeneratedCardEditModalOpen(false);
-  }, [database, resetGeneration]);
+    resetDedup();
+  }, [database, resetGeneration, resetDedup]);
+
+  const handleToggleCardSelection = useMemoizedFn((cardId: string) => {
+    const current = resolutions[cardId] ?? "add";
+    setCardResolution(cardId, current === "skip" ? "add" : "skip");
+    toggleCardSelection(cardId);
+  });
+
+  const handleSelectAll = useMemoizedFn(() => {
+    markAllAdd();
+    selectAll();
+  });
+
+  const handleDeselectAll = useMemoizedFn(() => {
+    markAllSkip();
+    deselectAll();
+  });
+
+  const regenerate = useMemoizedFn(() => {
+    if (saving.current) return;
+    resetManualResolutions();
+    saved.current.clear();
+    startGeneration(getContent(), genOptions);
+  });
+
+  const selectDeckInline = useMemoizedFn((deckId: number) => {
+    const found = availableDecks.find(d => d.id === deckId);
+    if (found) {
+      setSelectedDeck(found);
+      resetManualResolutions();
+    }
+  });
 
   const openManualFlashcard = useMemoizedFn(() => {
     setDeckSelectorOpen(true);
@@ -102,17 +163,22 @@ export default function useFlashcardCreation(options: UseFlashcardCreationOption
     if (options.mode === "manual") {
       setFlashcardEditorOpen(true);
     } else {
+      resetManualResolutions();
       setAiGenerationModalOpen(true);
-      startGeneration(getContent());
+      startGeneration(getContent(), genOptions);
     }
   });
 
-  // 确认 AI 生成的闪卡
+  // 确认 AI 生成的闪卡（支持新增、分组 Cloze 拆卡、双向联卡、以及保 FSRS 进度合并更新）
   const handleConfirmAiGeneration = useMemoizedFn(async () => {
-    if (!selectedDeck || saving.current) return;
+    if (!selectedDeck || saving.current || !dedupReady) return;
 
-    const selectedCards = generatedCards.filter(c => c.selected && !saved.current.has(c.id));
-    if (selectedCards.length === 0) {
+    const activeCards = generatedCards.filter(c => {
+      if (saved.current.has(c.id)) return false;
+      const res = resolutions[c.id] ?? (c.selected ? "add" : "skip");
+      return res === "add" || res === "merge";
+    });
+    if (activeCards.length === 0) {
       toast.warning(flashcardsTranslator.t("ui.selectAtLeastOneFlashcard"));
       return;
     }
@@ -121,40 +187,96 @@ export default function useFlashcardCreation(options: UseFlashcardCreationOption
     setIsSaving(true);
     try {
       const references = getReferences();
-      let successCount = 0;
+      const sourceAnchor = options.getSourceAnchor?.();
+      let addedCount = 0;
+      let mergedCount = 0;
+      let handledCount = 0;
 
-      for (const card of selectedCards) {
+      for (const card of activeCards) {
         options.assertActive();
         if (useSettingStore.getState().setting.database.active !== database) return;
+        const resolution = resolutions[card.id] ?? "add";
+        const match = dedupMatches[card.id];
         try {
-          const created = await createFlashcard({
-            deckId: selectedDeck.id,
-            type: card.type,
-            prompt: card.prompt,
-            detail: card.detail,
-            difficulty: card.difficulty,
-            tags: card.tags,
-            data: card.data,
-            references,
-          });
-          onCreated(created);
+          if (
+            resolution === "merge" &&
+            match?.matchedCard &&
+            typeof mutations.getCard === "function" &&
+            typeof mutations.updateCard === "function"
+          ) {
+            const fullExisting = await mutations.getCard(match.matchedCard.id);
+            if (fullExisting) {
+              const merged = mergeFlashcardDataPreservingSrs(
+                fullExisting.data as Record<string, unknown>,
+                card.data as Record<string, unknown>,
+                fullExisting.tags,
+                card.tags
+              );
+              const updated = await mutations.updateCard({
+                id: fullExisting.id,
+                data: merged.data,
+                tags: merged.tags,
+              });
+              onCreated(updated);
+              saved.current.add(card.id);
+              removeCard(card.id);
+              mergedCount++;
+              handledCount++;
+              continue;
+            }
+          }
+
+          const baseCardData = sourceAnchor
+            ? { ...card.data, sourceAnchor: card.data.sourceAnchor ?? sourceAnchor }
+            : card.data;
+          const created = await mutations.createCards(
+            expandFlashcardDraft(
+              {
+                deckId: selectedDeck.id,
+                type: card.type,
+                prompt: card.prompt,
+                detail: card.detail,
+                difficulty: card.difficulty,
+                tags: card.tags,
+                data: baseCardData,
+                references: references,
+              },
+              {
+                reversible: card.reversible,
+                textToNodes: textToDescendants,
+                plainText: extractPlainText,
+              }
+            )
+          );
+          created.forEach(onCreated);
+          addedCount += created.length;
           saved.current.add(card.id);
           removeCard(card.id);
-          successCount++;
+          handledCount++;
         } catch (err) {
           console.error("创建闪卡失败:", err);
         }
       }
 
       if (useSettingStore.getState().setting.database.active !== database) return;
-      if (successCount !== selectedCards.length) {
-        toast.error(flashcardsCount("creation.partial", successCount));
+      if (handledCount !== activeCards.length) {
+        toast.error(flashcardsCount("creation.partial", addedCount + mergedCount));
         return;
       }
-      toast.success(flashcardsCount("creation.saved", successCount));
+      if (mergedCount > 0) {
+        toast.success(
+          flashcardsTranslator.t("generation.savedWithMerge", {
+            added: addedCount,
+            merged: mergedCount,
+          })
+        );
+      } else {
+        toast.success(flashcardsCount("creation.saved", addedCount));
+      }
       setAiGenerationModalOpen(false);
       resetGeneration();
       setSelectedDeck(null);
+      resetManualResolutions();
       onFinish(true);
     } catch (err) {
       toast.error(flashcardsTranslator.t("ui.couldNotCreateFlashcards"));
@@ -171,6 +293,7 @@ export default function useFlashcardCreation(options: UseFlashcardCreationOption
     resetGeneration();
     setAiGenerationModalOpen(false);
     setSelectedDeck(null);
+    resetManualResolutions();
     onFinish(false);
   });
 
@@ -217,29 +340,39 @@ export default function useFlashcardCreation(options: UseFlashcardCreationOption
     // 状态
     deckSelectorOpen,
     selectedDeck,
+    availableDecks,
     flashcardEditorOpen,
     aiGenerationModalOpen,
     editingGeneratedCard,
     generatedCardEditModalOpen,
 
-    // AI 生成相关
+    // AI 生成与去重相关
     generatedCards,
     isGenerating,
     isGenerationPending,
     generationError,
+    genOptions,
+    dedupReady,
+    dedupMatches,
+    resolutions,
 
     // 方法
     isSaving,
     openManualFlashcard,
     openAiFlashcard,
     handleDeckSelect,
+    selectDeckInline,
+    setGenOptions,
+    regenerate,
+    setCardResolution,
+    keepOnlyNovel,
     handleConfirmAiGeneration,
     handleCancelAiGeneration,
     handleEditGeneratedCard,
     handleSaveGeneratedCard,
-    toggleCardSelection,
-    selectAll,
-    deselectAll,
+    toggleCardSelection: handleToggleCardSelection,
+    selectAll: handleSelectAll,
+    deselectAll: handleDeselectAll,
     closeFlashcardEditor,
     closeDeckSelector,
     closeGeneratedCardEditModal,

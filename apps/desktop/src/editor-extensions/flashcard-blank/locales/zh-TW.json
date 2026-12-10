@@ -11,5 +11,6 @@
   "alternative.remove": "移除其他答案 {index}",
   "alternative.add": "+ 新增其他答案",
   "cancel": "取消",
-  "save": "儲存"
+  "save": "儲存",
+  "group.label": "分組編號（同組一起挖空）"
 }

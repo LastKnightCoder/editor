@@ -549,5 +549,7 @@
   "reader.editTags": "Edit tags",
   "reader.addTags": "Add tags",
   "reader.autoReading": "Marked as reading",
-  "reader.autoDone": "Reached the last page — marked as read"
+  "reader.autoDone": "Reached the last page — marked as read",
+  "card.flashcard": "Create flashcard",
+  "card.flashcardFailed": "Could not create a flashcard from the selection"
 }

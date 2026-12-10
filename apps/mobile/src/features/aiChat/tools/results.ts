@@ -30,11 +30,18 @@ export function parseImagePayload(execution: ToolCallExecutionState): ImagePaylo
   return images.length ? { prompt: str(source.prompt) ?? "", images } : null;
 }
 
-/** 这次写入能画成结果卡 */
+/** 这次调用能画成独立结果 / 动作卡 */
 export function hasResultCard(execution: ToolCallExecutionState) {
   if (execution.status !== "success") return false;
   const output = parseObject(execution.output);
-  return !!output && output.success !== false && !!(output.item || output.event);
+  if (!output || output.success === false) return false;
+  if (execution.toolName === "flashcard_prepare_practice") {
+    return Array.isArray(output.cardIds) && output.cardIds.length > 0;
+  }
+  if (execution.toolName === "flashcard_manage") {
+    return typeof output.action === "string";
+  }
+  return !!(output.item || output.event);
 }
 
 const DETAIL_TOOLS = new Set([

@@ -18,6 +18,13 @@ import VLQueryToolRenderer from "@/features/vibe-learning/views/VibeLearningView
 import AssistantTaskRenderer from "./AssistantTaskRenderer";
 import QueryDatabaseToolRenderer from "./QueryDatabaseToolRenderer";
 import DataTableOperationRenderer from "./DataTableOperationRenderer";
+import FlashcardQueryRenderer from "./FlashcardQueryRenderer";
+import FlashcardPracticeRenderer from "./FlashcardPracticeRenderer";
+import FlashcardOperationRenderer from "./FlashcardOperationRenderer";
+import {
+  FLASHCARD_OPERATION_RENDERER_KEY,
+  FLASHCARD_PRACTICE_RENDERER_KEY,
+} from "@/mcp/providers/flashcard-tools";
 import { TASK_READ_SCHEMAS, TASK_WRITE_SCHEMAS } from "@tau/shared/task-assistant";
 
 export function initToolCallRenderers(): void {
@@ -44,6 +51,26 @@ export function initToolCallRenderers(): void {
       {
         toolName: "vibe_learning_query",
         renderer: VLQueryToolRenderer,
+      },
+      {
+        toolName: "flashcard_query",
+        renderer: FlashcardQueryRenderer,
+      },
+      {
+        toolName: FLASHCARD_PRACTICE_RENDERER_KEY,
+        renderer: FlashcardPracticeRenderer,
+      },
+      {
+        toolName: "flashcard_prepare_practice",
+        renderer: FlashcardPracticeRenderer,
+      },
+      {
+        toolName: FLASHCARD_OPERATION_RENDERER_KEY,
+        renderer: FlashcardOperationRenderer,
+      },
+      {
+        toolName: "flashcard_manage",
+        renderer: FlashcardOperationRenderer,
       },
       {
         toolName: "query_todos",

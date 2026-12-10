@@ -29,11 +29,15 @@ import type {
   RetentionBucket,
   RetentionWindowStats,
 } from "@tau/shared/flashcard-analytics";
+import type { FlashcardReversibleMeta } from "@tau/shared/flashcard-variants";
+import type { FlashcardSourceAnchor } from "@tau/shared/flashcard-source-anchor";
 
 export type {
   FlashcardLeechAction,
   FlashcardRetentionStats,
+  FlashcardReversibleMeta,
   FlashcardScheduleConfig,
+  FlashcardSourceAnchor,
   FlashcardSrsState,
   FlashcardTodayUsage,
   RetentionBucket,
@@ -59,7 +63,13 @@ export interface FlashcardCitation {
 
 export interface FlashcardData {
   options?: FlashcardOption[];
-  blanks?: { id: string; placeholder: string; answer: string; alternativeAnswers?: string[] }[];
+  blanks?: {
+    id: string;
+    placeholder: string;
+    answer: string;
+    alternativeAnswers?: string[];
+    group?: number;
+  }[];
   answer?: string;
   answerRich?: unknown[];
   booleanAnswer?: boolean;
@@ -69,6 +79,10 @@ export interface FlashcardData {
   referenceNotes?: string;
   srs?: FlashcardSrsState;
   citations?: FlashcardCitation[];
+  sourceAnchor?: FlashcardSourceAnchor;
+  siblingGroupId?: string;
+  clozeGroup?: number;
+  reversiblePair?: FlashcardReversibleMeta;
 }
 
 export interface FlashcardDeckStats {
@@ -159,6 +173,11 @@ export interface FlashcardUndoReviewPayload {
   reviewId: number;
   previous: FlashcardUndoPrevious;
   leechAutoSuspended?: boolean;
+  buriedSiblings?: Array<{
+    cardId: number;
+    previousBuriedUntil: number | null;
+    appliedBuriedUntil?: number;
+  }>;
 }
 
 export interface FlashcardReviewResult extends Flashcard {
@@ -166,6 +185,7 @@ export interface FlashcardReviewResult extends Flashcard {
   isInSessionStep: boolean;
   leechTriggered?: boolean;
   leechAutoSuspended?: boolean;
+  buriedSiblingIds?: number[];
 }
 
 export interface FlashcardBuryResult {
@@ -193,4 +213,38 @@ export interface FlashcardProgressSnapshot {
 export interface FlashcardResetProgressResult {
   card: Flashcard;
   previous: FlashcardProgressSnapshot;
+}
+
+export interface FlashcardDiagnosisLeechItem {
+  id: number;
+  deckId: number;
+  deckName: string;
+  type: FlashcardType;
+  promptPreview: string;
+  lapses: number;
+  reviewCount: number;
+  stability: number | null;
+  status: FlashcardStatus;
+  tags: string[];
+  sourceAnchor: FlashcardSourceAnchor | null;
+}
+
+export interface FlashcardDiagnosisReport {
+  scopeDeckId: number | null;
+  scopeDeckName: string | null;
+  windowDays: number;
+  targetRetention: number;
+  retention: import("@tau/shared/flashcard-analytics").FlashcardRetentionStats;
+  leechThreshold: number;
+  leeches: FlashcardDiagnosisLeechItem[];
+  recentWrongCardIds: number[];
+  recentWrongCards: Array<{
+    id: number;
+    deckId: number;
+    deckName: string;
+    promptPreview: string;
+    wrongCount: number;
+    lapses: number;
+  }>;
+  weakTags: Array<{ tag: string; wrongCount: number; leechCount: number }>;
 }

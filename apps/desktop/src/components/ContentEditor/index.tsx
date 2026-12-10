@@ -25,6 +25,7 @@ import { useScopedEditMarks } from "./ScopedEditMarks";
 import { SuggestionViewBar } from "./SuggestionViewBar";
 import { useSuggestionFocus } from "@/components/ContentReview/actions";
 import { createAgentCommentExtension, type AgentCommentTarget } from "./AgentCommentExtension";
+import { createFlashcardCaptureExtension } from "./FlashcardCaptureExtension";
 import { isMainWindow } from "@/utils/window-role";
 import { Loading } from "@tau/ui";
 import { Editor, type EditorKit, type EditorRef } from "@tau/editor";
@@ -306,7 +307,10 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
     const editorExtensions = useMemo(() => {
       if (!commentTarget && !decorationSource) return hostExtensions;
       const extensions = [...(hostExtensions ?? [])];
-      if (commentTarget) extensions.push(createAgentCommentExtension(commentTarget));
+      if (commentTarget) {
+        extensions.push(createAgentCommentExtension(commentTarget));
+        extensions.push(createFlashcardCaptureExtension(commentTarget));
+      }
       if (decorationSource) extensions.push(textDecorationExtension);
       return extensions;
     }, [commentTarget, hostExtensions, decorationSource]);

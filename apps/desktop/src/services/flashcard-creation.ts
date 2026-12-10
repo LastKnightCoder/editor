@@ -8,20 +8,27 @@ import { bindDatabaseCommands } from "./command-context";
 import * as commands from "@/commands/flashcard";
 import useSettingStore from "@/stores/useSettingStore";
 import { importFromMarkdown } from "@/utils/markdown";
-import { FLASHCARD_GENERATION_PROMPT, FLASHCARD_GENERATION_USER_PROMPT } from "@/constants/prompts";
+import {
+  buildFlashcardGenerationSystemPrompt,
+  buildFlashcardGenerationUserPrompt,
+} from "@/constants/prompts";
 import { getMarkdown } from "@/utils/markdown";
 import { parseFlashcardResponse } from "@/features/flashcards/generation/parse";
 import { toPluginFlashcard } from "./flashcard-results";
+import type { FlashcardSourceAnchor } from "@tau/shared/flashcard-source-anchor";
+import type { AiFlashcardGenerationOptions } from "@tau/shared/flashcard-generation";
 import type { CreateFlashcardInput, Flashcard, FlashcardReferenceInput } from "@/types";
 import type { Descendant } from "slate";
 
-export type FlashcardDraft = Omit<CreateFlashcardInput, "deckId">;
+export type FlashcardDraft = Omit<CreateFlashcardInput, "deckId"> & { reversible?: boolean };
 export type FlashcardCreationOptions = Omit<PluginFlashcardCreateOptions, "references"> & {
   references?: FlashcardReferenceInput[];
+  sourceAnchor?: FlashcardSourceAnchor;
 };
 export type FlashcardGenerator = (
   content: Descendant[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  options?: AiFlashcardGenerationOptions
 ) => Promise<FlashcardDraft[]>;
 
 export function assertFlashcardScope(scope: CommandScope) {
@@ -136,7 +143,8 @@ export async function openFlashcardCreation(
 export async function generateFlashcardDrafts(
   options: FlashcardCreationOptions,
   scope: CommandScope,
-  ai: PluginAICapabilityClient
+  ai: PluginAICapabilityClient,
+  genOptions?: AiFlashcardGenerationOptions
 ): Promise<FlashcardDraft[]> {
   assertFlashcardScope(scope);
   const normalized = normalizeFlashcardOptions(options);
@@ -156,16 +164,17 @@ export async function generateFlashcardDrafts(
     const result = await ai.chat({
       signal,
       messages: [
-        { role: "system", content: FLASHCARD_GENERATION_PROMPT },
-        { role: "user", content: FLASHCARD_GENERATION_USER_PROMPT(markdown) },
+        { role: "system", content: buildFlashcardGenerationSystemPrompt(genOptions) },
+        { role: "user", content: buildFlashcardGenerationUserPrompt(markdown, genOptions) },
       ],
     });
     signal.throwIfAborted();
     assertFlashcardScope(scope);
     const cards = parseFlashcardResponse(result.text);
     if (!cards.length) throw new Error("模型未生成闪卡");
-    return cards.map(({ type, prompt, detail, difficulty, tags, data }) => ({
+    return cards.map(({ type, prompt, detail, difficulty, tags, data, reversible }) => ({
       type,
+      reversible,
       prompt,
       detail,
       difficulty,

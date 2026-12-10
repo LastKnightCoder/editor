@@ -58,6 +58,7 @@ import { notificationT } from "../notification-locale";
 import type { BrowserCompanionSnapshot, PairPrompt } from "@/types/browser-companion";
 import { BrowserClientStore } from "../../services/browser-clients";
 import { CompanionPeer } from "./peer";
+import { createCompanionFlashcard, listCompanionFlashcardDecks } from "./flashcards";
 import { isClientId, isExtensionOrigin, PairingGate } from "./pairing-gate";
 import { createCompanionRunDriver } from "./run-driver";
 import {
@@ -513,6 +514,10 @@ class BrowserCompanionModule {
         return syncAnnotations(params);
       case COMPANION_METHODS.annotationsToCard:
         return annotationToCard(params);
+      case COMPANION_METHODS.flashcardsDecks:
+        return listCompanionFlashcardDecks();
+      case COMPANION_METHODS.flashcardsCreate:
+        return createCompanionFlashcard(params);
       case COMPANION_METHODS.libraryPages:
         return listLibraryPages(params);
       case COMPANION_METHODS.librarySites:

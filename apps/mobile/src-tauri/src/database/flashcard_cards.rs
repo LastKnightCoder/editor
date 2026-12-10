@@ -12,8 +12,8 @@ use super::flashcard_types::{
     FlashcardBuryResult, FlashcardCardsPayload, FlashcardPlanCard, FlashcardProgressSnapshot,
     FlashcardReference, FlashcardReferenceInput, FlashcardRescheduleResult,
     FlashcardResetProgressResult, FlashcardSrsState, GetFlashcardPayload, ListFlashcardsPayload,
-    RescheduleFlashcardsPayload, ResetFlashcardProgressPayload, RestoreRescheduledPayload,
-    UnburyFlashcardsPayload, UpdateFlashcardPayload,
+    ListSiblingsPayload, RescheduleFlashcardsPayload, ResetFlashcardProgressPayload,
+    RestoreRescheduledPayload, UnburyFlashcardsPayload, UpdateFlashcardPayload,
 };
 use crate::database::schema;
 
@@ -82,6 +82,39 @@ pub fn flashcard_get_cards(
     let mut references = query_references_by_card_ids(&conn, &payload.card_ids)?;
     for card in &mut cards {
         card.references = references.remove(&card.id).unwrap_or_default();
+    }
+    Ok(cards)
+}
+
+/// 按同源分组 ID 查询全部关联子卡（供双向卡保存时同步更新反向卡使用）
+#[tauri::command]
+pub fn flashcard_list_siblings(
+    app: AppHandle,
+    payload: ListSiblingsPayload,
+) -> Result<Vec<Flashcard>, String> {
+    let group_id = payload.sibling_group_id.trim();
+    if group_id.is_empty() {
+        return Ok(vec![]);
+    }
+    let conn = schema::open_active_database(&app)?;
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT {CARD_COLUMNS} FROM flashcards \
+             WHERE json_valid(data) AND json_extract(data, '$.siblingGroupId') = ?1 \
+             ORDER BY id ASC"
+        ))
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "prepare list siblings", e))?;
+    let mut cards = stmt
+        .query_map(params![group_id], |row| parse_card_row(row, vec![]))
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "query siblings", e))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format_db_error("FLASHCARD_QUERY_FAILED", "parse siblings", e))?;
+    let card_ids: Vec<i64> = cards.iter().map(|c| c.id).collect();
+    if !card_ids.is_empty() {
+        let mut references = query_references_by_card_ids(&conn, &card_ids)?;
+        for card in &mut cards {
+            card.references = references.remove(&card.id).unwrap_or_default();
+        }
     }
     Ok(cards)
 }
@@ -253,15 +286,48 @@ pub(super) fn create_card(
     conn: &mut rusqlite::Connection,
     payload: CreateFlashcardPayload,
 ) -> Result<Flashcard, String> {
+    create_cards(conn, vec![payload])?
+        .pop()
+        .ok_or_else(|| "FLASHCARD_SAVE_FAILED: 创建结果为空".into())
+}
+
+#[tauri::command]
+pub fn flashcard_create_cards(
+    app: AppHandle,
+    cards: Vec<CreateFlashcardPayload>,
+) -> Result<Vec<Flashcard>, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    let result = create_cards(&mut conn, cards)?;
+    crate::database::common::trigger_reconcile(&app);
+    Ok(result)
+}
+
+pub(super) fn create_cards(
+    conn: &mut rusqlite::Connection,
+    cards: Vec<CreateFlashcardPayload>,
+) -> Result<Vec<Flashcard>, String> {
+    let tx = conn
+        .transaction()
+        .map_err(|e| format_db_error("FLASHCARD_SAVE_FAILED", "begin transaction", e))?;
+    let result = cards
+        .into_iter()
+        .map(|payload| create_card_in_transaction(&tx, payload))
+        .collect::<Result<Vec<_>, _>>()?;
+    tx.commit()
+        .map_err(|e| format_db_error("FLASHCARD_SAVE_FAILED", "commit transaction", e))?;
+    Ok(result)
+}
+
+fn create_card_in_transaction(
+    tx: &Transaction<'_>,
+    payload: CreateFlashcardPayload,
+) -> Result<Flashcard, String> {
     validate_card_type(&payload.card_type)?;
     if !payload.prompt.is_array() {
         return Err("FLASHCARD_SAVE_FAILED: 题干必须是富文本数组".to_string());
     }
     let now = now_millis();
     let detail = payload.detail.clone().unwrap_or_else(empty_paragraph_text);
-    let tx = conn
-        .transaction()
-        .map_err(|e| format_db_error("FLASHCARD_SAVE_FAILED", "begin transaction", e))?;
     // deck 存在性前置校验：FK 约束报错对用户不友好，这里给出明确的错误码
     let deck_exists: bool = tx
         .query_row(
@@ -303,14 +369,10 @@ pub(super) fn create_card(
     .map_err(|e| format_db_error("FLASHCARD_SAVE_FAILED", "insert card", e))?;
     let card_id = tx.last_insert_rowid();
     if let Some(references) = &payload.references {
-        replace_references(&tx, card_id, references)?;
-        update_reference_summary(&tx, card_id)?;
+        replace_references(tx, card_id, references)?;
+        update_reference_summary(tx, card_id)?;
     }
-    tx.commit()
-        .map_err(|e| format_db_error("FLASHCARD_SAVE_FAILED", "commit transaction", e))?;
-    // reconcile 须在 commit 后触发：它另起连接异步读库，抢在提交前会读不到新卡且无补救
-    query_card_by_id(&conn, card_id)?
-        .ok_or_else(|| "FLASHCARD_SAVE_FAILED: 建后读取失败".to_string())
+    query_card_by_id(tx, card_id)?.ok_or_else(|| "FLASHCARD_SAVE_FAILED: 建后读取失败".to_string())
 }
 
 #[tauri::command]

@@ -92,5 +92,19 @@
   "image.ask": "問這張圖",
   "image.excerpt": "摘錄",
   "toast.toCardUnsupported": "目前 Tau 版本暫不支援「轉為卡片」，請升級 Tau 桌面端",
-  "toast.imageAskUnsupported": "目前 Tau 版本暫不支援向 AI 傳送圖片，請升級 Tau 桌面端"
+  "toast.imageAskUnsupported": "目前 Tau 版本暫不支援向 AI 傳送圖片，請升級 Tau 桌面端",
+  "flashcard.create": "製閃卡",
+  "flashcard.modeCloze": "挖空",
+  "flashcard.modeQa": "問答",
+  "flashcard.modeReversible": "雙向",
+  "flashcard.selectDeck": "選擇牌組",
+  "flashcard.loadingDecks": "載入牌組中…",
+  "flashcard.defaultDeck": "將自動存入預設「伴讀閃卡」",
+  "flashcard.answerPlaceholder": "可選：填寫參考答案（留空用所在段落）",
+  "flashcard.confirm": "存入牌組",
+  "toast.toFlashcardDone": "已製為閃卡並放入「{{deck}}」",
+  "toast.toFlashcardDoneCount": "已產生 {{count}} 張聯卡並放入「{{deck}}」",
+  "toast.toFlashcardFailed": "製閃卡失敗",
+  "toast.toFlashcardOffline": "請先連線 Tau 後再製閃卡",
+  "toast.toFlashcardUnsupported": "目前 Tau 版本暫不支援「製閃卡」，請升級 Tau 桌面端"
 }

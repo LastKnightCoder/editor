@@ -32,6 +32,7 @@ export function DeckSide({
   onEditCard,
   onRescheduleCard,
   onDrillLeeches,
+  onAiDiagnose,
 }: {
   stats: DeckStats;
   cards: Flashcard[];
@@ -44,6 +45,7 @@ export function DeckSide({
   onEditCard(card: Flashcard): void;
   onRescheduleCard?(card: Flashcard): void;
   onDrillLeeches(): void;
+  onAiDiagnose?(): void;
 }) {
   useFlashcardsI18n();
   const maxType = Math.max(1, ...typeCounts.values());
@@ -86,6 +88,7 @@ export function DeckSide({
         onEditCard={onEditCard}
         onRescheduleCard={onRescheduleCard}
         onDrillLeeches={onDrillLeeches}
+        onAiDiagnose={onAiDiagnose}
       />
       <Block title={flashcardsTranslator.t("ui.questionType")}>
         <div className="flex flex-col gap-1.5">

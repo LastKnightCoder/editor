@@ -18,6 +18,7 @@ export function useReviewKeyboard({
   suspend,
   pickOption,
   onEdit,
+  onSpeak,
 }: {
   card: Flashcard | undefined;
   displayOptions?: FlashcardOption[];
@@ -31,10 +32,11 @@ export function useReviewKeyboard({
   suspend(): void;
   pickOption(id: string): void;
   onEdit(card: Flashcard): void;
+  onSpeak?(): void;
 }) {
   /* 键盘：浮层（编辑 Dialog / 菜单）打开时让位；输入框内只保留其自身按键 */
-  const handlers = useRef({ submit, rate, undo, bury, suspend, pickOption, onEdit });
-  handlers.current = { submit, rate, undo, bury, suspend, pickOption, onEdit };
+  const handlers = useRef({ submit, rate, undo, bury, suspend, pickOption, onEdit, onSpeak });
+  handlers.current = { submit, rate, undo, bury, suspend, pickOption, onEdit, onSpeak };
   useEffect(() => {
     const onKeydown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || busy || overlayOpen()) return;
@@ -51,6 +53,9 @@ export function useReviewKeyboard({
       if (key === "e") {
         e.preventDefault();
         h.onEdit(card);
+      } else if (key === "r" && h.onSpeak) {
+        e.preventDefault();
+        h.onSpeak();
       } else if (key === "s") {
         e.preventDefault();
         h.suspend();

@@ -27,6 +27,7 @@ import type { FlashcardMutations } from "../queries";
 import { DeckMark } from "./FlashcardBits";
 
 const CUTOFF_OPTIONS = [0, 3, 4, 5, 6] as const;
+const TTS_RATE_OPTIONS = [0.8, 1, 1.25, 1.5] as const;
 
 export function ScheduleSettingsDialog({
   open,
@@ -488,6 +489,52 @@ export function ScheduleSettingsDialog({
                     />
                   </Segmented>
                 </div>
+              </div>
+            </section>
+
+            {/* 5. 同源卡与语音朗读 */}
+            <section className="flex flex-col gap-3">
+              <h4 className="text-ink-1 text-[13px] font-semibold">
+                {flashcardsTranslator.t("schedule.siblingsAndTtsSection")}
+              </h4>
+              <div className="flex flex-col gap-1">
+                <Switch
+                  size="sm"
+                  checked={effective.burySiblings}
+                  onCheckedChange={val => setDraft(d => ({ ...d, burySiblings: val }))}
+                  label={flashcardsTranslator.t("schedule.burySiblings")}
+                />
+                <span className="text-ink-3 text-[11px]">
+                  {flashcardsTranslator.t("schedule.burySiblingsHint")}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 items-center gap-3">
+                <Switch
+                  size="sm"
+                  checked={effective.ttsAutoPlayFront}
+                  onCheckedChange={val => setDraft(d => ({ ...d, ttsAutoPlayFront: val }))}
+                  label={flashcardsTranslator.t("tts.autoPlayFront")}
+                />
+                <Switch
+                  size="sm"
+                  checked={effective.ttsAutoPlayBack}
+                  onCheckedChange={val => setDraft(d => ({ ...d, ttsAutoPlayBack: val }))}
+                  label={flashcardsTranslator.t("tts.autoPlayBack")}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-ink-2 text-[12px]">{flashcardsTranslator.t("tts.rate")}</span>
+                <Segmented
+                  size="sm"
+                  label={flashcardsTranslator.t("tts.rate")}
+                  value={String(effective.ttsRate)}
+                  onValueChange={(v: string) => setDraft(d => ({ ...d, ttsRate: Number(v) || 1 }))}
+                  className="self-start"
+                >
+                  {TTS_RATE_OPTIONS.map(rate => (
+                    <Segmented.Item key={rate} value={String(rate)} label={`${rate}x`} />
+                  ))}
+                </Segmented>
               </div>
             </section>
           </div>

@@ -4,9 +4,20 @@ import { useToolsI18n } from "../tools.i18n";
 // 修改只列变了的字段（旧值划掉）；删除整条划掉，没有「查看」。
 
 import type { ReactNode } from "react";
-import { CalendarClock, ChevronRight, CircleCheck, Hash, Trash2 } from "lucide-react";
+import {
+  CalendarClock,
+  ChevronRight,
+  CircleCheck,
+  Hash,
+  Layers,
+  Play,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import type { ToolCallExecutionState } from "@tau/shared/chat-renderers";
 import { cn } from "@tau/ui";
+import { toast } from "../../../components/toast";
+import { registerCustomReviewSession } from "../../flashcard/customStudyStore";
 import { getNavigator } from "../../../router";
 import { formatDue, formatEventRange, parseObject, str } from "./format";
 import { Chip, TodoMark } from "./parts";
@@ -176,12 +187,114 @@ function EventCard(props: { toolName: string; event: Data; before?: Data; done: 
   );
 }
 
-/** 输出里没有可展示的待办 / 日程时返回 null，由调用方回落为时间线行 */
+function FlashcardPracticeCard(props: { output: Data }) {
+  const { t } = useToolsI18n();
+  const title = str(props.output.title)?.trim() || t("tool.flashcard_prepare_practice");
+  const reason = str(props.output.reason)?.trim();
+  const cardIds = Array.isArray(props.output.cardIds)
+    ? props.output.cardIds.filter((id): id is number => typeof id === "number" && id > 0)
+    : [];
+  if (cardIds.length === 0) return null;
+
+  const startPractice = () => {
+    const sessionId = registerCustomReviewSession({
+      cardIds,
+      practiceOnly: true,
+      title,
+    });
+    toast.info(t("flashcard.practiceLaunchedToast", { count: cardIds.length }));
+    getNavigator().push("flashcardReview", { deckId: -2, sessionId });
+  };
+
+  return (
+    <div className="bg-surface border-line-1 my-1.5 rounded-[18px] border px-3.5 py-3">
+      <div className="flex items-start gap-2.5">
+        <span className="bg-accent-soft text-accent-text mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[10px]">
+          <Sparkles size={14} strokeWidth={1.85} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-ink-1 text-tau-body leading-[1.4] font-semibold">{title}</div>
+          {reason ? (
+            <div className="text-ink-3 text-tau-sm mt-0.5 line-clamp-2">{reason}</div>
+          ) : null}
+          <div className="text-ink-3 text-tau-sm mt-1 tabular-nums">
+            {t("flashcard.practiceCardMeta", { count: cardIds.length })}
+          </div>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={startPractice}
+        className="bg-accent text-ink-inverse mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-[12px] py-2 text-[13px] font-bold active:opacity-90"
+      >
+        <Play size={13} fill="currentColor" />
+        <span>{t("flashcard.startPractice")}</span>
+      </button>
+    </div>
+  );
+}
+
+function FlashcardManageCard(props: { output: Data }) {
+  const { t } = useToolsI18n();
+  const { output } = props;
+  const action = str(output.action) ?? "";
+  const deckId = typeof output.deckId === "number" && output.deckId > 0 ? output.deckId : undefined;
+  const deckName = str(output.deckName);
+  const items = Array.isArray(output.items)
+    ? (output.items as Array<{ id?: number; promptText?: string }>)
+    : [];
+  const createdCount = typeof output.createdCount === "number" ? output.createdCount : items.length;
+  const danger = action === "delete_card";
+
+  const heading =
+    action === "create_cards"
+      ? t("flashcard.opCreateCards", { count: createdCount })
+      : action === "update_card"
+        ? t("flashcard.opUpdateCard")
+        : action === "set_suspended"
+          ? output.suspended === false
+            ? t("flashcard.opResumeCard")
+            : t("flashcard.opSuspendCard")
+          : action === "delete_card"
+            ? t("flashcard.opDeleteCard")
+            : action === "create_deck"
+              ? t("flashcard.opCreateDeck")
+              : t("done.flashcardManage");
+
+  return (
+    <Card
+      done={heading}
+      danger={danger}
+      onView={
+        deckId && !danger ? () => getNavigator().push("flashcardDeck", { deckId }) : undefined
+      }
+      mark={<Layers size={16} className="text-accent-text" />}
+      title={items[0]?.promptText || deckName || heading}
+      gone={danger}
+      chips={
+        <>
+          {deckName ? <Chip>{deckName}</Chip> : null}
+          {items.slice(1, 4).map((item, idx) => (
+            <Chip key={`${item.id ?? idx}`}>{item.promptText || `#${item.id ?? ""}`}</Chip>
+          ))}
+        </>
+      }
+    />
+  );
+}
+
+/** 输出里没有可展示的结果卡数据时返回 null，由调用方回落为时间线行 */
 export function ResultCard(props: { execution: ToolCallExecutionState }) {
   const context = useToolsI18n();
   const { t } = context;
   const { execution } = props;
   const output = parseObject(execution.output);
+  if (output && execution.toolName === "flashcard_prepare_practice") {
+    return <FlashcardPracticeCard output={output} />;
+  }
+  if (output && execution.toolName === "flashcard_manage") {
+    return <FlashcardManageCard output={output} />;
+  }
   const done = presentTool(execution, context).write?.done ?? t("action.done");
   const before = execution.metadata?.before as Data | undefined;
   const item = output?.item as Data | undefined;

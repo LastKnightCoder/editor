@@ -1,3 +1,4 @@
+import { resolveActiveClozeGroup } from "@tau/shared/flashcard-cloze";
 // 复习页（overlay·全屏沉浸）：3D 翻面纸卡 + 堆叠余量 + 滑动/按钮四档评分。
 // 返回手势先经 useBackHandler 弹退出确认（已答部分已实时落库，退出只放弃未答部分）；
 // 复习期间屏幕常亮。队列拉取后持快照，评分逐张实时落库（中途退出不丢进度）。
@@ -12,7 +13,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMobileContentKit } from "../../services/editorKit";
 import type { Descendant } from "slate";
 import { Editor } from "@tau/editor";
-import { Flame, MoreHorizontal, Paperclip, Shuffle, Undo2 } from "lucide-react";
+import { Flame, MoreHorizontal, Paperclip, Shuffle, Square, Undo2, Volume2 } from "lucide-react";
+import type { FlashcardSourceAnchor } from "@tau/shared/flashcard-source-anchor";
 import {
   DEFAULT_FLASHCARD_SCHEDULE,
   cardSuspensionPatch,
@@ -48,7 +50,9 @@ import { useKeepScreenAwake } from "../../hooks/useKeepScreenAwake";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import * as tauri from "../../services/tauri";
 import { ReferenceEntry, ReviewCardBack, ReviewCardFront } from "./ReviewCard";
-import { canSubmitAnswer, checkAnswer, type ReviewAnswer } from "./reviewFlow";
+import { canSubmitAnswer, checkAnswer, extractBlanks, type ReviewAnswer } from "./reviewFlow";
+import { useMobileFlashcardTts } from "./useMobileFlashcardTts";
+import { richTextPlainText } from "../../utils/richTextText";
 import { REVIEW_RATINGS, formatDurationSpan, nextIntervalPreview } from "./constants";
 import {
   invalidateFlashcardDeckStats,
@@ -93,8 +97,53 @@ type FlashcardReviewPageProps = {
   includeSubdecks?: boolean;
   onRequestClose: () => void;
   onEditCard?: (card: Flashcard) => void;
+  onOpenSourceAnchor?: (anchor: FlashcardSourceAnchor) => void;
   onError: (error: unknown, fallback: string) => void;
 };
+
+function extractMobileFrontSpeech(card: Flashcard): string {
+  if (card.type === "cloze") {
+    const activeGroup = resolveActiveClozeGroup(card.prompt, card.data.clozeGroup);
+    const walk = (nodes: unknown[]): string =>
+      nodes
+        .map(raw => {
+          if (!raw || typeof raw !== "object") return "";
+          const node = raw as Record<string, unknown>;
+          if (node.type === "flashcard-blank") {
+            const g = typeof node.group === "number" ? node.group : 1;
+            const isActive = activeGroup == null || g === activeGroup;
+            return isActive ? "，" : String(node.answer ?? "");
+          }
+          if (typeof node.text === "string") return node.text;
+          if (Array.isArray(node.children)) return walk(node.children);
+          return "";
+        })
+        .join("");
+    return walk(card.prompt).replace(/\s+/g, " ").trim();
+  }
+  return richTextPlainText(card.prompt).replace(/\s+/g, " ").trim();
+}
+
+function extractMobileBackSpeech(card: Flashcard): string {
+  if (card.type === "qa") {
+    const rich = Array.isArray(card.data.answerRich) ? richTextPlainText(card.data.answerRich) : "";
+    return (rich || card.data.answer || "").replace(/\s+/g, " ").trim();
+  }
+  if (card.type === "cloze") {
+    return extractBlanks(card.prompt, card.data.clozeGroup)
+      .map(b => b.answer)
+      .join("；");
+  }
+  if (card.type === "boolean") {
+    return (card.data.booleanAnswer ?? true)
+      ? flashcardTranslator.t("ui.true")
+      : flashcardTranslator.t("ui.false");
+  }
+  return (card.data.options ?? [])
+    .filter(o => o.isCorrect)
+    .map(o => o.label)
+    .join("；");
+}
 
 export function FlashcardReviewPage({
   deckId,
@@ -103,6 +152,7 @@ export function FlashcardReviewPage({
   includeSubdecks = true,
   onRequestClose,
   onEditCard,
+  onOpenSourceAnchor,
   onError,
 }: FlashcardReviewPageProps) {
   useFlashcardI18n();
@@ -279,6 +329,51 @@ export function FlashcardReviewPage({
         : globalSchedule,
     [current, globalSchedule, decksById]
   );
+  const tts = useMobileFlashcardTts();
+  const toggleSpeak = useCallback(() => {
+    if (!current) return;
+    if (tts.speaking || tts.loading) {
+      tts.stop();
+      return;
+    }
+    const text = flipped
+      ? extractMobileBackSpeech(current) || extractMobileFrontSpeech(current)
+      : extractMobileFrontSpeech(current);
+    if (text) tts.speak(text, currentSchedule.ttsRate);
+  }, [current, flipped, tts, currentSchedule.ttsRate]);
+
+  useEffect(() => {
+    tts.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 换卡时停止上一张朗读
+  }, [current?.id]);
+
+  const lastAutoSpokenRef = useRef("");
+  useEffect(() => {
+    if (!current || !tts.supported) return;
+    const phaseKey = `${current.id}:${flipped ? "back" : "front"}`;
+    if (lastAutoSpokenRef.current === phaseKey) return;
+    if (!flipped && currentSchedule.ttsAutoPlayFront) {
+      const text = extractMobileFrontSpeech(current);
+      if (text) {
+        lastAutoSpokenRef.current = phaseKey;
+        tts.speak(text, currentSchedule.ttsRate);
+      }
+    } else if (flipped && currentSchedule.ttsAutoPlayBack) {
+      const text = extractMobileBackSpeech(current);
+      if (text) {
+        lastAutoSpokenRef.current = phaseKey;
+        tts.speak(text, currentSchedule.ttsRate);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    current?.id,
+    flipped,
+    tts.supported,
+    currentSchedule.ttsAutoPlayFront,
+    currentSchedule.ttsAutoPlayBack,
+    currentSchedule.ttsRate,
+  ]);
   const displayOptions = useMemo<FlashcardOption[]>(() => {
     if (!current || (current.type !== "single-choice" && current.type !== "multiple-choice"))
       return [];
@@ -472,6 +567,31 @@ export function FlashcardReviewPage({
             : prev
         );
 
+        const buriedSet =
+          result.buriedSiblingIds && result.buriedSiblingIds.length > 0
+            ? new Set(result.buriedSiblingIds)
+            : null;
+        if (buriedSet) {
+          const until = studyDayBounds(nowMs, currentSchedule.dayCutoffHour).nextStartMs;
+          for (const sibId of buriedSet) {
+            const existingSib = latestCardsRef.current.get(sibId);
+            if (existingSib) {
+              latestCardsRef.current.set(sibId, {
+                ...existingSib,
+                data: {
+                  ...existingSib.data,
+                  srs: { ...extractCardSrs(existingSib.data), buriedUntil: until },
+                },
+              });
+            }
+          }
+        }
+        const rawRemaining = prevQueue.slice(prevIndex + 1);
+        const filteredRemaining = buriedSet
+          ? rawRemaining.filter(item => !buriedSet.has(item.id))
+          : rawRemaining;
+        const buriedInQueueCount = rawRemaining.length - filteredRemaining.length;
+
         if (result.leechTriggered) {
           const lapses = extractCardSrs(result.data).lapses;
           toast({
@@ -481,6 +601,13 @@ export function FlashcardReviewPage({
               { lapses }
             ),
             duration: 4500,
+          });
+        } else if (buriedInQueueCount > 0) {
+          toast({
+            type: "info",
+            text: flashcardTranslator.t("review.buriedSiblingsToast", {
+              count: buriedInQueueCount,
+            }),
           });
         }
 
@@ -495,7 +622,7 @@ export function FlashcardReviewPage({
             ...result,
             references: result.references?.length ? result.references : current.references,
           };
-          const pending = [...prevQueue.slice(prevIndex + 1), updatedCard];
+          const pending = [...filteredRemaining, updatedCard];
           setQueue([
             ...prevQueue.slice(0, prevIndex + 1),
             ...orderReviewSessionCards(pending, Date.now()),
@@ -508,6 +635,8 @@ export function FlashcardReviewPage({
               span: formatDurationSpan(spanMs, flashcardDisplayContext()),
             }),
           });
+        } else if (buriedInQueueCount > 0) {
+          setQueue([...prevQueue.slice(0, prevIndex + 1), ...filteredRemaining]);
         }
 
         resetForCard();
@@ -552,6 +681,12 @@ export function FlashcardReviewPage({
     try {
       const restored = await tauri.flashcardUndoReview(last.receipt);
       latestCardsRef.current.set(restored.id, restored);
+      if (last.receipt.buriedSiblings?.length) {
+        const siblings = await tauri.flashcardGetCards(
+          last.receipt.buriedSiblings.map(item => item.cardId)
+        );
+        for (const sibling of siblings) latestCardsRef.current.set(sibling.id, sibling);
+      }
       invalidateFlashcardDeckStats();
       setHistory(prev => prev.slice(0, -1));
       setStats(prev => (prev ? { ...prev, ratings: prev.ratings.slice(0, -1) } : prev));
@@ -1012,6 +1147,28 @@ export function FlashcardReviewPage({
             ) : null}
           </span>
           <div className="flex items-center gap-1.5">
+            {tts.supported ? (
+              <button
+                type="button"
+                aria-label={flashcardTranslator.t("tts.speak")}
+                aria-pressed={tts.speaking}
+                onClick={toggleSpeak}
+                className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-bold transition-colors active:scale-95 ${
+                  tts.speaking || tts.loading
+                    ? "bg-accent-soft text-accent-text"
+                    : "bg-surface text-ink-2 shadow-card"
+                }`}
+              >
+                {tts.speaking ? <Square size={10} fill="currentColor" /> : <Volume2 size={12} />}
+                <span>
+                  {tts.loading
+                    ? flashcardTranslator.t("tts.loading")
+                    : tts.speaking
+                      ? flashcardTranslator.t("tts.stop")
+                      : flashcardTranslator.t("tts.speak")}
+                </span>
+              </button>
+            ) : null}
             {current.type === "cloze" ? (
               <>
                 <button
@@ -1205,6 +1362,7 @@ export function FlashcardReviewPage({
                   judgement={judgement}
                   clozeMode={clozeMode}
                   fuzzyCloze={fuzzyCloze}
+                  onOpenSourceAnchor={onOpenSourceAnchor}
                 />
               </div>
               {current.references[0] ? (

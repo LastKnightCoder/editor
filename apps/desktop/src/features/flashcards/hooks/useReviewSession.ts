@@ -52,6 +52,7 @@ type SubmitOutcome =
       isInSessionStep?: boolean;
       leechTriggered?: boolean;
       leechAutoSuspended?: boolean;
+      buriedSiblingIds?: number[];
       card?: Flashcard;
     }
   | FlashcardUndoReviewPayload;
@@ -61,6 +62,7 @@ function normalizeSubmitOutcome(raw: SubmitOutcome | undefined | null): {
   isInSessionStep: boolean;
   leechTriggered: boolean;
   leechAutoSuspended: boolean;
+  buriedSiblingIds: number[];
   card?: Flashcard;
 } {
   if (raw && typeof raw === "object" && "undo" in raw) {
@@ -69,6 +71,7 @@ function normalizeSubmitOutcome(raw: SubmitOutcome | undefined | null): {
       isInSessionStep: Boolean(raw.isInSessionStep),
       leechTriggered: Boolean(raw.leechTriggered),
       leechAutoSuspended: Boolean(raw.leechAutoSuspended),
+      buriedSiblingIds: Array.isArray(raw.buriedSiblingIds) ? raw.buriedSiblingIds : [],
       card: raw.card,
     };
   }
@@ -77,6 +80,7 @@ function normalizeSubmitOutcome(raw: SubmitOutcome | undefined | null): {
     isInSessionStep: false,
     leechTriggered: false,
     leechAutoSuspended: false,
+    buriedSiblingIds: [],
   };
 }
 
@@ -286,12 +290,18 @@ export function useReviewSession({
         isInSessionStep,
         leechTriggered,
         leechAutoSuspended,
+        buriedSiblingIds,
         card: updatedCard,
       } = normalizeSubmitOutcome(rawOutcome);
       setHistory(prev => [
         ...prev,
         { prevOrder, prevIndex, prevRelearnCounts, cardId: card.id, rating, receipt },
       ]);
+
+      const buriedSet = buriedSiblingIds.length > 0 ? new Set(buriedSiblingIds) : null;
+      const rawPendingIds = prevOrder.slice(prevIndex + 1);
+      const pendingIds = buriedSet ? rawPendingIds.filter(id => !buriedSet.has(id)) : rawPendingIds;
+      const buriedInQueueCount = rawPendingIds.length - pendingIds.length;
 
       const nowMs = Date.now();
       const effectiveSchedule = scheduleForCard?.(card) ?? schedule;
@@ -310,11 +320,14 @@ export function useReviewSession({
             lapses,
           })
         );
+      } else if (buriedInQueueCount > 0) {
+        toast.info(
+          flashcardsTranslator.t("review.buriedSiblingsToast", { count: buriedInQueueCount })
+        );
       }
 
       if (shouldRequeue) {
-        const pending = prevOrder
-          .slice(prevIndex + 1)
+        const pending = pendingIds
           .map(id => cardsById.get(id))
           .filter((item): item is Flashcard => !!item);
         pending.push(updatedCard ?? { ...card, status: "learning", dueTime: nowMs });
@@ -331,6 +344,8 @@ export function useReviewSession({
             })
           );
         }
+      } else if (buriedInQueueCount > 0) {
+        setOrder([...prevOrder.slice(0, prevIndex + 1), ...pendingIds]);
       }
 
       resetCard();

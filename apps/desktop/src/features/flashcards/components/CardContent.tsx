@@ -9,6 +9,7 @@ import { useFlashcardsI18n } from "../i18n";
 import { ErrorBoundary } from "@tau/ui";
 import { getFlashcardKit } from "@/services/editorKit";
 import { Editor } from "@tau/editor";
+import { resolveActiveClozeGroup } from "@tau/shared/flashcard-cloze";
 import { ClozeReviewContext } from "@tau/shared/flashcard-cloze-context";
 import type { ClozeReviewMode } from "@tau/shared/flashcard-cloze";
 import { cn } from "@tau/ui";
@@ -46,6 +47,7 @@ export function ClozePrompt({
   revealed,
   mode = "type",
   fuzzy = true,
+  activeGroup,
   tappedBlanks,
   onChange,
   onToggleTap,
@@ -56,6 +58,7 @@ export function ClozePrompt({
   revealed: boolean;
   mode?: ClozeReviewMode;
   fuzzy?: boolean;
+  activeGroup?: number;
   tappedBlanks?: Record<string, boolean>;
   onChange(blankId: string, value: string): void;
   onToggleTap?(blankId: string): void;
@@ -68,13 +71,25 @@ export function ClozePrompt({
       mode,
       revealed,
       fuzzy,
+      activeGroup: resolveActiveClozeGroup(content, activeGroup),
       values,
       tappedBlanks,
       onChange,
       onToggleTap,
       onSubmit,
     }),
-    [mode, revealed, fuzzy, values, tappedBlanks, onChange, onToggleTap, onSubmit]
+    [
+      content,
+      mode,
+      revealed,
+      fuzzy,
+      activeGroup,
+      values,
+      tappedBlanks,
+      onChange,
+      onToggleTap,
+      onSubmit,
+    ]
   );
 
   return (

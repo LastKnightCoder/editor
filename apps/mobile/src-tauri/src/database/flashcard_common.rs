@@ -414,6 +414,24 @@ pub(crate) fn normalize_schedule_value(
         .filter(|s| matches!(*s, "tag" | "suspend"))
         .map(str::to_string)
         .unwrap_or_else(|| base.leech_action.clone());
+    let bury_siblings = obj
+        .get("burySiblings")
+        .and_then(Value::as_bool)
+        .unwrap_or(base.bury_siblings);
+    let tts_auto_play_front = obj
+        .get("ttsAutoPlayFront")
+        .and_then(Value::as_bool)
+        .unwrap_or(base.tts_auto_play_front);
+    let tts_auto_play_back = obj
+        .get("ttsAutoPlayBack")
+        .and_then(Value::as_bool)
+        .unwrap_or(base.tts_auto_play_back);
+    let tts_rate = obj
+        .get("ttsRate")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map(|n| (n.clamp(0.7, 1.6) * 100.0).round() / 100.0)
+        .unwrap_or(base.tts_rate);
     FlashcardScheduleConfig {
         daily_new_limit,
         daily_review_limit,
@@ -427,6 +445,10 @@ pub(crate) fn normalize_schedule_value(
         learn_ahead_minutes,
         leech_threshold,
         leech_action,
+        bury_siblings,
+        tts_auto_play_front,
+        tts_auto_play_back,
+        tts_rate,
     }
 }
 
@@ -688,4 +710,89 @@ mod tests {
             .unwrap();
         assert_eq!(remaining, 0);
     }
+}
+
+pub(crate) fn extract_source_anchor(data: &Value) -> Option<Value> {
+    let anchor = data.get("sourceAnchor")?.as_object()?;
+    let kind = anchor.get("kind")?.as_str()?;
+    let title = anchor
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let mut result = serde_json::Map::new();
+    result.insert("kind".into(), json!(kind));
+    let fallback = match kind {
+        "web-url" => {
+            let raw = anchor.get("url")?.as_str()?.trim();
+            let url = url::Url::parse(raw).ok()?;
+            if !matches!(url.scheme(), "http" | "https") {
+                return None;
+            }
+            result.insert("url".into(), json!(raw));
+            raw.to_string()
+        }
+        "entity" | "material" => {
+            let (kind_key, id_key) = if kind == "entity" {
+                ("entityKind", "entityId")
+            } else {
+                ("materialKind", "materialId")
+            };
+            let entity_kind = anchor.get(kind_key)?.as_str()?;
+            let allowed = if kind == "entity" {
+                matches!(
+                    entity_kind,
+                    "card" | "article" | "project-item" | "diary-moment"
+                )
+            } else {
+                matches!(entity_kind, "pdf-annotation" | "web-clip" | "excerpt")
+            };
+            let id = anchor.get(id_key)?.as_i64()?;
+            if !allowed || id <= 0 || id > 9_007_199_254_740_991 {
+                return None;
+            }
+            result.insert(kind_key.into(), json!(entity_kind));
+            result.insert(id_key.into(), json!(id));
+            for key in if kind == "entity" {
+                &["block"][..]
+            } else {
+                &["pdfId", "page"][..]
+            } {
+                if let Some(value) = anchor.get(*key).and_then(Value::as_i64).filter(|n| {
+                    *n >= if *key == "block" { 0 } else { 1 } && *n <= 9_007_199_254_740_991
+                }) {
+                    result.insert((*key).into(), json!(value));
+                }
+            }
+            if kind == "entity" {
+                if let Some(task) = anchor
+                    .get("taskId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    result.insert("taskId".into(), json!(task));
+                }
+            }
+            format!("#{id}")
+        }
+        _ => return None,
+    };
+    result.insert(
+        "title".into(),
+        json!(if title.is_empty() {
+            fallback.as_str()
+        } else {
+            title
+        }),
+    );
+    if let Some(excerpt) = anchor
+        .get("excerpt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        result.insert("excerpt".into(), json!(excerpt));
+    }
+    Some(Value::Object(result))
 }

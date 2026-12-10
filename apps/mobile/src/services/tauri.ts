@@ -68,6 +68,7 @@ import type {
   Flashcard,
   FlashcardBuryResult,
   FlashcardDeck,
+  FlashcardDiagnosisReport,
   FlashcardDifficulty,
   FlashcardPlanCard,
   FlashcardProgressSnapshot,
@@ -1504,6 +1505,10 @@ export function flashcardCreateCard(payload: {
   return trackedInvoke<Flashcard>("flashcard_create_card", { payload });
 }
 
+export function flashcardCreateCards(cards: Parameters<typeof flashcardCreateCard>[0][]) {
+  return trackedInvoke<Flashcard[]>("flashcard_create_cards", { cards });
+}
+
 export function flashcardUpdateCard(
   id: number,
   payload: {
@@ -1533,6 +1538,18 @@ export function flashcardPlanCandidates(options?: { includeSuspended?: boolean }
 
 export function flashcardGetCards(cardIds: number[]) {
   return trackedInvoke<Flashcard[]>("flashcard_get_cards", { payload: { cardIds } });
+}
+
+export function flashcardListSiblings(siblingGroupId: string) {
+  return trackedInvoke<Flashcard[]>("flashcard_list_siblings", {
+    payload: { siblingGroupId },
+  });
+}
+
+export function flashcardDiagnosis(params?: { deckId?: number; windowDays?: number }) {
+  return trackedInvoke<FlashcardDiagnosisReport>("flashcard_diagnosis", {
+    payload: params ?? {},
+  });
 }
 
 export function flashcardReviewStats(dayStarts: number[]) {

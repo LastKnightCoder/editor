@@ -88,12 +88,26 @@ export function FlashcardBlankInline({
   const reviewCtx = useClozeReviewContext();
 
   if (reviewCtx) {
+    const blankGroup = element.group ?? 1;
+    const isActiveBlank = reviewCtx.activeGroup == null || blankGroup === reviewCtx.activeGroup;
+    if (!isActiveBlank) {
+      return (
+        <span {...attributes} style={{ display: "inline", verticalAlign: "baseline" }}>
+          <span style={{ display: "none" }}>{children}</span>
+          <span contentEditable={false} className="text-ink-1 font-bold">
+            {element.answer}
+          </span>
+        </span>
+      );
+    }
+
     const value = reviewCtx.values[element.blankId] ?? "";
     const tapped = Boolean(reviewCtx.tappedBlanks?.[element.blankId]);
     let control: React.ReactNode;
 
     if (!reviewCtx.revealed) {
       if (reviewCtx.mode === "reveal") {
+        const prefix = reviewCtx.activeGroup != null ? `c${blankGroup} · ` : "";
         control = (
           <button
             type="button"
@@ -114,7 +128,7 @@ export function FlashcardBlankInline({
               color: tapped ? "var(--tau-tag-1)" : "var(--tau-accent)",
             }}
           >
-            {tapped ? element.answer : `[ ${element.placeholder || "···"} ]`}
+            {tapped ? element.answer : `[ ${prefix}${element.placeholder || "···"} ]`}
           </button>
         );
       } else {
@@ -252,6 +266,12 @@ export function FlashcardBlankInline({
         verticalAlign: "baseline",
       }}
     >
+      <span
+        contentEditable={false}
+        style={{ marginRight: 4, fontSize: 10, opacity: 0.72, fontWeight: 800, userSelect: "none" }}
+      >
+        c{element.group ?? 1}
+      </span>
       <InlineChromiumBugfix />
       {children}
       <InlineChromiumBugfix />
@@ -296,6 +316,7 @@ function BlankConfigSheet({
   const editor = useSlateStatic();
   const [placeholder, setPlaceholder] = useState(element.placeholder);
   const [answer, setAnswer] = useState(element.answer);
+  const [group, setGroup] = useState(element.group ?? 1);
   const [alternatives, setAlternatives] = useState<string[]>(element.alternativeAnswers ?? []);
 
   // 每次打开重置为节点当前值，取消后再开不残留上次草稿
@@ -303,6 +324,7 @@ function BlankConfigSheet({
     if (open) {
       setPlaceholder(element.placeholder);
       setAnswer(element.answer);
+      setGroup(element.group ?? 1);
       setAlternatives(element.alternativeAnswers ?? []);
     }
   }, [open, element]);
@@ -323,6 +345,7 @@ function BlankConfigSheet({
       {
         placeholder: placeholder.trim(),
         answer: trimmedAnswer,
+        group,
         alternativeAnswers: alternatives.map(item => item.trim()).filter(Boolean),
       } as Partial<FlashcardBlankElement>,
       { at: entry[1] }
@@ -333,6 +356,27 @@ function BlankConfigSheet({
   return (
     <BottomSheet open={open} title={flashcardTranslator.t("ui.configureBlank")} onClose={onClose}>
       <div className="flex flex-col gap-3.5 pb-2">
+        <div>
+          <div className="text-ink-2 mb-1.5 text-[12px] font-extrabold">
+            {flashcardTranslator.t("blank.groupLabel")}
+          </div>
+          <div className="grid grid-cols-6 gap-1.5">
+            {[1, 2, 3, 4, 5, 6].map(g => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => setGroup(g)}
+                className={`rounded-[10px] border py-1.5 text-[12px] font-extrabold transition-colors ${
+                  group === g
+                    ? "border-accent bg-accent-soft text-accent"
+                    : "border-line-1 bg-surface text-ink-2"
+                }`}
+              >
+                c{g}
+              </button>
+            ))}
+          </div>
+        </div>
         <div>
           <div className="text-ink-2 mb-1.5 text-[12px] font-extrabold">
             {flashcardTranslator.t("ui.correctAnswer")}

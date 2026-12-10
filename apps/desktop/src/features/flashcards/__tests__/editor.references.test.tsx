@@ -123,8 +123,8 @@ describe("跨域制卡来源", () => {
   });
   it("首次保存及连续制卡均保留原文引用", async () => {
     const reference: FlashcardReferenceInput = { refType: "content", contentId: 42, title: "原文" };
-    const createCard = vi.fn(async () => ({ id: 1 }));
-    const mutations = { createCard } as unknown as FlashcardMutations;
+    const createCards = vi.fn(async () => [{ id: 1 }]);
+    const mutations = { createCards } as unknown as FlashcardMutations;
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
@@ -160,9 +160,9 @@ describe("跨域制卡来源", () => {
       await act(async () => {
         click("保存并新建");
       });
-      expect(createCard).toHaveBeenCalledWith(
-        expect.objectContaining({ deckId: 1, references: [reference] })
-      );
+      expect(createCards).toHaveBeenCalledWith([
+        expect.objectContaining({ deckId: 1, references: [reference] }),
+      ]);
       const nextReferences = JSON.parse(document.querySelector("output")?.textContent ?? "[]");
       expect(nextReferences).toEqual([expect.objectContaining(reference)]);
       expect(nextReferences[0].formId).not.toBe(initialReferences[0].formId);
@@ -172,9 +172,9 @@ describe("跨域制卡来源", () => {
       await act(async () => {
         click("保存");
       });
-      expect(createCard).toHaveBeenCalledTimes(2);
-      expect(createCard.mock.calls[1]).toEqual([
-        expect.objectContaining({ references: [reference] }),
+      expect(createCards).toHaveBeenCalledTimes(2);
+      expect(createCards.mock.calls[1]).toEqual([
+        [expect.objectContaining({ references: [reference] })],
       ]);
     } finally {
       act(() => root.unmount());

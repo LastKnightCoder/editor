@@ -1,3 +1,4 @@
+import { resolveActiveClozeGroup } from "@tau/shared/flashcard-cloze";
 /**
  * 沉浸复习 · 一整张纸即题卡：纸顶边一条进度细线 + 顶栏（结束 · 范围 · 本轮评分分布 · 进度）→
  * 中部题目区（720px 内容列，短时垂直居中、超高时顶对齐滚动）→ 纸底停靠操作区（作答 / 评分 + 键位提示），
@@ -16,13 +17,18 @@ import {
   type FlashcardScheduleConfig,
 } from "@tau/shared/flashcard-schedule";
 import type { ClozeReviewMode } from "@tau/shared/flashcard-cloze";
+import {
+  extractSourceAnchor,
+  type FlashcardSourceAnchor,
+} from "@tau/shared/flashcard-source-anchor";
 import type { Flashcard, FlashcardDeck } from "@/types";
+import { extractPlainText } from "@/utils/flashcard";
 import { Button, Segmented, cn } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import { Layers, Shuffle, Sparkles, X } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useRef } from "react";
-import { RATINGS, submitsOnPick } from "../model";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { RATINGS, blanksOf, submitsOnPick } from "../model";
 import type { FlashcardMutations } from "../queries";
 import { RATING_BG } from "../reviewStyles";
 import { DeckMark } from "./FlashcardBits";
@@ -35,8 +41,52 @@ import { KeyHints } from "./review/KeyHints";
 import { RatingBar } from "./review/RatingBar";
 import { ReferenceDrawer } from "./review/ReferenceDrawer";
 
+import { useFlashcardTts } from "../hooks/useFlashcardTts";
 import { useReviewKeyboard } from "../hooks/useReviewKeyboard";
 import { useReviewSession } from "../hooks/useReviewSession";
+
+function extractFrontSpeechText(card: Flashcard): string {
+  if (card.type === "cloze") {
+    const activeGroup = resolveActiveClozeGroup(card.prompt, card.data.clozeGroup);
+    const walk = (nodes: unknown[]): string =>
+      nodes
+        .map(raw => {
+          if (!raw || typeof raw !== "object") return "";
+          const node = raw as Record<string, unknown>;
+          if (node.type === "flashcard-blank") {
+            const g = typeof node.group === "number" ? node.group : 1;
+            const isActive = activeGroup == null || g === activeGroup;
+            return isActive ? "，" : String(node.answer ?? "");
+          }
+          if (typeof node.text === "string") return node.text;
+          if (Array.isArray(node.children)) return walk(node.children);
+          return "";
+        })
+        .join("");
+    return walk(card.prompt as unknown[])
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  return extractPlainText(card.prompt).replace(/\s+/g, " ").trim();
+}
+
+function extractBackSpeechText(card: Flashcard): string {
+  if (card.type === "qa") {
+    const rich = Array.isArray(card.data.answerRich) ? extractPlainText(card.data.answerRich) : "";
+    return (rich || card.data.answer || "").replace(/\s+/g, " ").trim();
+  }
+  if (card.type === "cloze") {
+    const active = blanksOf(card.prompt, card.data.clozeGroup);
+    return active.map(b => b.answer).join("；");
+  }
+  if (card.type === "boolean") {
+    return (card.data.booleanAnswer ?? true)
+      ? flashcardsTranslator.t("ui.true")
+      : flashcardsTranslator.t("ui.false");
+  }
+  const correct = (card.data.options ?? []).filter(o => o.isCorrect).map(o => o.label);
+  return correct.join("；");
+}
 
 export function ReviewSession({
   queue,
@@ -116,6 +166,42 @@ export function ReviewSession({
     setAnswer,
     setRefId,
   } = session;
+  const [activeAnchor, setActiveAnchor] = useState<FlashcardSourceAnchor | null>(null);
+  const [sessionTtsRate, setSessionTtsRate] = useState<number | null>(null);
+  const tts = useFlashcardTts();
+
+  const cardSchedule = card
+    ? resolveDeckSchedule(globalSchedule, decksById.get(card.deckId)?.meta)
+    : schedule;
+  const effectiveTtsRate = sessionTtsRate ?? cardSchedule.ttsRate;
+  const cardSourceAnchor = card ? extractSourceAnchor(card.data) : null;
+
+  const cycleTtsRate = useCallback(() => {
+    const rates = [0.8, 1, 1.25, 1.5];
+    const current = sessionTtsRate ?? cardSchedule.ttsRate;
+    const idx = rates.findIndex(r => Math.abs(r - current) < 0.05);
+    const next = rates[(idx + 1) % rates.length];
+    setSessionTtsRate(next);
+  }, [sessionTtsRate, cardSchedule.ttsRate]);
+
+  const toggleSourceAnchor = useCallback(() => {
+    if (!cardSourceAnchor) return;
+    setRefId(null);
+    setActiveAnchor(prev => (prev ? null : cardSourceAnchor));
+  }, [cardSourceAnchor, setRefId]);
+
+  const toggleSpeak = useCallback(() => {
+    if (!card) return;
+    if (tts.speaking || tts.loading) {
+      tts.stop();
+      return;
+    }
+    const text = revealed
+      ? extractBackSpeechText(card) || extractFrontSpeechText(card)
+      : extractFrontSpeechText(card);
+    if (text) tts.speak(text, effectiveTtsRate);
+  }, [card, revealed, tts, effectiveTtsRate]);
+
   useReviewKeyboard({
     card,
     displayOptions,
@@ -129,7 +215,41 @@ export function ReviewSession({
     suspend,
     pickOption,
     onEdit,
+    onSpeak: toggleSpeak,
   });
+
+  useEffect(() => {
+    setActiveAnchor(null);
+    tts.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 换卡时清理语境抽屉并停止上一张朗读
+  }, [card?.id]);
+
+  const lastAutoPlayedRef = useRef<string>("");
+  useEffect(() => {
+    if (!card) return;
+    const phaseKey = `${card.id}:${revealed ? "back" : "front"}`;
+    if (lastAutoPlayedRef.current === phaseKey) return;
+    if (!revealed && cardSchedule.ttsAutoPlayFront) {
+      const text = extractFrontSpeechText(card);
+      if (text) {
+        lastAutoPlayedRef.current = phaseKey;
+        tts.speak(text, effectiveTtsRate);
+      }
+    } else if (revealed && cardSchedule.ttsAutoPlayBack) {
+      const text = extractBackSpeechText(card);
+      if (text) {
+        lastAutoPlayedRef.current = phaseKey;
+        tts.speak(text, effectiveTtsRate);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅随卡片/翻面及朗读配置触发自动朗读
+  }, [
+    card?.id,
+    revealed,
+    cardSchedule.ttsAutoPlayFront,
+    cardSchedule.ttsAutoPlayBack,
+    effectiveTtsRate,
+  ]);
 
   /* 新卡出现时聚焦首个作答输入（填空打字模式） */
   const stageRef = useRef<HTMLDivElement>(null);
@@ -140,10 +260,6 @@ export function ReviewSession({
     );
     first?.focus();
   }, [card?.id, revealed, clozeMode]);
-
-  const cardSchedule = card
-    ? resolveDeckSchedule(globalSchedule, decksById.get(card.deckId)?.meta)
-    : schedule;
 
   const total = order.length;
   const done = index >= total;
@@ -317,8 +433,17 @@ export function ReviewSession({
                   deck={decksById.get(card.deckId)}
                   relearnCount={relearnCount}
                   leechThreshold={cardSchedule.leechThreshold}
+                  siblingsAutoBury={Boolean(card.data.siblingGroupId && cardSchedule.burySiblings)}
+                  sourceAnchor={cardSourceAnchor}
+                  sourceAnchorOpen={activeAnchor !== null}
+                  onToggleSourceAnchor={cardSourceAnchor ? toggleSourceAnchor : undefined}
                   canUndo={history.length > 0}
                   busy={busy}
+                  ttsSpeaking={tts.speaking}
+                  ttsLoading={tts.loading}
+                  ttsRate={effectiveTtsRate}
+                  onToggleSpeak={toggleSpeak}
+                  onCycleTtsRate={cycleTtsRate}
                   onEdit={() => onEdit(card)}
                   onBury={() => void bury()}
                   onReschedule={onReschedule ? () => onReschedule(card) : undefined}
@@ -348,7 +473,15 @@ export function ReviewSession({
                     correct={correct}
                     judgement={judgement}
                     activeRef={refId}
-                    onOpenRef={setRefId}
+                    activeAnchorOpen={activeAnchor !== null}
+                    onOpenRef={nextId => {
+                      setActiveAnchor(null);
+                      setRefId(nextId);
+                    }}
+                    onOpenAnchor={anchor => {
+                      setRefId(null);
+                      setActiveAnchor(anchor);
+                    }}
                   />
                 )}
               </motion.div>
@@ -385,8 +518,12 @@ export function ReviewSession({
       </div>
       <ReferenceDrawer
         reference={card?.references.find(r => r.id === refId) ?? null}
+        sourceAnchor={activeAnchor}
         loadCard={mutations.getCard}
-        onClose={() => setRefId(null)}
+        onClose={() => {
+          setRefId(null);
+          setActiveAnchor(null);
+        }}
       />
     </div>
   );

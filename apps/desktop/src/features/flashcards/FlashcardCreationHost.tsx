@@ -15,6 +15,7 @@ import DeckSelectorDialog from "./components/DeckSelectorDialog";
 import CreateFlashcardDialog from "./components/CreateFlashcardDialog";
 import FlashcardGenerationDialog from "./components/FlashcardGenerationDialog";
 import GeneratedFlashcardEditDialog from "./components/GeneratedFlashcardEditDialog";
+import { QuickCaptureFlashcardDialog } from "./components/QuickCaptureFlashcardDialog";
 
 export function FlashcardCreationHost() {
   useFlashcardsI18n();
@@ -22,7 +23,12 @@ export function FlashcardCreationHost() {
     flashcardCreationRequests.subscribe,
     flashcardCreationRequests.getSnapshot
   );
-  return request ? <CreationSession key={request.id} request={request} /> : null;
+  return (
+    <>
+      {request ? <CreationSession key={request.id} request={request} /> : null}
+      <QuickCaptureFlashcardDialog />
+    </>
+  );
 }
 
 function CreationSession({ request }: { request: FlashcardCreationRequest }) {
@@ -37,6 +43,7 @@ function CreationSession({ request }: { request: FlashcardCreationRequest }) {
     assertActive: () => assertFlashcardScope(request.scope),
     getContent: () => request.options.content,
     getReferences: () => request.options.references,
+    getSourceAnchor: () => request.options.sourceAnchor,
     onCreated: card => created.current.push(card),
     onFinish: completed =>
       request.settle({
@@ -129,6 +136,15 @@ function CreationSession({ request }: { request: FlashcardCreationRequest }) {
         error={flashcard.generationError}
         generatedCards={flashcard.generatedCards}
         selectedDeck={flashcard.selectedDeck}
+        decks={flashcard.availableDecks}
+        onSelectDeck={flashcard.selectDeckInline}
+        genOptions={flashcard.genOptions}
+        onChangeGenOptions={flashcard.setGenOptions}
+        onRegenerate={flashcard.regenerate}
+        dedupMatches={flashcard.dedupMatches}
+        resolutions={flashcard.resolutions}
+        onSetResolution={flashcard.setCardResolution}
+        onKeepOnlyNovel={flashcard.keepOnlyNovel}
         onToggleCard={flashcard.toggleCardSelection}
         onSelectAll={flashcard.selectAll}
         onDeselectAll={flashcard.deselectAll}
@@ -136,6 +152,7 @@ function CreationSession({ request }: { request: FlashcardCreationRequest }) {
         onChangeDeck={flashcard.changeDeck}
         onEditCard={flashcard.handleEditGeneratedCard}
         isSaving={flashcard.isSaving}
+        dedupReady={flashcard.dedupReady}
       />
       <GeneratedFlashcardEditDialog
         open={flashcard.generatedCardEditModalOpen}

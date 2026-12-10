@@ -11,5 +11,6 @@
   "alternative.remove": "移除备选答案 {index}",
   "alternative.add": "+ 添加备选答案",
   "cancel": "取消",
-  "save": "保存"
+  "save": "保存",
+  "group.label": "分组编号（同组一起挖空）"
 }

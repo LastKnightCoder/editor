@@ -57,6 +57,14 @@ export interface FlashcardScheduleConfig {
   leechThreshold: number;
   /** 触发水蛭卡后的动作：仅标记提醒，或自动暂停 */
   leechAction: FlashcardLeechAction;
+  /** 同日复习任一同源子卡（分组填空/双向卡）时，自动搁置其余同源卡至次日切点 */
+  burySiblings: boolean;
+  /** 复习正面自动朗读（TTS） */
+  ttsAutoPlayFront: boolean;
+  /** 复习翻面自动朗读（TTS） */
+  ttsAutoPlayBack: boolean;
+  /** 朗读语速（0.7..1.6，默认 1.0） */
+  ttsRate: number;
 }
 
 export type FlashcardDeckScheduleOverride = Partial<FlashcardScheduleConfig>;
@@ -107,7 +115,16 @@ export const DEFAULT_FLASHCARD_SCHEDULE: FlashcardScheduleConfig = {
   learnAheadMinutes: 20,
   leechThreshold: 8,
   leechAction: "tag",
+  burySiblings: true,
+  ttsAutoPlayFront: false,
+  ttsAutoPlayBack: false,
+  ttsRate: 1,
 };
+
+function clampTtsRate(value: unknown, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.round(Math.min(1.6, Math.max(0.7, value)) * 100) / 100;
+}
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
@@ -195,6 +212,19 @@ export function normalizeScheduleConfig(raw: unknown): FlashcardScheduleConfig {
       obj.leechAction === "suspend" || obj.leechAction === "tag"
         ? obj.leechAction
         : DEFAULT_FLASHCARD_SCHEDULE.leechAction,
+    burySiblings:
+      typeof obj.burySiblings === "boolean"
+        ? obj.burySiblings
+        : DEFAULT_FLASHCARD_SCHEDULE.burySiblings,
+    ttsAutoPlayFront:
+      typeof obj.ttsAutoPlayFront === "boolean"
+        ? obj.ttsAutoPlayFront
+        : DEFAULT_FLASHCARD_SCHEDULE.ttsAutoPlayFront,
+    ttsAutoPlayBack:
+      typeof obj.ttsAutoPlayBack === "boolean"
+        ? obj.ttsAutoPlayBack
+        : DEFAULT_FLASHCARD_SCHEDULE.ttsAutoPlayBack,
+    ttsRate: clampTtsRate(obj.ttsRate, DEFAULT_FLASHCARD_SCHEDULE.ttsRate),
   };
 }
 
@@ -277,6 +307,18 @@ export function normalizeDeckScheduleOverride(raw: unknown): FlashcardDeckSchedu
   }
   if (obj.leechAction === "tag" || obj.leechAction === "suspend") {
     out.leechAction = obj.leechAction;
+  }
+  if (typeof obj.burySiblings === "boolean") {
+    out.burySiblings = obj.burySiblings;
+  }
+  if (typeof obj.ttsAutoPlayFront === "boolean") {
+    out.ttsAutoPlayFront = obj.ttsAutoPlayFront;
+  }
+  if (typeof obj.ttsAutoPlayBack === "boolean") {
+    out.ttsAutoPlayBack = obj.ttsAutoPlayBack;
+  }
+  if (typeof obj.ttsRate === "number" && Number.isFinite(obj.ttsRate)) {
+    out.ttsRate = clampTtsRate(obj.ttsRate, DEFAULT_FLASHCARD_SCHEDULE.ttsRate);
   }
   return Object.keys(out).length > 0 ? out : null;
 }

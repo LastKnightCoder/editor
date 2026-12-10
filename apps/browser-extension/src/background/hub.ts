@@ -43,6 +43,8 @@ const RPC_PASSTHROUGH = new Set<string>([
   COMPANION_METHODS.chatOpen,
   COMPANION_METHODS.modelsList,
   COMPANION_METHODS.annotationsToCard,
+  COMPANION_METHODS.flashcardsDecks,
+  COMPANION_METHODS.flashcardsCreate,
   COMPANION_METHODS.noteSave,
   COMPANION_METHODS.noteOpen,
   COMPANION_METHODS.noteContext,

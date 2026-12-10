@@ -11,6 +11,8 @@ export interface FlashcardBlankElement {
   placeholder: string;
   answer: string;
   alternativeAnswers?: string[];
+  /** 分组编号（1..6，缺省视作 1） */
+  group?: number;
   children: Descendant[];
 }
 
@@ -39,6 +41,7 @@ export function toggleBlank(editor: Editor): ToggleBlankResult {
     placeholder: "",
     answer,
     alternativeAnswers: [],
+    group: 1,
     children: [],
   };
   Transforms.wrapNodes(editor, blank, { at: selection, split: true });

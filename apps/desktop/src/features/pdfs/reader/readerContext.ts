@@ -56,6 +56,7 @@ export interface ReaderContextValue {
   setNewStyle: (style: MarkupStyle) => void;
   noteSelection: () => void;
   cardSelection: () => void;
+  flashcardSelection: () => void;
   askSelection: () => void;
   quickAskSelection: (action: QuickAiTextAction) => void;
   copySelection: () => void;
@@ -84,6 +85,7 @@ export interface ReaderContextValue {
   recolor: (record: PdfAnnotation, color: EHighlightColor) => void;
   setStyle: (record: PdfAnnotation, style: MarkupStyle) => void;
   toCard: (record: PdfAnnotation) => void;
+  toFlashcard: (record: PdfAnnotation) => void;
   openNote: (record: PdfAnnotation) => void;
   ask: (record: PdfAnnotation) => void;
   quickAskRecord: (record: PdfAnnotation, action: QuickAiAction) => void;

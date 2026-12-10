@@ -53,6 +53,7 @@ interface FloatToolbarProps {
   onSelectStyle?: (style: MarkupStyle) => void;
   onNote?: () => void;
   onToCard?: () => void;
+  onToFlashcard?: () => void;
   onAsk?: () => void;
   onQuickAsk?: (action: QuickAiAction) => void;
   onCopy?: () => void;
@@ -297,6 +298,7 @@ export function FloatToolbar({
   onSelectStyle,
   onNote,
   onToCard,
+  onToFlashcard,
   onAsk,
   onQuickAsk,
   onCopy,
@@ -394,6 +396,13 @@ export function FloatToolbar({
           label={mode === "selection" ? pdfText("card.convertShortcut") : pdfText("card.convert")}
           icon={<Layers {...ICON} />}
           onClick={onToCard}
+        />
+      )}
+      {onToFlashcard && mode !== "area" && mode !== "area-new" && (
+        <ToolButton
+          label={pdfText("card.flashcard")}
+          icon={<Sparkles {...ICON} />}
+          onClick={onToFlashcard}
         />
       )}
       {onInsertToDoc && insertToDocLabel && (

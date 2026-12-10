@@ -6,9 +6,15 @@ import { CheckCircle2, ExternalLink, FileText, XCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import { openVLCitationTarget } from "@/services/vlCitationNavigation";
 import { formatVLCitationLocation } from "@/utils/vlCitation";
+import {
+  extractSourceAnchor,
+  formatSourceAnchorLocation,
+  type FlashcardSourceAnchor,
+} from "@tau/shared/flashcard-source-anchor";
 import { isEmptyContent } from "@/utils/flashcard";
 import { type ReviewAnswer } from "../../model";
 import { RichContent } from "../CardContent";
+import { jumpToFlashcardSourceAnchor } from "../../services/sourceAnchorNavigation";
 
 import { JudgementBlock } from "./JudgementBlock";
 
@@ -23,16 +29,21 @@ export function CardBack({
   correct,
   judgement,
   activeRef,
+  activeAnchorOpen,
   onOpenRef,
+  onOpenAnchor,
 }: {
   card: Flashcard;
   answer: ReviewAnswer;
   correct: boolean | null;
   judgement: ReturnType<typeof useAnswerJudgement>;
   activeRef: number | null;
+  activeAnchorOpen?: boolean;
   onOpenRef(id: number | null): void;
+  onOpenAnchor?(anchor: FlashcardSourceAnchor | null): void;
 }) {
   useFlashcardsI18n();
+  const sourceAnchor = extractSourceAnchor(card.data);
   const explanation = card.data.explanation?.trim();
   const explanationRich =
     Array.isArray(card.data.explanationRich) && !isEmptyContent(card.data.explanationRich)
@@ -128,6 +139,37 @@ export function CardBack({
           ) : (
             explanation
           )}
+        </Row>
+      )}
+      {sourceAnchor && (
+        <Row label={flashcardsTranslator.t("source.label")}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenAnchor?.(activeAnchorOpen ? null : sourceAnchor)}
+              className={cn(
+                "border-line-1 text-ink-2 hover:bg-hover hover:text-ink-1 inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-[8px] border px-2.5 text-[12.5px] transition-colors",
+                activeAnchorOpen && "bg-hover text-ink-1"
+              )}
+              title={flashcardsTranslator.t("source.preview")}
+            >
+              <FileText className="size-3.5 flex-none" strokeWidth={1.75} />
+              <span className="truncate">
+                {sourceAnchor.title}
+                {formatSourceAnchorLocation(sourceAnchor)
+                  ? ` · ${formatSourceAnchorLocation(sourceAnchor)}`
+                  : ""}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void jumpToFlashcardSourceAnchor(sourceAnchor)}
+              className="bg-accent-soft text-accent-text hover:bg-selected inline-flex h-7 cursor-pointer items-center gap-1 rounded-[8px] px-2.5 text-[12px] font-medium transition-colors"
+            >
+              <span>{flashcardsTranslator.t("source.jump")}</span>
+              <ExternalLink className="size-3 flex-none opacity-80" strokeWidth={1.75} />
+            </button>
+          </div>
         </Row>
       )}
       {citations.length > 0 && (

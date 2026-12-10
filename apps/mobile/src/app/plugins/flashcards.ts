@@ -1,3 +1,7 @@
+import {
+  validateMobileFlashcard,
+  validateMobileFlashcardDraft,
+} from "../../features/flashcard/validateDraft";
 import { invoke } from "@tauri-apps/api/core";
 import {
   PluginPermissionError,
@@ -13,95 +17,29 @@ import type { FlashcardsAdapter } from "@tau/plugins/host";
 import type { MobileDataAdapter } from "./data";
 import type { Navigator } from "../../router/navigatorTypes";
 import type { Flashcard, FlashcardDeck } from "../../features/flashcard/types";
-import { extractBlanks } from "../../features/flashcard/reviewFlow";
-import { isEditorContentEmpty } from "../../features/cards/editorContentUtils";
 import { mobileImportFromMarkdown, mobileMarkdown } from "../../services/editorMarkdown";
 import {
-  FLASHCARD_GENERATION_PROMPT,
+  mergeFlashcardDataPreservingSrs,
+  type AiFlashcardGenerationOptions,
+} from "@tau/shared/flashcard-generation";
+import {
+  buildMobileFlashcardPrompt,
   parseMobileFlashcardResponse,
+  type MobileFlashcardDraft,
 } from "../../features/flashcard/generation";
-
-export function validateMobileFlashcard(input: PluginFlashcardDraft & { deckId: number }) {
-  if (!Number.isSafeInteger(input.deckId) || input.deckId <= 0) throw new Error("卡组编号无效");
-  validateMobileFlashcardDraft(input);
-}
-
-function validateMobileFlashcardDraft(input: PluginFlashcardDraft) {
-  assertContentNodes(input.prompt);
-  if (input.detail !== undefined) assertContentNodes(input.detail);
-  if (isEditorContentEmpty(input.prompt)) throw new Error("请填写题干");
-  if (
-    input.difficulty !== undefined &&
-    !["foundation", "standard", "advanced"].includes(input.difficulty)
-  )
-    throw new Error("闪卡难度无效");
-  if (
-    input.tags !== undefined &&
-    (!Array.isArray(input.tags) || input.tags.some(tag => typeof tag !== "string"))
-  )
-    throw new Error("闪卡标签无效");
-  const data = input.data;
-  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("闪卡答案无效");
-  for (const key of ["answer", "hint", "explanation", "referenceNotes"] as const)
-    if (data[key] !== undefined && typeof data[key] !== "string") throw new Error("闪卡答案无效");
-  switch (input.type) {
-    case "qa":
-      if (!data.answer?.trim()) throw new Error("请填写参考答案");
-      break;
-    case "boolean":
-      if (typeof data.booleanAnswer !== "boolean") throw new Error("判断题答案无效");
-      break;
-    case "single-choice":
-    case "multiple-choice": {
-      const options = data.options;
-      if (
-        !Array.isArray(options) ||
-        options.length < 2 ||
-        options.some(
-          option =>
-            !option ||
-            typeof option.id !== "string" ||
-            !option.id.trim() ||
-            typeof option.label !== "string" ||
-            !option.label.trim() ||
-            typeof option.isCorrect !== "boolean"
-        )
-      )
-        throw new Error("至少提供两个有效选项");
-      if (new Set(options.map(option => option.id)).size !== options.length)
-        throw new Error("选项编号重复");
-      const correct = options.filter(option => option.isCorrect).length;
-      if (!correct || (input.type === "single-choice" && correct !== 1))
-        throw new Error("正确答案数量无效");
-      break;
-    }
-    case "cloze": {
-      const blanks = extractBlanks(input.prompt);
-      if (
-        !blanks.length ||
-        blanks.some(
-          blank =>
-            !blank.blankId ||
-            !blank.answer.trim() ||
-            blank.alternativeAnswers?.some(answer => typeof answer !== "string" || !answer.trim())
-        ) ||
-        new Set(blanks.map(blank => blank.blankId)).size !== blanks.length
-      )
-        throw new Error("请设置有效且编号不重复的填空");
-      break;
-    }
-    default:
-      throw new Error("闪卡题型无效");
-  }
-}
 
 export interface MobileFlashcardRequest {
   id: number;
   options: PluginFlashcardCreateOptions;
   signal: AbortSignal;
   prepare(): Promise<import("slate").Descendant[]>;
-  generate(content: string): Promise<PluginFlashcardDraft[]>;
+  generate(
+    content: string,
+    genOptions?: AiFlashcardGenerationOptions
+  ): Promise<MobileFlashcardDraft[]>;
   save(input: PluginFlashcardDraft & { deckId: number }): Promise<void>;
+  saveMany(inputs: Array<PluginFlashcardDraft & { deckId: number }>): Promise<void>;
+  merge(cardId: number, draft: PluginFlashcardDraft): Promise<void>;
   createDeck(input: {
     name: string;
     description?: string;
@@ -194,50 +132,66 @@ export function createMobileFlashcards(
     }
     return result;
   };
-  const create = async (
+  const createBatch = async (
     context: PluginContext,
-    input: PluginFlashcardDraft & { deckId: number },
+    inputs: Array<PluginFlashcardDraft & { deckId: number }>,
     manualGuard?: () => void
-  ): Promise<PluginCreatedFlashcard> => {
+  ): Promise<PluginCreatedFlashcard[]> => {
     check(context);
-    validateMobileFlashcard(input);
-    const resolved = await references(context, input.references);
+    const prepared: Array<
+      Omit<PluginFlashcardDraft, "references"> & {
+        deckId: number;
+        references: Awaited<ReturnType<typeof references>>;
+      }
+    > = [];
+    for (const input of inputs) {
+      validateMobileFlashcard(input);
+      prepared.push({ ...input, references: await references(context, input.references) });
+    }
     if (manualGuard) manualGuard();
     else await writePermission(context);
-    check(context);
-    const card = await call<Flashcard>(context, "createCard", { ...input, references: resolved });
+    const created =
+      prepared.length === 1
+        ? [await call<Flashcard>(context, "createCard", prepared[0])]
+        : await call<Flashcard[]>(context, "createCards", prepared);
     changed();
-    const savedReferences: PluginFlashcardReference[] = resolved.map(reference =>
-      reference.refType === "custom"
-        ? {
-            refType: "custom",
-            customContent: reference.customContent,
-            contracts: reference.contracts,
-            title: reference.title.trim(),
-          }
-        : {
-            refType: "content",
-            contentRef: `${reference.contentId}:${reference.contentCreatedAt}`,
-            title: reference.title.trim(),
-          }
-    );
-    return {
-      id: card.id,
-      deckId: card.deckId,
-      type: card.type,
-      prompt: card.prompt as PluginFlashcardDraft["prompt"],
-      detail: card.detail as PluginFlashcardDraft["detail"],
-      data: card.data,
-      tags: card.tags,
-      difficulty: card.difficulty,
-      references: savedReferences,
-    };
+    return created.map((card, index) => {
+      const resolved = prepared[index].references;
+      const savedReferences: PluginFlashcardReference[] = resolved.map(reference =>
+        reference.refType === "custom"
+          ? {
+              refType: "custom",
+              customContent: reference.customContent,
+              contracts: reference.contracts,
+              title: reference.title.trim(),
+            }
+          : {
+              refType: "content",
+              contentRef: `${reference.contentId}:${reference.contentCreatedAt}`,
+              title: reference.title.trim(),
+            }
+      );
+      return {
+        id: card.id,
+        deckId: card.deckId,
+        type: card.type,
+        prompt: card.prompt as PluginFlashcardDraft["prompt"],
+        detail: card.detail as PluginFlashcardDraft["detail"],
+        data: card.data,
+        tags: card.tags,
+        difficulty: card.difficulty,
+        references: savedReferences,
+      };
+    });
   };
+  const create = async (context: PluginContext, input: PluginFlashcardDraft & { deckId: number }) =>
+    (await createBatch(context, [input]))[0];
   const generate = async (
     context: PluginContext,
     options: Omit<PluginFlashcardCreateOptions, "mode" | "deckId">,
-    callerSignal?: AbortSignal
-  ): Promise<PluginFlashcardDraft[]> => {
+    callerSignal?: AbortSignal,
+    genOptions?: AiFlashcardGenerationOptions
+  ): Promise<MobileFlashcardDraft[]> => {
     check(context);
     options = structuredClone(options);
     const signal = AbortSignal.any([
@@ -266,7 +220,7 @@ export function createMobileFlashcards(
     const result = await ai.chat({
       signal,
       messages: [
-        { role: "system", content: FLASHCARD_GENERATION_PROMPT },
+        { role: "system", content: buildMobileFlashcardPrompt(genOptions) },
         { role: "user", content: `请从以下资料生成闪卡：\n\n${markdown}` },
       ],
     });
@@ -363,7 +317,7 @@ export function createMobileFlashcards(
             });
             return prepared;
           },
-          async generate(content) {
+          async generate(content, genOptions) {
             guard();
             if (options.mode !== "ai") throw new Error("当前不是 AI 制卡流程");
             if (generating || saving) throw new Error("正在处理，请稍候");
@@ -377,7 +331,8 @@ export function createMobileFlashcards(
                   title: options.title,
                   references: options.references,
                 },
-                controller.signal
+                controller.signal,
+                genOptions
               );
               guard();
               initialReferences = drafts[0].references;
@@ -386,19 +341,48 @@ export function createMobileFlashcards(
               generating = false;
             }
           },
-          async save(input) {
+          save(input) {
+            return request.saveMany([input]);
+          },
+          async saveMany(inputs) {
             guard();
             if (saving) throw new Error("正在保存，请稍候");
             saving = true;
             try {
               await request.prepare();
-              const card = await create(
+              const created = await createBatch(
                 context,
-                { ...input, references: initialReferences },
+                inputs.map(input => ({ ...input, references: initialReferences })),
                 guard
               );
               guard();
-              cards.push(card);
+              cards.push(...created);
+            } finally {
+              saving = false;
+            }
+          },
+          async merge(cardId, draft) {
+            guard();
+            if (saving) throw new Error("正在保存，请稍候");
+            saving = true;
+            try {
+              const existing = await call<Flashcard | null>(context, "getCard", cardId);
+              guard();
+              if (!existing) throw new Error("闪卡不存在或已删除");
+              const merged = mergeFlashcardDataPreservingSrs(
+                { ...existing.data },
+                { ...draft.data },
+                existing.tags,
+                draft.tags ?? []
+              );
+              guard();
+              await call<Flashcard>(context, "updateCard", {
+                id: cardId,
+                data: merged.data,
+                tags: merged.tags,
+              });
+              guard();
+              changed();
             } finally {
               saving = false;
             }

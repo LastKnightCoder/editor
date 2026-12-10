@@ -252,6 +252,12 @@ export function useFlashcardMutations() {
       refresh();
       return card;
     },
+    async createCards(inputs: CreateFlashcardInput[]) {
+      assertCurrentDatabase();
+      const cards = await commands.createFlashcards(inputs);
+      refresh();
+      return cards;
+    },
     async updateCard(input: UpdateFlashcardInput) {
       assertCurrentDatabase();
       const card = await commands.updateFlashcard(input);
@@ -314,7 +320,12 @@ export function useFlashcardMutations() {
       assertCurrentDatabase();
       return commands.getFlashcardsByIds(cardIds, { includeReferenceContent: false });
     },
-    /** 主进程从落库前的真实排期生成撤销凭据，同时返回更新后的卡与学习步/易忘卡标记。 */
+    /** 查询同源卡（同 siblingGroupId 的所有未删除卡片） */
+    async listSiblings(siblingGroupId: string) {
+      assertCurrentDatabase();
+      return commands.listFlashcardSiblings(siblingGroupId);
+    },
+    /** 主进程从落库前的真实排期生成撤销凭据，同时返回更新后的卡与学习步/易忘卡/同源搁置标记。 */
     async submitReview(card: Flashcard, rating: FlashcardReviewRating) {
       assertCurrentDatabase();
       const updated = await commands.submitFlashcardReview({
@@ -323,15 +334,35 @@ export function useFlashcardMutations() {
         rating,
       });
       if (!updated) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
-      const { undo, isInSessionStep, leechTriggered, leechAutoSuspended, ...updatedCard } = updated;
+      const {
+        undo,
+        isInSessionStep,
+        leechTriggered,
+        leechAutoSuspended,
+        buriedSiblingIds,
+        ...updatedCard
+      } = updated;
       patchCard(queryClient, database, updatedCard, connectionId);
-      return { undo, isInSessionStep, leechTriggered, leechAutoSuspended, card: updatedCard };
+      return {
+        undo,
+        isInSessionStep,
+        leechTriggered,
+        leechAutoSuspended,
+        buriedSiblingIds,
+        card: updatedCard,
+      };
     },
     async undoReview(payload: Parameters<typeof flashcardCommands.undoFlashcardReview>[0]) {
       assertCurrentDatabase();
       const restored = await commands.undoFlashcardReview(payload);
       if (!restored) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
       patchCard(queryClient, database, restored, connectionId);
+      if (payload.buriedSiblings?.length) {
+        const siblings = await commands.getFlashcardsByIds(
+          payload.buriedSiblings.map(item => item.cardId)
+        );
+        patchCards(queryClient, database, siblings, connectionId);
+      }
       return restored;
     },
     async saveSchedule(patch: Partial<FlashcardScheduleConfig>) {

@@ -6,7 +6,11 @@ import { piStreamText, type PiChatHandle } from "@/services/piLLM";
 import { aiNotifyText } from "@/services/notifications/ai.i18n";
 import { notifyAiTask } from "@/services/notifications/aiNotify";
 import { getMarkdown } from "@/utils/markdown";
-import { FLASHCARD_GENERATION_PROMPT, FLASHCARD_GENERATION_USER_PROMPT } from "@/constants/prompts";
+import {
+  buildFlashcardGenerationSystemPrompt,
+  buildFlashcardGenerationUserPrompt,
+} from "@/constants/prompts";
+import type { AiFlashcardGenerationOptions } from "@tau/shared/flashcard-generation";
 import { Role } from "@/constants";
 import type { LLMProviderSetting, LLMModelSetting, PiThinkingLevel } from "@/types/pi-llm";
 import type { RequestMessage } from "@/types";
@@ -23,6 +27,8 @@ export interface GeneratedFlashcard {
   tags: string[];
   data: FlashcardData;
   selected: boolean;
+  /** AI 标记为双向记忆卡（保存时自动拆为正反联卡） */
+  reversible?: boolean;
 }
 
 interface UseFlashcardGenerationResult {
@@ -31,7 +37,7 @@ interface UseFlashcardGenerationResult {
   isPending: boolean;
   error: Error | null;
   rawOutput: string;
-  startGeneration: (content: Descendant[]) => void;
+  startGeneration: (content: Descendant[], options?: AiFlashcardGenerationOptions) => void;
   stopGeneration: () => void;
   toggleCardSelection: (cardId: string) => void;
   selectAll: () => void;
@@ -74,47 +80,144 @@ export const useFlashcardGeneration = (
     { wait: 200 }
   );
 
-  const startGeneration = useMemoizedFn((content: Descendant[]) => {
-    if (!generate && (!provider || !model)) {
-      setError(new FlashcardsError("未配置闪卡模型", "ui.noFlashcardModelConfigured"));
-      return;
-    }
+  const startGeneration = useMemoizedFn(
+    (content: Descendant[], options?: AiFlashcardGenerationOptions) => {
+      if (!generate && (!provider || !model)) {
+        setError(new FlashcardsError("未配置闪卡模型", "ui.noFlashcardModelConfigured"));
+        return;
+      }
 
-    const revision = ++generationRevision.current;
-    chatHandleRef.current?.cancel();
-    pluginGeneration.current?.abort();
-    cancelParse();
-    setIsGenerating(true);
-    setIsPending(true);
-    setError(null);
-    setGeneratedCards([]);
-    setRawOutput("");
-    accumulatedRef.current = "";
+      const revision = ++generationRevision.current;
+      chatHandleRef.current?.cancel();
+      pluginGeneration.current?.abort();
+      cancelParse();
+      setIsGenerating(true);
+      setIsPending(true);
+      setError(null);
+      setGeneratedCards([]);
+      setRawOutput("");
+      accumulatedRef.current = "";
 
-    if (generate) {
-      const controller = new AbortController();
-      pluginGeneration.current = controller;
-      void generate(content, controller.signal)
-        .then(drafts => {
-          if (revision !== generationRevision.current || controller.signal.aborted) return;
-          const cards = parseFlashcardResponse(JSON.stringify(drafts));
-          setGeneratedCards(cards);
-          notifyAiTask({
-            id: "flashcard-generation",
-            mode: "unfocused-only",
-            title: aiNotifyText("flashcards.doneTitle"),
-            body: aiNotifyText("flashcards.doneBody", { count: cards.length }),
-            source: aiNotifyText("source.flashcards"),
-            icon: "sparkles",
-            tone: "ok",
+      if (generate) {
+        const controller = new AbortController();
+        pluginGeneration.current = controller;
+        void generate(content, controller.signal, options)
+          .then(drafts => {
+            if (revision !== generationRevision.current || controller.signal.aborted) return;
+            const cards = parseFlashcardResponse(JSON.stringify(drafts));
+            setGeneratedCards(cards);
+            notifyAiTask({
+              id: "flashcard-generation",
+              mode: "unfocused-only",
+              title: aiNotifyText("flashcards.doneTitle"),
+              body: aiNotifyText("flashcards.doneBody", { count: cards.length }),
+              source: aiNotifyText("source.flashcards"),
+              icon: "sparkles",
+              tone: "ok",
+            });
+          })
+          .catch(error => {
+            if (revision !== generationRevision.current || controller.signal.aborted) return;
+            const failure =
+              error instanceof Error
+                ? error
+                : new FlashcardsError("闪卡生成失败", "ui.couldNotGenerateFlashcards");
+            setError(failure);
+            notifyAiTask({
+              id: "flashcard-generation",
+              mode: "unfocused-only",
+              title: aiNotifyText("flashcards.failedTitle"),
+              body: failure.message,
+              source: aiNotifyText("source.flashcards"),
+              icon: "sparkles",
+              tone: "danger",
+              sticky: true,
+            });
+          })
+          .finally(() => {
+            if (revision !== generationRevision.current) return;
+            pluginGeneration.current = null;
+            setIsGenerating(false);
+            setIsPending(false);
           });
-        })
-        .catch(error => {
-          if (revision !== generationRevision.current || controller.signal.aborted) return;
-          const failure =
-            error instanceof Error
-              ? error
-              : new FlashcardsError("闪卡生成失败", "ui.couldNotGenerateFlashcards");
+        return;
+      }
+      if (!provider || !model) return;
+      const markdown = getMarkdown(content);
+
+      const messages: RequestMessage[] = [
+        {
+          role: Role.System,
+          content: [{ type: "text", text: buildFlashcardGenerationSystemPrompt(options) }],
+        },
+        {
+          role: Role.User,
+          content: [{ type: "text", text: buildFlashcardGenerationUserPrompt(markdown, options) }],
+        },
+      ];
+
+      const handle = piStreamText(
+        {
+          provider,
+          model,
+          ...(thinkingLevel ? { thinking: thinkingLevel } : {}),
+          messages,
+          source: { feature: "flashcardGeneration" },
+        },
+        ({ text }) => {
+          if (revision !== generationRevision.current) return;
+          setIsPending(false);
+          accumulatedRef.current = text;
+          throttledParse(text);
+        }
+      );
+      chatHandleRef.current = handle;
+      void handle.result.then(result => {
+        if (revision !== generationRevision.current) return;
+        chatHandleRef.current = null;
+        if (result.ok && !result.aborted) {
+          setIsGenerating(false);
+          setIsPending(false);
+          throttledParse.flush();
+
+          try {
+            const cards = parseFlashcardResponse(result.text);
+            setGeneratedCards(cards);
+            setRawOutput(result.text);
+            notifyAiTask({
+              id: "flashcard-generation",
+              mode: "unfocused-only",
+              title: aiNotifyText("flashcards.doneTitle"),
+              body: aiNotifyText("flashcards.doneBody", { count: cards.length }),
+              source: aiNotifyText("source.flashcards"),
+              icon: "sparkles",
+              tone: "ok",
+            });
+          } catch (err) {
+            const parseErr = new FlashcardsError(
+              `解析闪卡失败: ${(err as Error).message}`,
+              "error.parseFailed",
+              err
+            );
+            setError(parseErr);
+            setRawOutput(result.text);
+            notifyAiTask({
+              id: "flashcard-generation",
+              mode: "unfocused-only",
+              title: aiNotifyText("flashcards.failedTitle"),
+              body: parseErr.message,
+              source: aiNotifyText("source.flashcards"),
+              icon: "sparkles",
+              tone: "danger",
+              sticky: true,
+            });
+          }
+          return;
+        }
+        if (!result.aborted) {
+          setIsGenerating(false);
+          setIsPending(false);
+          const failure = new Error(result.error ?? "模型请求失败");
           setError(failure);
           notifyAiTask({
             id: "flashcard-generation",
@@ -126,105 +229,10 @@ export const useFlashcardGeneration = (
             tone: "danger",
             sticky: true,
           });
-        })
-        .finally(() => {
-          if (revision !== generationRevision.current) return;
-          pluginGeneration.current = null;
-          setIsGenerating(false);
-          setIsPending(false);
-        });
-      return;
-    }
-    if (!provider || !model) return;
-    const markdown = getMarkdown(content);
-
-    const messages: RequestMessage[] = [
-      {
-        role: Role.System,
-        content: [{ type: "text", text: FLASHCARD_GENERATION_PROMPT }],
-      },
-      {
-        role: Role.User,
-        content: [{ type: "text", text: FLASHCARD_GENERATION_USER_PROMPT(markdown) }],
-      },
-    ];
-
-    const handle = piStreamText(
-      {
-        provider,
-        model,
-        ...(thinkingLevel ? { thinking: thinkingLevel } : {}),
-        messages,
-        source: { feature: "flashcardGeneration" },
-      },
-      ({ text }) => {
-        if (revision !== generationRevision.current) return;
-        setIsPending(false);
-        accumulatedRef.current = text;
-        throttledParse(text);
-      }
-    );
-    chatHandleRef.current = handle;
-    void handle.result.then(result => {
-      if (revision !== generationRevision.current) return;
-      chatHandleRef.current = null;
-      if (result.ok && !result.aborted) {
-        setIsGenerating(false);
-        setIsPending(false);
-        throttledParse.flush();
-
-        try {
-          const cards = parseFlashcardResponse(result.text);
-          setGeneratedCards(cards);
-          setRawOutput(result.text);
-          notifyAiTask({
-            id: "flashcard-generation",
-            mode: "unfocused-only",
-            title: aiNotifyText("flashcards.doneTitle"),
-            body: aiNotifyText("flashcards.doneBody", { count: cards.length }),
-            source: aiNotifyText("source.flashcards"),
-            icon: "sparkles",
-            tone: "ok",
-          });
-        } catch (err) {
-          const parseErr = new FlashcardsError(
-            `解析闪卡失败: ${(err as Error).message}`,
-            "error.parseFailed",
-            err
-          );
-          setError(parseErr);
-          setRawOutput(result.text);
-          notifyAiTask({
-            id: "flashcard-generation",
-            mode: "unfocused-only",
-            title: aiNotifyText("flashcards.failedTitle"),
-            body: parseErr.message,
-            source: aiNotifyText("source.flashcards"),
-            icon: "sparkles",
-            tone: "danger",
-            sticky: true,
-          });
         }
-        return;
-      }
-      if (!result.aborted) {
-        setIsGenerating(false);
-        setIsPending(false);
-        const failure = new Error(result.error ?? "模型请求失败");
-        setError(failure);
-        notifyAiTask({
-          id: "flashcard-generation",
-          mode: "unfocused-only",
-          title: aiNotifyText("flashcards.failedTitle"),
-          body: failure.message,
-          source: aiNotifyText("source.flashcards"),
-          icon: "sparkles",
-          tone: "danger",
-          sticky: true,
-        });
-      }
-    });
-  });
+      });
+    }
+  );
 
   const stopGeneration = useCallback(() => {
     generationRevision.current++;

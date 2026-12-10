@@ -21,6 +21,7 @@ export function KeyHints({
     ? [
         ["1–4", flashcardsTranslator.t("ui.rate")],
         ["Space", flashcardsTranslator.t("ui.useRecommendation")],
+        ["R", flashcardsTranslator.t("tts.speak")],
         ["B", flashcardsTranslator.t("ui.buryCard")],
         [`${MOD}Z`, flashcardsTranslator.t("ui.undoPrevious")],
         ["E", flashcardsTranslator.t("ui.edit")],
@@ -30,6 +31,7 @@ export function KeyHints({
       ? [
           [`A–${last}`, flashcardsTranslator.t("ui.selectToSubmit")],
           ["Space", flashcardsTranslator.t("ui.revealAnswer")],
+          ["R", flashcardsTranslator.t("tts.speak")],
           ["S", flashcardsTranslator.t("ui.suspendCard")],
           ["Esc", flashcardsTranslator.t("ui.finish")],
         ]
@@ -37,6 +39,7 @@ export function KeyHints({
           ["A–D", flashcardsTranslator.t("ui.select")],
           ["↵", flashcardsTranslator.t("ui.submit")],
           ["Space", flashcardsTranslator.t("ui.showAnswer")],
+          ["R", flashcardsTranslator.t("tts.speak")],
           ["S", flashcardsTranslator.t("ui.suspendCard")],
           ["Esc", flashcardsTranslator.t("ui.finish")],
         ];

@@ -19,6 +19,18 @@ const FlashcardBlank = ({ attributes, children, element }: FlashcardBlankProps) 
 
   // 复习态：直接嵌入只读 <Editor /> 内，保留公式/代码块/列表/图片等完整节点渲染
   if (reviewCtx) {
+    const blankGroup = element.group ?? 1;
+    if (typeof reviewCtx.activeGroup === "number" && blankGroup !== reviewCtx.activeGroup) {
+      return (
+        <span {...attributes} className="inline align-baseline">
+          <span style={{ display: "none" }}>{children}</span>
+          <span contentEditable={false} className="text-ink-1 font-semibold">
+            {element.answer}
+          </span>
+        </span>
+      );
+    }
+
     const value = reviewCtx.values[element.blankId] ?? "";
     const tapped = Boolean(reviewCtx.tappedBlanks?.[element.blankId]);
 
@@ -137,6 +149,18 @@ const FlashcardBlank = ({ attributes, children, element }: FlashcardBlankProps) 
         color: "var(--ed-info)",
       }}
     >
+      <span
+        contentEditable={false}
+        style={{
+          marginRight: "5px",
+          fontSize: "10.5px",
+          fontWeight: 700,
+          opacity: 0.78,
+          userSelect: "none",
+        }}
+      >
+        c{element.group ?? 1}
+      </span>
       <InlineChromiumBugfix />
       {children}
       <InlineChromiumBugfix />

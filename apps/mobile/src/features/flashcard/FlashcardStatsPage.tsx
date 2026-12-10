@@ -41,6 +41,7 @@ type FlashcardStatsPageProps = {
   onOpenReview: () => void;
   onOpenCustomReview?: (sessionId: string) => void;
   onEditCard?: (deckId: number, cardId: number) => void;
+  onAiDiagnose?: (summary: { retentionPct: number | null; leechCount: number }) => void;
 };
 
 export function FlashcardStatsPage({
@@ -48,6 +49,7 @@ export function FlashcardStatsPage({
   onOpenReview,
   onOpenCustomReview,
   onEditCard,
+  onAiDiagnose,
 }: FlashcardStatsPageProps) {
   useFlashcardI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -347,25 +349,41 @@ export function FlashcardStatsPage({
                       </button>
                     );
                   })}
-                  {onOpenCustomReview && drillableIds.length > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const sid = registerCustomReviewSession({
-                          cardIds: drillableIds,
-                          practiceOnly: true,
-                          title: flashcardTranslator.t("custom.presetLeech"),
-                        });
-                        onOpenCustomReview(sid);
-                      }}
-                      className="bg-accent-soft text-accent mt-1 flex items-center justify-center gap-1.5 rounded-[14px] py-2.5 text-[13px] font-extrabold active:scale-[0.98]"
-                    >
-                      <Sparkles size={14} />
-                      {flashcardTranslator.t("leech.drillButton", {
-                        amount: drillableIds.length,
-                      })}
-                    </button>
-                  ) : null}
+                  <div className="mt-1 flex items-center gap-2">
+                    {onAiDiagnose ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAiDiagnose({
+                            retentionPct: headlineRate,
+                            leechCount: leechCandidates.length,
+                          })
+                        }
+                        className="bg-accent text-ink-inverse flex flex-1 items-center justify-center gap-1.5 rounded-[14px] py-2.5 text-[13px] font-extrabold active:scale-[0.98]"
+                      >
+                        <Sparkles size={14} />
+                        {flashcardTranslator.t("diagnosis.button")}
+                      </button>
+                    ) : null}
+                    {onOpenCustomReview && drillableIds.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sid = registerCustomReviewSession({
+                            cardIds: drillableIds,
+                            practiceOnly: true,
+                            title: flashcardTranslator.t("custom.presetLeech"),
+                          });
+                          onOpenCustomReview(sid);
+                        }}
+                        className="border-line-1 bg-surface text-ink-1 flex flex-none items-center justify-center gap-1.5 rounded-[14px] border px-3.5 py-2.5 text-[13px] font-extrabold active:scale-[0.98]"
+                      >
+                        {flashcardTranslator.t("leech.drillButton", {
+                          amount: drillableIds.length,
+                        })}
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               )}
             </div>

@@ -15,6 +15,7 @@ export interface BlankNode {
   answer: string;
   placeholder: string;
   alternativeAnswers?: string[];
+  group?: number;
 }
 
 /** 用户的逐题型作答 */
@@ -26,8 +27,8 @@ export interface ReviewAnswer {
   boolean?: boolean;
 }
 
-/** 从 Slate JSON 递归提取 flashcard-blank 行内元素 */
-export function extractBlanks(prompt: unknown[]): BlankNode[] {
+/** 从 Slate JSON 递归提取 flashcard-blank 行内元素（指定 activeGroup 时仅返回该组填空） */
+export function extractBlanks(prompt: unknown[], activeGroup?: number): BlankNode[] {
   const blanks: BlankNode[] = [];
   const walk = (node: unknown): void => {
     if (!node || typeof node !== "object") return;
@@ -44,6 +45,7 @@ export function extractBlanks(prompt: unknown[]): BlankNode[] {
         alternativeAnswers: Array.isArray(record.alternativeAnswers)
           ? (record.alternativeAnswers as string[])
           : undefined,
+        group: typeof record.group === "number" ? record.group : 1,
       });
       return;
     }
@@ -52,6 +54,10 @@ export function extractBlanks(prompt: unknown[]): BlankNode[] {
     }
   };
   prompt.forEach(walk);
+  if (activeGroup != null) {
+    const filtered = blanks.filter(b => (b.group ?? 1) === activeGroup);
+    if (filtered.length > 0) return filtered;
+  }
   return blanks;
 }
 
@@ -74,7 +80,7 @@ export function isBlankCorrect(
 }
 
 function checkCloze(card: Flashcard, answer: ReviewAnswer, fuzzy = true): boolean {
-  const blanks = extractBlanks(card.prompt);
+  const blanks = extractBlanks(card.prompt, card.data.clozeGroup);
   if (blanks.length === 0) return true;
   return blanks.every(blank => isBlankCorrect(blank, answer.cloze?.[blank.blankId], fuzzy));
 }
@@ -123,7 +129,9 @@ export function canSubmitAnswer(
       return (answer.multipleChoice?.length ?? 0) > 0;
     case "cloze":
       if (options?.clozeMode === "reveal") return true;
-      return extractBlanks(card.prompt).every(blank => !!answer.cloze?.[blank.blankId]?.trim());
+      return extractBlanks(card.prompt, card.data.clozeGroup).every(
+        blank => !!answer.cloze?.[blank.blankId]?.trim()
+      );
     case "boolean":
       return answer.boolean !== undefined;
     case "qa":

@@ -57,6 +57,18 @@ fn plugin_call(
             conn,
             serde_json::from_value(payload).map_err(|e| e.to_string())?,
         )?),
+        "createCards" => serde_json::to_value(flashcard_cards::create_cards(
+            conn,
+            serde_json::from_value(payload).map_err(|e| e.to_string())?,
+        )?),
+        "getCard" => serde_json::to_value(flashcard_common::query_card_by_id(
+            conn,
+            payload.as_i64().ok_or("闪卡编号无效")?,
+        )?),
+        "updateCard" => serde_json::to_value(flashcard_cards::update_card(
+            conn,
+            serde_json::from_value(payload).map_err(|e| e.to_string())?,
+        )?),
         _ => return Err("移动端尚未开放此闪卡操作".into()),
     }
     .map_err(|e| e.to_string())
@@ -136,6 +148,42 @@ mod plugin_tests {
                 .get::<_, i64>(0))
                 .unwrap(),
             1
+        );
+    }
+    #[test]
+    fn logical_candidate_creation_rolls_back_all_children() {
+        let mut conn = database();
+        let deck = deck(&mut conn);
+        let result = plugin_call(
+            &mut conn,
+            "createCards",
+            json!([
+                {"deckId":deck,"type":"qa","prompt":[],"data":{"answer":"A"}},
+                {"deckId":-1,"type":"qa","prompt":[],"data":{"answer":"B"}}
+            ]),
+        );
+        assert!(result.is_err());
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM flashcards", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+        let cards = plugin_call(
+            &mut conn,
+            "createCards",
+            json!([
+                {"deckId":deck,"type":"qa","prompt":[],"data":{"answer":"A"}},
+                {"deckId":deck,"type":"qa","prompt":[],"data":{"answer":"B"}}
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            cards
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["data"]["answer"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["A", "B"]
         );
     }
 }

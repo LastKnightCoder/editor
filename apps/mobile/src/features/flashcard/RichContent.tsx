@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import type { Descendant } from "slate";
 import { Editor } from "@tau/editor";
 import { ErrorBoundary } from "@tau/ui";
+import { resolveActiveClozeGroup } from "@tau/shared/flashcard-cloze";
 import { ClozeReviewContext } from "@tau/shared/flashcard-cloze-context";
 import type { ClozeReviewMode } from "@tau/shared/flashcard-cloze";
 import { getMobileFlashcardKit } from "../../services/editorKit";
@@ -39,6 +40,7 @@ export function ClozePrompt({
   revealed,
   mode = "reveal",
   fuzzy = true,
+  activeGroup,
   tappedBlanks,
   onChange,
   onToggleTap,
@@ -49,6 +51,7 @@ export function ClozePrompt({
   revealed: boolean;
   mode?: ClozeReviewMode;
   fuzzy?: boolean;
+  activeGroup?: number;
   tappedBlanks?: Record<string, boolean>;
   onChange: (blankId: string, value: string) => void;
   onToggleTap?: (blankId: string) => void;
@@ -59,12 +62,13 @@ export function ClozePrompt({
       mode,
       revealed,
       fuzzy,
+      activeGroup: resolveActiveClozeGroup(content, activeGroup),
       values,
       tappedBlanks,
       onChange,
       onToggleTap,
     }),
-    [mode, revealed, fuzzy, values, tappedBlanks, onChange, onToggleTap]
+    [content, mode, revealed, fuzzy, activeGroup, values, tappedBlanks, onChange, onToggleTap]
   );
 
   return (

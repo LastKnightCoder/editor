@@ -18,16 +18,34 @@ import type {
   RetentionBucket,
   RetentionWindowStats,
 } from "@tau/shared/flashcard-analytics";
+import type {
+  AiFlashcardGenerationOptions,
+  AiFlashcardGranularity,
+  AiFlashcardStyle,
+  DedupMatchResult,
+  DedupResolution,
+  DedupVerdict,
+} from "@tau/shared/flashcard-generation";
+import type { FlashcardReversibleMeta } from "@tau/shared/flashcard-variants";
+import type { FlashcardSourceAnchor } from "@tau/shared/flashcard-source-anchor";
 
 export type {
+  AiFlashcardGenerationOptions,
+  AiFlashcardGranularity,
+  AiFlashcardStyle,
   CustomStudyFilter,
   CustomStudyOrder,
   CustomStudyPreset,
   DeckTreeNode,
+  DedupMatchResult,
+  DedupResolution,
+  DedupVerdict,
   FlashcardDeckScheduleOverride,
   FlashcardLeechAction,
   FlashcardRetentionStats,
+  FlashcardReversibleMeta,
   FlashcardScheduleConfig,
+  FlashcardSourceAnchor,
   FlashcardSrsState,
   FlashcardTodayUsage,
   RetentionBucket,
@@ -54,6 +72,8 @@ export interface FlashcardBlank {
   placeholder: string;
   answer: string;
   alternativeAnswers?: string[];
+  /** 分组填空编号（1..6，默认 1） */
+  group?: number;
 }
 
 export interface FlashcardData {
@@ -74,6 +94,14 @@ export interface FlashcardData {
   citations?: VLCitationTarget[];
   /** 来自 Notebook 测验的源题 ID，用于同牌组防重复导入 */
   sourceQuizItemId?: number;
+  /** 结构化出处锚点（编辑器块 / PDF 标注 / 网页伴读），用于复习翻面语境预览与块级回跳 */
+  sourceAnchor?: FlashcardSourceAnchor;
+  /** 同源子卡组 ID（分组 Cloze 或双向正反卡共用，复习任一张可同日自动搁置其余同源卡） */
+  siblingGroupId?: string;
+  /** 分组 Cloze 当前子卡考察的组号（缺省表示全挖兼容旧卡） */
+  clozeGroup?: number;
+  /** 双向卡方向与编辑同步标记 */
+  reversiblePair?: FlashcardReversibleMeta;
 }
 
 export type FlashcardReferenceType = "content" | "custom";
@@ -228,6 +256,12 @@ export interface FlashcardUndoReviewPayload {
   reviewId: number;
   /** 本次评分是否因触发水蛭卡阈值而自动暂停（撤销时允许从 suspended 还原） */
   leechAutoSuspended?: boolean;
+  /** 本次评分顺带自动搁置的同源子卡（撤销时一并恢复原 buriedUntil） */
+  buriedSiblings?: Array<{
+    cardId: number;
+    previousBuriedUntil: number | null;
+    appliedBuriedUntil?: number;
+  }>;
   previous: Pick<
     Flashcard,
     "memoryStability" | "memoryDifficulty" | "dueTime" | "lastReviewTime" | "reviewCount" | "status"
@@ -244,6 +278,50 @@ export interface FlashcardReviewResult extends Flashcard {
   leechTriggered?: boolean;
   /** 触发水蛭卡规则且配置为自动暂停 */
   leechAutoSuspended?: boolean;
+  /** 本次评分自动搁置的同源子卡 ID */
+  buriedSiblingIds?: number[];
+}
+
+export interface FlashcardSourceContextSnippet {
+  title: string;
+  locationLabel?: string;
+  prevBlock?: string;
+  hitBlock?: string;
+  nextBlock?: string;
+}
+
+export interface FlashcardDiagnosisLeechItem {
+  id: number;
+  deckId: number;
+  deckName: string;
+  type: FlashcardType;
+  promptPreview: string;
+  lapses: number;
+  reviewCount: number;
+  stability: number | null;
+  status: FlashcardStatus;
+  tags: string[];
+  sourceAnchor?: FlashcardSourceAnchor | null;
+}
+
+export interface FlashcardDiagnosisReport {
+  scopeDeckId: number | null;
+  scopeDeckName: string | null;
+  windowDays: number;
+  targetRetention: number;
+  retention: FlashcardRetentionStats;
+  leechThreshold: number;
+  leeches: FlashcardDiagnosisLeechItem[];
+  recentWrongCardIds: number[];
+  recentWrongCards: Array<{
+    id: number;
+    deckId: number;
+    deckName: string;
+    promptPreview: string;
+    wrongCount: number;
+    lapses: number;
+  }>;
+  weakTags: Array<{ tag: string; wrongCount: number; leechCount: number }>;
 }
 
 export interface FlashcardBuryResult {

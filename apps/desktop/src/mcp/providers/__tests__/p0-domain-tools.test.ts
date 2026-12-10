@@ -21,7 +21,9 @@ const mocks = vi.hoisted(() => ({
   },
   flashcard: {
     getFlashcardDeck: vi.fn(),
-    createFlashcard: vi.fn(),
+    createFlashcards: vi.fn(),
+    getFlashcardsByIds: vi.fn(),
+    getFlashcardDiagnosis: vi.fn(),
     invalidateViews: vi.fn(),
   },
   whiteboard: {
@@ -66,11 +68,13 @@ vi.mock("@/commands/pomodoro", () => ({
 
 vi.mock("@/commands/flashcard", () => ({
   getFlashcardDeck: mocks.flashcard.getFlashcardDeck,
-  createFlashcard: mocks.flashcard.createFlashcard,
+  createFlashcards: mocks.flashcard.createFlashcards,
   createFlashcardDeck: vi.fn(),
   deleteFlashcard: vi.fn(),
   deleteFlashcardDeck: vi.fn(),
   getFlashcard: vi.fn(),
+  getFlashcardsByIds: mocks.flashcard.getFlashcardsByIds,
+  getFlashcardDiagnosis: mocks.flashcard.getFlashcardDiagnosis,
   getFlashcardReviewQueue: vi.fn(),
   getFlashcardReviewStats: vi.fn(),
   listFlashcardDecks: vi.fn(),
@@ -88,6 +92,7 @@ vi.mock("@/commands/white-board", () => mocks.whiteboard);
 import { diaryToolsProvider } from "../diary-tools";
 import { pomodoroToolsProvider } from "../pomodoro-tools";
 import { flashcardToolsProvider } from "../flashcard-tools";
+import { parseFlashcardQueryOutput } from "@/tool-call-renderers/FlashcardQueryRenderer";
 import { whiteboardToolsProvider } from "../whiteboard-tools";
 import type { ToolExecutionResult } from "@/types";
 import type { MCPProviderDefinition } from "../types";
@@ -188,25 +193,27 @@ describe("新增内置 MCP 工具核心边界", () => {
 
   it("闪卡批量创建按题型校验并在部分成功时仍刷新活动库缓存", async () => {
     mocks.flashcard.getFlashcardDeck.mockResolvedValue({ id: 2, name: "架构" });
-    mocks.flashcard.createFlashcard.mockResolvedValue({
-      id: 101,
-      deckId: 2,
-      type: "cloze",
-      prompt: [{ type: "paragraph", children: [{ type: "formatted", text: "OK" }] }],
-      detail: [],
-      data: {},
-      tags: [],
-      difficulty: "standard",
-      status: "new",
-      dueTime: 0,
-      lastReviewTime: null,
-      reviewCount: 0,
-      memoryStability: null,
-      memoryDifficulty: null,
-      references: [],
-      createTime: 1,
-      updateTime: 1,
-    });
+    mocks.flashcard.createFlashcards.mockResolvedValue([
+      {
+        id: 101,
+        deckId: 2,
+        type: "cloze",
+        prompt: [{ type: "paragraph", children: [{ type: "formatted", text: "OK" }] }],
+        detail: [],
+        data: {},
+        tags: [],
+        difficulty: "standard",
+        status: "new",
+        dueTime: 0,
+        lastReviewTime: null,
+        reviewCount: 0,
+        memoryStability: null,
+        memoryDifficulty: null,
+        references: [],
+        createTime: 1,
+        updateTime: 1,
+      },
+    ]);
 
     const { data } = await run(flashcardToolsProvider, "flashcard_manage", {
       action: "create_cards",
@@ -218,8 +225,150 @@ describe("新增内置 MCP 工具核心边界", () => {
     });
 
     expect(data).toMatchObject({ createdCount: 1, failedCount: 1 });
-    expect(mocks.flashcard.createFlashcard).toHaveBeenCalledTimes(1);
+    expect(mocks.flashcard.createFlashcards).toHaveBeenCalledTimes(1);
     expect(mocks.flashcard.invalidateViews).toHaveBeenCalledTimes(1);
+  });
+
+  it("闪卡专项练习准备工具校验真实卡片 ID 且拒绝全不存在的幻觉 ID", async () => {
+    mocks.flashcard.getFlashcardsByIds.mockResolvedValueOnce([]);
+    const { result: badRes, data: badData } = await run(
+      flashcardToolsProvider,
+      "flashcard_prepare_practice",
+      { title: "虚构练习", cardIds: [999, 1000] }
+    );
+    expect(badData.success).toBe(false);
+    expect(badRes.isParameterError).toBe(true);
+
+    mocks.flashcard.getFlashcardsByIds.mockResolvedValueOnce([{ id: 12 }, { id: 15 }]);
+    const { result: okRes, data: okData } = await run(
+      flashcardToolsProvider,
+      "flashcard_prepare_practice",
+      { title: "易忘卡专攻", cardIds: [12, 999, 15, 12], reason: "高频遗忘" }
+    );
+    expect(okData).toMatchObject({ success: true, cardIds: [12, 15], count: 2 });
+    expect(okRes.metadata).toMatchObject({
+      render: {
+        rendererKey: "flashcard_practice",
+        payload: { title: "易忘卡专攻", cardIds: [12, 15], count: 2 },
+      },
+    });
+  });
+
+  it("闪卡诊断查询只读透传聚合报告且渲染器按真实字段解析留存率与易忘卡", async () => {
+    mocks.flashcard.getFlashcardDiagnosis.mockResolvedValueOnce({
+      scopeDeckId: 2,
+      scopeDeckName: "OS",
+      windowDays: 30,
+      targetRetention: 0.9,
+      retention: {
+        "7d": {
+          young: { pass: 8, fail: 2, total: 10, rate: 80 },
+          mature: { pass: 0, fail: 0, total: 0, rate: null },
+          total: { pass: 8, fail: 2, total: 10, rate: 80 },
+        },
+        "30d": {
+          young: { pass: 20, fail: 5, total: 25, rate: 80 },
+          mature: { pass: 11, fail: 4, total: 15, rate: 73 },
+          total: { pass: 31, fail: 9, total: 40, rate: 78 },
+        },
+        all: {
+          young: { pass: 20, fail: 5, total: 25, rate: 80 },
+          mature: { pass: 11, fail: 4, total: 15, rate: 73 },
+          total: { pass: 31, fail: 9, total: 40, rate: 78 },
+        },
+        recentWrongCardIds: [12],
+      },
+      leechThreshold: 8,
+      leeches: [
+        {
+          id: 12,
+          deckId: 2,
+          deckName: "OS",
+          type: "qa",
+          promptPreview: "TLB 缺失处理流程",
+          lapses: 9,
+          reviewCount: 15,
+          stability: 3.2,
+          status: "review",
+          tags: ["os"],
+        },
+      ],
+      weakTags: [{ tag: "os", wrongCount: 4, leechCount: 1 }],
+      recentWrongCardIds: [12],
+      recentWrongCards: [
+        {
+          id: 12,
+          deckId: 2,
+          deckName: "OS",
+          promptPreview: "TLB 缺失处理流程",
+          wrongCount: 4,
+          lapses: 9,
+        },
+      ],
+    });
+    const { result, data } = await run(flashcardToolsProvider, "flashcard_query", {
+      scope: "diagnosis",
+      deckId: 2,
+      windowDays: 30,
+    });
+    expect(data.success).toBe(true);
+    expect(data.diagnosis.leeches).toHaveLength(1);
+    expect(mocks.flashcard.getFlashcardDiagnosis).toHaveBeenCalledWith({
+      deckId: 2,
+      windowDays: 30,
+    });
+
+    // 回归校验：FlashcardQueryRenderer 必须读取真实 retention.30d.total.rate 与 leeches[].promptPreview
+    const parsed = parseFlashcardQueryOutput(result.content);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.summary).toContain("78%");
+    expect(parsed?.items).toEqual([{ label: "TLB 缺失处理流程", meta: "9×" }]);
+  });
+
+  it("flashcard_manage create_cards 自动拆分分组填空与双向问答联卡", async () => {
+    mocks.flashcard.getFlashcardDeck.mockResolvedValue({ id: 2, name: "OS" });
+    let nextId = 200;
+    mocks.flashcard.createFlashcards.mockImplementation(
+      async (inputs: Array<Record<string, unknown>>) =>
+        inputs.map(input => ({
+          id: ++nextId,
+          deckId: input.deckId,
+          type: input.type,
+          prompt: input.prompt,
+          detail: [],
+          data: input.data,
+          tags: input.tags ?? [],
+          difficulty: input.difficulty ?? "standard",
+          status: "new",
+          dueTime: 0,
+          lastReviewTime: null,
+          reviewCount: 0,
+          memoryStability: null,
+          memoryDifficulty: null,
+          references: [],
+          createTime: 1,
+          updateTime: 1,
+        }))
+    );
+
+    const { data } = await run(flashcardToolsProvider, "flashcard_manage", {
+      action: "create_cards",
+      deckId: 2,
+      cards: [
+        { type: "cloze", prompt: "TLB 命中时访问 {{c1::页表缓存}}，未命中触发 {{c2::页表遍历}}" },
+        { type: "qa", prompt: "LRU", answer: "最近最少使用淘汰算法", reversible: true },
+      ],
+    });
+
+    expect(data).toMatchObject({ success: true, createdCount: 4, failedCount: 0 });
+    const calls = mocks.flashcard.createFlashcards.mock.calls.flatMap(c => c[0]);
+    expect(calls).toHaveLength(4);
+    expect(calls[0].data.clozeGroup).toBe(1);
+    expect(calls[1].data.clozeGroup).toBe(2);
+    expect(calls[0].data.siblingGroupId).toBe(calls[1].data.siblingGroupId);
+    expect(calls[2].data.reversiblePair?.direction).toBe("forward");
+    expect(calls[3].data.reversiblePair?.direction).toBe("reverse");
+    expect(calls[2].data.siblingGroupId).toBe(calls[3].data.siblingGroupId);
   });
 
   it("新版白板拒绝离线修改标题，但允许修改简介与标签", async () => {

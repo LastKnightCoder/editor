@@ -17,6 +17,8 @@ import type {
   FlashcardReferenceInput,
 } from "@/types";
 import { Button, Dialog, DialogBody, IconButton, Loading, Menu, toast } from "@tau/ui";
+import { expandFlashcardDraft } from "@tau/shared/flashcard-variants";
+import { extractPlainText, isEmptyContent, textToDescendants } from "@/utils/flashcard";
 import { CreditCard, MoreHorizontal, Pause, Play, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Descendant } from "slate";
@@ -144,10 +146,18 @@ export function CardEditorDialog({
       toast.warning(flashcardsErrorText(error));
       return;
     }
-    const data =
+    const data: FlashcardData =
       form.type === "single-choice" || form.type === "multiple-choice"
         ? { ...form.data, options: (form.data.options ?? []).filter(o => o.label.trim()) }
-        : form.data;
+        : form.type === "qa" && form.data.reversiblePair
+          ? {
+              ...form.data,
+              reversiblePair: {
+                ...form.data.reversiblePair,
+                syncOnEdit: form.syncReversibleSibling,
+              },
+            }
+          : form.data;
     const payload = {
       type: form.type,
       prompt: form.prompt,
@@ -159,15 +169,80 @@ export function CardEditorDialog({
         .filter(ref => ref.title?.trim())
         .map(({ formId: _formId, ...reference }) => reference),
     };
+    if (
+      !card &&
+      form.type === "qa" &&
+      form.createReversible &&
+      !data.answer?.trim() &&
+      (!Array.isArray(data.answerRich) || isEmptyContent(data.answerRich))
+    ) {
+      toast.warning(flashcardsTranslator.t("reversible.needsAnswer"));
+      return;
+    }
     setSaving(true);
     try {
       if (card) {
         await mutations.updateCard({ ...payload, id: card.id, deckId: form.deckId });
+        if (
+          form.type === "qa" &&
+          form.syncReversibleSibling &&
+          data.reversiblePair &&
+          data.siblingGroupId &&
+          typeof mutations.listSiblings === "function"
+        ) {
+          const siblings = await mutations.listSiblings(data.siblingGroupId).catch(() => []);
+          const opposite = siblings.find(s => s.id !== card.id && s.type === "qa");
+          if (opposite) {
+            const swappedPrompt =
+              Array.isArray(data.answerRich) && !isEmptyContent(data.answerRich)
+                ? data.answerRich
+                : textToDescendants(data.answer ?? "");
+            const swappedAnswerText = extractPlainText(form.prompt).trim();
+            await mutations.updateCard({
+              id: opposite.id,
+              deckId: form.deckId,
+              type: "qa",
+              prompt: swappedPrompt,
+              detail: form.detail,
+              difficulty: form.difficulty,
+              tags: form.tags,
+              data: {
+                ...opposite.data,
+                answer: swappedAnswerText,
+                answerRich: form.prompt,
+                hint: data.hint,
+                explanation: data.explanation,
+                explanationRich: data.explanationRich,
+                reversiblePair: {
+                  direction: opposite.data.reversiblePair?.direction ?? "reverse",
+                  syncOnEdit: form.syncReversibleSibling,
+                },
+              },
+            });
+          }
+        }
         toast.success(flashcardsTranslator.t("ui.changesSaved"));
         onClose();
       } else {
-        const created = await mutations.createCard({ ...payload, deckId: form.deckId });
-        onCreated?.(created);
+        const created = await mutations.createCards(
+          expandFlashcardDraft(
+            { ...payload, deckId: form.deckId },
+            {
+              splitClozeGroups: form.splitClozeGroups,
+              reversible: form.createReversible,
+              textToNodes: textToDescendants,
+              plainText: extractPlainText,
+            }
+          )
+        );
+        const createdToast =
+          created.length > 1
+            ? flashcardsTranslator.t(
+                form.type === "cloze" ? "blank.splitCreated" : "reversible.savedPair",
+                { count: created.length }
+              )
+            : flashcardsTranslator.t("ui.flashcardCreated");
+        created.forEach(item => onCreated?.(item));
         if (continueNext) {
           toast.success(flashcardsTranslator.t("ui.savedReadyForTheNextCard"));
           setForm({
@@ -176,7 +251,7 @@ export function CardEditorDialog({
           });
           setRevision(r => r + 1);
         } else {
-          toast.success(flashcardsTranslator.t("ui.flashcardCreated"));
+          toast.success(createdToast);
           onClose();
         }
       }
@@ -336,6 +411,7 @@ export function CardEditorDialog({
               form={form}
               revision={revision}
               isDark={isDark}
+              isEditing={card !== null}
               patch={patch}
               patchData={patchData}
               changeType={changeType}

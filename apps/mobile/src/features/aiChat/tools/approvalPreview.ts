@@ -236,6 +236,39 @@ export function useApprovalPreview(toolName: string, input: Data): ApprovalPrevi
         ],
       };
     }
+    case "flashcard_manage": {
+      const action = str(input.action);
+      const cards = Array.isArray(input.cards) ? (input.cards as Array<Data>) : [];
+      const cardPatch = (input.cardPatch ?? {}) as Data;
+      const previewPrompt =
+        str(cardPatch.prompt)?.trim() ||
+        str(cards[0]?.prompt)?.trim() ||
+        str(input.name)?.trim() ||
+        undefined;
+      const cardIdVal = typeof input.cardId === "number" ? `#${input.cardId}` : undefined;
+      return {
+        fields: [
+          ...field(
+            "field.title",
+            previewPrompt ??
+              (cards.length > 0
+                ? t("count.cards", {
+                    count: cards.length,
+                    number: formatCount(cards.length, locale),
+                  })
+                : cardIdVal)
+          ),
+          ...(cards.length > 1
+            ? field(
+                "field.group",
+                t("count.cards", { count: cards.length, number: formatCount(cards.length, locale) })
+              )
+            : []),
+          ...(typeof input.deckId === "number" ? field("field.group", `#${input.deckId}`) : []),
+        ],
+        warning: action === "delete_card" ? t("approval.dangerHint") : undefined,
+      };
+    }
     default:
       return { fields: genericFields(input) };
   }

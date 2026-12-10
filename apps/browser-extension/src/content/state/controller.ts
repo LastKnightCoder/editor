@@ -10,6 +10,8 @@ import {
   WEB_HIGHLIGHT_HASH,
   type AnnotationToCardResult,
   type ClipEventNotification,
+  type CompanionFlashcardCreateResult,
+  type CompanionFlashcardDeck,
   type CompanionRunEventNotification,
   type HighlightColor,
   type WebAnnotation,
@@ -641,6 +643,143 @@ export class CompanionController {
     } finally {
       setState(state => ({ converting: state.converting.filter(item => item !== id) }));
     }
+  }
+
+  private extractContextText(range: Range | null, fallbackText: string): string {
+    if (!range) return fallbackText;
+    const node = range.startContainer;
+    const el = node instanceof Element ? node : node.parentElement;
+    const block = this.chat.content().blocks.find(item => item.element.contains(el));
+    const blockText = block?.element.textContent?.replace(/\s+/g, " ").trim();
+    if (blockText && blockText.includes(fallbackText) && blockText.length <= 420) {
+      return blockText;
+    }
+    const container = el?.closest("p, li, blockquote, dd, td, article, section, div");
+    const containerText = container?.textContent?.replace(/\s+/g, " ").trim();
+    if (containerText && containerText.includes(fallbackText)) {
+      if (containerText.length <= 420) return containerText;
+      const idx = containerText.indexOf(fallbackText);
+      const start = Math.max(0, idx - 120);
+      const end = Math.min(containerText.length, idx + fallbackText.length + 120);
+      return containerText.slice(start, end).trim();
+    }
+    return fallbackText;
+  }
+
+  getLastFlashcardDeckId(): number | null {
+    try {
+      const raw = localStorage.getItem("tau-companion:last-flashcard-deck");
+      const n = raw ? Number(raw) : NaN;
+      return Number.isSafeInteger(n) && n > 0 ? n : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveLastFlashcardDeckId(deckId: number): void {
+    try {
+      localStorage.setItem("tau-companion:last-flashcard-deck", String(deckId));
+    } catch {
+      // ignore storage quota/privacy mode errors
+    }
+  }
+
+  async listFlashcardDecks(): Promise<CompanionFlashcardDeck[]> {
+    const { status } = getState();
+    if (status.state !== "ready") return [];
+    if (!hostSupportsMethod(status, COMPANION_METHODS.flashcardsDecks)) return [];
+    try {
+      const res = await this.bridge.rpc<{ decks?: CompanionFlashcardDeck[] }>(
+        COMPANION_METHODS.flashcardsDecks,
+        {}
+      );
+      return Array.isArray(res?.decks) ? res.decks : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async selectionToFlashcard(
+    input:
+      | string
+      | {
+          text: string;
+          contextText?: string;
+          deckId?: number;
+          mode?: "cloze" | "qa" | "reversible";
+          answer?: string;
+        }
+  ): Promise<void> {
+    const opts = typeof input === "string" ? { text: input } : input;
+    const trimmed = opts.text.trim();
+    if (!trimmed) return;
+    const { status } = getState();
+    if (status.state !== "ready") {
+      showToast(actionsTranslator.t("toast.toFlashcardOffline"));
+      return;
+    }
+    if (!hostSupportsMethod(status, COMPANION_METHODS.flashcardsCreate)) {
+      showToast(actionsTranslator.t("toast.toFlashcardUnsupported"));
+      return;
+    }
+    const url = pageKeyOf(this.url);
+    const contextText =
+      opts.contextText?.trim() || this.extractContextText(this.selectionRange, trimmed);
+    const deckId = opts.deckId ?? this.getLastFlashcardDeckId() ?? undefined;
+    try {
+      const result = await this.bridge.rpc<CompanionFlashcardCreateResult>(
+        COMPANION_METHODS.flashcardsCreate,
+        {
+          ...(deckId ? { deckId } : {}),
+          mode: opts.mode ?? "cloze",
+          text: trimmed,
+          contextText,
+          ...(opts.answer?.trim() ? { answer: opts.answer.trim() } : {}),
+          url,
+          title: document.title || url,
+        }
+      );
+      if (url !== pageKeyOf(this.url)) return;
+      if (result.deckId) this.saveLastFlashcardDeckId(result.deckId);
+      showToast(
+        result.createdCount && result.createdCount > 1
+          ? actionsTranslator.t("toast.toFlashcardDoneCount", {
+              count: result.createdCount,
+              deck: result.deckName,
+            })
+          : actionsTranslator.t("toast.toFlashcardDone", { deck: result.deckName })
+      );
+    } catch (error) {
+      showToast(
+        isUnsupportedMethodError(error)
+          ? actionsTranslator.t("toast.toFlashcardUnsupported")
+          : error instanceof Error && error.message
+            ? error.message
+            : actionsTranslator.t("toast.toFlashcardFailed")
+      );
+    }
+  }
+
+  async annotationToFlashcard(
+    id: string,
+    opts?: { deckId?: number; mode?: "cloze" | "qa" | "reversible"; answer?: string }
+  ): Promise<void> {
+    const item = getState().annotations.find(annotation => annotation.id === id);
+    if (!item) return;
+    const range = this.annotations.rangeOf(id);
+    const anchorQuote = item.anchor?.quote
+      ? `${item.anchor.quote.prefix}${item.anchor.quote.exact}${item.anchor.quote.suffix}`.trim()
+      : "";
+    const contextText =
+      this.extractContextText(range ?? null, item.text) || anchorQuote || item.text;
+    const answer = opts?.answer?.trim() || item.note?.trim() || undefined;
+    await this.selectionToFlashcard({
+      text: item.text,
+      contextText,
+      deckId: opts?.deckId,
+      mode: opts?.mode ?? "cloze",
+      answer,
+    });
   }
 
   excerptAnnotation(id: string): void {
