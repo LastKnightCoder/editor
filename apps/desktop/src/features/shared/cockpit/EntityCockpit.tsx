@@ -126,7 +126,7 @@ export function EntityCockpit({
       </Button>
     );
     return renderCreateMenu ? (
-      <Menu trigger={button} align={empty ? "start" : "end"} className="w-[280px]">
+      <Menu trigger={button} align={empty ? "start" : "end"} className="w-[300px]">
         {renderCreateMenu(openDefaultCreate)}
       </Menu>
     ) : (

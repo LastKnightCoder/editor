@@ -297,6 +297,9 @@ function MenuSurface({
 const kbdChipClass =
   "font-tau-mono border-line-1 bg-surface text-ink-2 rounded-[5px] border px-[6px] py-px text-[11px] leading-[1.5]";
 
+const menuItemBaseClass =
+  "group/mi text-ink-1 rounded-tau-sm text-tau-body mb-[2px] flex min-h-[34px] cursor-pointer items-center gap-[9px] px-2.5 py-1.5 text-left leading-snug last:mb-0";
+
 function MenuKbd({ kbd, hlDanger }: { kbd?: string; hlDanger?: boolean }) {
   if (!kbd) return null;
   return (
@@ -366,7 +369,7 @@ function MenuItem({ icon, kbd, danger, disabled, onSelect, children, className }
             }
       }
       className={cn(
-        "group/mi text-ink-1 rounded-tau-sm text-tau-body mb-[2px] flex h-[34px] cursor-pointer items-center gap-[9px] px-2.5 text-left",
+        menuItemBaseClass,
         "data-[danger=true]:text-danger",
         "data-[hl=true]:bg-hover",
         "data-[danger=true]:data-[hl=true]:bg-danger data-[danger=true]:data-[hl=true]:text-ink-inverse",
@@ -419,7 +422,7 @@ function MenuCheckboxItem({
         disabled ? undefined : () => onCheckedChange?.(!checked) // 开关项触发不关闭（连续操作）
       }
       className={cn(
-        "group/mi text-ink-1 rounded-tau-sm text-tau-body mb-[2px] flex h-[34px] cursor-pointer items-center gap-[9px] px-2.5 text-left",
+        menuItemBaseClass,
         "data-[hl=true]:bg-hover",
         "data-[disabled=true]:text-ink-3 data-[disabled=true]:pointer-events-none",
         className
@@ -508,7 +511,7 @@ function MenuRadioItem({ value, icon, kbd, disabled, children, className }: Menu
       onPointerEnter={disabled ? undefined : () => level.setHl(id)}
       onClick={disabled ? undefined : () => group?.onValueChange?.(value)}
       className={cn(
-        "group/mi text-ink-1 rounded-tau-sm text-tau-body mb-[2px] flex h-[34px] cursor-pointer items-center gap-[9px] px-2.5 text-left",
+        menuItemBaseClass,
         "data-[hl=true]:bg-hover",
         "data-[disabled=true]:text-ink-3 data-[disabled=true]:pointer-events-none",
         className
@@ -588,7 +591,7 @@ function MenuSubmenu({ label, icon, disabled, children }: MenuSubmenuProps) {
             : () => (open ? (level.closeSubmenu(), level.focusSelf()) : level.openSubmenu(id))
         }
         className={cn(
-          "group/mi text-ink-1 rounded-tau-sm text-tau-body mb-[2px] flex h-[34px] cursor-pointer items-center gap-[9px] px-2.5 text-left",
+          menuItemBaseClass,
           "data-[hl=true]:bg-hover",
           "data-[disabled=true]:text-ink-3 data-[disabled=true]:pointer-events-none"
         )}
