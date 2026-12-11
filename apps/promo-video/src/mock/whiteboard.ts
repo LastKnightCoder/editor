@@ -1,20 +1,95 @@
 /**
- * 白板宣传片的演示数据：白板「深度工作读书会」，例子取自官网文档 whiteboard.md 的「深度工作读书计划」。
- * 卡片、文章标题与 mock/notebook.ts、mock/deepwork.ts 一致；正文、摘录与 AI 回答是示意文字。
- * 板坐标原点在第一张卡片左上角；导图按 packages/whiteboard 的布局常量排（同 mock/board.ts）。纯 TS：回放脚本也读它。
+ * 白板宣传片 v2 的演示数据（方向 A：硬核论文/课程研读 ——《Attention Is All You Need》精读与架构推导）。
+ * 纯 TS：回放脚本、时间轴打印与音效导出都读它，不要引用 React 或 remotion。
  */
 import type { ComposeDoc } from "./compose.ts";
 import type { ChatExchange } from "./videonote.ts";
-import { FLOW_TEXT } from "./notebook.ts";
 
 export type BoardRect = { x: number; y: number; width: number; height: number };
 
-export const WB = { title: "深度工作读书会", sequence: "读书会分享" };
+export const WB = {
+  title: "Transformer 精读与推导",
+  sequence: "组会分享",
+  pages: [
+    { id: "study", name: "论文精读" },
+    { id: "arch", name: "架构推导" },
+    { id: "talk", name: "组会汇报" },
+  ] as const,
+};
 
-const card = (id: string, heading: string, body: string, x: number, y: number, updated: string): ComposeDoc => ({
+// —— 左侧 PDF 论文（Attention Is All You Need，第 3 页）
+
+export const PAPER_PDF = {
+  id: "pdf-attention",
+  title: "Attention Is All You Need",
+  file: "Attention_Is_All_You_Need.pdf",
+  page: 3,
+  pages: 15,
+  section: "3.2 Attention",
+  caption: "Figure 2: Scaled Dot-Product Attention",
+  sourceFooter: "Attention Is All You Need · 第 3 页",
+  /** 论文里带公式的一段节选（前一句高亮可直接拖进白板） */
+  leadText: "An attention function can be described as mapping a query and a set of key-value pairs to an output, where the query, keys, values, and output are all vectors.",
+  highlightSentence: "In practice, we compute the attention function on a set of queries simultaneously, packed together into a matrix Q.",
+  bodyTail: " The keys and values are also packed together into matrices K and V.",
+};
+
+/** 区域截图摘录卡：直接按住 Figure 2 区域框拖入白板，落在画布左上 */
+export const EXCERPT = {
+  id: "excerpt-attention",
+  quote: "区域截图 · 第 3 页",
+  source: PAPER_PDF.sourceFooter,
+  x: 0,
+  y: 20,
+  width: 320,
+  height: 240,
+};
+
+/** 高亮原文摘录卡：直接按住论文黄色高亮拖入白板，在全屏画布落于公式框右侧空位 */
+export const EXCERPT_QUOTE = {
+  id: "excerpt-quote",
+  quote: PAPER_PDF.highlightSentence,
+  source: PAPER_PDF.sourceFooter,
+  x: 592,
+  y: 654,
+  width: 280,
+  height: 152,
+};
+
+// —— 画布内 B 站精讲视频与右侧 420px 视频笔记抽屉
+
+export const VIDEO_CARD = {
+  id: "video-transformer",
+  title: "【精讲】30 分钟彻底搞懂 Transformer 与自注意力机制",
+  shortTitle: "30 分钟彻底搞懂 Transformer",
+  channel: "Bilibili",
+  status: "已转录",
+  time: "08:24",
+  duration: "31:42",
+  progress: 0.27,
+  x: 356,
+  y: 20,
+  width: 512,
+  height: 288,
+  transcriptMeta: "18 段 · 4 章",
+  transcript: [
+    { time: "07:58", speaker: "讲师", text: "为什么 RNN 很难并行训练？因为第 t 步必须等第 t-1 步算完。" },
+    { time: "08:15", speaker: "讲师", text: "自注意力直接让每个词同时看见整句话，矩阵乘法一步算完。", active: true, quoted: true },
+    { time: "08:36", speaker: "讲师", text: "但维度 $d_k$ 一大，点积数值会炸，所以必须除以 $\\sqrt{d_k}$ 再进 Softmax。" },
+    { time: "08:52", speaker: "讲师", text: "多头注意力本质上是把空间切成 h 份，让不同头各自关注不同关系。" },
+  ],
+  noteTitle: "核心笔记",
+  noteQuoteTime: "08:15",
+  noteQuote: "自注意力直接让每个词同时看见整句话，矩阵乘法一步算完。",
+  noteBody: "对照论文第 3 页 Figure 2：矩阵 Q/K/V 打包计算，彻底摆脱 RNN 串行依赖。",
+};
+
+// —— 知识卡片（`/` 放入 + `R` 长出相关）
+
+const card = (id: string, heading: string, body: string, x: number, y: number, updated: string, tags = ["深度学习"]): ComposeDoc => ({
   id,
   kind: "card",
-  tags: ["专注"],
+  tags,
   heading,
   body: [body],
   why: "",
@@ -22,110 +97,117 @@ const card = (id: string, heading: string, body: string, x: number, y: number, u
   x,
   y,
   width: 260,
-  height: 240,
+  height: 218,
 });
 
-/** 资料卡：notify / residue / env 由 `/` 一次放下，single / reading 是「相关」建议里点出来的，diary 是没被选中的那张建议 */
 export const DOCS = {
-  notify: card("doc-notify", "通知的代价", "每一次提醒，都是一次被打断。手机亮一下，要二十多分钟才能完全回到手头的事。", 0, 0, "10月8日"),
-  residue: card("doc-residue", "注意力残留", "从任务 A 切到 B，一部分注意力还留在 A 上。切得越频繁，留下的越多。", 300, 0, "上周"),
-  env: card("doc-env", "先改环境，再谈专注", "意志力会耗尽，环境不会。把手机放到另一个房间，比提醒自己别看更管用。", 940, 0, "3天前"),
-  single: card("doc-single", "单任务比多任务更快", "切换本身就是成本。一次只做一件事，反而做得更快、错得更少。", 300, 300, "9月30日"),
-  diary: {
-    ...card("doc-diary", "番茄钟用了一个月", "前两周总想看手机，第三周开始能连着做完两个番茄。", 0, 300, "10月12日"),
-    kind: "diary",
-    tags: [],
-    moment: { day: "10月12日", time: "21:40" },
-  } as ComposeDoc,
-  reading: {
-    id: "doc-reading",
+  /** `/` 放入居中位，按 R 后右侧浮出 3 张建议：点第 1 张飞去左侧、点第 2 张留在右侧，三张横向排开互不遮挡 */
+  scale: card(
+    "doc-scale",
+    "为什么除以 $\\sqrt{d_k}$？",
+    "当向量维度 $d_k$ 较大时，$Q\\cdot K^\\top$ 的点积方差按 $d_k$ 放大，Softmax 进入梯度极小的饱和区，除以 $\\sqrt{d_k}$ 把方差拉回 1。",
+    304,
+    348,
+    "昨天"
+  ),
+  softmax: card("doc-softmax", "Softmax 梯度消失", "输入绝对值过大时，Softmax 输出趋近 one-hot，反向传播梯度接近 0；温度缩放与 $1/\\sqrt{d_k}$ 异曲同工。", 0, 348, "3天前"),
+  rope: card("doc-rope", "位置编码：正余弦 vs RoPE", "自注意力本身置换不变，必须显式注入位置；RoPE 用旋转矩阵把相对位置自然融进内积。", 0, 620, "上周"),
+  rnn: {
+    id: "doc-rnn",
     kind: "article",
     tags: [],
-    title: "深度工作读书笔记",
-    body: ["我们总以为专注是一种意志力。读完《深度工作》才发现，它更像一种安排：你把什么放在手边，把什么放到另一个房间。"],
+    title: "从 RNN 到 Transformer",
+    body: ["循环网络用隐藏状态串联上下文，长距离依赖逐步衰减；自注意力把任意两词的路径长度压到 $O(1)$，换来极强并行能力。"],
     why: "",
-    updated: "9月28日",
-    cover: 6,
-    x: 940,
-    y: 300,
-    width: 280,
-    height: 360,
+    updated: "11月28日",
+    cover: 2,
+    x: 608,
+    y: 348,
+    width: 264,
+    height: 258,
   } as ComposeDoc,
 } satisfies Record<string, ComposeDoc>;
 
-/** 「放入文档」面板里搜「专注」的结果：前三行依次 ⌘↵ 勾上 */
+export const INSERT_QUERY = "注意力";
 export const INSERT_ROWS = [
-  { id: "notify", title: "通知的代价", kind: "卡片", meta: "10月8日" },
-  { id: "residue", title: "注意力残留", kind: "卡片", meta: "上周" },
-  { id: "env", title: "先改环境，再谈专注", kind: "卡片", meta: "3天前" },
-  { id: "flow", title: "心流", kind: "PDF", meta: "读到第 12 页" },
-  { id: "reading", title: "深度工作读书笔记", kind: "文章", meta: "9月28日" },
-] as const;
-export const INSERT_QUERY = "专注";
-
-/** 素材架列表（全部类型），心流被拖到「先改环境，再谈专注」上 */
-export const SHELF_ROWS = [
-  { id: "flow", title: "心流", kind: "PDF", meta: "268 页" },
-  { id: "notify", title: "通知的代价", kind: "卡片", meta: "10月8日" },
-  { id: "residue", title: "注意力残留", kind: "卡片", meta: "上周" },
-  { id: "env", title: "先改环境，再谈专注", kind: "卡片", meta: "3天前" },
-  { id: "reading", title: "深度工作读书笔记", kind: "文章", meta: "9月28日" },
-  { id: "diary", title: "番茄钟用了一个月", kind: "日记", meta: "10月12日" },
-  { id: "plan", title: "每周复盘模板", kind: "项目文档", meta: "9月3日" },
+  { id: "scale", title: "为什么除以 $\\sqrt{d_k}$？", kind: "卡片", meta: "昨天" },
+  { id: "softmax", title: "Softmax 梯度消失", kind: "卡片", meta: "3天前" },
+  { id: "rnn", title: "从 RNN 到 Transformer", kind: "文章", meta: "11月28日" },
+  { id: "rope", title: "位置编码：正余弦 vs RoPE", kind: "卡片", meta: "上周" },
 ] as const;
 
-/** 选中「注意力残留」按 R 浮出的三张建议（虚框）：理由同 insert.zh-CN.json 的 reason.* */
 export const RELATED = [
-  { doc: DOCS.diary, reason: "内容相近" },
-  { doc: DOCS.single, reason: "内容相近" },
-  { doc: DOCS.reading, reason: "引用了它" },
+  { doc: DOCS.softmax, reason: "内容相近" },
+  { doc: DOCS.rnn, reason: "引用了它" },
+  { doc: DOCS.rope, reason: "已连接" },
 ];
 
-/** PDF 卡：放在「先改环境」右边，卡面是上次读到的第 12 页（软件默认 240×340，这里矮一点给摘录留位置） */
-export const PDF = {
-  id: "pdf-flow",
-  title: "心流",
-  page: 12,
-  pages: 268,
-  x: 1240,
-  y: 0,
-  width: 240,
-  height: 320,
-  /** 页眉右侧的章名、页里的小节标题 */
-  chapter: "第三章 享受与生活品质",
-  heading: "挑战与能力",
-  paragraphs: FLOW_TEXT.paragraphs,
+// —— 富文本内容框（双击建框 → `/` 插入公式与表格 → 4 种外观 + 字号 → 右键创建为卡片）
+
+export type ContentBoxVariant = "plain" | "band" | "tinted" | "none";
+
+export const CONTENT_BOX = {
+  id: "content-formula",
+  x: 0,
+  y: 638,
+  width: 560,
+  height: 316,
+  heading: "核心推导 · 缩放点积注意力",
+  tex: "\\mathrm{Attention}(Q,K,V)=\\mathrm{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V",
+  tableHeaders: ["架构", "单层复杂度", "最大路径", "并行训练"] as const,
+  tableRows: [
+    ["RNN", "$O(n \\cdot d^2)$", "$O(n)$", "串行"],
+    ["Self-Attention", "$O(n^2 \\cdot d)$", "$O(1)$", "全并行"],
+  ] as const,
+  slashItems: [
+    { id: "math", badge: "∑", label: "数学公式", hint: "$$" },
+    { id: "table", badge: "▦", label: "表格", hint: "/表格" },
+    { id: "code", badge: "</>", label: "代码块", hint: "```" },
+    { id: "todo", badge: "☑", label: "任务列表", hint: "[]" },
+    { id: "db", badge: "⌸", label: "数据库视图", hint: "/数据库" },
+  ] as const,
 };
 
-/** 在白板上展开 PDF 划的那一句（取第一段末句）；摘录卡放在 PDF 下面，虚线连回去 */
-export const EXCERPT = {
-  id: "excerpt-flow",
-  quote: "只有两者相当，人才会全神贯注，忘记时间的流逝。",
-  /** 划线所在段落与句子在段落里的起点 */
-  paragraph: 0,
-  width: 260,
-  height: 150,
-  placed: { x: 1240, y: 370 },
-};
-
-/** 两个画框（名签在框外上方 50px）：拖出的范围就是最终的框 */
 export const FRAMES = {
-  why: { id: "frame-why", name: "为什么难", x: -30, y: -60, width: 620, height: 630 },
-  how: { id: "frame-how", name: "怎么练", x: 910, y: -60, width: 600, height: 750 },
+  research: { id: "frame-research", name: "论文与公式推导", x: -32, y: -32, width: 932, height: 1018 },
+  arch: { id: "frame-arch", name: "Encoder → Decoder 架构流", x: 992, y: 556, width: 1446, height: 396 },
 };
 
-/** 连线：放资料时自动连的（shelf / related / excerpt）与手拉的（user） */
-export type Link = { id: string; from: string; to: string; dashed?: boolean };
-export const LINKS = {
-  shelf: { id: "link-shelf", from: "env", to: "pdf" },
-  single: { id: "link-single", from: "residue", to: "single" },
-  reading: { id: "link-reading", from: "residue", to: "reading" },
-  excerpt: { id: "link-excerpt", from: "pdf", to: "excerpt", dashed: true },
-  notify: { id: "link-notify", from: "notify", to: "residue" },
-  env: { id: "link-env", from: "residue", to: "env" },
-} satisfies Record<string, Link>;
+// —— 架构流程节点（⌥ 拖副本 + ⌘D 等距复制 + 复制样式 + 正交避障 + 流动动画 + AI Decoder）
 
-// —— 思维导图
+export type ArchNode = BoardRect & { id: string; label: string; sub?: string; tag: number };
+
+const ENC_Y = 636;
+const ENC_W = 166;
+const ENC_H = 74;
+const ENC_GAP = 48;
+
+export const ENCODER_NODES: ArchNode[] = [
+  { id: "enc-0", label: "词嵌入 + 位置", tag: 2, x: 1024, y: ENC_Y, width: ENC_W, height: ENC_H },
+  { id: "enc-1", label: "多头自注意力", tag: 2, x: 1024 + (ENC_W + ENC_GAP), y: ENC_Y, width: ENC_W, height: ENC_H },
+  { id: "enc-2", label: "残差与归一化", tag: 2, x: 1024 + (ENC_W + ENC_GAP) * 2, y: ENC_Y, width: ENC_W, height: ENC_H },
+  { id: "enc-3", label: "前馈网络 FFN", tag: 3, x: 1024 + (ENC_W + ENC_GAP) * 3, y: ENC_Y, width: ENC_W, height: ENC_H },
+];
+
+/** 拖动挡路的注释卡：从右下空处拖到残差正交连线正中，触发 A* 自动避障 */
+export const OBSTACLE_CARD = {
+  id: "obs-scale",
+  label: "缩放 $1/\\sqrt{d_k}$",
+  tag: 4,
+  width: 152,
+  height: 52,
+  from: { x: 1120, y: 856 },
+  to: { x: 1244, y: 742 },
+};
+
+/** AI 在架构右侧补全的 Decoder 三步 */
+export const DECODER_NODES: ArchNode[] = [
+  { id: "dec-0", label: "掩码注意力", tag: 3, x: 1898, y: ENC_Y, width: 146, height: ENC_H },
+  { id: "dec-1", label: "交叉注意力", tag: 4, x: 2078, y: ENC_Y, width: 146, height: ENC_H },
+  { id: "dec-2", label: "线性输出", tag: 1, x: 2258, y: ENC_Y, width: 146, height: ENC_H },
+];
+
+// —— 原生思维导图（中心 Transformer）
 
 export type MindNode = BoardRect & { id: string; text: string; level: number; branch: number; parent?: string; side: 1 | -1 };
 export type MindLayout = "mindmap" | "org";
@@ -133,21 +215,20 @@ export type MindLayout = "mindmap" | "org";
 const FONT = 15;
 export const MIND_FONT = FONT;
 export const NODE_H = FONT * 1.57 + 32;
-const nodeWidth = (text: string) => [...text].reduce((w, ch) => w + (/[\x20-\x7e]/.test(ch) ? FONT * 0.6 : FONT), 0) + 32;
+const nodeWidth = (text: string) => [...text].reduce((w, ch) => w + (/[\x20-\x7e]/.test(ch) ? FONT * 0.62 : FONT), 0) + 32;
 const MARGIN_X = 36;
 const GAP_L2 = 24;
-const GAP_L3 = 16;
+const GAP_L3 = 14;
 
-/** 按键长出的顺序（深度优先：Tab 子节点、Enter 同级、⇧Tab 升一级）；branch 1 在右、2 在右、3 在左 */
 export const MIND_TREE = {
-  root: "深度工作",
+  root: "Transformer",
   branches: [
-    { text: "为什么重要", side: 1 as const, children: ["注意力残留", "深度产出"] },
-    { text: "怎么练习", side: 1 as const, children: ["专注时段", "关掉通知", "固定仪式"] },
-    { text: "常见阻碍", side: -1 as const, children: ["消息提醒", "临时会议"] },
+    { text: "输入表示", side: -1 as const, children: ["词嵌入", "位置编码"] },
+    { text: "注意力机制", side: 1 as const, children: ["缩放点积", "多头并行", "Mask 掩码"] },
+    { text: "训练技巧", side: 1 as const, children: ["残差连接", "LayerNorm", "Warmup"] },
   ],
 };
-/** 每次按键：键帽与这一下长出的节点 id */
+
 export const MIND_KEYS = [
   { key: "⇥", node: "b0" },
   { key: "⇥", node: "b0-0" },
@@ -159,13 +240,13 @@ export const MIND_KEYS = [
   { key: "⇧⇥", node: "b2" },
   { key: "⇥", node: "b2-0" },
   { key: "↵", node: "b2-1" },
+  { key: "↵", node: "b2-2" },
 ];
 
-export const MIND_CENTER = { x: 2060, y: 300 };
+export const MIND_CENTER = { x: 1470, y: 214 };
 
 const subtreeHeight = (count: number) => count * NODE_H + (count - 1) * GAP_L3;
 
-/** 思维导图布局：分支在中心主题左右两侧展开（右侧两支、左侧一支） */
 function layoutMindmap(): MindNode[] {
   const { x: cx, y: cy } = MIND_CENTER;
   const rootW = nodeWidth(MIND_TREE.root);
@@ -192,23 +273,22 @@ function layoutMindmap(): MindNode[] {
   return nodes;
 }
 
-/** 组织结构图布局：一级分支在中心主题下方横排，子项在分支下方竖排 */
 function layoutOrg(): MindNode[] {
   const { x: cx, y: cy } = MIND_CENTER;
   const rootW = nodeWidth(MIND_TREE.root);
-  const rootY = cy - NODE_H / 2;
+  const rootY = cy - 120;
   const nodes: MindNode[] = [{ id: "root", text: MIND_TREE.root, level: 1, branch: -1, side: 1, x: cx - rootW / 2, y: rootY, width: rootW, height: NODE_H }];
   const columns = MIND_TREE.branches.map(b => Math.max(nodeWidth(b.text), ...b.children.map(t => nodeWidth(t) + 24)));
-  const gap = 48;
+  const gap = 42;
   const total = columns.reduce((a, b) => a + b, 0) + gap * (columns.length - 1);
   let left = cx - total / 2;
-  const l2y = rootY + NODE_H + 56;
+  const l2y = rootY + NODE_H + 54;
   MIND_TREE.branches.forEach((branch, i) => {
     const id = `b${i}`;
     const w2 = nodeWidth(branch.text);
     nodes.push({ id, text: branch.text, level: 2, branch: i, parent: "root", side: 1, x: left, y: l2y, width: w2, height: NODE_H });
     branch.children.forEach((text, c) => {
-      nodes.push({ id: `${id}-${c}`, text, level: 3, branch: i, parent: id, side: 1, x: left + 24, y: l2y + (NODE_H + GAP_L3) * (c + 1) + 8, width: nodeWidth(text), height: NODE_H });
+      nodes.push({ id: `${id}-${c}`, text, level: 3, branch: i, parent: id, side: 1, x: left + 22, y: l2y + (NODE_H + GAP_L3) * (c + 1) + 6, width: nodeWidth(text), height: NODE_H });
     });
     left += columns[i] + gap;
   });
@@ -216,7 +296,7 @@ function layoutOrg(): MindNode[] {
 }
 
 export const MIND_LAYOUTS: Record<MindLayout, MindNode[]> = { mindmap: layoutMindmap(), org: layoutOrg() };
-/** 「布局」面板的四张卡（悬停预览只演组织结构图） */
+
 export const LAYOUT_OPTIONS = [
   { id: "mindmap", label: "思维导图" },
   { id: "logic", label: "逻辑图" },
@@ -229,108 +309,206 @@ export const mindNode = (id: string) => {
   if (!node) throw new Error(`导图里没有节点 ${id}`);
   return node;
 };
-/** ⇧ 点选的三个练习节点 → ⌘⇧S 概要「先保护时间」，AI 再加「行动计划」外框 */
-export const PRACTICE = ["b1-0", "b1-1", "b1-2"];
-const practiceBox = (() => {
-  const nodes = PRACTICE.map(mindNode);
+
+/** 概要与 AI 外框围住「注意力机制」三个子节点 */
+export const ATTENTION_CHILDREN = ["b1-0", "b1-1", "b1-2"];
+const attentionBox = (() => {
+  const nodes = ATTENTION_CHILDREN.map(mindNode);
   const x = Math.min(...nodes.map(n => n.x));
   const y = Math.min(...nodes.map(n => n.y));
   const right = Math.max(...nodes.map(n => n.x + n.width));
   const bottom = Math.max(...nodes.map(n => n.y + n.height));
   return { x, y, width: right - x, height: bottom - y };
 })();
+
 export const SUMMARY = {
-  text: "先保护时间",
-  /** 大括号：贴着三个节点右缘外 16px，宽 24 */
-  brace: { x: practiceBox.x + practiceBox.width + 16, y: practiceBox.y, width: 24, height: practiceBox.height },
-  node: { x: practiceBox.x + practiceBox.width + 16 + 24 + 20, y: practiceBox.y + practiceBox.height / 2 - NODE_H / 2, width: nodeWidth("先保护时间"), height: NODE_H },
+  text: "并行捕捉全局依赖",
+  brace: { x: attentionBox.x + attentionBox.width + 16, y: attentionBox.y, width: 24, height: attentionBox.height },
+  node: { x: attentionBox.x + attentionBox.width + 16 + 24 + 20, y: attentionBox.y + attentionBox.height / 2 - NODE_H / 2, width: nodeWidth("并行捕捉全局依赖"), height: NODE_H },
 };
+
 export const BOUNDARY = {
-  title: "行动计划",
-  x: practiceBox.x - 14,
-  y: practiceBox.y - 22,
-  width: SUMMARY.node.x + SUMMARY.node.width - practiceBox.x + 28,
-  height: practiceBox.height + 36,
+  title: "核心模块",
+  x: attentionBox.x - 14,
+  y: attentionBox.y - 24,
+  width: SUMMARY.node.x + SUMMARY.node.width - attentionBox.x + 28,
+  height: attentionBox.height + 38,
 };
 
-// —— AI 在导图下面画的三步流程
+export const MIND_RELATION = {
+  fromId: "b0-0",
+  toId: "b1-0",
+  label: "生成 Q/K/V",
+};
 
-export type FlowShape = BoardRect & { id: string; label: string; tag: number };
-const FLOW_Y = 700;
-export const FLOW: FlowShape[] = [
-  { id: "flow-1", label: "关掉通知", tag: 5, x: 1740, y: FLOW_Y, width: 190, height: 76 },
-  { id: "flow-2", label: "专注 90 分钟", tag: 2, x: 2030, y: FLOW_Y, width: 190, height: 76 },
-  { id: "flow-3", label: "写一句复盘", tag: 4, x: 2320, y: FLOW_Y, width: 190, height: 76 },
-];
+export const FIND_QUERY = "Warmup";
+export const FIND_TARGET_NODE = "b2-2";
+
+// —— AI 协同对话
 
 export const ASK_BOARD: ChatExchange = {
-  prompt: "给三个练习加一个「行动计划」外框，再在导图下面画三步：关掉通知、专注 90 分钟、写一句复盘",
+  prompt: "给注意力机制分支加一个「核心模块」外框，再在右侧补出 Decoder 三步：掩码注意力、交叉注意力、线性输出",
   tools: [
-    { name: "read_whiteboard_mindmap", note: "深度工作" },
+    { name: "read_whiteboard_mindmap", note: "Transformer" },
     { name: "apply_whiteboard_mindmap_operations", note: "外框 1 个" },
-    { name: "apply_whiteboard_operations", note: "形状 3 个，箭头 2 条" },
+    { name: "apply_whiteboard_operations", note: "形状 3 个，正交线 3 条" },
   ],
-  answer: ["好了：", "「专注时段」「关掉通知」「固定仪式」圈进了**行动计划**外框；导图下面画了三步，用箭头连成一条线。"],
+  answer: ["已完成：", "已用**核心模块**外框标出注意力分支，并在架构右侧补齐 Decoder 三步且接入流动连线。"],
 };
 
-// —— 火柴人：在「常见阻碍」旁放下，换几个姿势，拖到流程起点，沿流程走到终点举旗
+// —— 标签贴纸插件（tau-plugin-tag）与火柴人（tau-plugin-stickman）
 
-export const STICK = {
-  /** 放在「常见阻碍」左下的空处，正好在流程起点的左上方；拖着它沿流程上方走到终点右侧 */
-  home: { x: 1580, y: FLOW_Y - 176 },
-  end: { x: 2530, y: FLOW_Y - 176 },
-  /** 依次换的姿势：加班 → 抓狂 → 灵感 → 达成 */
-  poses: ["overtime", "frantic", "idea", "flag"] as const,
-};
-export const POSE_LABEL: Record<string, string> = {
-  overtime: "加班",
-  frantic: "抓狂",
-  think: "思考",
-  idea: "灵感",
-  walk: "走路",
-  flag: "达成",
+export type TagStickerSpec = {
+  id: string;
+  text: string;
+  shape: "pill" | "hang" | "tape";
+  tint: "ink" | "1" | "2" | "3" | "4" | "5";
+  x: number;
+  y: number;
+  rotation: number;
 };
 
-/** 演示序列的三帧（含画框名签） */
-export const SLIDES: BoardRect[] = [
-  { x: FRAMES.why.x, y: FRAMES.why.y - 50, width: FRAMES.why.width, height: FRAMES.why.height + 50 },
-  { x: FRAMES.how.x, y: FRAMES.how.y - 50, width: FRAMES.how.width, height: FRAMES.how.height + 50 },
-  { x: STICK.home.x - 20, y: STICK.home.y - 20, width: STICK.end.x + 180 - STICK.home.x, height: FLOW_Y + 76 + 40 - STICK.home.y },
+export const TAG_STICKERS: readonly TagStickerSpec[] = [
+  { id: "tag-exam", text: "必考推导", shape: "tape", tint: "4", x: 428, y: 594, rotation: 3 },
+  { id: "tag-bottleneck", text: "O(n²) 瓶颈", shape: "hang", tint: "5", x: 1244, y: 582, rotation: -5 },
 ];
 
-/** 全部内容（全览用） */
-export const BOARD_BOUNDS: BoardRect = { x: -60, y: -140, width: 2760, height: 1000 };
+export const STICK = {
+  pose: "idea" as const,
+  x: 2266,
+  y: 742,
+};
+
+// —— 演示序列（组会分享 · 3 帧）与全览边界
+
+export const SLIDES: BoardRect[] = [
+  { x: FRAMES.research.x, y: FRAMES.research.y - 46, width: FRAMES.research.width, height: FRAMES.research.height + 46 },
+  { x: FRAMES.arch.x, y: FRAMES.arch.y - 46, width: FRAMES.arch.width, height: FRAMES.arch.height + 46 },
+  { x: 1090, y: -64, width: 1020, height: 526 },
+];
+
+export const BOARD_BOUNDS: BoardRect = { x: -56, y: -70, width: 2516, height: 1080 };
+
+// —— 多页白板第 2 页「架构推导」：独立画布内容（WMT14 训练流程 + 消融实验卡片 + 贴纸 + 火柴人）
+
+export const ARCH_PAGE = {
+  frame: { id: "arch-page-frame", name: "WMT14 翻译训练与消融实验", x: 60, y: 60, width: 1160, height: 640 },
+  nodes: [
+    { id: "ap-0", label: "BPE 分词 37k", tag: 1, x: 112, y: 148, width: 168, height: 74 },
+    { id: "ap-1", label: "6 层编码 ×8 头", tag: 2, x: 336, y: 148, width: 184, height: 74 },
+    { id: "ap-2", label: "Warmup 4000步", tag: 4, x: 576, y: 148, width: 176, height: 74 },
+    { id: "ap-3", label: "Label Smoothing", tag: 3, x: 808, y: 148, width: 176, height: 74 },
+    { id: "ap-4", label: "BLEU 28.4", tag: 1, x: 1040, y: 148, width: 136, height: 74 },
+  ] as ArchNode[],
+  docs: [
+    {
+      id: "ap-doc-opt",
+      kind: "card",
+      tags: ["优化器"],
+      heading: "Adam 优化与学习率预热",
+      body: ["$\\beta_1=0.9,\\ \\beta_2=0.98$；前 4000 步线性升温，随后按步数平方根倒数衰减，稳住深层梯度。"],
+      why: "",
+      updated: "今天",
+      x: 112,
+      y: 336,
+      width: 300,
+      height: 224,
+    },
+    {
+      id: "ap-doc-head",
+      kind: "card",
+      tags: ["消融实验"],
+      heading: "多头数 h 的消融对比",
+      body: ["单头 BLEU 掉 0.9；h=8 兼顾多子空间表征与吞吐；过多（h=32）单头维度太窄反降质。"],
+      why: "",
+      updated: "昨天",
+      x: 472,
+      y: 336,
+      width: 310,
+      height: 224,
+    },
+    {
+      id: "ap-doc-cost",
+      kind: "article",
+      tags: [],
+      title: "训练成本对比（WMT14）",
+      body: ["8 × P100 仅训 3.5 天达 28.4 BLEU，算力消耗不到此前 SOTA 集成模型的 1/4。"],
+      why: "",
+      updated: "3天前",
+      cover: 1,
+      x: 842,
+      y: 336,
+      width: 334,
+      height: 224,
+    },
+  ] as ComposeDoc[],
+  tags: [
+    { id: "ap-tag-sota", shape: "pill", text: "BLEU +2.0 SOTA", tint: "1", rotation: -4, x: 996, y: 84 },
+    { id: "ap-tag-hp", shape: "tape", text: "关键超参", tint: "4", rotation: 3, x: 486, y: 266 },
+  ] as readonly TagStickerSpec[],
+  stick: { x: 1068, y: 574, pose: "cheer" as const },
+};
 
 export const WHITEBOARD_GLYPHS = [
   WB.title,
   WB.sequence,
+  ...WB.pages.map(p => p.name),
+  PAPER_PDF.title,
+  PAPER_PDF.sourceFooter,
+  PAPER_PDF.section,
+  PAPER_PDF.caption,
+  VIDEO_CARD.title,
+  VIDEO_CARD.shortTitle,
+  VIDEO_CARD.status,
+  VIDEO_CARD.transcriptMeta,
+  ...VIDEO_CARD.transcript.flatMap(t => [t.speaker, t.text]),
+  VIDEO_CARD.noteTitle,
+  VIDEO_CARD.noteQuote,
+  VIDEO_CARD.noteBody,
   ...Object.values(DOCS).flatMap(d => [d.heading ?? "", d.title ?? "", ...d.body, d.updated]),
+  INSERT_QUERY,
   ...INSERT_ROWS.flatMap(r => [r.title, r.kind, r.meta]),
-  ...SHELF_ROWS.flatMap(r => [r.title, r.kind, r.meta]),
   ...RELATED.map(r => r.reason),
-  PDF.title,
-  ...PDF.paragraphs,
-  PDF.heading,
-  PDF.chapter,
-  EXCERPT.quote,
+  CONTENT_BOX.heading,
+  ...CONTENT_BOX.tableHeaders,
+  ...CONTENT_BOX.tableRows.flat(),
+  ...CONTENT_BOX.slashItems.flatMap(s => [s.label, s.hint]),
   ...Object.values(FRAMES).map(f => f.name),
+  ...ENCODER_NODES.map(n => n.label),
+  OBSTACLE_CARD.label,
+  ...DECODER_NODES.map(n => n.label),
   MIND_TREE.root,
   ...MIND_TREE.branches.flatMap(b => [b.text, ...b.children]),
   ...LAYOUT_OPTIONS.map(o => o.label),
   SUMMARY.text,
   BOUNDARY.title,
-  ...FLOW.map(f => f.label),
+  MIND_RELATION.label,
+  FIND_QUERY,
   ASK_BOARD.prompt,
   ...ASK_BOARD.answer,
-  ...Object.values(POSE_LABEL),
+  ...TAG_STICKERS.map(t => t.text),
+  ARCH_PAGE.frame.name,
+  ...ARCH_PAGE.nodes.map(n => n.label),
+  ...ARCH_PAGE.docs.flatMap(d => [d.heading ?? "", d.title ?? "", ...d.body, ...d.tags, d.updated]),
+  ...ARCH_PAGE.tags.map(t => t.text),
+  "按住高亮直接拖进白板区域截图返回第页在页面中打开已定位",
+  "打开视频笔记转录笔记输入内容或键入插入公式表格视频样式字号标准大特大适应高度创建为卡片文章项目文档已创建卡片",
+  "线型正交线流动动画重置自动路由搜索当前窗口无结果区分大小写扩展工具标签来自人物火柴人所有页新建页普通手绘自然演示序列",
 ].join("");
 
-/** 手绘字体要用到的字：切手绘后画框、导图、流程与名签都换小赖 */
+/** 手绘字体要用到的字：切手绘后画框、导图、流程、贴纸、名签与联系线都换小赖 SC */
 export const WHITEBOARD_HAND_TEXT = [
   ...Object.values(FRAMES).map(f => f.name),
+  ...ENCODER_NODES.map(n => n.label),
+  OBSTACLE_CARD.label,
+  ...DECODER_NODES.map(n => n.label),
   MIND_TREE.root,
   ...MIND_TREE.branches.flatMap(b => [b.text, ...b.children]),
   SUMMARY.text,
   BOUNDARY.title,
-  ...FLOW.map(f => f.label),
+  MIND_RELATION.label,
+  ...TAG_STICKERS.map(t => t.text),
+  ARCH_PAGE.frame.name,
+  ...ARCH_PAGE.nodes.map(n => n.label),
+  ...ARCH_PAGE.tags.map(t => t.text),
 ].join("");

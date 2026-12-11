@@ -1,66 +1,63 @@
 /**
- * 白板宣传版的脚本：时间轴按配乐 Cat Walk 的小节排（整首不剪），段落切换卡小节线，关键动作（放下、连上、长出节点、换姿势、换画风）卡拍。
- * 分镜与小节表见 docs/白板宣传版-分镜.md。纯 TS：回放时间轴、音效导出都读它，不要引用 React 或 remotion。
+ * 白板宣传片 v2 脚本（方向 A：Transformer 精读与推导 + 轻亮悬浮手绘花字 + 从容节奏）：
+ * 不再硬卡 Cat Walk 节拍赶场，改按操作步骤与人眼停顿编排，每个爽点留足 1.5–2.8 秒停留；
+ * 彻底移除底部模块标签，改用操作焦点旁的轻亮版 CalloutTag（variant="airy"）。
+ * 纯 TS：回放时间轴与音效导出都读它，不要引用 React 或 remotion。
  */
-import { ASK_BOARD, EXCERPT, FRAMES, INSERT_QUERY, MIND_KEYS, WB } from "../../../mock/whiteboard.ts";
-import { mark, type Step } from "../shared/run.ts";
-import type { Card, Chapter, EndingAt, View } from "../shared/timeline.ts";
+import { ASK_BOARD, CONTENT_BOX, FIND_QUERY, INSERT_QUERY } from "../../../mock/whiteboard.ts";
+import { mark } from "../shared/run.ts";
+import type { Card, Chapter, View } from "../shared/timeline.ts";
 import { cameraPath, FULL } from "../shared/views.ts";
-import { beatGrid, onBeat } from "../shared/beats.ts";
 
-export const WB_BEATS = beatGrid();
-const { bar, beat } = WB_BEATS;
-/** 第 n 小节（可带小数，.25 一拍）在影片里的帧号 */
-const at = (n: number) => beat(Math.round(n * 4));
-
-/**
- * 机位（窗口 1760×990）：白板自己在画布里平移缩放（scenes.tsx 的 BOARD_VIEWS），窗口镜头只在要看清面板时推近。
- * 特写里底部 120px 留给模块标签。
- */
+/** 窗口级镜头机位（1760×990）：保持边沿舒展，让轻亮花字完整入画 */
 const V = {
-  /** 「放入文档」面板：光标落点在画布左上 */
-  insert: { x: 650, y: 460, zoom: 1.35 },
-  /** 素材架：画布左侧的列表和《心流》要放下的空处（「先改环境」右边） */
-  shelf: { x: 980, y: 400, zoom: 1.08 },
-  /** 展开阅读的 PDF（画布正中） */
-  reader: { x: 1330, y: 460, zoom: 1.25 },
-  /** AI 对话停靠在右侧：画布右半与对话栏；输入框（窗口 y≈880–960）要整个落在底部模块标签上面 */
-  ai: { x: 1250, y: 625, zoom: 1.15 },
-  /** 扩展工具菜单与火柴人的姿势面板（工具栏右端下方） */
-  pose: { x: 1180, y: 400, zoom: 1.3 },
-  /** 属性条里换姿势：人物和它上方的姿势面板 */
-  attr: { x: 640, y: 480, zoom: 1.25 },
+  hook: { x: 860, y: 470, zoom: 1.14 },
+  pdfFocus: { x: 840, y: 485, zoom: 1.04 },
+  vdrawer: { x: 1020, y: 495, zoom: 1.04 },
+  insert: { x: 760, y: 470, zoom: 1.08 },
+  contentFocus: { x: 860, y: 495, zoom: 1.04 },
+  ai: { x: 1030, y: 495, zoom: 1.02 },
+  findFocus: { x: 960, y: 460, zoom: 1.05 },
+  extFocus: { x: 1020, y: 430, zoom: 1.08 },
 } satisfies Record<string, View>;
 
-export const WB_INTRO: Card = { text: "资料都在，思路在哪？", sub: "Tau · 白板", accent: [7, 9] };
-export const WB_INTRO_AT = { at: 6, out: bar(7) + 10 };
-export const WB_WINDOW_FROM = bar(7) - 30;
-export const WB_ENDING = { line: "免费下载，不用注册", url: "taunote.app" };
-/** 片尾：第 55 小节停拍时退出放映、全览，字标落在第 56 小节第一拍，片子停在第 60 小节 */
-export const WB_ENDING_AT: EndingAt = { at: bar(56) - 30, length: bar(60) - bar(56) + 30 };
+export const WB_INTRO: Card = { text: "这不止是一块白板。", sub: "Tau · 无限知识画布", accent: [5, 9] };
+export const WB_ENDING = { line: "免费下载 · 本地优先 · 不用注册", url: "taunote.app" };
 
 const CARDS: Record<string, Card> = {
-  see: { text: "摊开了，关系就看见了。", sub: "卡片、PDF、摘录，放在一张画布上", accent: [4, 10] },
-  talk: { text: "画完，就能讲。", sub: "选好几帧，这块白板直接放映", accent: [0, 2] },
+  sources: { text: "PDF、网课、笔记，全摊开。", sub: "高亮直拖白板 · 原地回跳 · B 站视频笔记 · 按 R 长出相关", accent: [10, 13] },
+  contentBox: { text: "每张卡，都是完整编辑器。", sub: "数学公式 · 表格 · 4 种外观 · 字号调节 · 一键沉淀为卡片", accent: [6, 11] },
+  craft: { text: "画图、连线，全按直觉来。", sub: "等距排布 · 正交自动避障 · 流动动画 · 思维导图 · ⌘F 查找", accent: [6, 11] },
+  ai: { text: "说一句，AI陪你一起画。", sub: "读懂当前白板 · 自动加外框、补全架构流程", accent: [4, 11] },
+  present: { text: "画完，直接当PPT讲。", sub: "倾斜标签 · 灵感小人 · 一键手绘风 · 多页 · 激光笔放映", accent: [3, 10] },
 };
 
-/** 宣言入场早于停拍 8 帧（虚化先起），在第 to 小节第一拍散开 */
-const cardSpan = (from: number, to: number) => ({ at: bar(from) - 8, cardLength: bar(to) - (bar(from) - 8) });
-
-/** 底部模块标签：进场晚于段首，退场早于段尾 */
-export const WB_TAGS = [
-  { module: "摊开资料", feature: "卡片、PDF 放上来，还能长出相关的那几篇", from: 7.5, to: 14.75 },
-  { module: "摘录", feature: "在白板上读 PDF，划一句放成卡片", from: 15.25, to: 17.25 },
-  { module: "连线与画框", feature: "箭头连起关系，画框分出区域", from: 17.5, to: 22.75 },
-  { module: "思维导图", feature: "键盘一路长出分支，换布局先预览", from: 24.5, to: 31.25 },
-  { module: "AI 画图", feature: "说一句，AI 直接改导图、画流程", from: 31.75, to: 36.25 },
-  { module: "火柴人", feature: "火柴人插件：放个小人，把情绪和动作画出来", from: 36.5, to: 44.25 },
-  { module: "手绘风格", feature: "一键换成手绘线条和手写字体", from: 44.5, to: 45 },
-  { module: "演示", feature: "选好几帧，这块白板直接拿来讲", from: 47.5, to: 54.75 },
-].map(tag => ({ module: tag.module, feature: tag.feature, at: at(tag.from), out: at(tag.to) }));
+/** 轻亮单行大花字文案（5–10 字，紧贴操作与结果焦点；统一导出做字形预载） */
+export const WB_CALLOUT_COPY = {
+  pdfDrop: "按住高亮，**直接拖进白板**",
+  pdfJump: "点页码，**一秒跳回原文**",
+  videoDrawer: "B 站网课，**画布上直接记笔记**",
+  related: "按 R **自动长出相关笔记**",
+  contentSlash: "框里打 /，**插入公式与表格**",
+  contentStyle: "**4 种外观** · 自由调字号",
+  contentSave: "右键**一键沉淀为卡片**",
+  dupGap: "⌘D **等距连续排布**",
+  copyStyle: "⌘⌥C/V **一键刷统一样式**",
+  orthoAvoid: "正交线**自动绕开障碍**",
+  orthoFlow: "微调拐点 · 开启**流动动画**",
+  mindLayout: "键盘速绘 · **多布局悬停预览**",
+  canvasFind: "⌘F **折叠分支也能秒找到**",
+  aiAsk: "说一句话，**AI 直接动手画**",
+  aiDone: "加外框 · **自动补全 Decoder**",
+  tagStick: "倾斜标签 + 小人，**随手标重点**",
+  sketchMode: "一键切换**手绘风 + 手写体**",
+  multiPage: "**多页白板**，装下整套资料",
+  presentStart: "不用做 PPT，**画完直接讲**",
+  presentLaser: "自带**激光笔**，边指边讲",
+} as const;
 
 const shotsWith =
-  (start: View, stops: (at: (name: string) => number) => [number, View][], move = 44) =>
+  (start: View, stops: (at: (name: string) => number) => [number, View][], move = 48) =>
   (timing: Parameters<NonNullable<Chapter["shots"]>>[0]) =>
     cameraPath(
       start,
@@ -68,183 +65,261 @@ const shotsWith =
       move
     );
 
-/** 在第 n 小节点一下（关键那一刻卡拍） */
-const clickAt = (n: number, hit: string, as = hit): Step[] => onBeat(at(n), { click: hit, as });
-const dragAt = (n: number, hit: string, as = hit): Step[] => onBeat(at(n), { drag: hit, as });
-
 export const WB_CHAPTERS: Chapter[] = [
-  /**
-   * 轻鼓（第 7–14 小节）：`/` 打开「放入文档」→ 搜「专注」→ ⌘↵ 勾三张 → ↵ 一起放下，一拍落一张 →
-   * 素材架把《心流》拖到「先改环境」上 → 选中「注意力残留」按 R，三张虚框建议一拍浮一张 → 点两张
-   */
+  /** 0. 成品王炸开场：已完成的手绘风 Transformer 活白板特写缓缓拉开 */
   {
-    id: "spread",
-    shots: shotsWith(FULL, at => [
-      [at("slash") - 10, V.insert],
-      [at("insert") + 6, FULL],
-      [at("shelf:open") + 4, V.shelf],
-      [at("shelf:close") - 10, FULL],
-    ]),
-    steps: [
-      ...onBeat(at(7.25), { hover: "spot:insert", as: "aim", hold: 6 }),
-      ...onBeat(at(7.5), { keys: "/", as: "slash", sound: "key", after: 8 }),
-      { type: INSERT_QUERY, input: "insert" },
-      // 三次 ⌘↵ 勾选、中间 ↓ 换行：最后一下 ↵ 落在第 8 小节第四拍
-      ...onBeat(at(8.75), { keys: "⌘↵↓⌘↵↓⌘↵", as: "picks", sound: "key", after: 8 }),
-      ...onBeat(at(9), { keys: "↵", as: "insert", after: 20 }),
-      ...clickAt(10.25, "shelf-toggle", "shelf:open"),
-      ...dragAt(11, "shelf", "shelf:drag"),
-      ...clickAt(12, "shelf-toggle", "shelf:close"),
-      ...clickAt(12.5, "doc:residue", "select:residue"),
-      ...onBeat(at(13), { keys: "R", as: "related", after: 10 }),
-      ...clickAt(13.75, "ghost:single", "pick:single"),
-      ...clickAt(14.25, "ghost:reading", "pick:reading"),
-      { at: at(14.25) + 20 },
-    ],
-  },
-  /** 爆发（第 15–17 小节）：点开《心流》在白板上读 → 划一句 →「放到白板」→ 收起，摘录卡落在 PDF 旁边，虚线连回去 */
-  {
-    id: "excerpt",
-    at: at(14.25) + 20,
-    shots: shotsWith(FULL, at => [
-      [at("pdf:open") + 6, V.reader],
-      [at("pdf:close") + 4, FULL],
-    ]),
-    steps: [...clickAt(15, "pdf", "pdf:open"), ...dragAt(15.75, "quote", "quote"), ...clickAt(16.75, "to-board"), ...clickAt(17.25, "reader-close", "pdf:close"), { at: at(17.25) + 16 }],
-  },
-  /** 爆发后半（第 17–22 小节）：拉两条箭头 → 画框「为什么难」「怎么练」→ 把摘录卡拖进「怎么练」，画框高亮、松手归入 */
-  {
-    id: "organize",
-    at: at(17.25) + 16,
-    steps: [
-      ...dragAt(17.75, "link:notify"),
-      ...clickAt(18.75, "tool:frame", "frame:tool1"),
-      ...dragAt(19.25, "frame:why"),
-      ...clickAt(20.25, "frame-title:why", "title:why"),
-      { type: FRAMES.why.name, input: "frame:why", pace: 0.7 },
-      ...clickAt(21, "tool:frame", "frame:tool2"),
-      ...dragAt(21.5, "frame:how"),
-      ...clickAt(22.5, "frame-title:how", "title:how"),
-      { type: FRAMES.how.name, input: "frame:how", pace: 0.7 },
-      { at: bar(23) - 8 },
-    ],
+    id: "teaser",
+    shots: timing => cameraPath(V.hook, [[timing.replay.start + 150, FULL]], 88),
+    steps: [{ wait: 255 }],
   },
   /**
-   * 停一拍（第 23 小节）宣言 → 高潮后半（第 24–31 小节）：画布滑到右边空处 →「思维导图」→ 点下「深度工作」→ 一拍一键长出十个节点 →
-   * 点选三个练习节点 ⌘⇧S 加概要 → 选中中心主题「布局」→ 悬停预览组织结构图 → 点回「思维导图」
+   * 1. 活资料互通：PDF 宽分屏直接按住高亮与图表框拖进右侧白板 → 点页码原地跳回左页 → 点「在页面中打开」展开全屏白板 →
+   *    右键 B 站精讲视频打开 420px 视频笔记抽屉 → `/` 放旧卡片 → 按 R 长出相关建议并点选两张自动连线
    */
   {
-    id: "mind",
-    ...cardSpan(23, 24),
-    card: CARDS.see,
+    id: "sources",
+    card: CARDS.sources,
+    shots: shotsWith(FULL, at => [
+      [at("hl:drag") + 4, V.pdfFocus],
+      [at("dock:open") + 8, FULL],
+      [at("vdrawer:open") + 8, V.vdrawer],
+      [at("vdrawer:close") + 8, FULL],
+      [at("slash") + 4, V.insert],
+      [at("insert") + 8, FULL],
+    ]),
     steps: [
-      ...clickAt(24.25, "tool:mind", "mind:tool"),
-      ...clickAt(24.75, "spot:root", "root"),
-      ...MIND_KEYS.flatMap((k, i) => onBeat(at(25 + i * 0.25), { keys: k.key, as: `key:${k.node}`, after: 0 })),
-      ...clickAt(27.75, "node:b1-0", "pick:0"),
-      ...clickAt(28.25, "node:b1-1", "pick:1"),
-      ...clickAt(28.75, "node:b1-2", "pick:2"),
-      ...onBeat(at(29.25), { keys: "⌘⇧S", as: "summary", after: 10 }),
-      ...clickAt(29.75, "node:root", "select:root"),
-      ...clickAt(30.25, "attr:layout", "layout:open"),
-      ...onBeat(at(30.75), { hover: "layout:org", as: "layout:preview", hold: 10 }),
-      ...clickAt(31.25, "layout:mindmap", "layout:keep"),
-      { at: at(31.25) + 14 },
+      { wait: 22 },
+      { drag: "pdf-hl", as: "hl:drag" },
+      { sfx: "pop" },
+      { wait: 28 },
+      { drag: "pdf-area", as: "area:drag" },
+      { sfx: "pop" },
+      { wait: 88 },
+      { click: "excerpt-source", as: "jump:pdf" },
+      { sfx: "pop" },
+      { wait: 112 },
+      { click: "dock-open-page", as: "dock:open" },
+      { wait: 48 },
+      { click: "video-note-btn", as: "vmenu:open" },
+      { wait: 34 },
+      { click: "ctx:open-video-note", as: "vdrawer:open" },
+      { wait: 135 },
+      { click: "vdrawer-close", as: "vdrawer:close" },
+      { wait: 34 },
+      { keys: "/", as: "slash", sound: "key", after: 10 },
+      { type: INSERT_QUERY, input: "insert", pace: 0.45 },
+      { wait: 22 },
+      { keys: "↵", as: "insert", after: 20 },
+      { sfx: "pop" },
+      { wait: 36 },
+      { click: "doc:scale", as: "sel:scale" },
+      { wait: 16 },
+      { keys: "R", as: "related", after: 14 },
+      { wait: 42 },
+      { click: "ghost:softmax", as: "pick:softmax" },
+      { sfx: "pop" },
+      { wait: 24 },
+      { click: "ghost:rnn", as: "pick:rnn" },
+      { sfx: "pop" },
+      { wait: 90 },
     ],
   },
-  /** 回落前半（第 31–36 小节）：「AI 对话」停靠到右栏 → 一句话 → 工具行读导图、改导图、画形状 →「行动计划」外框描出来，流程三步一拍一个，箭头连上 → 收起对话 */
+  /**
+   * 2. 富文本内容框：按 T / 双击新建内容框 → 输入标题 → `/` 插入 KaTeX 公式与对比表 →
+   *    浮动条切换 4 种外观 + 调节相对字号 → 右键「创建为 › 卡片」一键沉淀回知识库
+   */
+  {
+    id: "contentBox",
+    card: CARDS.contentBox,
+    shots: shotsWith(FULL, at => [
+      [at("box:create") + 6, V.contentFocus],
+      [at("as:card") + 20, FULL],
+    ]),
+    steps: [
+      { wait: 24 },
+      { keys: "T", as: "tool:t", sound: "key", after: 10 },
+      { click: "spot:newbox", as: "box:create" },
+      { wait: 24 },
+      { type: CONTENT_BOX.heading, input: "cbox-title", pace: 0.32 },
+      { wait: 18 },
+      { keys: "/", as: "cslash:open", sound: "key", after: 12 },
+      { wait: 24 },
+      { click: "cslash:math", as: "cbox:formula" },
+      { sfx: "pop" },
+      { wait: 56 },
+      { keys: "/", as: "cslash:open2", sound: "key", after: 10 },
+      { wait: 18 },
+      { click: "cslash:table", as: "cbox:table" },
+      { sfx: "pop" },
+      { wait: 75 },
+      { click: "cattr:style", as: "cstyle:open" },
+      { wait: 28 },
+      { click: "cstyle:band:2", as: "style:band" },
+      { wait: 38 },
+      { click: "cstyle:tinted:2", as: "style:tinted" },
+      { wait: 38 },
+      { click: "cstyle:none", as: "style:none" },
+      { wait: 34 },
+      { click: "cstyle:band:2", as: "style:band2" },
+      { wait: 32 },
+      { click: "cattr:font", as: "cfont:open" },
+      { wait: 24 },
+      { click: "fscale:135", as: "font:135" },
+      { wait: 66 },
+      { click: "fscale:100", as: "font:100" },
+      { wait: 30 },
+      { click: "cbox-menu", as: "cctx:open" },
+      { hover: "ctx:create-as", as: "cctx:sub", hold: 24 },
+      { click: "ctx:as-card", as: "as:card" },
+      { sfx: "pop" },
+      { wait: 100 },
+    ],
+  },
+  /**
+   * 3. 丝滑画图与查找：⌘D 等距连续复制（亮出 48 测距线）+ ⌘⌥C/V 刷样式 →
+   *    拖注释卡挡路触发正交线 A* 自动避障 → 拖胶囊手柄微调拐点 → 开流动动画 →
+   *    键盘速绘导图 + ⌘⇧S 概要 + ⌘L 联系线 + 悬停布局预览 → 折叠后 ⌘F 搜 Warmup 自动展开高亮
+   */
+  {
+    id: "craft",
+    card: CARDS.craft,
+    shots: shotsWith(FULL, at => [
+      [at("find:open") + 6, V.findFocus],
+      [at("find:hit") + 90, FULL],
+    ]),
+    steps: [
+      { wait: 24 },
+      { keys: "⌘D", as: "dup:2", after: 18 },
+      { sfx: "pop" },
+      { wait: 38 },
+      { keys: "⌘D", as: "dup:3", after: 18 },
+      { sfx: "pop" },
+      { wait: 74 },
+      { keys: "⌘⌥C", as: "style:copy", after: 14 },
+      { click: "arch:enc-3", as: "sel:enc3" },
+      { keys: "⌘⌥V", as: "style:paste", after: 18 },
+      { sfx: "pop" },
+      { wait: 64 },
+      { mark: "ortho:show", hold: 46 },
+      { drag: "obstacle", as: "obs:drag" },
+      { sfx: "pop" },
+      { wait: 92 },
+      { click: "ortho-skip", as: "ortho:sel" },
+      { wait: 26 },
+      { drag: "bend", as: "ortho:bend" },
+      { wait: 28 },
+      { click: "aattr:flow", as: "ortho:flow" },
+      { sfx: "pop" },
+      { wait: 112 },
+      { mark: "pan:mind", hold: 48 },
+      { keys: "⇥", as: "mind:grow1", after: 10 },
+      { sfx: "pop" },
+      { wait: 26 },
+      { keys: "↵", as: "mind:grow2", after: 10 },
+      { sfx: "pop" },
+      { wait: 34 },
+      { keys: "⌘⇧S", as: "mind:summary", after: 14 },
+      { sfx: "pop" },
+      { wait: 36 },
+      { keys: "⌘L", as: "mind:rel", after: 14 },
+      { sfx: "pop" },
+      { wait: 48 },
+      { click: "attr:layout", as: "layout:open" },
+      { hover: "layout:org", as: "layout:preview", hold: 78 },
+      { click: "layout:mindmap", as: "layout:keep" },
+      { wait: 28 },
+      { mark: "mind:collapse", hold: 38 },
+      { keys: "⌘F", as: "find:open", after: 14 },
+      { type: FIND_QUERY, input: "find", pace: 0.45 },
+      { wait: 16 },
+      { mark: "find:hit" },
+      { sfx: "pop" },
+      { wait: 120 },
+    ],
+  },
+  /** 4. AI 协同画图：⌘J 打开右侧停靠对话栏，一句话给导图加外框并在右侧补全 Decoder 三步 */
   {
     id: "ai",
-    at: at(31.25) + 14,
+    card: CARDS.ai,
     shots: shotsWith(FULL, at => [
-      [at("ai:focus") - 10, V.ai],
-      [at("ai:send") + 30, FULL],
+      [at("ai:open") + 8, V.ai],
+      [at("ai:close") + 8, FULL],
     ]),
     steps: [
-      ...clickAt(31.75, "assist", "ai:open"),
-      ...clickAt(32.25, "assist-input", "ai:focus"),
-      { type: ASK_BOARD.prompt, input: "ai", pace: 0.35 },
-      ...clickAt(34, "send", "ai:send"),
-      { at: at(34.75) },
-      { mark: "boundary" },
-      { at: at(35.25) },
-      { mark: "flow" },
-      ...clickAt(36.25, "assist", "ai:close"),
-      { at: at(36.25) + 14 },
+      { wait: 22 },
+      { keys: "⌘J", as: "ai:open", after: 24 },
+      { click: "assist-input", as: "ai:focus" },
+      { type: ASK_BOARD.prompt, input: "ai", pace: 0.25 },
+      { wait: 20 },
+      { click: "send", as: "ai:send" },
+      { wait: 44 },
+      { mark: "ai:boundary" },
+      { sfx: "pop" },
+      { wait: 56 },
+      { mark: "ai:decoder" },
+      { sfx: "pop" },
+      { wait: 112 },
+      { click: "assist", as: "ai:close" },
+      { wait: 34 },
     ],
   },
   /**
-   * 回落后半（第 36–44 小节）：「扩展工具」→「人物」→ 选「加班」→ 点在「常见阻碍」旁 → 属性栏「姿态」换成抓狂、灵感 →
-   * 拖到流程起点 → 换「走路」→ 沿流程拖到终点 → 换「达成」→ 画风切「手绘」，整页一起变
-   */
-  {
-    id: "stick",
-    at: at(36.25) + 14,
-    shots: shotsWith(FULL, at => [
-      [at("ext:open") - 10, V.pose],
-      [at("stick:place") - 40, FULL],
-      [at("pose:open1") - 6, V.attr],
-      [at("stick:move") - 30, FULL],
-    ]),
-    steps: [
-      ...clickAt(36.75, "tool:ext", "ext:open"),
-      ...clickAt(37.25, "ext:person", "person"),
-      ...clickAt(37.75, "pose-tab:work", "tab:work"),
-      ...clickAt(38.25, "pose:overtime", "pose:pick"),
-      ...clickAt(38.75, "spot:stick", "stick:place"),
-      ...clickAt(39.25, "attr:pose", "pose:open1"),
-      ...clickAt(39.75, "pose-tab:mood", "tab:mood"),
-      ...clickAt(40.25, "pose:frantic", "pose:frantic"),
-      ...clickAt(40.75, "pose:idea", "pose:idea"),
-      ...dragAt(41.25, "stick-move", "stick:move"),
-      ...clickAt(42.25, "attr:pose", "pose:open2"),
-      ...clickAt(42.75, "pose-tab:work", "tab:work2"),
-      ...clickAt(43.25, "pose:flag", "pose:flag"),
-      ...clickAt(43.75, "sketch-btn", "sketch:menu"),
-      ...clickAt(44.25, "sketch:hand", "sketch"),
-      { at: bar(45) - 8 },
-    ],
-  },
-  /**
-   * 回落末尾（第 45–46 小节）宣言 → 再爆发（第 47–54 小节）：「演示」→「新建演示序列」→ 选画框、添加帧 ×2 → 框选流程、添加帧 →
-   * 起名「读书会分享」→「保存」→ 再点「演示」选序列 → 全屏放映 → → 翻帧 → 激光笔 → 翻到流程终点举旗的小人
+   * 5. 贴纸、一键手绘、多页与直接放映：扩展工具贴两张倾斜胶带/吊牌标签 + 1 个灵感火柴人 →
+   *    一键切换「手绘 · 自然」（停足 2.8 秒！）→ 多页页签轻切一瞥 → 直接点「组会分享」全屏运镜 3 帧 + 激光笔
    */
   {
     id: "present",
-    ...cardSpan(45, 47),
-    card: CARDS.talk,
+    card: CARDS.present,
+    shots: shotsWith(FULL, at => [
+      [at("ext:open") + 4, V.extFocus],
+      [at("tag:1") + 4, FULL],
+    ]),
     steps: [
-      ...clickAt(47.25, "present-btn", "present:menu"),
-      ...clickAt(47.75, "present:new", "present:new"),
-      ...clickAt(48.25, "frame-title:why", "sel:why"),
-      ...clickAt(48.75, "add-frame", "add:0"),
-      ...clickAt(49.25, "frame-title:how", "sel:how"),
-      ...clickAt(49.75, "add-frame", "add:1"),
-      ...dragAt(50.25, "marquee", "sel:flow"),
-      ...clickAt(51.25, "add-frame", "add:2"),
-      ...clickAt(51.75, "seq-name", "name"),
-      { type: WB.sequence, input: "seq", pace: 0.6 },
-      ...clickAt(52.5, "seq-save", "save"),
-      ...clickAt(53, "present-btn", "present:menu2"),
-      ...clickAt(53.5, "seq:0", "play"),
-      ...onBeat(at(54), { keys: "→", as: "next:1", after: 0 }),
-      ...clickAt(54.5, "laser", "laser"),
-      ...onBeat(at(55), { keys: "→", as: "next:2", after: 0 }),
-      { at: at(55) + 4 },
+      { wait: 22 },
+      { click: "tool:ext", as: "ext:open" },
+      { wait: 34 },
+      { click: "ext:tag", as: "tag:pick" },
+      { wait: 18 },
+      { click: "spot:tag1", as: "tag:1" },
+      { sfx: "pop" },
+      { wait: 26 },
+      { click: "spot:tag2", as: "tag:2" },
+      { sfx: "pop" },
+      { wait: 26 },
+      { mark: "stick:drop" },
+      { sfx: "pop" },
+      { wait: 76 },
+      { click: "sketch-btn", as: "sketch:menu" },
+      { wait: 28 },
+      { click: "sketch:hand", as: "sketch:on" },
+      { sfx: "pop" },
+      { wait: 168 },
+      { click: "sheet:arch", as: "sheet:switch" },
+      { wait: 52 },
+      { click: "sheet:study", as: "sheet:back" },
+      { wait: 30 },
+      { click: "present-btn", as: "present:menu" },
+      { wait: 28 },
+      { click: "seq:0", as: "present:play" },
+      { wait: 100 },
+      { keys: "→", as: "slide:2", after: 28 },
+      { click: "laser", as: "laser:on" },
+      { wait: 120 },
+      { keys: "→", as: "slide:3", after: 20 },
+      { wait: 92 },
     ],
   },
-  /** 停拍（第 55 小节）：退出放映 → Z 全览，镜头看完整块白板 */
+  /** 6. 全览与收尾：Esc 退出放映 → Z 全览整张手绘 Transformer 白板 → 片尾字标 */
   {
     id: "outro",
-    at: at(55) + 4,
-    steps: [...onBeat(at(55.25), { keys: "⎋", as: "exit", after: 0 }), ...onBeat(at(55.5), { keys: "Z", as: "overview", after: 0 }), { at: bar(56) - 30 }],
+    view: FULL,
+    steps: [{ keys: "⎋", as: "exit", after: 18 }, { keys: "Z", as: "overview", after: 18 }, { wait: 145 }],
   },
 ];
 
+const calloutText = Object.values(WB_CALLOUT_COPY).join("");
+
 export const WB_GLYPHS = Object.values(CARDS)
   .map(card => card.text + (card.sub ?? ""))
-  .concat(
-    WB_TAGS.map(tag => tag.module + tag.feature),
-    [WB_INTRO.text, WB_INTRO.sub ?? "", EXCERPT.quote]
-  )
+  .concat([WB_INTRO.text, WB_INTRO.sub ?? "", WB_ENDING.line, calloutText])
   .join("");

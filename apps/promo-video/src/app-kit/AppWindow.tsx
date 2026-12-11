@@ -5,7 +5,7 @@
 import { useAppTheme } from "./theme";
 import type { CSSProperties, ReactNode } from "react";
 import clsx from "clsx";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronsLeft, Map as MapIcon, MessageCircle, Moon, Search, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronsLeft, ChevronsRight, Map as MapIcon, MessageCircle, Moon, Search, Sun } from "lucide-react";
 import { Img, staticFile } from "remotion";
 import { IconButton } from "@tau/ui";
 import { NAV_FOOTER, NAV_SECTIONS, type NavItem, type NavKey } from "./navigation";
@@ -28,6 +28,7 @@ export function AppWindow({
   size = WINDOW,
   pluginNav,
   pressedNav,
+  collapsed = false,
   children,
   style,
 }: {
@@ -45,6 +46,8 @@ export function AppWindow({
   pluginNav?: { item: NavItem; appear: number };
   /** 正被点按的侧栏条目（按下态） */
   pressedNav?: string;
+  /** PDF 伴写等需要宽分屏的页面自动收起侧栏到 58px */
+  collapsed?: boolean;
   children: ReactNode;
   style?: CSSProperties;
 }) {
@@ -69,10 +72,10 @@ export function AppWindow({
         ...style,
       }}
     >
-      <Sidebar active={active} pluginNav={pluginNav} pressedNav={pressedNav} />
+      <Sidebar active={active} pluginNav={pluginNav} pressedNav={pressedNav} collapsed={collapsed} />
       <div />
       <div className="grid min-w-0 grid-rows-[var(--tau-titlebar-h)_minmax(0,1fr)]">
-        <Titlebar crumb={crumb ?? label} mode={mode} assistOpen={assistOpen} mapActive={mapActive} />
+        <Titlebar crumb={crumb ?? label} mode={mode} assistOpen={assistOpen} mapActive={mapActive} showTrafficLights={collapsed} />
         <div className="relative flex min-h-0 min-w-0 overflow-x-clip">
           <main className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</main>
           {assist}
@@ -82,7 +85,39 @@ export function AppWindow({
   );
 }
 
-function Sidebar({ active, pluginNav, pressedNav }: { active: NavKey; pluginNav?: { item: NavItem; appear: number }; pressedNav?: string }) {
+function Sidebar({ active, pluginNav, pressedNav, collapsed }: { active: NavKey; pluginNav?: { item: NavItem; appear: number }; pressedNav?: string; collapsed: boolean }) {
+  if (collapsed) {
+    return (
+      <nav className="flex w-[var(--tau-sidebar-w-collapsed)] flex-col items-center px-1.5 pb-3">
+        <div className="mb-1.5 flex h-[var(--tau-titlebar-h)] shrink-0 items-center justify-center">
+          <IconButton className="size-[27px]">
+            <ChevronsRight size={16} strokeWidth={1.75} />
+          </IconButton>
+        </div>
+        <div className="min-h-0 flex-1 space-y-1 overflow-hidden pt-2">
+          {NAV_SECTIONS.flatMap(s => s.items as readonly NavItem[]).map(item => {
+            const Icon = item.icon;
+            const isActive = item.key === active;
+            return (
+              <div key={item.key} data-hit={`nav:${item.key}`} className={clsx("grid size-9 place-items-center rounded-[10px]", isActive ? "bg-selected text-accent-text" : "text-ink-2")}>
+                <Icon size={17} strokeWidth={1.75} />
+              </div>
+            );
+          })}
+        </div>
+        <div className="shrink-0 space-y-1 pt-2">
+          {NAV_FOOTER.map(item => {
+            const Icon = item.icon;
+            return (
+              <div key={item.key} className="text-ink-2 grid size-9 place-items-center rounded-[10px]">
+                <Icon size={17} strokeWidth={1.75} />
+              </div>
+            );
+          })}
+        </div>
+      </nav>
+    );
+  }
   return (
     <nav className="flex w-[var(--tau-sidebar-w)] flex-col px-2.5 pb-3">
       <div className="mb-1.5 flex h-[var(--tau-titlebar-h)] shrink-0 items-center gap-2 px-1.5">
@@ -158,10 +193,23 @@ function TrafficLights() {
   );
 }
 
-function Titlebar({ crumb, mode, assistOpen, mapActive }: { crumb: ReactNode; mode: "light" | "dark"; assistOpen: boolean; mapActive: boolean }) {
+function Titlebar({
+  crumb,
+  mode,
+  assistOpen,
+  mapActive,
+  showTrafficLights = false,
+}: {
+  crumb: ReactNode;
+  mode: "light" | "dark";
+  assistOpen: boolean;
+  mapActive: boolean;
+  showTrafficLights?: boolean;
+}) {
   const pressed = "bg-selected text-accent-text";
   return (
     <header className="flex items-center gap-2.5 px-3.5 select-none">
+      {showTrafficLights && <TrafficLights />}
       <div className="flex items-center gap-2.5">
         <IconButton>
           <ArrowLeft size={17} strokeWidth={1.75} />

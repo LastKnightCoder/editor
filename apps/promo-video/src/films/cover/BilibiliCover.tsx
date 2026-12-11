@@ -46,10 +46,10 @@ export const COVERS: Record<CoverFilm, CoverCopy> = {
   },
   whiteboard: {
     kicker: "Tau · 白板",
-    lines: ["摊开资料，", "理清思路。"],
-    accent: "理清思路",
-    features: ["PDF 摘录", "思维导图", "AI 画图", "火柴人", "一键演示"],
-    badge: "手绘风格 · 画完直接放映",
+    lines: ["一块白板，", "装下知识库。"],
+    accent: "知识库",
+    features: ["PDF 直落", "B 站视频", "公式表格", "AI 画图", "手绘演示"],
+    badge: "免费 · 本地优先 · 画完直接当 PPT 讲",
   },
   database: {
     kicker: "Tau · 数据库",
@@ -213,11 +213,10 @@ function Veil({ direction, from, to }: { direction: string; from: number; to: nu
 }
 
 /** 16:9 的窗口：产品片是白板在后、文章居中、知识地图在前；视频笔记是记笔记的窗口在后、问 AI 的窗口在前；教程片是代码与公式在后、标题与列表在前 */
-/** 白板封面取成片最后的状态（手绘画风、小人举旗）：一扇看导图和流程，一扇看两个画框里的资料 */
-const WB_FRAME = 5600;
+/** 白板封面取两扇成品取景：后窗看 PDF 摘录 + B 站精讲 + KaTeX 公式框，前窗看手绘导图 + 流动架构 + 贴纸小人 */
 const WB_VIEWS = {
-  mind: { x: 2120, y: 440, zoom: 0.95 },
-  frames: { x: 740, y: 300, zoom: 0.82 },
+  study: { x: 440, y: 450, zoom: 0.96 },
+  mind: { x: 1680, y: 470, zoom: 0.78 },
 };
 
 function WideWindows({ film }: { film: CoverFilm }) {
@@ -236,10 +235,10 @@ function WideWindows({ film }: { film: CoverFilm }) {
     return (
       <>
         <Tilted x={960} y={40} scale={0.56} rotate={4} z={1} size={FEATURE_WINDOW}>
-          <WhiteboardCoverWindow frame={WB_FRAME} view={WB_VIEWS.frames} sketch />
+          <WhiteboardCoverWindow view={WB_VIEWS.study} sketch={false} />
         </Tilted>
         <Tilted x={880} y={420} scale={0.62} rotate={-3} z={2} size={FEATURE_WINDOW}>
-          <WhiteboardCoverWindow frame={WB_FRAME} view={WB_VIEWS.mind} sketch />
+          <WhiteboardCoverWindow view={WB_VIEWS.mind} sketch />
         </Tilted>
       </>
     );
@@ -297,10 +296,10 @@ function StandardWindows({ film }: { film: CoverFilm }) {
     return (
       <>
         <Tilted x={-40} y={640} scale={0.5} rotate={-4} z={1} size={FEATURE_WINDOW}>
-          <WhiteboardCoverWindow frame={WB_FRAME} view={WB_VIEWS.frames} sketch />
+          <WhiteboardCoverWindow view={WB_VIEWS.study} sketch={false} />
         </Tilted>
         <Tilted x={420} y={580} scale={0.56} rotate={2} z={2} size={FEATURE_WINDOW}>
-          <WhiteboardCoverWindow frame={WB_FRAME} view={WB_VIEWS.mind} sketch />
+          <WhiteboardCoverWindow view={WB_VIEWS.mind} sketch />
         </Tilted>
       </>
     );
@@ -344,16 +343,16 @@ function StandardWindows({ film }: { film: CoverFilm }) {
 /** 16:9：左侧两行大字，右侧窗口 */
 function WideCover({ film }: { film: CoverFilm }) {
   const copy = COVERS[film];
-  const isDatabase = film === "database";
+  const compact = film === "database" || film === "whiteboard";
   return (
     <>
       <WideWindows film={film} />
-      <Veil direction="90deg" from={isDatabase ? 38 : 36} to={isDatabase ? 49 : 48} />
+      <Veil direction="90deg" from={compact ? 38 : 36} to={compact ? 49 : 48} />
       <div
         style={{
           position: "absolute",
           zIndex: 5,
-          left: isDatabase ? 96 : 110,
+          left: compact ? 96 : 110,
           top: 104,
           display: "flex",
           flexDirection: "column",
@@ -362,19 +361,19 @@ function WideCover({ film }: { film: CoverFilm }) {
       >
         <Kicker copy={copy} />
         <div style={{ marginTop: 40 }}>
-          <Title copy={copy} size={isDatabase ? 128 : 168} oneLine={false} />
+          <Title copy={copy} size={compact ? 128 : 168} oneLine={false} />
         </div>
         <div
           style={{
-            marginTop: isDatabase ? 40 : 44,
+            marginTop: compact ? 40 : 44,
             display: "flex",
             gap: 14,
-            ...(isDatabase ? { flexWrap: "wrap", maxWidth: 740 } : null),
+            ...(compact ? { flexWrap: "wrap", maxWidth: 740 } : null),
           }}
         >
           <Chips copy={copy} />
         </div>
-        <div style={{ marginTop: isDatabase ? 32 : 26 }}>
+        <div style={{ marginTop: compact ? 32 : 26 }}>
           <Badge copy={copy} />
         </div>
       </div>

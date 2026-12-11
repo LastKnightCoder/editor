@@ -84,6 +84,18 @@ export function MathBlock({ tex }: { tex: string }) {
   return <div className="text-[1.15em] [&_.katex-display]:py-[2px] [&_.katex-display>.katex]:mx-auto" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+export function InlineMath({ tex, className }: { tex: string; className?: string }) {
+  const html = katex.renderToString(tex, { displayMode: false, throwOnError: false });
+  return <span className={className ?? "inline-block align-baseline [&_.katex]:text-[1.02em]"} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/** 行内混排数学公式：把 `$...$` 片段交给 KaTeX 渲染，无 `$` 时原样输出，不影响存量影片 */
+export function InlineMathText({ text }: { text: string }) {
+  if (!text.includes("$")) return <>{text}</>;
+  const parts = text.split(/(\$[^$]+\$)/g);
+  return <>{parts.map((part, i) => (part.startsWith("$") && part.endsWith("$") && part.length > 2 ? <InlineMath key={i} tex={part.slice(1, -1)} /> : <span key={i}>{part}</span>))}</>;
+}
+
 const LANG_LABEL: Record<string, string> = { ts: "TypeScript", tsx: "TSX", js: "JavaScript", py: "Python" };
 
 /** 代码块：结构摘自 code-block/components/CodeBlock + CodeBlockHeader，高亮同 shikiHighlighter（github-light / github-dark） */

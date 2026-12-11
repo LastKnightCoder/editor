@@ -28,7 +28,7 @@ const films: Record<string, () => Promise<{ events: Sfx[]; file: string }>> = {
     })),
   "whiteboard-promo": () =>
     Promise.all([import("../src/films/feature-films/shared/timeline.ts"), import("../src/films/feature-films/whiteboard/script.ts")]).then(([timeline, script]) => ({
-      events: timeline.sfxEvents(timeline.layout(script.WB_CHAPTERS, script.WB_ENDING_AT)),
+      events: timeline.sfxEvents(timeline.layout(script.WB_CHAPTERS)),
       file: "whiteboard-promo",
     })),
 };

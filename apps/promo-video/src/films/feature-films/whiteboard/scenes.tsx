@@ -1,90 +1,132 @@
 /**
- * 白板宣传版的画面：全片只有一块白板，画布上的内容跨章节延续——每样东西何时出现、处在什么状态，都按各章回放里记下的时刻（全片帧号）算。
- * 白板自己在画布里平移缩放（boardView），窗口镜头只在要看清面板时推近（script.ts 的 shots）。
+ * 白板宣传片 v2 画面（方向 A：Transformer 精读与推导）：
+ * 0. 成品开场（手绘风全貌特写拉开）
+ * 1. PDF 宽分屏伴写（直落右侧白板 + 原地回跳）→ 点「在页面中打开」进全屏白板 → B 站视频笔记 420px 抽屉 → `/` 放卡片 + `R` 长出相关
+ * 2. 富文本内容框（`/` 插入 KaTeX 公式与表格 + 4 种外观 + 相对字号 + 右键「创建为 › 卡片」）
+ * 3. 丝滑编辑（⌘D 等距排布 + 48 测距线 + ⌘⌥C/V 刷样式）→ 正交线 A* 避障 + 胶囊拐点 + 流动动画 → 导图（概要 / 联系线 / 布局预览）→ ⌘F 查找自动展开折叠分支
+ * 4. AI 协同画图（⌘J 停靠栏 + 绿色「助手」标记加外框补 Decoder）
+ * 5. 倾斜标签贴纸 + 火柴人 → 一键手绘（2.8 秒停留）→ 多页页签一瞥 → 全屏放映 + 激光笔 → Z 全览收尾
  */
 import type { ReactNode } from "react";
-import { Maximize2, MoreHorizontal, Sparkles } from "lucide-react";
 import { AppWindow } from "../../../app-kit/AppWindow";
-import { PresentationScreen, WhiteboardPage, type BoardTool } from "../../../app-kit/pages/WhiteboardPage";
+import { PresentationScreen, WhiteboardPage, type BoardSheetTab, type BoardTool } from "../../../app-kit/pages/WhiteboardPage";
 import { DockShell, ToolRow, UserBubble, appear as appearStyle } from "../../../app-kit/parts/AssistDock";
+import { Toast } from "../../../app-kit/parts/Toast";
 import {
+  arrowAttrButtons,
   BoardCrumb,
-  DragGhost,
+  CanvasFindBar,
+  contentAttrButtons,
+  ContentBoxSlashMenu,
+  ContentCreateAsMenu,
+  ContentStylePopover,
+  ExcerptDragGhost,
   ExtensionMenu,
   FloatingAttrBar,
+  FontScalePopover,
   LayoutPopover,
-  MaterialShelf,
   mindRootButtons,
-  PdfReader,
-  PlaceHint,
-  PosePopover,
-  PresentCreator,
+  PdfSplitLeftPane,
   PresentMenu,
   QuickInsertPanel,
   SketchMenu,
-  stickAttrButtons,
+  VideoContextMenu,
+  WhiteboardDockShell,
+  WhiteboardVideoNoteDrawer,
 } from "../../../app-kit/parts/WhiteboardPanels";
 import { WindowLayer } from "../../../app-kit/parts/WindowLayer";
-import { PromoBoard, stickSize, toCanvas, type BoardContent, type BoardHit, type BoardView, type GhostItem, type LinkItem, type Vec } from "../../../app-kit/whiteboard/PromoBoard";
-import { getStickPose } from "../../../app-kit/whiteboard/stickman/poses";
-import type { StickCategory } from "../../../app-kit/whiteboard/stickman/types";
-import { AI_CHAT } from "../../../mock/day";
+import {
+  PromoBoard,
+  toCanvas,
+  type ArchNodeItem,
+  type BoardContent,
+  type BoardHit,
+  type BoardView,
+  type ContentBoxItem,
+  type GhostItem,
+  type LinkItem,
+  type OrthoArrowItem,
+  type TagItem,
+  type Vec,
+} from "../../../app-kit/whiteboard/PromoBoard";
+import { CalloutTag, type ArrowDir, type CalloutTone } from "../../../kit/CalloutTag";
+import { dragEase } from "../../../kit/Cursor";
+import { ease, mix, progress } from "../../../brand/motion";
 import { FEATURE_WINDOW } from "../../../mock/videonote";
 import {
+  ARCH_PAGE,
   ASK_BOARD,
   BOARD_BOUNDS,
   BOUNDARY,
+  CONTENT_BOX,
+  DECODER_NODES,
   DOCS,
+  ENCODER_NODES,
   EXCERPT,
-  FLOW,
+  EXCERPT_QUOTE,
+  FIND_QUERY,
+  FIND_TARGET_NODE,
   FRAMES,
   INSERT_ROWS,
-  MIND_KEYS,
   MIND_LAYOUTS,
+  MIND_RELATION,
   mindNode,
-  PDF,
-  PRACTICE,
+  OBSTACLE_CARD,
   RELATED,
-  SHELF_ROWS,
   SLIDES,
   STICK,
   SUMMARY,
+  TAG_STICKERS,
+  VIDEO_CARD,
   WB,
   type BoardRect,
-  type MindNode,
+  type ContentBoxVariant,
 } from "../../../mock/whiteboard";
-import { dragEase } from "../../../kit/Cursor";
-import { ease, mix, progress } from "../../../brand/motion";
 import type { Scene } from "../shared/FeatureFrame";
 import { mark, NEVER, ramp, typedText, type Replay } from "../shared/run.ts";
 import type { Timeline } from "../shared/timeline.ts";
-import { WB_BEATS } from "./script.ts";
+import { WB_CALLOUT_COPY } from "./script.ts";
 
-const { bar } = WB_BEATS;
-const BEAT = (bar(9) - bar(5)) / 16;
 const EMPTY_REPLAY: Replay = { start: 0, end: 0, captions: [], keys: [], clicks: [], drags: [], stops: [], typings: [], marks: {}, sfx: [], spots: [] };
 
-/** 白板纸面在窗口里的位置（侧栏 218 + 间隔 4 + 页面左右内边距 16；标题栏 46 + 上内边距 4，下内边距 16） */
+/** 全屏白板纸面（1760×990 减去 218 侧栏、4 间距、46 标题栏与页边距） */
 const CANVAS = { left: 238, top: 50, width: 1506, height: 924 };
-/** AI 对话停靠栏占掉的宽度（400 + 右外边距 18） */
+/** 右侧 AI 停靠栏占掉的宽度（400 + 18） */
 const DOCK_W = 418;
-const SHELF_W = 264;
+/** PDF 宽分屏下右侧 WhiteboardDock 尺寸（侧栏收起 58px，总内容宽 1698px，右栏 830px） */
+const PDF_DOCK_W = 830;
+const PDF_DOCK_CANVAS = { width: 830, height: 876 };
 const PALETTE = "classic";
 
-/** 白板机位：板坐标里对准画布中心的点 */
 const VIEWS = {
-  spread: { x: 740, y: 280, zoom: 0.9 },
-  shelf: { x: 820, y: 280, zoom: 0.9 },
-  mind: { x: 2110, y: 420, zoom: 1 },
-  /** 演示编辑：右上角面板占掉 312，内容摆在左边空处 */
-  framesEdit: { x: 957, y: 300, zoom: 0.72 },
-  flowEdit: { x: 2315, y: 580, zoom: 0.8 },
-  overview: { x: BOARD_BOUNDS.x + BOARD_BOUNDS.width / 2, y: BOARD_BOUNDS.y + BOARD_BOUNDS.height / 2, zoom: 0.52 },
+  /** PDF 伴写右侧 dock 的白板视口 */
+  pdfDock: { x: 190, y: 230, zoom: 1.0 },
+  /** 全屏白板：资料区（摘录 + 视频 + 卡片） */
+  sources: { x: 450, y: 340, zoom: 0.94 },
+  /** 富文本内容框特写 */
+  contentBox: { x: 340, y: 740, zoom: 1.05 },
+  /** Encoder 架构流程 + 正交避障特写 */
+  arch: { x: 1440, y: 720, zoom: 1.04 },
+  /** 思维导图特写：留出完整视野容纳左右分支、上方联系线拱弧与右侧概要 */
+  mind: { x: 1615, y: 196, zoom: 0.88 },
+  /** ⌘F 定位 Warmup */
+  findHit: { x: 1730, y: 340, zoom: 1.04 },
+  /** AI 停靠时右半白板总览 */
+  ai: { x: 1790, y: 455, zoom: 0.68 },
+  /** 贴纸放置与手绘大景 */
+  wide: { x: 1200, y: 465, zoom: 0.62 },
+  /** Z 全览整块白板 */
+  overview: { x: BOARD_BOUNDS.x + BOARD_BOUNDS.width / 2, y: BOARD_BOUNDS.y + BOARD_BOUNDS.height / 2, zoom: 0.57 },
+  /** 多页白板第 2 页「架构推导」视口 */
+  archPage: { x: 640, y: 390, zoom: 0.94 },
 } satisfies Record<string, BoardView>;
 
-const mixView = (a: BoardView, b: BoardView, t: number): BoardView => ({ x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), zoom: Math.exp(mix(Math.log(a.zoom), Math.log(b.zoom), t)) });
+const mixView = (a: BoardView, b: BoardView, t: number): BoardView => ({
+  x: mix(a.x, b.x, t),
+  y: mix(a.y, b.y, t),
+  zoom: Math.exp(mix(Math.log(a.zoom), Math.log(b.zoom), t)),
+});
 
-/** 一串白板机位：[开始走的帧, 走多久, 走到哪] */
 function viewAt(frame: number, start: BoardView, moves: [number, number, BoardView][]) {
   let view = start;
   for (const [from, length, next] of moves) {
@@ -96,705 +138,1210 @@ function viewAt(frame: number, start: BoardView, moves: [number, number, BoardVi
   return view;
 }
 
-const rectOf = (r: { x: number; y: number; width: number; height: number }): BoardRect => ({ x: r.x, y: r.y, width: r.width, height: r.height });
-const spotAt = (x: number, y: number, size = 16): BoardRect => ({ x: x - size / 2, y: y - size / 2, width: size, height: size });
-const center = (r: BoardRect): Vec => [r.x + r.width / 2, r.y + r.height / 2];
-/** 逐字打出：from 帧起每 per 帧多一个字 */
-const typeOn = (text: string, frame: number, from: number, per = 4) => (frame < from ? "" : [...text].slice(0, Math.floor((frame - from) / per) + 1).join(""));
-/** 0→1 出现、之后 1→0 消失 */
+const spotAt = (x: number, y: number, w = 24, h = 24): BoardRect => ({ x: x - w / 2, y: y - h / 2, width: w, height: h });
 const window01 = (frame: number, on: number, off: number, fadeIn = 12, fadeOut = 12) => (on >= NEVER ? 0 : ramp(frame, on, on + fadeIn) * (1 - ramp(frame, off, off + fadeOut)));
 const dragOf = (replay: Replay, hit: string) => replay.drags.find(d => d.hit === hit) ?? { hit, from: NEVER, to: NEVER };
 const dragT = (frame: number, drag: { from: number; to: number }) => dragEase(ramp(frame, drag.from, drag.to));
 
-const nodeRect = (node: MindNode): BoardRect => ({ x: node.x, y: node.y, width: node.width, height: node.height });
-const bbox = (rects: BoardRect[], pad = 0): BoardRect => {
-  const x = Math.min(...rects.map(r => r.x)) - pad;
-  const y = Math.min(...rects.map(r => r.y)) - pad;
-  const right = Math.max(...rects.map(r => r.x + r.width)) + pad;
-  const bottom = Math.max(...rects.map(r => r.y + r.height)) + pad;
-  return { x, y, width: right - x, height: bottom - y };
-};
-
-/** 相关建议的三张虚框：选中卡右侧 72 处竖排，纵向对齐卡片中线 */
-const GHOST_SIZE = { width: 240, height: 84, gap: 12 };
-const GHOST_RECTS: BoardRect[] = RELATED.map((_, i) => {
-  const total = RELATED.length * GHOST_SIZE.height + (RELATED.length - 1) * GHOST_SIZE.gap;
-  const top = DOCS.residue.y + DOCS.residue.height / 2 - total / 2;
-  return { x: DOCS.residue.x + DOCS.residue.width + 72, y: top + i * (GHOST_SIZE.height + GHOST_SIZE.gap), width: GHOST_SIZE.width, height: GHOST_SIZE.height };
-});
-
-/** 手拉的箭头：从「通知的代价」底边的连接点往下拉，弯进「单任务比多任务更快」左边 */
-const USER_LINK = { from: [DOCS.notify.x + DOCS.notify.width / 2, DOCS.notify.y + DOCS.notify.height + 6] as Vec, to: [DOCS.single.x - 4, DOCS.single.y + DOCS.single.height / 2] as Vec };
-const edgePoint = (a: BoardRect, b: BoardRect): [Vec, Vec] => {
-  const [ax, ay] = center(a);
-  const [bx, by] = center(b);
-  if (Math.abs(bx - ax) > Math.abs(by - ay)) {
-    const dir = Math.sign(bx - ax);
-    return [
-      [dir > 0 ? a.x + a.width + 6 : a.x - 6, ay],
-      [dir > 0 ? b.x - 8 : b.x + b.width + 8, by],
-    ];
-  }
-  const dir = Math.sign(by - ay);
-  return [
-    [ax, dir > 0 ? a.y + a.height + 6 : a.y - 6],
-    [bx, dir > 0 ? b.y - 8 : b.y + b.height + 8],
-  ];
-};
-const EXCERPT_RECT: BoardRect = { ...EXCERPT.placed, width: EXCERPT.width, height: EXCERPT.height };
-const PDF_RECT = rectOf(PDF);
-export const PDF_FACE = { book: PDF.title, chapter: PDF.chapter, heading: PDF.heading, paragraphs: PDF.paragraphs, number: PDF.page };
-const FLOW_BOX = bbox(FLOW.map(rectOf), 10);
-const STICK_END_SIZE = stickSize("flag");
-const MARQUEE: [Vec, Vec] = [
-  [STICK.home.x - 30, STICK.home.y - 30],
-  [STICK.end.x + STICK_END_SIZE.width + 30, FLOW_BOX.y + FLOW_BOX.height + 30],
-];
-/** 回答里的 **加粗** */
-function Rich({ text }: { text: string }) {
-  return (
-    <>
-      {text.split("**").map((part, i) =>
-        i % 2 ? (
-          <b key={i} className="font-semibold">
-            {part}
-          </b>
-        ) : (
-          part
-        )
-      )}
-    </>
-  );
+/** 轻亮版悬浮手绘花字封装（固定 variant="airy"） */
+function AiryCallout({
+  frame,
+  from,
+  to,
+  x,
+  y,
+  align = "left",
+  text,
+  tone = "blue",
+  arrow = "none",
+}: {
+  frame: number;
+  from: number;
+  to: number;
+  x: number;
+  y: number;
+  align?: "left" | "center" | "right";
+  text: string;
+  tone?: CalloutTone;
+  arrow?: ArrowDir;
+}) {
+  return <CalloutTag frame={frame} from={from} to={to} x={x} y={y} align={align} text={text} tone={tone} arrow={arrow} variant="airy" />;
 }
 
-/** 某一帧的整块白板（封面用：拿成片里的最终状态摆成静帧） */
-export type BoardSnapshot = (frame: number) => BoardContent;
-
-export function createScenes(timeline: Timeline, snapshot?: { boardAt?: BoardSnapshot }): Record<string, Scene> {
-  const replayOf = (id: string) => timeline.chapters.find(chapter => chapter.chapter.id === id)?.replay ?? EMPTY_REPLAY;
-  const S = replayOf("spread");
-  const E = replayOf("excerpt");
-  const O = replayOf("organize");
-  const M = replayOf("mind");
-  const A = replayOf("ai");
-  const K = replayOf("stick");
-  const P = replayOf("present");
-  const X = replayOf("outro");
-  const at = (replay: Replay) => (name: string) => mark(replay, name);
-  const s = at(S);
-  const e = at(E);
-  const o = at(O);
-  const m = at(M);
-  const a = at(A);
-  const k = at(K);
-  const p = at(P);
-  const x = at(X);
-
-  // —— 放资料
-  const picksEnd = s("picks");
-  /** 「⌘↵↓⌘↵↓⌘↵」每个键 12 帧：第 1、4、7 个键是 ↵（勾选），第 2、5 个是 ↓ */
-  const keyAt = (i: number) => picksEnd - 8 * 12 + i * 12;
-  const pickAt = [keyAt(1), keyAt(4), keyAt(7)];
-  const insert = s("insert");
-  const landAt = { notify: insert + 2, residue: insert + 2 + BEAT, env: insert + 2 + 2 * BEAT };
-  const shelfDrag = dragOf(S, "shelf");
-  const pdfAt = shelfDrag.to + 2;
-  const pickSingle = s("pick:single");
-  const pickReading = s("pick:reading");
-  const ghostsOff = e("pdf:open");
-
-  // —— 摘录
-  const quote = dragOf(E, "quote");
-  const toBoard = e("to-board");
-  const readerOpen = e("pdf:open");
-  const readerClose = e("pdf:close");
-  /** 摘录卡：阅读区收起时从划线的位置飞到 PDF 下面，落定后描边脉冲两下 */
-  const excerptFly = readerClose + 2;
-  const excerptLand = excerptFly + 36;
-  const excerptGlow = (frame: number) =>
-    (frame < excerptLand ? 0 : Math.sin(Math.min(1, (frame - excerptLand) / 50) * Math.PI * 2 - Math.PI / 2) * 0.5 + 0.5) * (1 - ramp(frame, excerptLand + 40, excerptLand + 60));
-
-  // —— 连线与画框
-  const userLink = dragOf(O, "link:notify");
-  const whyDrag = dragOf(O, "frame:why");
-  const howDrag = dragOf(O, "frame:how");
-
-  // —— 导图
-  const rootAt = m("root");
-  const keyNodes = MIND_KEYS.map(key => ({ node: key.node, at: m(`key:${key.node}`) }));
-  const nodeAt = (id: string) => (id === "root" ? rootAt : (keyNodes.find(kn => kn.node === id)?.at ?? NEVER));
-  const summaryAt = m("summary");
-  const previewAt = m("layout:preview");
-  const keepAt = m("layout:keep");
-
-  // —— AI
-  const aiOpen = a("ai:open");
-  const aiClose = a("ai:close");
-  const send = a("ai:send");
-  const toolAt = (i: number) => send + 16 + i * 45;
-  const boundaryAt = a("boundary");
-  const flowAt = a("flow");
-  const flowShapeAt = (i: number) => flowAt + i * BEAT;
-  const flowArrowAt = (i: number) => flowAt + 3 * BEAT + i * 10;
-  const answerAt = boundaryAt + 24;
-
-  // —— 火柴人
-  const placeAt = k("stick:place");
-  const stickDrag = dragOf(K, "stick-move");
-  const poseAt: [number, string][] = [
-    [placeAt, "overtime"],
-    [k("pose:frantic"), "frantic"],
-    [k("pose:idea"), "idea"],
-    [k("pose:flag"), "flag"],
+/** 构造残差正交避障路径（卡片越过走廊时自动下绕避障，支持手动拖拐点下移） */
+function buildSkipOrthoPoints(obsX: number, obsY: number, avoided: boolean, bendOffset: number): Vec[] {
+  const startX = ENCODER_NODES[0].x + ENCODER_NODES[0].width / 2;
+  const endX = ENCODER_NODES[2].x + ENCODER_NODES[2].width / 2;
+  const bottomY = ENCODER_NODES[0].y + ENCODER_NODES[0].height;
+  const baseY = 768;
+  if (!avoided) {
+    return [
+      [startX, bottomY],
+      [startX, baseY],
+      [endX, baseY],
+      [endX, bottomY],
+    ];
+  }
+  const left = obsX - 18;
+  const right = obsX + OBSTACLE_CARD.width + 18;
+  const detourY = obsY + OBSTACLE_CARD.height + 18 + bendOffset;
+  return [
+    [startX, bottomY],
+    [startX, baseY],
+    [left, baseY],
+    [left, detourY],
+    [right, detourY],
+    [right, baseY],
+    [endX, baseY],
+    [endX, bottomY],
   ];
-  const sketchAt = k("sketch");
+}
 
-  // —— 演示
-  const presentNew = p("present:new");
-  const addAt = [p("add:0"), p("add:1"), p("add:2")];
-  const marquee = dragOf(P, "marquee");
-  const saveAt = p("save");
-  const playAt = p("play");
-  const nextAt = [playAt, p("next:1"), p("next:2")];
-  const laserAt = p("laser");
-  const exitAt = x("exit");
-  const overviewAt = x("overview");
+/** 多页白板第 2 页「架构推导」的独立画布内容 */
+function archPageContent(): BoardContent {
+  const nodes = ARCH_PAGE.nodes;
+  const orthoArrows: OrthoArrowItem[] = nodes.slice(0, -1).map((n, i) => ({
+    id: `ap-arr-${i}`,
+    points: [
+      [n.x + n.width, n.y + n.height / 2],
+      [nodes[i + 1].x, n.y + n.height / 2],
+    ],
+    t: 1,
+    color: i === nodes.length - 2 ? "var(--tau-tag-1)" : "var(--tau-accent)",
+    flowing: true,
+  }));
+  const links: LinkItem[] = [
+    {
+      id: "ap-link-opt",
+      from: [nodes[2].x + nodes[2].width / 2, nodes[2].y + nodes[2].height],
+      to: [ARCH_PAGE.docs[0].x + ARCH_PAGE.docs[0].width / 2, ARCH_PAGE.docs[0].y],
+      fromDir: [0, 1],
+      toDir: [0, 1],
+      t: 1,
+    },
+    {
+      id: "ap-link-head",
+      from: [nodes[1].x + nodes[1].width / 2, nodes[1].y + nodes[1].height],
+      to: [ARCH_PAGE.docs[1].x + ARCH_PAGE.docs[1].width / 2, ARCH_PAGE.docs[1].y],
+      fromDir: [0, 1],
+      toDir: [0, 1],
+      t: 1,
+    },
+    {
+      id: "ap-link-cost",
+      from: [nodes[4].x + nodes[4].width / 2, nodes[4].y + nodes[4].height],
+      to: [ARCH_PAGE.docs[2].x + ARCH_PAGE.docs[2].width / 2, ARCH_PAGE.docs[2].y],
+      fromDir: [0, 1],
+      toDir: [0, 1],
+      t: 1,
+    },
+  ];
+  return {
+    frames: [{ id: ARCH_PAGE.frame.id, rect: ARCH_PAGE.frame, name: ARCH_PAGE.frame.name, t: 1 }],
+    docs: ARCH_PAGE.docs.map(doc => ({ doc, appear: 1 })),
+    links,
+    archNodes: nodes.map(n => ({ ...n, appear: 1 })),
+    orthoArrows,
+    tags: ARCH_PAGE.tags.map(t => ({ ...t, appear: 1 })),
+    stick: { ...ARCH_PAGE.stick, appear: 1 },
+  };
+}
 
-  const dockAt = (frame: number) => window01(frame, aiOpen + 2, aiClose + 2, 22, 20);
-  const shelfAt = (frame: number) => window01(frame, s("shelf:open") + 2, s("shelf:close") + 2, 14, 14);
+/** 成品白板状态（用于 0 秒片头成品开场与 B 站封面双窗） */
+export function finishedBoardContent(): BoardContent {
+  const allReveal: Record<string, number> = {};
+  for (const n of MIND_LAYOUTS.mindmap) allReveal[n.id] = 1;
+  const posNode = mindNode(MIND_RELATION.fromId);
+  const maskNode = mindNode(MIND_RELATION.toId);
+  const skipPts = buildSkipOrthoPoints(OBSTACLE_CARD.to.x, OBSTACLE_CARD.to.y, true, 24);
+  const encNodes: ArchNodeItem[] = ENCODER_NODES.map(n => ({ ...n, tag: 2, appear: 1 }));
+  const decNodes: ArchNodeItem[] = DECODER_NODES.map(n => ({ ...n, appear: 1 }));
+  const obsNode: ArchNodeItem = {
+    id: OBSTACLE_CARD.id,
+    label: OBSTACLE_CARD.label,
+    tag: OBSTACLE_CARD.tag,
+    x: OBSTACLE_CARD.to.x,
+    y: OBSTACLE_CARD.to.y,
+    width: OBSTACLE_CARD.width,
+    height: OBSTACLE_CARD.height,
+    appear: 1,
+    dashed: true,
+  };
+  const orthoArrows: OrthoArrowItem[] = [
+    ...ENCODER_NODES.slice(0, -1).map((n, i) => ({
+      id: `enc-arr-${i}`,
+      points: [
+        [n.x + n.width, n.y + n.height / 2],
+        [ENCODER_NODES[i + 1].x, n.y + n.height / 2],
+      ] as Vec[],
+      t: 1,
+      flowing: true,
+    })),
+    { id: "ortho-skip", points: skipPts, t: 1, color: "var(--tau-accent)", flowing: true },
+    {
+      id: "enc-to-dec",
+      points: [
+        [ENCODER_NODES[3].x + ENCODER_NODES[3].width, ENCODER_NODES[3].y + ENCODER_NODES[3].height / 2],
+        [DECODER_NODES[0].x, DECODER_NODES[0].y + DECODER_NODES[0].height / 2],
+      ],
+      t: 1,
+      color: "var(--tau-tag-3)",
+      flowing: true,
+    },
+    ...DECODER_NODES.slice(0, -1).map((n, i) => ({
+      id: `dec-arr-${i}`,
+      points: [
+        [n.x + n.width, n.y + n.height / 2],
+        [DECODER_NODES[i + 1].x, n.y + n.height / 2],
+      ] as Vec[],
+      t: 1,
+      color: "var(--tau-tag-3)",
+      flowing: true,
+    })),
+  ];
 
-  function boardView(frame: number) {
-    return viewAt(frame, VIEWS.spread, [
-      [s("shelf:open") + 2, 30, VIEWS.shelf],
-      [s("shelf:close") + 2, 30, VIEWS.spread],
-      [bar(23) - 8, 90, VIEWS.mind],
-      [presentNew + 4, 40, VIEWS.framesEdit],
-      [addAt[1] + 4, 28, VIEWS.flowEdit],
-      [overviewAt, 34, VIEWS.overview],
-    ]);
-  }
+  return {
+    frames: [
+      { id: FRAMES.research.id, rect: FRAMES.research, name: FRAMES.research.name, t: 1 },
+      { id: FRAMES.arch.id, rect: FRAMES.arch, name: FRAMES.arch.name, t: 1 },
+    ],
+    excerpt: {
+      x: EXCERPT.x,
+      y: EXCERPT.y,
+      width: EXCERPT.width,
+      height: EXCERPT.height,
+      quote: EXCERPT.quote,
+      source: EXCERPT.source,
+      imageKind: "attention-diagram",
+      barClass: "bg-tag-2",
+      appear: 1,
+    },
+    extraExcerpts: [
+      {
+        x: EXCERPT_QUOTE.x,
+        y: EXCERPT_QUOTE.y,
+        width: EXCERPT_QUOTE.width,
+        height: EXCERPT_QUOTE.height,
+        quote: EXCERPT_QUOTE.quote,
+        source: EXCERPT_QUOTE.source,
+        barClass: "bg-tag-4",
+        appear: 1,
+      },
+    ],
+    video: {
+      x: VIDEO_CARD.x,
+      y: VIDEO_CARD.y,
+      width: VIDEO_CARD.width,
+      height: VIDEO_CARD.height,
+      title: VIDEO_CARD.title,
+      time: VIDEO_CARD.time,
+      duration: VIDEO_CARD.duration,
+      progress: VIDEO_CARD.progress,
+      appear: 1,
+      playing: true,
+    },
+    docs: [
+      { doc: DOCS.scale, appear: 1 },
+      { doc: DOCS.softmax, appear: 1 },
+      { doc: DOCS.rnn, appear: 1 },
+    ],
+    contentBox: {
+      id: CONTENT_BOX.id,
+      x: CONTENT_BOX.x,
+      y: CONTENT_BOX.y,
+      width: CONTENT_BOX.width,
+      height: CONTENT_BOX.height,
+      appear: 1,
+      variant: "band",
+      tone: 2,
+      fontScale: 1,
+      headingText: CONTENT_BOX.heading,
+      formulaT: 1,
+      tableT: 1,
+    },
+    links: [
+      {
+        id: "rel-softmax",
+        from: [DOCS.scale.x, DOCS.scale.y + DOCS.scale.height / 2],
+        to: [DOCS.softmax.x + DOCS.softmax.width, DOCS.softmax.y + DOCS.softmax.height / 2],
+        fromDir: [-1, 0],
+        toDir: [-1, 0],
+        t: 1,
+      },
+      {
+        id: "rel-rnn",
+        from: [DOCS.scale.x + DOCS.scale.width, DOCS.scale.y + DOCS.scale.height / 2],
+        to: [DOCS.rnn.x, DOCS.rnn.y + DOCS.scale.height / 2],
+        fromDir: [1, 0],
+        toDir: [1, 0],
+        t: 1,
+      },
+    ],
+    archNodes: [...encNodes, obsNode, ...decNodes],
+    orthoArrows,
+    mind: {
+      nodes: MIND_LAYOUTS.mindmap,
+      layout: "mindmap",
+      reveal: allReveal,
+      text: {},
+      selected: [],
+      summary: { brace: SUMMARY.brace, node: SUMMARY.node, text: SUMMARY.text, t: 1 },
+      boundary: { rect: BOUNDARY, title: BOUNDARY.title, t: 1 },
+      relation: {
+        from: [posNode.x + posNode.width / 2, posNode.y - 4],
+        to: [maskNode.x + maskNode.width / 2, maskNode.y - 4],
+        label: MIND_RELATION.label,
+        t: 1,
+      },
+      palette: PALETTE,
+    },
+    tags: TAG_STICKERS.map(s => ({ ...s, appear: 1 })),
+    stick: { x: STICK.x, y: STICK.y, pose: STICK.pose, appear: 1 },
+  };
+}
 
-  function stickAt(frame: number) {
-    const pose = poseAt.findLast(([t]) => frame >= t)?.[1] ?? "overtime";
-    const size = stickSize(pose);
-    const t = dragT(frame, stickDrag);
-    // 换姿势时宽度会变：以脚底中点为准对齐
-    const footX = mix(STICK.home.x + stickSize("overtime").width / 2, STICK.end.x + STICK_END_SIZE.width / 2, t);
-    const bottom = STICK.home.y + stickSize("overtime").height;
-    return { pose, rect: { x: footX - size.width / 2, y: bottom - size.height, width: size.width, height: size.height } };
-  }
+/** 演示放映时适配某一帧 */
+function fitSlide(rect: BoardRect): BoardView {
+  const zoom = Math.min((FEATURE_WINDOW.width - 120) / rect.width, (FEATURE_WINDOW.height - 130) / rect.height);
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, zoom };
+}
 
-  function mindNodesAt(frame: number) {
-    const org = previewAt >= NEVER ? 0 : progress(frame, previewAt, 14, ease.inOut) * (1 - progress(frame, keepAt - 30, 14, ease.inOut));
-    const nodes = MIND_LAYOUTS.mindmap.map((node, i) => {
-      const target = MIND_LAYOUTS.org[i];
-      return org <= 0 ? node : { ...node, x: mix(node.x, target.x, org), y: mix(node.y, target.y, org), side: org > 0.5 ? target.side : node.side };
-    });
-    return { nodes, org };
-  }
-  /** 此刻画布上的全部内容，以及要给光标点的区域（板坐标） */
-  function boardAt(frame: number): { content: BoardContent; hits: BoardHit[] } {
-    const docAppear = (from: number) => (from >= NEVER ? 0 : progress(frame, from, 30, ease.out));
-    /** 从虚框建议的位置飞到落点 */
-    const flyIn = (doc: typeof DOCS.single, ghost: BoardRect, from: number) => {
-      const t = progress(frame, from, 38, ease.inOut);
-      return { ...doc, x: mix(ghost.x, doc.x, t), y: mix(ghost.y, doc.y, t) };
-    };
-    const residueSelected = frame >= s("select:residue") && frame < ghostsOff;
-    const docs: BoardContent["docs"] = [
-      { doc: DOCS.notify, appear: docAppear(landAt.notify), anchors: frame >= userLink.from - 30 && frame < userLink.to + 6 },
-      { doc: DOCS.residue, appear: docAppear(landAt.residue), selected: residueSelected, anchors: residueSelected },
-      { doc: DOCS.env, appear: docAppear(landAt.env) },
-      { doc: frame >= pickSingle ? flyIn(DOCS.single, GHOST_RECTS[1], pickSingle + 2) : DOCS.single, appear: frame >= pickSingle + 2 ? 1 : 0 },
-      { doc: frame >= pickReading ? flyIn(DOCS.reading, GHOST_RECTS[2], pickReading + 2) : DOCS.reading, appear: frame >= pickReading + 2 ? 1 : 0 },
-    ];
+/** 激光笔轨迹：在 Slide 2 上绕着「多头自注意力」画圈并顺着架构流划过 */
+function laserPoints(t: number): Vec[] {
+  const n = ENCODER_NODES[1];
+  const cx = n.x + n.width / 2;
+  const cy = n.y + n.height / 2;
+  const rx = n.width * 0.62;
+  const ry = n.height * 0.85;
+  const sample = (u: number): Vec => {
+    if (u < 0.65) {
+      const a = -0.3 + (u / 0.65) * Math.PI * 2.1;
+      return [cx + Math.cos(a) * rx, cy + Math.sin(a) * ry];
+    }
+    const v = (u - 0.65) / 0.35;
+    return [mix(cx + rx, DECODER_NODES[1].x + 70, v), cy + Math.sin(v * Math.PI) * -28];
+  };
+  const head = Math.min(1, t);
+  const tail = Math.max(0, head - 0.24);
+  if (head <= 0.01) return [];
+  const steps = 26;
+  return Array.from({ length: steps + 1 }, (_, i) => sample(tail + ((head - tail) * i) / steps));
+}
 
-    const ghostItems: GhostItem[] = RELATED.map((r, i) => {
-      const picked = (i === 1 && frame >= pickSingle + 2) || (i === 2 && frame >= pickReading + 2);
+/** 按时间轴生成 7 章（0 成品开场 + 1–6 正片） */
+export function createScenes(timeline: Timeline): Record<string, Scene> {
+  const replayOf = (id: string) => timeline.chapters.find(c => c.chapter.id === id)?.replay ?? EMPTY_REPLAY;
+  const rSources = replayOf("sources");
+  const rContent = replayOf("contentBox");
+  const rCraft = replayOf("craft");
+  const rAi = replayOf("ai");
+  const rPresent = replayOf("present");
+  const rOutro = replayOf("outro");
+  const at = (r: Replay, name: string) => mark(r, name);
+
+  // 关键全片时刻
+  const dPdfHl = dragOf(rSources, "pdf-hl");
+  const dPdfArea = dragOf(rSources, "pdf-area");
+  const tHlDrop = dPdfHl.to;
+  const tAreaDrop = dPdfArea.to;
+  const tJumpPdf = at(rSources, "jump:pdf");
+  const tDockOpen = at(rSources, "dock:open");
+  const tVmenu = at(rSources, "vmenu:open");
+  const tVdrawer = at(rSources, "vdrawer:open");
+  const tVclose = at(rSources, "vdrawer:close");
+  const tSlash = at(rSources, "slash");
+  const tInsert = at(rSources, "insert");
+  const tSelScale = at(rSources, "sel:scale");
+  const tRelated = at(rSources, "related");
+  const tPickSoftmax = at(rSources, "pick:softmax");
+  const tPickRnn = at(rSources, "pick:rnn");
+
+  const tBoxCreate = at(rContent, "box:create");
+  const tCslash1 = at(rContent, "cslash:open");
+  const tFormula = at(rContent, "cbox:formula");
+  const tCslash2 = at(rContent, "cslash:open2");
+  const tTable = at(rContent, "cbox:table");
+  const tCstyleOpen = at(rContent, "cstyle:open");
+  const tStyleBand = at(rContent, "style:band");
+  const tStyleTinted = at(rContent, "style:tinted");
+  const tStyleNone = at(rContent, "style:none");
+  const tStyleBand2 = at(rContent, "style:band2");
+  const tCfontOpen = at(rContent, "cfont:open");
+  const tFont135 = at(rContent, "font:135");
+  const tFont100 = at(rContent, "font:100");
+  const tCctx = at(rContent, "cctx:open");
+  const tCctxSub = at(rContent, "cctx:sub");
+  const tAsCard = at(rContent, "as:card");
+
+  const tDup2 = at(rCraft, "dup:2");
+  const tDup3 = at(rCraft, "dup:3");
+  const tSelEnc3 = at(rCraft, "sel:enc3");
+  const tStylePaste = at(rCraft, "style:paste");
+  const tOrthoShow = at(rCraft, "ortho:show");
+  const dObs = dragOf(rCraft, "obstacle");
+  const tOrthoSel = at(rCraft, "ortho:sel");
+  const dBend = dragOf(rCraft, "bend");
+  const tFlow = at(rCraft, "ortho:flow");
+  const tPanMind = at(rCraft, "pan:mind");
+  const tGrow1 = at(rCraft, "mind:grow1");
+  const tGrow2 = at(rCraft, "mind:grow2");
+  const tSummary = at(rCraft, "mind:summary");
+  const tRel = at(rCraft, "mind:rel");
+  const tLayoutOpen = at(rCraft, "layout:open");
+  const tLayoutPrev = at(rCraft, "layout:preview");
+  const tLayoutKeep = at(rCraft, "layout:keep");
+  const tCollapse = at(rCraft, "mind:collapse");
+  const tFindOpen = at(rCraft, "find:open");
+  const tFindHit = at(rCraft, "find:hit");
+
+  const tAiOpen = at(rAi, "ai:open");
+  const tAiSend = at(rAi, "ai:send");
+  const tAiBound = at(rAi, "ai:boundary");
+  const tAiDec = at(rAi, "ai:decoder");
+  const tAiClose = at(rAi, "ai:close");
+
+  const tExtOpen = at(rPresent, "ext:open");
+  const tTagPick = at(rPresent, "tag:pick");
+  const tTag1 = at(rPresent, "tag:1");
+  const tTag2 = at(rPresent, "tag:2");
+  const tStickDrop = at(rPresent, "stick:drop");
+  const tSketchMenu = at(rPresent, "sketch:menu");
+  const tSketchOn = at(rPresent, "sketch:on");
+  const tSheetSwitch = at(rPresent, "sheet:switch");
+  const tSheetBack = at(rPresent, "sheet:back");
+  const tPresMenu = at(rPresent, "present:menu");
+  const tPresPlay = at(rPresent, "present:play");
+  const tSlide2 = at(rPresent, "slide:2");
+  const tLaser = at(rPresent, "laser:on");
+  const tSlide3 = at(rPresent, "slide:3");
+
+  const tExit = at(rOutro, "exit");
+  const tOverview = at(rOutro, "overview");
+
+  /** 计算任意帧上全屏白板的内容快照 */
+  function boardStateAt(frame: number): { content: BoardContent; obsPos: { x: number; y: number }; detourY: number; boxVariant: ContentBoxVariant; boxScale: number; mindLayout: "mindmap" | "org" } {
+    // 1. 摘录 & 视频 & 资料卡
+    const excerptAppear = ramp(frame, tAreaDrop, tAreaDrop + 16);
+    const excerptGlow = ramp(frame, tAreaDrop + 6, tAreaDrop + 18) * (1 - ramp(frame, tAreaDrop + 40, tAreaDrop + 58));
+    const quoteExcerptAppear = ramp(frame, tHlDrop, tHlDrop + 16);
+    const scaleAppear = ramp(frame, tInsert, tInsert + 18);
+    const softmaxFly = progress(frame, tPickSoftmax, 26, ease.inOut);
+    const rnnFly = progress(frame, tPickRnn, 24, ease.inOut);
+    const softmaxAppear = ramp(frame, tPickSoftmax, tPickSoftmax + 14);
+    const rnnAppear = ramp(frame, tPickRnn, tPickRnn + 14);
+
+    // 三张建议卡排在 DOCS.scale 右侧空处（y: 336..596，完全避开上方视频卡 y: 20..308）；选完第 2 张即平滑收起
+    const ghostRects: BoardRect[] = RELATED.map((_, i) => ({
+      x: DOCS.scale.x + DOCS.scale.width + 56,
+      y: 336 + i * 90,
+      width: 240,
+      height: 80,
+    }));
+    const ghostFadeOut = 1 - ramp(frame, tPickRnn + 4, tPickRnn + 16);
+    const ghostOpen = frame >= tRelated && frame < tPickRnn + 18 && ghostFadeOut > 0.01;
+    const ghostItems: GhostItem[] = RELATED.map((item, i) => {
+      const picked = (i === 0 && frame >= tPickSoftmax) || (i === 1 && frame >= tPickRnn);
+      const appear = picked ? 0 : ramp(frame, tRelated + i * 7, tRelated + i * 7 + 14) * ghostFadeOut;
       return {
-        ...GHOST_RECTS[i],
-        kind: r.doc.kind === "article" ? "文章" : r.doc.kind === "diary" ? "日记" : "卡片",
-        reason: r.reason,
-        title: r.doc.heading ?? r.doc.title ?? "",
-        summary: r.doc.body[0],
-        appear: picked ? 0 : window01(frame, s("related") + 4 + i * 6, ghostsOff, 22, 10),
-        hover: (i === 1 && frame >= pickSingle - 20 && frame < pickSingle + 2) || (i === 2 && frame >= pickReading - 20 && frame < pickReading + 2),
+        ...ghostRects[i],
+        kind: item.doc.kind === "article" ? "文章" : "卡片",
+        reason: item.reason,
+        title: item.doc.heading ?? item.doc.title ?? "",
+        summary: item.doc.body[0],
+        appear,
       };
     });
 
-    const link = (id: string, from: BoardRect, to: BoardRect, start: number, dashed = false): LinkItem => {
-      const [a1, b1] = edgePoint(from, to);
-      return { id, from: a1, to: b1, t: start >= NEVER ? 0 : progress(frame, start, 30, ease.inOut), dashed };
-    };
-    const singleNow = docs[3].doc;
-    const readingNow = docs[4].doc;
-    const links: LinkItem[] = [
-      link("link-single", DOCS.residue, singleNow, pickSingle + 36),
-      link("link-reading", DOCS.residue, readingNow, pickReading + 36),
-      link("link-excerpt", PDF_RECT, EXCERPT_RECT, excerptLand + 6, true),
-      { id: "link-user", from: USER_LINK.from, to: USER_LINK.to, fromDir: [0, 1], toDir: [1, 0], t: dragT(frame, userLink) },
-    ];
+    // 点中建议后卡片从对应虚框平滑飞向落点（softmax 飞去左侧空位不挡其余建议，rnn 原地展开在右侧）
+    const softmaxDoc =
+      frame >= tPickSoftmax && softmaxFly < 1 ? { ...DOCS.softmax, x: mix(ghostRects[0].x, DOCS.softmax.x, softmaxFly), y: mix(ghostRects[0].y, DOCS.softmax.y, softmaxFly) } : DOCS.softmax;
+    const rnnDoc = frame >= tPickRnn && rnnFly < 1 ? { ...DOCS.rnn, x: mix(ghostRects[1].x, DOCS.rnn.x, rnnFly), y: mix(ghostRects[1].y, DOCS.rnn.y, rnnFly) } : DOCS.rnn;
 
-    const frameRect = (base: BoardRect, drag: { from: number; to: number }) => {
-      const t = dragT(frame, drag);
-      return { x: base.x, y: base.y, width: Math.max(8, base.width * t), height: Math.max(8, base.height * t) };
-    };
-    const frameName = (id: "why" | "how") => {
-      const title = o(`title:${id}`);
-      if (frame < title) return "Frame";
-      const typed = typedText(O, `frame:${id}`, frame);
-      return typed;
-    };
-    const frames: BoardContent["frames"] = (["why", "how"] as const).map(id => {
-      const drag = id === "why" ? whyDrag : howDrag;
-      const title = o(`title:${id}`);
-      const done = id === "why" ? o("frame:tool2") : bar(23) - 8;
-      return {
-        id: FRAMES[id].id,
-        rect: frame < drag.to ? frameRect(FRAMES[id], drag) : rectOf(FRAMES[id]),
-        name: frameName(id),
-        t: frame >= drag.from ? 1 : 0,
-        caret: frame >= title && frame < done,
-        selected: (id === "why" && frame >= p("sel:why") && frame < p("sel:how")) || (id === "how" && frame >= p("sel:how") && frame < marquee.from),
-      };
-    });
+    const links: LinkItem[] = [];
+    if (frame >= tPickSoftmax + 10) {
+      links.push({
+        id: "rel-softmax",
+        from: [DOCS.scale.x, DOCS.scale.y + DOCS.scale.height / 2],
+        to: [DOCS.softmax.x + DOCS.softmax.width, DOCS.softmax.y + DOCS.softmax.height / 2],
+        fromDir: [-1, 0],
+        toDir: [-1, 0],
+        t: ramp(frame, tPickSoftmax + 10, tPickSoftmax + 26),
+      });
+    }
+    if (frame >= tPickRnn + 8) {
+      links.push({
+        id: "rel-rnn",
+        from: [DOCS.scale.x + DOCS.scale.width, DOCS.scale.y + DOCS.scale.height / 2],
+        to: [DOCS.rnn.x, DOCS.rnn.y + DOCS.scale.height / 2],
+        fromDir: [1, 0],
+        toDir: [1, 0],
+        t: ramp(frame, tPickRnn + 8, tPickRnn + 24),
+      });
+    }
 
-    // 导图
-    const { nodes, org } = mindNodesAt(frame);
-    const reveal: Record<string, number> = {};
-    const text: Record<string, string> = {};
-    for (const node of nodes) {
-      const from = nodeAt(node.id);
-      reveal[node.id] = from >= NEVER ? 0 : progress(frame, from, 14, ease.out);
-      text[node.id] = typeOn(node.text, frame, from, node.id === "root" ? 5 : 3);
+    // 2. 富文本内容框
+    let boxVariant: ContentBoxVariant = "plain";
+    if (frame >= tStyleBand2) boxVariant = "band";
+    else if (frame >= tStyleNone) boxVariant = "none";
+    else if (frame >= tStyleTinted) boxVariant = "tinted";
+    else if (frame >= tStyleBand) boxVariant = "band";
+
+    const fontUp = progress(frame, tFont135, 12, ease.out);
+    const fontDown = progress(frame, tFont100, 12, ease.out);
+    const boxScale = 1 + 0.35 * fontUp * (1 - fontDown);
+    const boxHeight = Math.round(CONTENT_BOX.height + (boxScale - 1) * 190);
+    const titleTyped = frame < tBoxCreate ? "" : frame >= rCraft.start ? CONTENT_BOX.heading : typedText(rContent, "cbox-title", frame);
+    const contentBox: ContentBoxItem | undefined =
+      frame >= tBoxCreate
+        ? {
+            id: CONTENT_BOX.id,
+            x: CONTENT_BOX.x,
+            y: CONTENT_BOX.y,
+            width: CONTENT_BOX.width,
+            height: boxHeight,
+            appear: ramp(frame, tBoxCreate, tBoxCreate + 16),
+            variant: boxVariant,
+            tone: 2,
+            fontScale: boxScale,
+            selected: frame >= tTable + 24 && frame < tAsCard + 10,
+            empty: titleTyped.length === 0 && frame < tFormula,
+            headingText: titleTyped,
+            caret: frame >= tBoxCreate && frame < tCslash1,
+            formulaT: ramp(frame, tFormula, tFormula + 22),
+            tableT: ramp(frame, tTable, tTable + 24),
+          }
+        : undefined;
+
+    // 3. 架构节点 + 障碍卡 + 正交避障 + 流动动画
+    const obsT = dragT(frame, dObs);
+    const obsX = mix(OBSTACLE_CARD.from.x, OBSTACLE_CARD.to.x, obsT);
+    const obsY = mix(OBSTACLE_CARD.from.y, OBSTACLE_CARD.to.y, obsT);
+    const avoided = obsT >= 0.48;
+    const bendT = dragT(frame, dBend);
+    const bendOffset = mix(0, 26, bendT);
+    const detourY = obsY + OBSTACLE_CARD.height + 18 + bendOffset;
+    const skipPts = buildSkipOrthoPoints(obsX, obsY, avoided, bendOffset);
+
+    const encNodes: ArchNodeItem[] = [];
+    if (frame >= rCraft.start - 40) {
+      encNodes.push({ ...ENCODER_NODES[0], appear: 1 });
+      encNodes.push({ ...ENCODER_NODES[1], appear: 1 });
+      if (frame >= tDup2) encNodes.push({ ...ENCODER_NODES[2], appear: ramp(frame, tDup2, tDup2 + 16) });
+      if (frame >= tDup3) {
+        encNodes.push({
+          ...ENCODER_NODES[3],
+          tag: frame >= tStylePaste ? 2 : 3,
+          appear: ramp(frame, tDup3, tDup3 + 16),
+          selected: frame >= tSelEnc3 && frame < tOrthoShow,
+          styleFlash: ramp(frame, tStylePaste, tStylePaste + 10) * (1 - ramp(frame, tStylePaste + 14, tStylePaste + 36)),
+        });
+      }
+      if (frame >= tOrthoShow) {
+        encNodes.push({
+          id: OBSTACLE_CARD.id,
+          label: OBSTACLE_CARD.label,
+          tag: OBSTACLE_CARD.tag,
+          x: obsX,
+          y: obsY,
+          width: OBSTACLE_CARD.width,
+          height: OBSTACLE_CARD.height,
+          appear: ramp(frame, tOrthoShow, tOrthoShow + 16),
+          dashed: true,
+          selected: obsT > 0.01 && obsT < 0.99,
+        });
+      }
     }
-    const order = [{ id: "root", at: rootAt }, ...keyNodes.map(kn => ({ id: kn.node, at: kn.at }))];
-    const newest = order.findLast(n => frame >= n.at);
-    let selected: string[] = [];
-    let caret: string | undefined;
-    if (newest && frame < m("pick:0")) {
-      selected = [newest.id];
-      const typing = frame < newest.at + [...(nodes.find(n => n.id === newest.id)?.text ?? "")].length * 3 + 10;
-      caret = typing ? newest.id : undefined;
+    if (frame >= tAiDec) {
+      DECODER_NODES.forEach((n, i) => {
+        const a = ramp(frame, tAiDec + i * 14, tAiDec + i * 14 + 18);
+        if (a > 0) encNodes.push({ ...n, appear: a });
+      });
     }
-    if (frame >= m("pick:0") && frame < summaryAt) selected = PRACTICE.filter((_, i) => frame >= m(`pick:${i}`));
-    if (frame >= m("select:root") && frame < keepAt + 20) selected = ["root"];
-    const summaryText = typeOn(SUMMARY.text, frame, summaryAt + 6, 4);
-    const mind: BoardContent["mind"] =
-      rootAt >= NEVER
-        ? undefined
-        : {
-            nodes,
-            layout: org > 0.5 ? "org" : "mindmap",
-            reveal,
-            text,
-            selected,
-            caret,
+
+    const flowing = frame >= tFlow;
+    const orthoArrows: OrthoArrowItem[] = [];
+    if (frame >= tOrthoShow) {
+      const aT = ramp(frame, tOrthoShow, tOrthoShow + 22);
+      ENCODER_NODES.slice(0, -1).forEach((n, i) => {
+        orthoArrows.push({
+          id: `enc-arr-${i}`,
+          points: [
+            [n.x + n.width, n.y + n.height / 2],
+            [ENCODER_NODES[i + 1].x, n.y + n.height / 2],
+          ],
+          t: aT,
+          flowing,
+        });
+      });
+      orthoArrows.push({
+        id: "ortho-skip",
+        points: skipPts,
+        t: aT,
+        color: "var(--tau-accent)",
+        selected: frame >= tOrthoSel && frame < tPanMind,
+        activeHandle: bendT > 0.01 && bendT < 0.99 ? 3 : undefined,
+        flowing,
+      });
+    }
+    if (frame >= tAiDec) {
+      const dT = ramp(frame, tAiDec + 12, tAiDec + 34);
+      orthoArrows.push({
+        id: "enc-to-dec",
+        points: [
+          [ENCODER_NODES[3].x + ENCODER_NODES[3].width, ENCODER_NODES[3].y + ENCODER_NODES[3].height / 2],
+          [DECODER_NODES[0].x, DECODER_NODES[0].y + DECODER_NODES[0].height / 2],
+        ],
+        t: dT,
+        color: "var(--tau-tag-3)",
+        flowing: true,
+      });
+      DECODER_NODES.slice(0, -1).forEach((n, i) => {
+        orthoArrows.push({
+          id: `dec-arr-${i}`,
+          points: [
+            [n.x + n.width, n.y + n.height / 2],
+            [DECODER_NODES[i + 1].x, n.y + n.height / 2],
+          ],
+          t: ramp(frame, tAiDec + 20 + i * 14, tAiDec + 38 + i * 14),
+          color: "var(--tau-tag-3)",
+          flowing: true,
+        });
+      });
+    }
+
+    // 等距测距参考线（⌘D 复制出第 3/4 个节点时闪现）
+    const gapT = window01(frame, tDup2, tSelEnc3 - 10, 10, 14);
+    const gapGuides =
+      gapT > 0
+        ? [
+            {
+              axis: "x" as const,
+              y: ENCODER_NODES[0].y - 18,
+              spans: [
+                { x1: ENCODER_NODES[0].x + ENCODER_NODES[0].width, x2: ENCODER_NODES[1].x, dist: 48 },
+                { x1: ENCODER_NODES[1].x + ENCODER_NODES[1].width, x2: ENCODER_NODES[2].x, dist: 48 },
+                ...(frame >= tDup3 ? [{ x1: ENCODER_NODES[2].x + ENCODER_NODES[2].width, x2: ENCODER_NODES[3].x, dist: 48 }] : []),
+              ],
+              t: gapT,
+            },
+          ]
+        : [];
+
+    // 4. 思维导图
+    const mindLayout: "mindmap" | "org" = frame >= tLayoutPrev && frame < tLayoutKeep ? "org" : "mindmap";
+    const mindNodes = MIND_LAYOUTS[mindLayout];
+    const mindReveal: Record<string, number> = {};
+    if (frame >= tPanMind - 10) {
+      mindReveal.root = ramp(frame, tPanMind, tPanMind + 16);
+      ["b0", "b1", "b2"].forEach((id, i) => {
+        mindReveal[id] = ramp(frame, tGrow1 + i * 5, tGrow1 + i * 5 + 16);
+      });
+      ["b0-0", "b0-1", "b1-0", "b1-1", "b1-2", "b2-0", "b2-1", "b2-2"].forEach((id, i) => {
+        mindReveal[id] = ramp(frame, tGrow2 + i * 3, tGrow2 + i * 3 + 16);
+      });
+    }
+    const isCollapsed = frame >= tCollapse && frame < tFindHit;
+    const posNode = mindNode(MIND_RELATION.fromId);
+    const maskNode = mindNode(MIND_RELATION.toId);
+    const mind =
+      frame >= tPanMind - 10
+        ? {
+            nodes: mindNodes,
+            layout: mindLayout,
+            reveal: mindReveal,
+            text: {},
+            selected: frame >= tRel + 10 && frame < tCollapse ? ["root"] : [],
+            collapsed: isCollapsed ? ["b2"] : [],
+            summary: mindLayout === "mindmap" && frame >= tSummary ? { brace: SUMMARY.brace, node: SUMMARY.node, text: SUMMARY.text, t: ramp(frame, tSummary, tSummary + 22) } : undefined,
+            boundary: mindLayout === "mindmap" && frame >= tAiBound ? { rect: BOUNDARY, title: BOUNDARY.title, t: ramp(frame, tAiBound, tAiBound + 22) } : undefined,
+            relation:
+              mindLayout === "mindmap" && frame >= tRel
+                ? {
+                    from: [posNode.x + posNode.width / 2, posNode.y - 4] as Vec,
+                    to: [maskNode.x + maskNode.width / 2, maskNode.y - 4] as Vec,
+                    label: MIND_RELATION.label,
+                    t: ramp(frame, tRel, tRel + 22),
+                  }
+                : undefined,
+            findMatch: frame >= tFindHit && frame < rAi.start ? { nodeId: FIND_TARGET_NODE, query: FIND_QUERY, t: ramp(frame, tFindHit, tFindHit + 16) } : undefined,
             palette: PALETTE,
-            summary:
-              summaryAt >= NEVER
-                ? undefined
-                : {
-                    brace: SUMMARY.brace,
-                    node: SUMMARY.node,
-                    text: summaryText || " ",
-                    t: progress(frame, summaryAt, 14, ease.out) * (1 - org),
-                    caret: frame >= summaryAt && frame < m("select:root"),
-                  },
-            boundary: boundaryAt >= NEVER ? undefined : { rect: rectOf(BOUNDARY), title: BOUNDARY.title, t: progress(frame, boundaryAt, 20, ease.out) },
-          };
+          }
+        : undefined;
 
-    const flow: BoardContent["flow"] = {
-      shapes: FLOW,
-      reveal: FLOW.map((_, i) => (flowAt >= NEVER ? 0 : progress(frame, flowShapeAt(i), 18, ease.out))),
-      arrows: [0, 1].map(i => (flowAt >= NEVER ? 0 : progress(frame, flowArrowAt(i), 14, ease.out))),
+    // 5. AI 助手绿色协作标记
+    const agentBoundT = window01(frame, tAiSend + 20, tAiDec - 6, 12, 10);
+    const agentDecT = window01(frame, tAiDec - 6, tAiClose - 8, 12, 12);
+    const decoderBox: BoardRect = {
+      x: DECODER_NODES[0].x - 14,
+      y: DECODER_NODES[0].y - 16,
+      width: DECODER_NODES[2].x + DECODER_NODES[2].width - DECODER_NODES[0].x + 28,
+      height: DECODER_NODES[0].height + 32,
     };
+    const agent = agentDecT > 0 ? { rect: decoderBox, t: agentDecT } : agentBoundT > 0 ? { rect: BOUNDARY, t: agentBoundT } : undefined;
 
-    // 助手正在改的地方
-    let agent: BoardContent["agent"];
-    if (frame >= toolAt(1) && frame < boundaryAt + 50) agent = { rect: bbox([rectOf(BOUNDARY)], 6), t: window01(frame, toolAt(1), boundaryAt + 36, 10, 14) };
-    else if (frame >= toolAt(2) && frame < flowArrowAt(1) + 50) agent = { rect: FLOW_BOX, t: window01(frame, toolAt(2), flowArrowAt(1) + 36, 10, 14) };
+    // 6. 标签贴纸 + 火柴人
+    const tags: TagItem[] = [];
+    if (frame >= tTag1) tags.push({ ...TAG_STICKERS[0], appear: ramp(frame, tTag1, tTag1 + 16) });
+    if (frame >= tTag2) tags.push({ ...TAG_STICKERS[1], appear: ramp(frame, tTag2, tTag2 + 16) });
+    const stick = frame >= tStickDrop ? { x: STICK.x, y: STICK.y, pose: STICK.pose, appear: ramp(frame, tStickDrop, tStickDrop + 18) } : undefined;
 
-    const stickNow = stickAt(frame);
-    const stick: BoardContent["stick"] =
-      placeAt >= NEVER
-        ? undefined
-        : { x: stickNow.rect.x, y: stickNow.rect.y, pose: stickNow.pose, appear: progress(frame, placeAt + 2, 16, ease.out), selected: frame >= placeAt + 2 && frame < k("sketch:menu") };
-
-    // 演示编辑里框选流程
-    let marqueeBox: BoardContent["marquee"];
-    if (frame >= marquee.from && frame < marquee.to + 8) {
-      const t = dragT(frame, marquee);
-      const [[x1, y1], [x2, y2]] = MARQUEE;
-      marqueeBox = { rect: { x: x1, y: y1, width: (x2 - x1) * t, height: (y2 - y1) * t }, t: 1 };
-    }
+    // 7. 两大画框（进展示/成品阶段常驻，结构一目了然）
+    const frames = [
+      ...(frame >= rContent.start ? [{ id: FRAMES.research.id, rect: FRAMES.research, name: FRAMES.research.name, t: ramp(frame, rContent.start, rContent.start + 24) }] : []),
+      ...(frame >= rCraft.start ? [{ id: FRAMES.arch.id, rect: FRAMES.arch, name: FRAMES.arch.name, t: ramp(frame, rCraft.start, rCraft.start + 24) }] : []),
+    ];
 
     const content: BoardContent = {
-      docs,
-      pdf: { ...PDF, appear: pdfAt >= NEVER ? 0 : progress(frame, pdfAt, 12, ease.out), selected: frame >= readerOpen && frame < readerClose + 10 },
-      excerpt: { ...EXCERPT_RECT, quote: EXCERPT.quote, source: `${PDF.title} · 第 ${PDF.page} 页`, appear: frame >= excerptFly ? 1 : 0, glow: excerptGlow(frame) },
-      ghosts: { from: [DOCS.residue.x + DOCS.residue.width + 6, DOCS.residue.y + DOCS.residue.height / 2], items: ghostItems },
-      links,
       frames,
+      excerpt:
+        excerptAppear > 0
+          ? {
+              x: EXCERPT.x,
+              y: EXCERPT.y,
+              width: EXCERPT.width,
+              height: EXCERPT.height,
+              quote: EXCERPT.quote,
+              source: EXCERPT.source,
+              imageKind: "attention-diagram",
+              barClass: "bg-tag-2",
+              appear: excerptAppear,
+              glow: excerptGlow,
+            }
+          : undefined,
+      extraExcerpts:
+        quoteExcerptAppear > 0
+          ? [
+              {
+                x: EXCERPT_QUOTE.x,
+                y: EXCERPT_QUOTE.y,
+                width: EXCERPT_QUOTE.width,
+                height: EXCERPT_QUOTE.height,
+                quote: EXCERPT_QUOTE.quote,
+                source: EXCERPT_QUOTE.source,
+                barClass: "bg-tag-4",
+                appear: quoteExcerptAppear,
+              },
+            ]
+          : undefined,
+      video:
+        frame >= tDockOpen
+          ? {
+              x: VIDEO_CARD.x,
+              y: VIDEO_CARD.y,
+              width: VIDEO_CARD.width,
+              height: VIDEO_CARD.height,
+              title: VIDEO_CARD.title,
+              time: VIDEO_CARD.time,
+              duration: VIDEO_CARD.duration,
+              progress: VIDEO_CARD.progress,
+              appear: 1,
+              playing: true,
+              noteBtnHover: frame >= tVmenu - 24 && frame < tVdrawer,
+            }
+          : undefined,
+      docs: [
+        ...(scaleAppear > 0 ? [{ doc: DOCS.scale, appear: scaleAppear, selected: frame >= tSelScale && frame < tPickRnn + 18, anchors: frame >= tSelScale && frame < tRelated }] : []),
+        ...(softmaxAppear > 0 ? [{ doc: softmaxDoc, appear: softmaxAppear }] : []),
+        ...(rnnAppear > 0 ? [{ doc: rnnDoc, appear: rnnAppear }] : []),
+      ],
+      contentBox,
+      links,
+      archNodes: encNodes,
+      orthoArrows,
+      gapGuides,
+      ghosts: ghostOpen ? { from: [DOCS.scale.x + DOCS.scale.width, DOCS.scale.y + DOCS.scale.height / 2], items: ghostItems } : undefined,
       mind,
-      flow,
+      tags,
       stick,
       agent,
-      marquee: marqueeBox,
-      selectBox: frame >= marquee.to + 8 && frame < saveAt ? bbox([FLOW_BOX, { ...STICK.end, ...STICK_END_SIZE }], 8) : undefined,
     };
-
-    const rootNode = nodes[0];
-    const hits: BoardHit[] = [
-      { name: "spot:insert", rect: spotAt(20, 20) },
-      { name: "select-to:shelf", rect: PDF_RECT },
-      { name: "doc:residue", rect: rectOf(DOCS.residue) },
-      { name: "ghost:single", rect: GHOST_RECTS[1] },
-      { name: "ghost:reading", rect: GHOST_RECTS[2] },
-      { name: "pdf", rect: PDF_RECT },
-      { name: "select-from:link:notify", rect: spotAt(...USER_LINK.from, 12) },
-      { name: "select-to:link:notify", rect: spotAt(...USER_LINK.to, 12) },
-      { name: "select-from:frame:why", rect: spotAt(FRAMES.why.x, FRAMES.why.y, 12) },
-      { name: "select-to:frame:why", rect: spotAt(FRAMES.why.x + FRAMES.why.width, FRAMES.why.y + FRAMES.why.height, 12) },
-      { name: "select-from:frame:how", rect: spotAt(FRAMES.how.x, FRAMES.how.y, 12) },
-      { name: "select-to:frame:how", rect: spotAt(FRAMES.how.x + FRAMES.how.width, FRAMES.how.y + FRAMES.how.height, 12) },
-      { name: "frame-title:why", rect: { x: FRAMES.why.x, y: FRAMES.why.y - 50, width: 84, height: 40 } },
-      { name: "frame-title:how", rect: { x: FRAMES.how.x, y: FRAMES.how.y - 50, width: 70, height: 40 } },
-      { name: "spot:root", rect: nodeRect(MIND_LAYOUTS.mindmap[0]) },
-      { name: "node:root", rect: nodeRect(rootNode) },
-      ...PRACTICE.map(id => ({ name: `node:${id}`, rect: nodeRect(mindNode(id)) })),
-      { name: "spot:stick", rect: { ...STICK.home, ...stickSize("overtime") } },
-      { name: "select-from:stick-move", rect: spotAt(...center({ ...STICK.home, ...stickSize("idea") }), 20) },
-      { name: "select-to:stick-move", rect: spotAt(STICK.end.x + STICK_END_SIZE.width / 2, STICK.home.y + stickSize("overtime").height / 2, 20) },
-      { name: "select-from:marquee", rect: spotAt(...MARQUEE[0], 12) },
-      { name: "select-to:marquee", rect: spotAt(...MARQUEE[1], 12) },
-    ];
-    return { content, hits };
-  }
-  /** 演示放映：每一帧用 500ms 的缓出适配到视口，四周留 50 */
-  function slideView(frame: number): { view: BoardView; index: number } {
-    const fit = (r: BoardRect): BoardView => ({ x: r.x + r.width / 2, y: r.y + r.height / 2, zoom: Math.min((FEATURE_WINDOW.width - 100) / r.width, (FEATURE_WINDOW.height - 100) / r.height) });
-    const index = Math.max(
-      0,
-      nextAt.findLastIndex(t => frame >= t)
-    );
-    const target = fit(SLIDES[index]);
-    if (index === 0) return { view: target, index };
-    const t = progress(frame, nextAt[index], 30, (u: number) => 1 - (1 - u) ** 3);
-    return { view: mixView(fit(SLIDES[index - 1]), target, t), index };
+    return { content, obsPos: { x: obsX, y: obsY }, detourY, boxVariant, boxScale, mindLayout };
   }
 
-  /** 激光笔：第 2 帧在摘录下面划一道波浪，第 3 帧圈「关掉通知」；轨迹保留最近 54 帧（900ms） */
-  function laserPoints(frame: number): Vec[] {
-    if (frame < laserAt + 8) return [];
-    const pos = (f: number): Vec | null => {
-      if (f < laserAt + 8) return null;
-      if (f < nextAt[2]) {
-        const u = Math.min(1, (f - laserAt - 8) / 40);
-        return [EXCERPT_RECT.x + 20 + u * (EXCERPT_RECT.width - 40), EXCERPT_RECT.y + EXCERPT_RECT.height + 14 + Math.sin(u * Math.PI * 4) * 6];
-      }
-      if (f < nextAt[2] + 26) return null;
-      const u = (f - nextAt[2] - 26) / 50;
-      const [cx, cy] = center(rectOf(FLOW[0]));
-      const angle = -Math.PI / 2 + u * Math.PI * 2.2;
-      return [cx + Math.cos(angle) * 128, cy + Math.sin(angle) * 64];
-    };
-    const points: Vec[] = [];
-    for (let i = 35; i >= 0; i--) {
-      const point = pos(frame - i * 1.5);
-      if (point) points.push(point);
+  /** 通用全屏白板场景渲染器（各正片章共用） */
+  const renderFullBoard = (
+    frame: number,
+    tools: Parameters<Scene>[0],
+    opts: {
+      view: BoardView;
+      tool?: BoardTool;
+      hits?: BoardHit[];
+      overlay?: ReactNode;
+      callouts?: ReactNode;
+      toast?: { msg: string; appear: number };
+      aiOpen?: boolean;
+      sketch?: boolean;
+      activePageId?: string;
     }
-    return points;
-  }
+  ) => {
+    const sketch = opts.sketch ?? frame >= tSketchOn;
+    const aiOpen = opts.aiOpen ?? false;
+    const boardW = aiOpen ? CANVAS.width - DOCK_W : CANVAS.width;
+    const { content } = boardStateAt(frame);
+    const activePage = opts.activePageId ?? (frame >= tSheetSwitch && frame < tSheetBack ? "arch" : "study");
+    const pages: BoardSheetTab[] = WB.pages.map(p => ({ id: p.id, name: p.name, active: p.id === activePage }));
+    const boardContent = activePage === "arch" ? archPageContent() : content;
+    const boardView = activePage === "arch" ? VIEWS.archPage : opts.view;
 
-  const scene: Scene = tools => {
-    const { frame, pressing, hit } = tools;
-    const dock = dockAt(frame);
-    const shelf = shelfAt(frame);
-    const canvasW = CANVAS.width - DOCK_W * dock;
-    const shelfW = SHELF_W * shelf;
-    const view = boardView(frame);
-    const sketch = frame >= sketchAt;
-    const { content, hits } = boardAt(frame);
-    const boardWNow = CANVAS.width - DOCK_W * dock - shelfW;
-    if (content.excerpt && frame >= excerptFly && frame < excerptLand) {
-      // 起点是阅读区里那句划线的中点（窗口坐标 → 板坐标）
-      const a1 = hit("select-from:quote");
-      const b1 = hit("select-to:quote");
-      if (a1 && b1) {
-        const cx = (a1.x + b1.x) / 2 - CANVAS.left - shelfW;
-        const cy = (a1.y + b1.y) / 2 - CANVAS.top;
-        const from = { x: view.x + (cx - boardWNow / 2) / view.zoom, y: view.y + (cy - CANVAS.height / 2) / view.zoom };
-        const t = progress(frame, excerptFly, excerptLand - excerptFly, ease.inOut);
-        const ex = content.excerpt;
-        content.excerpt = { ...ex, x: mix(from.x - ex.width / 2, ex.x, t), y: mix(from.y - ex.height / 2, ex.y, t), scale: mix(0.7, 1, t), lift: Math.sin(t * Math.PI) };
-      }
+    // 演示放映全屏
+    const presenting = frame >= tPresPlay && frame < tExit;
+    const s1 = fitSlide(SLIDES[0]);
+    const s2 = fitSlide(SLIDES[1]);
+    const s3 = fitSlide(SLIDES[2]);
+    let presentView = s1;
+    let slideIndex = 1;
+    if (frame >= tSlide3) {
+      presentView = mixView(s2, s3, progress(frame, tSlide3, 30, ease.out));
+      slideIndex = 3;
+    } else if (frame >= tSlide2) {
+      presentView = mixView(s1, s2, progress(frame, tSlide2, 30, ease.out));
+      slideIndex = 2;
+    } else if (frame >= tPresPlay) {
+      presentView = mixView(opts.view, s1, progress(frame, tPresPlay, 28, ease.out));
     }
-    const boardW = canvasW - shelfW;
-    /** 板坐标 → 纸面坐标（含素材架让出的宽度） */
-    const bc = (bx: number, by: number) => {
-      const c = toCanvas(view, boardW, CANVAS.height, bx, by);
-      return { x: c.x + shelfW, y: c.y };
-    };
-    /** 窗口坐标的 data-hit → 纸面坐标 */
-    const hc = (name: string) => {
-      const h = hit(name);
-      return h ? { x: h.x - CANVAS.left, y: h.y - CANVAS.top, w: h.w, h: h.h } : null;
-    };
-    const pressed = (...names: string[]) => names.find(name => pressing(name));
+    const laserActive = frame >= tLaser && frame < tSlide3;
+    const presentContent: BoardContent = laserActive ? { ...content, laser: { points: laserPoints(ramp(frame, tLaser + 6, tSlide3 - 14)) } } : content;
 
-    // —— 工具栏当前工具
-    let tool: BoardTool = "select";
-    if ((frame >= o("frame:tool1") && frame < whyDrag.to) || (frame >= o("frame:tool2") && frame < howDrag.to)) tool = "frame";
-    else if (frame >= m("mind:tool") && frame < rootAt + 4) tool = "mind";
-    else if (frame >= k("ext:open") && frame < placeAt) tool = "ext";
-
-    const overlays: ReactNode[] = [];
-
-    // 放入文档
-    const insertT = window01(frame, s("slash") + 2, insert + 2, 12, 10);
-    if (insertT > 0) {
-      const spot = bc(20, 20);
-      const picked = INSERT_ROWS.slice(0, 3)
-        .filter((_, i) => frame >= pickAt[i])
-        .map(r => r.id);
-      const active = frame >= keyAt(5) ? 2 : frame >= keyAt(2) ? 1 : 0;
-      const query = typedText(S, "insert", frame);
-      overlays.push(
-        <QuickInsertPanel
-          key="insert"
-          x={spot.x + 10}
-          y={spot.y + 10}
-          t={insertT}
-          query={query}
-          caret={frame < picksEnd}
-          rows={query ? INSERT_ROWS : INSERT_ROWS.slice(0, 4)}
-          active={active}
-          picked={picked}
-        />
-      );
-    }
-
-    // 素材架里拖出来的那一行
-    if (frame >= shelfDrag.from - 4 && frame < shelfDrag.to + 2) {
-      const from = hc("select-from:shelf");
-      const to = hc("select-to:shelf");
-      if (from && to) {
-        const t = dragT(frame, shelfDrag);
-        overlays.push(<DragGhost key="drag" x={mix(from.x, to.x, t)} y={mix(from.y, to.y, t)} title={PDF.title} kind="PDF" />);
-      }
-    }
-
-    // 选中「注意力残留」：属性条里的「相关」
-    const residueBar = window01(frame, s("select:residue") + 4, ghostsOff, 10, 8);
-    if (residueBar > 0) {
-      const top = bc(DOCS.residue.x + DOCS.residue.width / 2, DOCS.residue.y);
-      overlays.push(
-        <FloatingAttrBar
-          key="residue-bar"
-          x={top.x}
-          y={top.y - 12}
-          t={residueBar}
-          buttons={[
-            { key: "related", icon: Sparkles, label: "相关", active: frame >= s("related") },
-            { key: "open", icon: Maximize2 },
-            { key: "more", icon: MoreHorizontal },
-          ]}
-        />
-      );
-    }
-
-    // 在白板上展开 PDF
-    // 摘录卡飞出期间阅读区虽已收起，仍保留（透明）在原处：飞出的起点要量它里面那句划线的位置
-    const readerT = Math.max(window01(frame, readerOpen + 2, readerClose + 2, 16, 14), frame >= excerptFly && frame < excerptLand ? 0.001 : 0);
-    if (readerT > 0) {
-      overlays.push(
-        <PdfReader
-          key="reader"
-          width={Math.min(canvasW - 24, Math.max(640, Math.min(720, canvasW * 0.5)))}
-          t={readerT}
-          title={PDF.title}
-          chapter={PDF.chapter}
-          page={PDF.page}
-          heading={PDF.heading}
-          paragraphs={PDF.paragraphs}
-          paragraph={EXCERPT.paragraph}
-          quote={EXCERPT.quote}
-          sel={dragT(frame, quote)}
-          toolbar={window01(frame, quote.to + 4, toBoard + 6, 10, 8)}
-          added={window01(frame, toBoard, toBoard + 18, 4, 24)}
-          pressed={pressed("to-board", "reader-close")}
-        />
-      );
-    }
-    // 导图中心主题：「布局」，悬停先预览
-    const rootBar = window01(frame, m("select:root") + 4, keepAt + 16, 10, 10);
-    if (rootBar > 0) {
-      const root = MIND_LAYOUTS.mindmap[0];
-      const top = bc(root.x + root.width / 2, root.y);
-      const open = window01(frame, m("layout:open") + 2, keepAt + 4, 12, 10);
-      const under = tools.under();
-      overlays.push(
-        <FloatingAttrBar key="root-bar" x={top.x} y={top.y - 12} t={rootBar} buttons={mindRootButtons(pressed("attr:layout"), open > 0)}>
-          {open > 0 && <LayoutPopover t={open} current="mindmap" hover={under?.startsWith("layout:") ? under.slice(7) : undefined} />}
-        </FloatingAttrBar>
-      );
-    }
-
-    // 扩展工具 → 人物 → 选姿势
-    const extT = window01(frame, k("ext:open") + 2, k("pose:pick") + 4, 12, 10);
-    if (extT > 0) {
-      const btn = hc("tool:ext");
-      const panel = frame >= k("person") + 2;
-      const width = panel ? 340 : 236;
-      if (btn) {
-        const left = Math.min(btn.x - width / 2, canvasW - width - 12);
-        overlays.push(
-          <div key="ext" className="absolute z-[9]" style={{ left, top: btn.y + 24 }}>
-            <ExtensionMenu t={extT} panel={panel} category={frame >= k("tab:work") ? "work" : "basic"} pressed={pressed("ext:person", "pose-tab:work", "pose:overtime")} />
-          </div>
-        );
-      }
-    }
-    const hintT = window01(frame, k("pose:pick") + 6, placeAt, 10, 8);
-    if (hintT > 0) overlays.push(<PlaceHint key="hint" t={hintT} text="点击放置「加班」" />);
-
-    // 选中人物：属性条「姿态」→ 姿势面板
-    const stickBar = window01(frame, placeAt + 6, k("sketch:menu"), 10, 8);
-    if (stickBar > 0 && content.stick) {
-      const stick = stickAt(frame);
-      const dragging = frame >= stickDrag.from && frame < stickDrag.to + 8;
-      const top = bc(stick.rect.x + stick.rect.width / 2, stick.rect.y);
-      const first = window01(frame, k("pose:open1") + 2, stickDrag.from - 4, 12, 8);
-      const second = window01(frame, k("pose:open2") + 2, k("sketch:menu"), 12, 8);
-      const popT = Math.max(first, second);
-      const category: StickCategory = first > 0 ? (frame >= k("tab:mood") ? "mood" : "work") : second > 0 ? (frame >= k("tab:work2") ? "work" : "mood") : (getStickPose(stick.pose)?.cat ?? "basic");
-      overlays.push(
-        <FloatingAttrBar key="stick-bar" x={top.x} y={top.y - 12} t={dragging ? 0 : stickBar} buttons={stickAttrButtons(pressed("attr:pose"))}>
-          {popT > 0 && <PosePopover t={popT} category={category} value={stick.pose} pressed={pressed("pose-tab:mood", "pose-tab:work", "pose:frantic", "pose:idea", "pose:flag")} />}
-        </FloatingAttrBar>
-      );
-    }
-
-    // 画风菜单
-    const sketchMenu = window01(frame, k("sketch:menu") + 2, sketchAt + 8, 10, 10);
-    if (sketchMenu > 0) overlays.push(<SketchMenu key="sketch" t={sketchMenu} hand={frame >= sketchAt} pressed={pressing("sketch:hand")} />);
-
-    // 演示序列：菜单 → 编辑面板
-    const menu1 = window01(frame, p("present:menu") + 2, presentNew + 2, 10, 10);
-    const menu2 = window01(frame, p("present:menu2") + 2, playAt + 2, 10, 10);
-    if (menu1 > 0) overlays.push(<PresentMenu key="pm1" t={menu1} sequences={[]} pressed={pressed("present:new")} />);
-    if (menu2 > 0) overlays.push(<PresentMenu key="pm2" t={menu2} sequences={[{ name: WB.sequence, frames: 3 }]} pressed={pressed("seq:0")} />);
-    const creator = window01(frame, presentNew + 4, saveAt + 4, 14, 12);
-    if (creator > 0) {
-      const counts = [4, 5, 6];
-      const frames = addAt.filter(t => frame >= t).map((t, i) => ({ count: counts[i], appear: ramp(frame, t + 2, t + 14) }));
-      overlays.push(
-        <PresentCreator
-          key="creator"
-          t={creator}
-          name={typedText(P, "seq", frame)}
-          caret={frame >= p("name") && frame < saveAt}
-          frames={frames}
-          active={frames.length - 1}
-          pressed={pressed("add-frame", "seq-save")}
-        />
-      );
-    }
-
-    // —— AI 对话停靠栏
-    const assist =
-      dock > 0 ? (
-        <DockShell open={dock} title="整理读书会白板" model={AI_CHAT.model} draft={frame < send ? typedText(A, "ai", frame) || undefined : undefined}>
-          {frame >= send + 4 && <UserBubble text={ASK_BOARD.prompt} t={ramp(frame, send + 4, send + 18)} />}
+    const aiOpenT = aiOpen ? ramp(frame, tAiOpen, tAiOpen + 18) * (1 - ramp(frame, tAiClose - 4, tAiClose + 12)) : 0;
+    const aiDraft = frame < tAiSend ? tools.text("ai") : undefined;
+    const aiDock = aiOpen ? (
+      <DockShell open={Math.max(0.01, aiOpenT)} title="白板助手" model="Claude Sonnet" draft={aiDraft}>
+        {frame >= tAiSend && <UserBubble text={ASK_BOARD.prompt} t={ramp(frame, tAiSend, tAiSend + 14)} />}
+        {frame >= tAiSend + 14 && (
           <div className="my-1.5 flex w-full flex-col gap-0.5">
-            {ASK_BOARD.tools.map((t, i) => {
-              const from = toolAt(i);
-              if (frame < from) return null;
-              const done = frame >= (i === 1 ? boundaryAt : i === 2 ? flowArrowAt(1) + 14 : from + 40);
-              return <ToolRow key={i} name={t.name} done={done} note={t.note} style={appearStyle(ramp(frame, from, from + 10))} />;
-            })}
+            <ToolRow name={ASK_BOARD.tools[0].name} done={frame >= tAiBound - 8} note={ASK_BOARD.tools[0].note} style={appearStyle(ramp(frame, tAiSend + 14, tAiSend + 26))} />
+            {frame >= tAiBound - 8 && <ToolRow name={ASK_BOARD.tools[1].name} done={frame >= tAiDec - 8} note={ASK_BOARD.tools[1].note} style={appearStyle(ramp(frame, tAiBound - 8, tAiBound + 6))} />}
+            {frame >= tAiDec - 8 && <ToolRow name={ASK_BOARD.tools[2].name} done={frame >= tAiDec + 18} note={ASK_BOARD.tools[2].note} style={appearStyle(ramp(frame, tAiDec - 8, tAiDec + 6))} />}
           </div>
-          {frame >= answerAt && (
-            <div className="text-tau-body-lg text-ink-1 space-y-2 pb-2 leading-[1.7]">
-              {ASK_BOARD.answer.map((line, i) => (
-                <p key={i} style={appearStyle(ramp(frame, answerAt + i * 50, answerAt + i * 50 + 14))}>
-                  <Rich text={line} />
-                </p>
-              ))}
-            </div>
-          )}
-        </DockShell>
-      ) : undefined;
-
-    const canvas = (
-      <div className="absolute inset-0">
-        {shelf > 0 && (
-          <MaterialShelf
-            width={shelfW}
-            rows={SHELF_ROWS}
-            placed={frame >= pdfAt ? ["flow", "notify", "residue", "env"] : frame >= landAt.env ? ["notify", "residue", "env"] : []}
-            dragging={frame >= shelfDrag.from && frame < shelfDrag.to ? "flow" : undefined}
-          />
         )}
-        <div className="absolute top-0 bottom-0" style={{ left: shelfW, width: boardW }}>
-          <PromoBoard view={view} width={boardW} height={CANVAS.height} sketch={sketch} content={content} hits={hits} pdfFace={PDF_FACE} />
-        </div>
-      </div>
-    );
-
-    // —— 演示放映：白板铺满窗口
-    const screen = window01(frame, playAt + 2, exitAt, 16, 14);
-    const slide = slideView(frame);
-    const presentation =
-      screen > 0 ? (
-        <WindowLayer>
-          <div className="absolute inset-0" style={{ opacity: screen }}>
-            <PresentationScreen
-              canvas={
-                <PromoBoard
-                  view={slide.view}
-                  width={FEATURE_WINDOW.width}
-                  height={FEATURE_WINDOW.height}
-                  sketch={sketch}
-                  content={{ ...content, laser: { points: laserPoints(frame) } }}
-                  pdfFace={PDF_FACE}
-                />
-              }
-              index={slide.index + 1}
-              total={SLIDES.length}
-              hint={window01(frame, playAt + 10, playAt + 130, 10, 20)}
-            />
+        {frame >= tAiDec + 20 && (
+          <div className="text-ink-1 mt-2 space-y-1.5 text-[13.5px] leading-relaxed" style={appearStyle(ramp(frame, tAiDec + 20, tAiDec + 42))}>
+            {ASK_BOARD.answer.map((line, i) => (
+              <p key={i}>
+                {line.split(/(\*\*[^*]+\*\*)/g).map((p, j) =>
+                  p.startsWith("**") ? (
+                    <strong key={j} className="font-semibold">
+                      {p.slice(2, -2)}
+                    </strong>
+                  ) : (
+                    p
+                  )
+                )}
+              </p>
+            ))}
           </div>
-        </WindowLayer>
-      ) : null;
+        )}
+      </DockShell>
+    ) : undefined;
 
     return (
-      <>
-        <AppWindow
-          active="whiteboard"
-          crumb={<BoardCrumb title={WB.title} shelfOpen={shelf > 0.5} pressed={pressing("shelf-toggle")} />}
-          size={FEATURE_WINDOW}
-          assist={assist}
-          assistOpen={dock > 0.5}
-          pressedNav={tools.pressedNav}
-        >
+      <div className="relative" style={FEATURE_WINDOW}>
+        <AppWindow active="whiteboard" crumb={<BoardCrumb title={WB.title} shelfOpen={false} />} assist={aiDock} assistOpen={aiOpen} size={FEATURE_WINDOW}>
           <WhiteboardPage
-            canvas={canvas}
-            tool={tool}
+            canvas={<PromoBoard view={boardView} width={boardW} height={CANVAS.height} sketch={sketch} content={boardContent} hits={opts.hits} frame={frame} />}
+            tool={opts.tool ?? "select"}
             sketch={sketch}
-            sketchPressed={pressing("sketch-btn") ? 1 : 0}
-            presentPressed={pressing("present-btn") ? 1 : 0}
-            zoomText={`${Math.round(view.zoom * 100)}%`}
+            sketchPressed={tools.pressing("sketch-btn") ? 1 : 0}
+            presentPressed={tools.pressing("present-btn") ? 1 : 0}
+            zoomText={`${Math.round(boardView.zoom * 100)}%`}
             extensions
-            overlay={overlays}
+            v2Toolbar
+            pages={pages}
+            overlay={opts.overlay}
           />
         </AppWindow>
-        {presentation}
-      </>
+        {presenting && (
+          <WindowLayer>
+            <PresentationScreen
+              canvas={<PromoBoard view={presentView} width={FEATURE_WINDOW.width} height={FEATURE_WINDOW.height} sketch={sketch} content={presentContent} frame={frame} />}
+              index={slideIndex}
+              total={SLIDES.length}
+              hint={ramp(frame, tPresPlay, tPresPlay + 16) * (1 - ramp(frame, tPresPlay + 85, tPresPlay + 115))}
+              laserActive={laserActive}
+            />
+          </WindowLayer>
+        )}
+        {opts.toast && <Toast message={opts.toast.msg} appear={opts.toast.appear} />}
+        {opts.callouts}
+      </div>
     );
   };
 
-  if (snapshot) snapshot.boardAt = frame => boardAt(frame).content;
-  return Object.fromEntries(timeline.chapters.map(c => [c.chapter.id, scene]));
+  return {
+    /** 0. 成品王炸开场：直接展示已完成的手绘风 Transformer 活白板，镜头缓缓拉开 */
+    teaser: ({ frame }) => {
+      const zoom = mix(0.84, 0.58, progress(frame, 18, 220, ease.out));
+      const view: BoardView = {
+        x: mix(940, BOARD_BOUNDS.x + BOARD_BOUNDS.width / 2, progress(frame, 18, 220, ease.out)),
+        y: mix(440, BOARD_BOUNDS.y + BOARD_BOUNDS.height / 2, progress(frame, 18, 220, ease.out)),
+        zoom,
+      };
+      const pages: BoardSheetTab[] = WB.pages.map((p, i) => ({ id: p.id, name: p.name, active: i === 0 }));
+      return (
+        <div className="relative" style={FEATURE_WINDOW}>
+          <AppWindow active="whiteboard" crumb={<BoardCrumb title={WB.title} shelfOpen={false} />} size={FEATURE_WINDOW}>
+            <WhiteboardPage
+              canvas={<PromoBoard view={view} width={CANVAS.width} height={CANVAS.height} sketch content={finishedBoardContent()} frame={frame} />}
+              tool="select"
+              sketch
+              zoomText={`${Math.round(zoom * 100)}%`}
+              extensions
+              v2Toolbar
+              pages={pages}
+            />
+          </AppWindow>
+        </div>
+      );
+    },
+
+    /** 1. 活资料互通：PDF 伴写按住高亮与图表框直接拖进右侧白板 + 原地回跳 → 展开全屏白板 → B 站视频笔记抽屉 → `/` + `R` 长出相关 */
+    sources: tools => {
+      const { frame } = tools;
+      const inPdfSplit = frame < tDockOpen;
+      if (inPdfSplit) {
+        const hlDrag = dragT(frame, dPdfHl);
+        const areaDrag = dragT(frame, dPdfArea);
+        const draggingHl = frame >= dPdfHl.from && frame < dPdfHl.to;
+        const draggingArea = frame >= dPdfArea.from && frame < dPdfArea.to;
+        const grabTarget = draggingHl || tools.under() === "select-from:pdf-hl" ? "hl" : draggingArea || tools.under() === "select-from:pdf-area" ? "area" : undefined;
+        const draggingTarget = draggingHl ? "hl" : draggingArea ? "area" : undefined;
+
+        const hlAppear = ramp(frame, tHlDrop, tHlDrop + 14);
+        const hlGlow = ramp(frame, tHlDrop + 2, tHlDrop + 14) * (1 - ramp(frame, tHlDrop + 30, tHlDrop + 46));
+        const areaAppear = ramp(frame, tAreaDrop, tAreaDrop + 14);
+        const areaGlow = ramp(frame, tAreaDrop + 2, tAreaDrop + 14) * (1 - ramp(frame, tAreaDrop + 34, tAreaDrop + 52));
+        // 先向下滚到第 8 页（6 Results），点页码出处后再平滑滚回第 3 页并原地闪烁
+        const scrollDown = progress(frame, tAreaDrop + 16, 30, ease.inOut);
+        const scrollBack = progress(frame, tJumpPdf, 24, ease.out);
+        const scrollAway = scrollDown * (1 - scrollBack);
+        const jumpFlash = ramp(frame, tJumpPdf + 20, tJumpPdf + 32) * (1 - ramp(frame, tJumpPdf + 72, tJumpPdf + 104));
+
+        const dockContent: BoardContent = {
+          frames: [],
+          docs: [],
+          links: [],
+          excerpt:
+            areaAppear > 0
+              ? {
+                  x: 30,
+                  y: 28,
+                  width: EXCERPT.width,
+                  height: EXCERPT.height,
+                  quote: EXCERPT.quote,
+                  source: EXCERPT.source,
+                  imageKind: "attention-diagram",
+                  barClass: "bg-tag-2",
+                  appear: areaAppear,
+                  glow: areaGlow,
+                  sourceHover: tools.under() === "excerpt-source" || frame >= tJumpPdf,
+                }
+              : undefined,
+          extraExcerpts:
+            hlAppear > 0
+              ? [
+                  {
+                    x: 30,
+                    y: 296,
+                    width: 320,
+                    height: 136,
+                    quote: EXCERPT_QUOTE.quote,
+                    source: EXCERPT_QUOTE.source,
+                    barClass: "bg-tag-4",
+                    appear: hlAppear,
+                    glow: hlGlow,
+                  },
+                ]
+              : undefined,
+        };
+        const dockHits: BoardHit[] = [
+          { name: "select-to:pdf-hl", rect: { x: 178, y: 352, width: 24, height: 24 } },
+          { name: "select-to:pdf-area", rect: { x: 178, y: 136, width: 24, height: 24 } },
+          ...(areaAppear >= 0.9 ? [{ name: "excerpt-source", rect: { x: 40, y: 28 + EXCERPT.height - 30, width: EXCERPT.width - 20, height: 24 } }] : []),
+        ];
+
+        const hlFrom = tools.hit("select-from:pdf-hl");
+        const hlTo = tools.hit("select-to:pdf-hl");
+        const areaFrom = tools.hit("select-from:pdf-area");
+        const areaTo = tools.hit("select-to:pdf-area");
+
+        return (
+          <div className="relative" style={FEATURE_WINDOW}>
+            <AppWindow
+              active="pdfs"
+              collapsed
+              crumb={<span className="text-ink-1 font-medium">PDF / Attention Is All You Need</span>}
+              size={FEATURE_WINDOW}
+              assist={
+                <WhiteboardDockShell width={PDF_DOCK_W} title={WB.title} pageName="论文精读" pressed={tools.pressing("dock-open-page") ? "dock-open-page" : undefined}>
+                  <WhiteboardPage
+                    canvas={<PromoBoard view={VIEWS.pdfDock} width={PDF_DOCK_CANVAS.width} height={PDF_DOCK_CANVAS.height} sketch={false} content={dockContent} hits={dockHits} frame={frame} />}
+                    tool="select"
+                    sketch={false}
+                    zoomText="100%"
+                    v2Toolbar
+                    embedded
+                  />
+                </WhiteboardDockShell>
+              }
+            >
+              <PdfSplitLeftPane grabTarget={grabTarget} draggingTarget={draggingTarget} scrollAway={scrollAway} jumpFlash={jumpFlash} />
+            </AppWindow>
+            {draggingHl && hlFrom && hlTo && (
+              <ExcerptDragGhost x={mix(hlFrom.x, hlTo.x, hlDrag)} y={mix(hlFrom.y, hlTo.y, hlDrag)} quote={EXCERPT_QUOTE.quote} source={EXCERPT_QUOTE.source} barClass="bg-tag-4" />
+            )}
+            {draggingArea && areaFrom && areaTo && (
+              <ExcerptDragGhost x={mix(areaFrom.x, areaTo.x, areaDrag)} y={mix(areaFrom.y, areaTo.y, areaDrag)} quote={EXCERPT.quote} source={EXCERPT.source} barClass="bg-tag-2" isArea />
+            )}
+            <AiryCallout frame={frame} from={dPdfHl.from + 4} to={tAreaDrop + 26} x={1345} y={248} align="center" text={WB_CALLOUT_COPY.pdfDrop} tone="blue" arrow="down" />
+            <AiryCallout frame={frame} from={tJumpPdf + 8} to={tDockOpen - 12} x={992} y={500} align="center" text={WB_CALLOUT_COPY.pdfJump} tone="orange" arrow="left" />
+          </div>
+        );
+      }
+
+      // 全屏白板后半段：B 站视频笔记抽屉 → `/` 放旧卡片 → `R` 长出相关
+      const view = viewAt(frame, VIEWS.sources, [
+        [tVdrawer, 32, { x: 560, y: 310, zoom: 0.92 }],
+        [tVclose, 30, { x: 450, y: 375, zoom: 0.96 }],
+      ]);
+      const vBtnCanvas = toCanvas(view, CANVAS.width, CANVAS.height, VIDEO_CARD.x + VIDEO_CARD.width - 28, VIDEO_CARD.y + 26);
+      const scaleCanvas = toCanvas(view, CANVAS.width, CANVAS.height, DOCS.scale.x + 12, DOCS.scale.y + 12);
+      const hits: BoardHit[] = [
+        { name: "video-note-btn", rect: spotAt(VIDEO_CARD.x + VIDEO_CARD.width - 26, VIDEO_CARD.y + 26, 32, 32) },
+        ...(frame >= tInsert ? [{ name: "doc:scale", rect: DOCS.scale }] : []),
+        ...(frame >= tRelated && frame < tPickRnn + 10
+          ? [
+              { name: "ghost:softmax", rect: { x: DOCS.scale.x + DOCS.scale.width + 56, y: 336, width: 240, height: 80 } },
+              { name: "ghost:rnn", rect: { x: DOCS.scale.x + DOCS.scale.width + 56, y: 426, width: 240, height: 80 } },
+            ]
+          : []),
+      ];
+
+      return renderFullBoard(frame, tools, {
+        view,
+        hits,
+        overlay: (
+          <>
+            <VideoContextMenu
+              x={vBtnCanvas.x - 140}
+              y={vBtnCanvas.y + 18}
+              t={window01(frame, tVmenu, tVdrawer, 10, 8)}
+              pressed={tools.pressing("ctx:open-video-note") ? "ctx:open-video-note" : undefined}
+            />
+            <WhiteboardVideoNoteDrawer t={window01(frame, tVdrawer, tVclose, 16, 14)} pressed={tools.pressing("vdrawer-close") ? "vdrawer-close" : undefined} />
+            <QuickInsertPanel
+              x={scaleCanvas.x}
+              y={Math.min(scaleCanvas.y, 460)}
+              t={window01(frame, tSlash, tInsert, 10, 8)}
+              query={tools.text("insert")}
+              caret={tools.typing("insert")}
+              rows={INSERT_ROWS}
+              active={0}
+              picked={[]}
+            />
+          </>
+        ),
+        callouts: (
+          <>
+            <AiryCallout frame={frame} from={tVdrawer + 14} to={tVclose - 10} x={1265} y={168} align="right" text={WB_CALLOUT_COPY.videoDrawer} tone="purple" arrow="right" />
+            <AiryCallout frame={frame} from={tRelated + 12} to={tPickRnn + 74} x={820} y={762} align="center" text={WB_CALLOUT_COPY.related} tone="green" arrow="up" />
+          </>
+        ),
+      });
+    },
+
+    /** 2. 富文本内容框：建框 → `/` 插入公式与表格 → 4 外观 + 相对字号 → 右键创建为卡片 */
+    contentBox: tools => {
+      const { frame } = tools;
+      const view = VIEWS.contentBox;
+      const { boxVariant, boxScale } = boardStateAt(frame);
+      const boxTop = toCanvas(view, CANVAS.width, CANVAS.height, CONTENT_BOX.x + CONTENT_BOX.width / 2, CONTENT_BOX.y);
+      const slashPos = toCanvas(view, CANVAS.width, CANVAS.height, CONTENT_BOX.x + 120, CONTENT_BOX.y + 72);
+      const ctxPos = toCanvas(view, CANVAS.width, CANVAS.height, CONTENT_BOX.x + CONTENT_BOX.width - 70, CONTENT_BOX.y + 120);
+
+      const slash1T = window01(frame, tCslash1, tFormula, 10, 8);
+      const slash2T = window01(frame, tCslash2, tTable, 10, 8);
+      const stylePopT = window01(frame, tCstyleOpen, tCfontOpen, 10, 8);
+      const fontPopT = window01(frame, tCfontOpen, tCctx, 10, 8);
+      const attrBarT = window01(frame, tTable + 20, tAsCard + 8, 12, 10);
+      const ctxT = window01(frame, tCctx, tAsCard, 10, 8);
+      const toastT = window01(frame, tAsCard, tAsCard + 86, 10, 12);
+
+      const hits: BoardHit[] = [
+        { name: "spot:newbox", rect: spotAt(CONTENT_BOX.x + 80, CONTENT_BOX.y + 44, 40, 40) },
+        { name: "cbox-menu", rect: spotAt(CONTENT_BOX.x + CONTENT_BOX.width - 70, CONTENT_BOX.y + 120, 44, 44) },
+      ];
+
+      return renderFullBoard(frame, tools, {
+        view,
+        tool: frame >= rContent.start && frame < tBoxCreate + 8 ? "contentBox" : "select",
+        hits,
+        toast: toastT > 0 ? { msg: "已创建卡片「核心推导 · 缩放点积注意力」", appear: toastT } : undefined,
+        overlay: (
+          <>
+            <ContentBoxSlashMenu
+              x={slashPos.x}
+              y={slashPos.y}
+              t={Math.max(slash1T, slash2T)}
+              activeId={slash2T > 0 ? "table" : "math"}
+              pressed={tools.pressing("cslash:math") ? "cslash:math" : tools.pressing("cslash:table") ? "cslash:table" : undefined}
+            />
+            <FloatingAttrBar
+              x={boxTop.x}
+              y={boxTop.y - 14}
+              t={attrBarT}
+              buttons={contentAttrButtons(
+                boxScale,
+                stylePopT > 0 ? "style" : fontPopT > 0 ? "font" : undefined,
+                tools.pressing("cattr:style") ? "cattr:style" : tools.pressing("cattr:font") ? "cattr:font" : undefined
+              )}
+            >
+              {stylePopT > 0 && <ContentStylePopover t={stylePopT} variant={boxVariant} tone={2} />}
+              {fontPopT > 0 && <FontScalePopover t={fontPopT} scale={boxScale} />}
+            </FloatingAttrBar>
+            <ContentCreateAsMenu x={ctxPos.x} y={ctxPos.y} t={ctxT} subOpen={frame >= tCctxSub} pressed={tools.pressing("ctx:as-card") ? "ctx:as-card" : undefined} />
+          </>
+        ),
+        callouts: (
+          <>
+            <AiryCallout frame={frame} from={tCslash1 + 8} to={tTable + 58} x={1265} y={646} text={WB_CALLOUT_COPY.contentSlash} tone="blue" arrow="left" />
+            <AiryCallout frame={frame} from={tStyleBand + 4} to={tFont100 + 24} x={1275} y={356} text={WB_CALLOUT_COPY.contentStyle} tone="orange" arrow="left" />
+            <AiryCallout frame={frame} from={tCctxSub + 6} to={tAsCard + 86} x={1360} y={762} align="center" text={WB_CALLOUT_COPY.contentSave} tone="green" arrow="up" />
+          </>
+        ),
+      });
+    },
+
+    /** 3. 丝滑画图与查找：等距复制 + 刷样式 → 正交避障 + 流动动画 → 思维导图 → ⌘F 折叠查找 */
+    craft: tools => {
+      const { frame } = tools;
+      const view = viewAt(frame, VIEWS.arch, [
+        [tPanMind - 8, 44, VIEWS.mind],
+        [tFindHit - 6, 36, VIEWS.findHit],
+      ]);
+      const { obsPos, detourY, mindLayout } = boardStateAt(frame);
+      const handleX = obsPos.x + OBSTACLE_CARD.width / 2;
+      const skipBarAnchor = toCanvas(view, CANVAS.width, CANVAS.height, handleX, detourY - 120);
+      const rootNode = mindNode("root");
+      const rootTop = toCanvas(view, CANVAS.width, CANVAS.height, rootNode.x + rootNode.width / 2, rootNode.y);
+      const layoutPopT = window01(frame, tLayoutOpen, tLayoutKeep + 6, 10, 8);
+      const findBarT = window01(frame, tFindOpen, rAi.start, 10, 8);
+
+      const hits: BoardHit[] = [
+        { name: "arch:enc-3", rect: ENCODER_NODES[3] },
+        { name: "select-from:obstacle", rect: spotAt(OBSTACLE_CARD.from.x + OBSTACLE_CARD.width / 2, OBSTACLE_CARD.from.y + OBSTACLE_CARD.height / 2, 24, 24) },
+        { name: "select-to:obstacle", rect: spotAt(OBSTACLE_CARD.to.x + OBSTACLE_CARD.width / 2, OBSTACLE_CARD.to.y + OBSTACLE_CARD.height / 2, 24, 24) },
+        { name: "ortho-skip", rect: spotAt(OBSTACLE_CARD.to.x + OBSTACLE_CARD.width / 2, OBSTACLE_CARD.to.y + OBSTACLE_CARD.height + 18, 90, 26) },
+        { name: "select-from:bend", rect: spotAt(OBSTACLE_CARD.to.x + OBSTACLE_CARD.width / 2, OBSTACLE_CARD.to.y + OBSTACLE_CARD.height + 18, 28, 18) },
+        { name: "select-to:bend", rect: spotAt(OBSTACLE_CARD.to.x + OBSTACLE_CARD.width / 2, OBSTACLE_CARD.to.y + OBSTACLE_CARD.height + 44, 28, 18) },
+      ];
+
+      return renderFullBoard(frame, tools, {
+        view,
+        hits,
+        overlay: (
+          <>
+            <FloatingAttrBar
+              x={skipBarAnchor.x}
+              y={skipBarAnchor.y}
+              t={window01(frame, tOrthoSel, tPanMind - 12, 10, 10)}
+              buttons={arrowAttrButtons(frame >= tFlow, frame >= dBend.to - 4, tools.pressing("aattr:flow") ? "aattr:flow" : undefined)}
+            />
+            <FloatingAttrBar
+              x={rootTop.x}
+              y={rootTop.y - 14}
+              t={window01(frame, tRel + 12, tCollapse, 10, 8)}
+              buttons={mindRootButtons(tools.pressing("attr:layout") ? "attr:layout" : undefined, layoutPopT > 0)}
+            >
+              {layoutPopT > 0 && <LayoutPopover t={layoutPopT} current={mindLayout} hover={tools.under() === "layout:org" ? "org" : undefined} />}
+            </FloatingAttrBar>
+            <CanvasFindBar t={findBarT} query={tools.text("find")} caret={tools.typing("find")} countText={frame >= tFindHit ? "1 / 1" : ""} />
+          </>
+        ),
+        callouts: (
+          <>
+            <AiryCallout frame={frame} from={tDup2 + 8} to={tDup3 + 66} x={990} y={325} align="center" text={WB_CALLOUT_COPY.dupGap} tone="blue" arrow="down" />
+            <AiryCallout frame={frame} from={tStylePaste + 4} to={tOrthoShow - 8} x={1310} y={325} align="center" text={WB_CALLOUT_COPY.copyStyle} tone="purple" arrow="down" />
+            <AiryCallout frame={frame} from={dObs.to - 6} to={tOrthoSel - 6} x={900} y={715} align="center" text={WB_CALLOUT_COPY.orthoAvoid} tone="orange" arrow="up" />
+            <AiryCallout frame={frame} from={tFlow + 4} to={tPanMind - 12} x={1060} y={725} align="center" text={WB_CALLOUT_COPY.orthoFlow} tone="blue" arrow="up" />
+            <AiryCallout frame={frame} from={tLayoutPrev + 4} to={tCollapse - 6} x={300} y={380} text={WB_CALLOUT_COPY.mindLayout} tone="green" arrow="right" />
+            <AiryCallout frame={frame} from={tFindHit + 8} to={tFindHit + 114} x={1030} y={665} align="center" text={WB_CALLOUT_COPY.canvasFind} tone="purple" arrow="up" />
+          </>
+        ),
+      });
+    },
+
+    /** 4. AI 协同画图 */
+    ai: tools => {
+      const { frame } = tools;
+      const aiOpen = frame >= tAiOpen && frame < tAiClose;
+      const view = viewAt(frame, VIEWS.ai, [[tAiClose, 28, VIEWS.wide]]);
+      return renderFullBoard(frame, tools, {
+        view,
+        aiOpen,
+        callouts: (
+          <>
+            <AiryCallout frame={frame} from={tAiOpen + 20} to={tAiBound - 8} x={1280} y={790} align="right" text={WB_CALLOUT_COPY.aiAsk} tone="blue" arrow="right" />
+            <AiryCallout frame={frame} from={tAiDec + 10} to={tAiClose - 8} x={810} y={790} align="center" text={WB_CALLOUT_COPY.aiDone} tone="green" arrow="up" />
+          </>
+        ),
+      });
+    },
+
+    /** 5. 倾斜标签 + 火柴人 → 一键手绘（2.8 秒停留）→ 多页页签 → 直接放映 + 激光笔 */
+    present: tools => {
+      const { frame } = tools;
+      const view = viewAt(frame, VIEWS.wide, [
+        [tTag1 - 16, 26, { x: 960, y: 560, zoom: 0.72 }],
+        [tSketchMenu - 10, 32, VIEWS.wide],
+      ]);
+      const extMenuT = window01(frame, tExtOpen, tTagPick + 4, 10, 8);
+      const sketchMenuT = window01(frame, tSketchMenu, tSketchOn + 6, 10, 8);
+      const presentMenuT = window01(frame, tPresMenu, tPresPlay + 4, 10, 8);
+
+      const hits: BoardHit[] = [
+        { name: "spot:tag1", rect: spotAt(TAG_STICKERS[0].x + 50, TAG_STICKERS[0].y + 18, 44, 34) },
+        { name: "spot:tag2", rect: spotAt(TAG_STICKERS[1].x + 60, TAG_STICKERS[1].y + 18, 44, 34) },
+      ];
+
+      return renderFullBoard(frame, tools, {
+        view,
+        tool: frame >= tTagPick && frame < tStickDrop ? "ext" : "select",
+        hits,
+        overlay: (
+          <>
+            {extMenuT > 0 && (
+              <div className="absolute top-[56px] left-[860px] z-[20]">
+                <ExtensionMenu
+                  t={extMenuT}
+                  panel={false}
+                  category="mood"
+                  showTag
+                  hover={tools.under() === "ext:tag" ? "ext:tag" : undefined}
+                  pressed={tools.pressing("ext:tag") ? "ext:tag" : undefined}
+                />
+              </div>
+            )}
+            <SketchMenu t={sketchMenuT} hand={frame >= tSketchOn} pressed={tools.pressing("sketch:hand")} />
+            <PresentMenu t={presentMenuT} sequences={[{ name: WB.sequence, frames: SLIDES.length }]} pressed={tools.pressing("seq:0") ? "seq:0" : undefined} />
+          </>
+        ),
+        callouts: (
+          <>
+            <AiryCallout frame={frame} from={tTag1 + 8} to={tSketchMenu - 10} x={1320} y={848} align="center" text={WB_CALLOUT_COPY.tagStick} tone="orange" arrow="up" />
+            <AiryCallout frame={frame} from={tSketchOn + 8} to={tSheetSwitch - 12} x={1220} y={862} align="center" text={WB_CALLOUT_COPY.sketchMode} tone="purple" arrow="none" />
+            <AiryCallout frame={frame} from={tSheetSwitch + 4} to={tPresMenu - 8} x={575} y={842} text={WB_CALLOUT_COPY.multiPage} tone="green" arrow="down-left" />
+            <AiryCallout frame={frame} from={tPresPlay + 26} to={tSlide2 - 8} x={1630} y={118} align="right" text={WB_CALLOUT_COPY.presentStart} tone="blue" arrow="none" />
+            <AiryCallout frame={frame} from={tLaser + 10} to={tSlide3 - 10} x={960} y={118} align="center" text={WB_CALLOUT_COPY.presentLaser} tone="orange" arrow="none" />
+          </>
+        ),
+      });
+    },
+
+    /** 6. 退出放映 → Z 一键全览整张手绘白板 */
+    outro: tools => {
+      const { frame } = tools;
+      const view = viewAt(frame, VIEWS.wide, [[tOverview, 34, VIEWS.overview]]);
+      return renderFullBoard(frame, tools, { view, sketch: true });
+    },
+  };
 }
