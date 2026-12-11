@@ -114,6 +114,37 @@ function SnapshotProbe() {
 }
 
 describe("闪卡数据库隔离", () => {
+  it("撤销结果一次更新主卡与同源卡，不追加可能使成功变失败的读取", async () => {
+    await mount(<MutationProbe />);
+    const main = card("restored");
+    const sibling = {
+      ...card("manual-bury"),
+      id: 2,
+      data: { srs: { learning: null, lapses: 0, buriedUntil: 999 } },
+    };
+    client.setQueryData(api.flashcardKeys.snapshot("a"), {
+      decks: [],
+      cards: [card("old"), { ...card("old"), id: 2 }],
+    });
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === "flashcard:undo-review") return { card: main, siblings: [sibling] };
+      throw new Error("附加读取失败");
+    });
+    const receipt = {
+      cardId: 1,
+      reviewId: 1,
+      previous: main,
+      buriedSiblings: [{ cardId: 2, previousBuriedUntil: null, appliedBuriedUntil: 1 }],
+    };
+    await expect(mutations.undoReview(receipt)).resolves.toEqual({
+      card: main,
+      siblings: [sibling],
+    });
+    expect(client.getQueryData(api.flashcardKeys.snapshot("a"))).toMatchObject({
+      cards: [main, sibling],
+    });
+    expect(invoke.mock.calls.map(call => call[0])).toEqual(["flashcard:undo-review"]);
+  });
   it("加载失败保留错误并记录所属库，重试成功后恢复快照", async () => {
     const failure = new Error("闪卡读取失败");
     const logError = vi.spyOn(console, "error").mockImplementation(() => undefined);

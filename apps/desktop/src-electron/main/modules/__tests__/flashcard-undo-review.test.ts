@@ -120,7 +120,7 @@ describe("闪卡撤销评分", () => {
       "FlashcardTable.undoReview(db, second.undo)"
     );
     expect(reviewCount(card.id)).toBe(1);
-    expect(restored).toMatchObject({
+    expect(restored.card).toMatchObject({
       memoryStability: beforeSecond.memoryStability,
       memoryDifficulty: beforeSecond.memoryDifficulty,
       dueTime: beforeSecond.dueTime,
@@ -128,7 +128,7 @@ describe("闪卡撤销评分", () => {
       reviewCount: beforeSecond.reviewCount,
       status: beforeSecond.status,
     });
-    expect(restored.data.srs).toEqual(beforeSecond.srs);
+    expect(restored.card.data.srs).toEqual(beforeSecond.srs);
     const kept = db
       .prepare(`SELECT rating FROM flashcard_reviews WHERE card_id = ?`)
       .get(card.id) as { rating: string };
@@ -217,6 +217,24 @@ describe("闪卡撤销评分", () => {
     ).toThrow("test failure");
     expect(FlashcardTable.getFlashcard(db, card.id)).toEqual(card);
     expect(reviewCount(card.id)).toBe(0);
+  });
+
+  it("撤销结果读取失败时不消耗凭据，恢复读取后可重试", () => {
+    const card = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "qa",
+      prompt: paragraph("问题") as never,
+      data: { answer: "答案" },
+    });
+    const review = must(
+      FlashcardTable.submitReview(db, { cardId: card.id, deckId, rating: "normal" }),
+      "review"
+    );
+    db.exec("ALTER TABLE flashcard_references RENAME TO unavailable_references");
+    expect(() => FlashcardTable.undoReview(db, review.undo)).toThrow("flashcard_references");
+    expect(reviewCount(card.id)).toBe(1);
+    db.exec("ALTER TABLE unavailable_references RENAME TO flashcard_references");
+    expect(must(FlashcardTable.undoReview(db, review.undo), "retry undo").card.reviewCount).toBe(0);
   });
 
   it("更新卡片正文时不覆盖并发写入的学习步与遗忘状态，重置进度可撤销恢复", () => {
@@ -523,7 +541,7 @@ describe("闪卡撤销评分", () => {
     expect(lapsed.leechAutoSuspended).toBe(true);
     expect(lapsed.status).toBe("suspended");
     const undone = must(FlashcardTable.undoReview(db, lapsed.undo), "undo leech suspend");
-    expect(undone.status).toBe("review");
+    expect(undone.card.status).toBe("review");
   });
 
   it("列表摘要投影剥离重富文本与参考正文，批量水合与单卡详情按需补齐", () => {
@@ -612,7 +630,11 @@ describe("闪卡撤销评分", () => {
     );
     expect(suspendedAfter.data.srs?.buriedUntil ?? null).toBeNull();
 
-    must(FlashcardTable.undoReview(db, outcome.undo), "undo sibling review");
+    const restored = must(FlashcardTable.undoReview(db, outcome.undo), "undo sibling review");
+    expect(restored.card.id).toBe(c1.id);
+    expect(restored.siblings.map(card => [card.id, card.data.srs?.buriedUntil ?? null])).toEqual([
+      [c2.id, null],
+    ]);
     const c2Restored = must(FlashcardTable.getFlashcard(db, c2.id), "c2 after undo");
     expect(c2Restored.data.srs?.buriedUntil ?? null).toBeNull();
   });
@@ -630,8 +652,8 @@ describe("闪卡撤销评分", () => {
     );
     const until = Date.now() + 7 * 86400000;
     FlashcardTable.buryCard(db, { cardId: b.id, buriedUntil: until });
-    FlashcardTable.undoReview(db, review.undo);
-    expect(FlashcardTable.getFlashcard(db, b.id)?.data.srs?.buriedUntil).toBe(until);
+    const restored = must(FlashcardTable.undoReview(db, review.undo), "undo");
+    expect(restored.siblings.find(card => card.id === b.id)?.data.srs?.buriedUntil).toBe(until);
   });
 
   it("逻辑候选的后续子卡写入失败时整批回滚，重试没有残留子卡", () => {
@@ -719,5 +741,7 @@ describe("闪卡撤销评分", () => {
     expect(FlashcardTable.getDiagnosis(db, { deckId }).recentWrongCardIds).toEqual([card.id]);
     FlashcardTable.updateFlashcard(db, { id: card.id, status: "suspended" });
     expect(FlashcardTable.getDiagnosis(db, { deckId }).leeches.map(c => c.id)).toEqual([card.id]);
+    expect(() => FlashcardTable.getDiagnosis(db, { deckId: other.id + 999 })).toThrow("卡组不存在");
+    expect(() => FlashcardTable.getDiagnosis(db, { deckId: 0 })).toThrow("卡组不存在");
   });
 });

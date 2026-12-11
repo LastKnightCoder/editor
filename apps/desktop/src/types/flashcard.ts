@@ -270,6 +270,11 @@ export interface FlashcardUndoReviewPayload {
   };
 }
 
+export interface FlashcardUndoReviewResult {
+  card: Flashcard;
+  siblings: Flashcard[];
+}
+
 export interface FlashcardReviewResult extends Flashcard {
   undo: FlashcardUndoReviewPayload;
   /** 本次评分是否落在短时学习/重学步内（提示前端排入本轮重考） */

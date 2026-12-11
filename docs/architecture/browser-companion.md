@@ -72,6 +72,8 @@
 
 ## 数据
 
+- 伴读闪卡卡组列表返回当前 `connectionId`；`flashcards.create` 必须携带同一连接身份，切库、重连或指定卡组失效时拒绝写入。
+
 - 网页页面键由 `packages/shared/src/browser-companion/url.ts`（`normalizeWebPageUrl` / `inspectWebPageUrl`）提供单一事实源，桌面端与扩展共用：去掉 `#hash`、保守剥离明确的全局追踪参数（如 `utm_*`、`fbclid`、`gclid`、`spm_id_from`、`vd_source`、`chksm` 等）与少量站点级短名追踪参数（微信 `from/scene`、YouTube `si`、B 站 `buvid`、X `s/t`、知乎 `s_r`），保留所有业务与鉴权参数（如微信 `__biz/mid/idx/sn`、B 站 `p`、小红书 `xsec_token`）并按字典序稳定排序，不改写非根路径尾斜杠、`www.` 与协议。扩展本机（`url-norm.v1`）与桌面主库（按已打开库实例做一次幂等合并）自动将存量含追踪参数的旧记录合并到规范化键下，保留全部标注、草稿、自定义标题与谱系。
 - 标注 = `excerpt` 表 `source_type = 'web'` 的摘录，`source_key` 为规范化页面键。页面索引 = `web_page` 表（每页一行：域名、网页标题 `page_title`、用户起的名 `custom_title`）；显示名 = `custom_title` 否则 `page_title`，`annotations.sync` 先记网页标题再以显示名写该页摘录的 `source_title`，改名时同步改写，Tau 里其余读 `source_title` 的地方（搜索、脉络、移动端）直接读到显示名；`note.save` 的来源段同样用显示名。`annotations.sync` 是整页快照语义（`ExcerptTable.syncSource` 按 external_id diff），写后补发 `excerpt:sync-web-page` 写事件，索引与脉络随之刷新。锚点为 `{quote:{exact,prefix,suffix}, position:{start,end}}`，颜色只收编辑器行内色板的五个色相 id（yellow/green/blue/purple/red）。
 - 划线转卡片与同页标注同步按序执行。`annotations.toCard` 在当前资料库内读取已同步的摘录，准备引用、批注与带 `#tau-hl=<id>` 的出处链接。主进程在提交前复核资料库连接、摘录身份与正文，网页登记、建卡与 `excerpt_of` 谱系在同一事务内提交。页面详情返回每条划线的全部存活衍生卡片，标注徽章与动态展示最新一张。打开衍生卡片时校验资料库连接身份。

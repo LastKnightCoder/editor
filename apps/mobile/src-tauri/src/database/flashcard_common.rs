@@ -2,9 +2,33 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::flashcard_types::{
-    Flashcard, FlashcardDeck, FlashcardDeckStats, FlashcardLearningState, FlashcardReference,
-    FlashcardReferenceContent, FlashcardScheduleConfig, FlashcardSrsState,
+    Flashcard, FlashcardDatabaseContext, FlashcardDeck, FlashcardDeckStats, FlashcardLearningState,
+    FlashcardReference, FlashcardReferenceContent, FlashcardScheduleConfig, FlashcardSrsState,
 };
+
+pub(crate) fn open_flashcard_database(
+    app: &tauri::AppHandle,
+    context: Option<&FlashcardDatabaseContext>,
+) -> Result<crate::database::schema::ActiveConnection, String> {
+    let conn = crate::database::schema::open_active_database(app)?;
+    if let Some(context) = context {
+        validate_flashcard_context(&conn, conn.database_name(), context)?;
+    }
+    Ok(conn)
+}
+
+fn validate_flashcard_context(
+    conn: &rusqlite::Connection,
+    database: &str,
+    context: &FlashcardDatabaseContext,
+) -> Result<(), String> {
+    if context.database != database
+        || context.generation != crate::database::schema::database_generation(conn)?
+    {
+        return Err("DATABASE_REPLACED: 闪卡操作所属资料库已变化".into());
+    }
+    Ok(())
+}
 
 pub(crate) const FLASHCARD_SCHEDULE_PREF_KEY: &str = "flashcards.schedule";
 
@@ -601,6 +625,26 @@ pub(crate) fn resolve_deck_schedule(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flashcard_context_rejects_another_database_or_replaced_generation() {
+        let first = Connection::open_in_memory().unwrap();
+        let replaced = Connection::open_in_memory().unwrap();
+        for conn in [&first, &replaced] {
+            crate::database::migrator::ensure_main_schema(conn).unwrap();
+        }
+        let context = FlashcardDatabaseContext {
+            database: "first.db".into(),
+            generation: crate::database::schema::database_generation(&first).unwrap(),
+        };
+        validate_flashcard_context(&first, "first.db", &context).unwrap();
+        assert!(validate_flashcard_context(&first, "other.db", &context)
+            .unwrap_err()
+            .contains("DATABASE_REPLACED"));
+        assert!(validate_flashcard_context(&replaced, "first.db", &context)
+            .unwrap_err()
+            .contains("DATABASE_REPLACED"));
+    }
 
     #[test]
     fn missing_ancestor_does_not_consume_a_level_for_new_children() {

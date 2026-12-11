@@ -5,12 +5,22 @@
 
 import { useSyncExternalStore } from "react";
 import useSettingStore from "@/stores/useSettingStore";
-import { currentCommandScope, type CommandScope } from "./command-context";
+import {
+  currentCommandScope,
+  subscribeDatabaseConnections,
+  type CommandScope,
+} from "./command-context";
+import {
+  assertMaterialActionActive,
+  captureMaterialActionScope,
+  isMaterialActionActive,
+  type MaterialActionScope,
+} from "./material-action-scope";
 import type { FlashcardSourceAnchor } from "@tau/shared/flashcard-source-anchor";
 
 export interface QuickCaptureFlashcardRequest {
   id: number;
-  scope: CommandScope;
+  scope: MaterialActionScope;
   selectedText: string;
   contextText?: string;
   sourceAnchor: FlashcardSourceAnchor;
@@ -21,7 +31,7 @@ export interface QuickCaptureFlashcardRequest {
 
 let current: QuickCaptureFlashcardRequest | null = null;
 let seq = 0;
-let unsubscribeDatabase: (() => void) | undefined;
+let unsubscribeSource: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
 const emit = () => {
@@ -29,30 +39,45 @@ const emit = () => {
 };
 
 export function openQuickCaptureFlashcard(
-  input: Omit<QuickCaptureFlashcardRequest, "id" | "scope">
+  input: Omit<QuickCaptureFlashcardRequest, "id" | "scope">,
+  sourceScope?: CommandScope
 ): void {
   const selectedText = input.selectedText.trim();
   if (!selectedText) return;
-  unsubscribeDatabase?.();
-  const databaseName = useSettingStore.getState().setting.database.active;
+  const scope = captureMaterialActionScope(
+    sourceScope ?? {
+      ...currentCommandScope(),
+      databaseName: useSettingStore.getState().setting.database.active,
+    }
+  );
+  assertMaterialActionActive(scope);
+  unsubscribeSource?.();
   current = {
     ...input,
-    scope: { ...currentCommandScope(), databaseName },
+    scope,
     id: ++seq,
     selectedText,
     contextText: input.contextText?.trim() || selectedText,
   };
-  unsubscribeDatabase = useSettingStore.subscribe(state => {
-    if (state.setting.database.active !== databaseName) closeQuickCaptureFlashcard();
-  });
+  const closeInvalid = () => {
+    if (!isMaterialActionActive(scope)) closeQuickCaptureFlashcard();
+  };
+  const unsubscribeDatabase = useSettingStore.subscribe(closeInvalid);
+  const unsubscribeConnections = subscribeDatabaseConnections(closeInvalid);
+  scope.signal?.addEventListener("abort", closeInvalid, { once: true });
+  unsubscribeSource = () => {
+    unsubscribeDatabase();
+    unsubscribeConnections();
+    scope.signal?.removeEventListener("abort", closeInvalid);
+  };
   emit();
 }
 
 export function closeQuickCaptureFlashcard(): void {
   if (!current) return;
   current = null;
-  unsubscribeDatabase?.();
-  unsubscribeDatabase = undefined;
+  unsubscribeSource?.();
+  unsubscribeSource = undefined;
   emit();
 }
 
@@ -67,11 +92,8 @@ export function useQuickCaptureFlashcardRequest(): QuickCaptureFlashcardRequest 
 }
 
 export function assertQuickCaptureFlashcardRequest(request: QuickCaptureFlashcardRequest): void {
-  request.scope.signal?.throwIfAborted();
-  if (
-    current?.id !== request.id ||
-    useSettingStore.getState().setting.database.active !== request.scope.databaseName
-  ) {
+  assertMaterialActionActive(request.scope);
+  if (current?.id !== request.id) {
     throw new Error("数据库已切换，请重新发起制卡");
   }
 }

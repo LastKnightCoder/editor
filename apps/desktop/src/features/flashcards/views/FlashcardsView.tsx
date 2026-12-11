@@ -355,10 +355,7 @@ export function FlashcardsView() {
       },
       async undoReview(payload: Parameters<typeof mutations.undoReview>[0]) {
         const restored = await mutations.undoReview(payload);
-        const siblings = payload.buriedSiblings?.length
-          ? await mutations.getCardsByIds(payload.buriedSiblings.map(item => item.cardId))
-          : [];
-        syncReviewCards([restored, ...siblings]);
+        syncReviewCards([restored.card, ...restored.siblings]);
         return restored;
       },
       async buryCard(cardId: number, buriedUntil: number | null) {

@@ -11,6 +11,7 @@ import {
   FlashcardReviewPayload,
   FlashcardReviewResult,
   FlashcardUndoReviewPayload,
+  FlashcardUndoReviewResult,
   FlashcardQueueRequest,
   FlashcardReviewStats,
   FlashcardReviewDayStats,
@@ -134,7 +135,7 @@ export function submitFlashcardReview(
 
 export function undoFlashcardReview(
   payload: FlashcardUndoReviewPayload
-): Promise<Flashcard | null> {
+): Promise<FlashcardUndoReviewResult | null> {
   return invoke("flashcard:undo-review", payload);
 }
 

@@ -47,7 +47,7 @@ let host: HTMLDivElement;
 let session: ReturnType<typeof useReviewSession>;
 const mutations = {
   submitReview: vi.fn().mockResolvedValue(receipt),
-  undoReview: vi.fn().mockResolvedValue(first),
+  undoReview: vi.fn().mockResolvedValue({ card: first, siblings: [] }),
   setSuspended: vi.fn().mockResolvedValue(undefined),
 };
 const onExit = vi.fn();

@@ -1,16 +1,24 @@
 import { FLASHCARD_TOOLS } from "../flashcardTools";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
+import { setActiveDatabase } from "../../database-runtime";
 import type { AiToolExecutionContext } from "@tau/ai/contracts";
 import { AiToolRegistry } from "@tau/ai/tools";
 import { AiSkillRegistry } from "@tau/ai/skills";
 
 const reads = vi.hoisted(() => ({
+  generation: vi.fn(),
   search: vi.fn(),
   flashcardListDecks: vi.fn(),
   flashcardCreateCards: vi.fn(),
   flashcardGetCard: vi.fn(),
   flashcardUpdateCard: vi.fn(),
 }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: reads.generation }));
+beforeEach(() => {
+  vi.clearAllMocks();
+  setActiveDatabase("data.db");
+  reads.generation.mockResolvedValue("generation-a");
+});
 vi.mock("../../tauri", () => ({
   searchAllContent: reads.search,
   flashcardListDecks: reads.flashcardListDecks,
@@ -215,8 +223,70 @@ it("管理工具拒绝无挖空题干，恢复暂停时携带匹配令牌", asyn
     context()
   );
   expect(JSON.parse(resumed.content)).toMatchObject({ success: true });
-  expect(reads.flashcardUpdateCard).toHaveBeenCalledWith(9, {
-    status: "review",
-    suspensionToken: "pause-1",
+  expect(reads.flashcardUpdateCard).toHaveBeenCalledWith(
+    9,
+    {
+      status: "review",
+      suspensionToken: "pause-1",
+    },
+    expect.objectContaining({ database: "data.db", generation: "generation-a" })
+  );
+});
+
+it.each(["取消", "切库"])("卡组查询期间%s后不再执行写入", async action => {
+  const manage = FLASHCARD_TOOLS.find(tool => tool.name === "flashcard_manage");
+  if (!manage) throw new Error("manage missing");
+  const controller = new AbortController();
+  let release: (decks: unknown[]) => void = () => undefined;
+  reads.flashcardListDecks.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        release = resolve;
+      })
+  );
+  const run = manage.execute(
+    { action: "create_cards", deckId: 1, cards: [{ type: "qa", prompt: "问题", answer: "答案" }] },
+    { ...context(), signal: controller.signal }
+  );
+  await vi.waitFor(() => expect(reads.flashcardListDecks).toHaveBeenCalledOnce());
+  if (action === "取消") controller.abort();
+  else setActiveDatabase("other.db");
+  release([{ id: 1, name: "原卡组" }]);
+  expect(JSON.parse((await run).content)).toMatchObject({ success: false });
+  expect(reads.flashcardCreateCards).not.toHaveBeenCalled();
+});
+
+it("助手更新纯文本答案与解析后，显示内容不再沿用旧富文本", async () => {
+  const manage = FLASHCARD_TOOLS.find(tool => tool.name === "flashcard_manage");
+  if (!manage) throw new Error("manage missing");
+  const rich = (text: string) => [{ type: "paragraph", children: [{ type: "formatted", text }] }];
+  reads.flashcardGetCard.mockResolvedValue({
+    id: 9,
+    deckId: 1,
+    type: "qa",
+    prompt: rich("问题"),
+    detail: [],
+    difficulty: "standard",
+    tags: [],
+    data: {
+      answer: "旧答案",
+      answerRich: rich("旧答案"),
+      explanation: "旧解析",
+      explanationRich: rich("旧解析"),
+    },
   });
+  reads.flashcardUpdateCard.mockImplementation(async (id, payload) => ({ id, ...payload }));
+  const result = await manage.execute(
+    { action: "update_card", cardId: 9, cardPatch: { answer: "新答案", explanation: "新解析" } },
+    context()
+  );
+  const saved = JSON.parse(result.content).card.data;
+  const visibleText = (key: "answer" | "explanation") =>
+    saved[`${key}Rich`]
+      ?.map((node: { children: { text: string }[] }) =>
+        node.children.map(child => child.text).join("")
+      )
+      .join("\n") ?? saved[key];
+  expect(visibleText("answer")).toBe("新答案");
+  expect(visibleText("explanation")).toBe("新解析");
 });

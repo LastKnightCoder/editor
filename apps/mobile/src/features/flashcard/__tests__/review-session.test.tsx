@@ -23,6 +23,9 @@ const harness = vi.hoisted(() => ({
   reschedule: vi.fn(),
   restoreRescheduled: vi.fn(),
   getCards: vi.fn(),
+  speak: vi.fn(),
+  stopSpeech: vi.fn(),
+  autoFront: false,
   sessionId: undefined as string | undefined,
   backHandler: undefined as (() => boolean) | undefined,
 }));
@@ -101,10 +104,21 @@ vi.mock("../useAnswerJudgement", () => ({
 }));
 vi.mock("../queries", () => ({
   useFlashcardDecks: () => ({ data: [{ id: 1, meta: { schedule: { learnAheadMinutes: 60 } } }] }),
-  useFlashcardSchedule: () => ({ data: DEFAULT_FLASHCARD_SCHEDULE }),
+  useFlashcardSchedule: () => ({
+    data: { ...DEFAULT_FLASHCARD_SCHEDULE, ttsAutoPlayFront: harness.autoFront },
+  }),
   fetchPlannedReviewBatch: harness.batch,
   invalidateFlashcardDeckStats: () => undefined,
   invalidateFlashcardQueries: () => undefined,
+}));
+vi.mock("../useMobileFlashcardTts", () => ({
+  useMobileFlashcardTts: () => ({
+    supported: true,
+    speaking: false,
+    loading: false,
+    speak: harness.speak,
+    stop: harness.stopSpeech,
+  }),
 }));
 vi.mock("../../../services/tauri", () => ({
   flashcardSubmitReview: harness.submit,
@@ -178,6 +192,7 @@ const menu = async (action: string) => {
 beforeEach(async () => {
   vi.clearAllMocks();
   harness.phase = "active";
+  harness.autoFront = false;
   harness.front = undefined;
   harness.back = undefined;
   harness.sessionId = undefined;
@@ -212,7 +227,7 @@ beforeEach(async () => {
           }
         : card(id).data,
   }));
-  harness.undo.mockImplementation(async receipt => card(receipt.cardId));
+  harness.undo.mockImplementation(async receipt => ({ card: card(receipt.cardId), siblings: [] }));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -241,6 +256,29 @@ const repeatFirst = async () => {
 };
 
 describe("移动复习会话边界", () => {
+  it("只开正面自动朗读时，同卡进入下一轮学习仍会再次朗读", async () => {
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    harness.autoFront = true;
+    const only = {
+      ...card(1),
+      prompt: [{ type: "paragraph", children: [{ type: "formatted", text: "问题" }] }],
+    };
+    harness.batch.mockReset().mockResolvedValue([]).mockResolvedValueOnce([only]);
+    harness.submit.mockResolvedValueOnce({
+      ...only,
+      status: "learning",
+      dueTime: Date.now() + 60000,
+      isInSessionStep: true,
+      data: { booleanAnswer: true, srs: { learning: { kind: "new", stepIndex: 1 }, lapses: 0 } },
+      undo: { cardId: 1, reviewId: 1, previous: card(1) },
+    });
+    await act(async () => render());
+    expect(harness.speak).toHaveBeenCalledOnce();
+    await rate();
+    expect(harness.front?.card.id).toBe(1);
+    expect(harness.speak).toHaveBeenCalledTimes(2);
+  });
   it("改期移除当前卡，撤销在当前位置恢复且保留下一张", async () => {
     await menu("ui.reschedule");
     await act(async () => button("ui.save").click());

@@ -76,6 +76,7 @@ export function SelectionToolbar() {
   const [fcMode, setFcMode] = useState<FlashcardQuickMode>("cloze");
   const [fcDecks, setFcDecks] = useState<CompanionFlashcardDeck[]>([]);
   const [fcDecksLoading, setFcDecksLoading] = useState(false);
+  const [fcConnectionId, setFcConnectionId] = useState<string>();
   const [fcDeckId, setFcDeckId] = useState<number | undefined>(() =>
     typeof controller.getLastFlashcardDeckId === "function"
       ? (controller.getLastFlashcardDeckId() ?? undefined)
@@ -100,13 +101,13 @@ export function SelectionToolbar() {
     if (!flashcardMenu) return;
     let cancelled = false;
     setFcDecksLoading(true);
-    const loadDecks =
-      typeof controller.listFlashcardDecks === "function"
-        ? controller.listFlashcardDecks()
-        : Promise.resolve([]);
+    setFcConnectionId(undefined);
+    const loadDecks = controller.listFlashcardDecks();
     void loadDecks
-      .then(list => {
-        if (cancelled) return;
+      .then(result => {
+        if (cancelled || !result) return;
+        const list = result.decks;
+        setFcConnectionId(result.connectionId);
         setFcDecks(list);
         if (list.length > 0) {
           const remembered =
@@ -118,6 +119,8 @@ export function SelectionToolbar() {
             if (remembered && list.some(d => d.id === remembered)) return remembered;
             return list[0].id;
           });
+        } else {
+          setFcDeckId(undefined);
         }
       })
       .finally(() => {
@@ -147,6 +150,7 @@ export function SelectionToolbar() {
     : undefined;
 
   const submitFlashcard = () => {
+    if (fcDecksLoading || !fcConnectionId) return;
     const annId = selection.annotationId;
     const text = selection.text;
     const answer =
@@ -155,9 +159,20 @@ export function SelectionToolbar() {
     const mode = fcMode;
     setFlashcardMenu(false);
     if (annId) {
-      void controller.annotationToFlashcard(annId, { deckId: targetDeckId, mode, answer });
+      void controller.annotationToFlashcard(annId, {
+        connectionId: fcConnectionId,
+        deckId: targetDeckId,
+        mode,
+        answer,
+      });
     } else {
-      void controller.selectionToFlashcard({ text, deckId: targetDeckId, mode, answer });
+      void controller.selectionToFlashcard({
+        connectionId: fcConnectionId,
+        text,
+        deckId: targetDeckId,
+        mode,
+        answer,
+      });
     }
     controller.clearSelection();
   };
@@ -268,6 +283,7 @@ export function SelectionToolbar() {
             <button
               type="button"
               onClick={submitFlashcard}
+              disabled={fcDecksLoading || !fcConnectionId}
               className="bg-accent text-on-accent h-7 w-full rounded-[7px] text-[12px] font-medium transition-opacity hover:opacity-95"
             >
               {t("flashcard.confirm")}

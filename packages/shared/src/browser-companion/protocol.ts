@@ -727,6 +727,7 @@ export interface CompanionFlashcardDeck {
 }
 
 export interface CompanionFlashcardCreateParams {
+  connectionId: string;
   deckId?: number;
   mode?: "cloze" | "qa" | "reversible";
   text: string;
@@ -737,8 +738,14 @@ export interface CompanionFlashcardCreateParams {
 }
 
 export interface CompanionFlashcardCreateResult {
+  connectionId: string;
   cardId: number;
   deckId: number;
   deckName: string;
   createdCount?: number;
+}
+
+export interface CompanionFlashcardDecksResult {
+  connectionId: string;
+  decks: CompanionFlashcardDeck[];
 }

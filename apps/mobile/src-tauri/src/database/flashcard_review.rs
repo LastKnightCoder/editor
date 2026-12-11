@@ -5,17 +5,18 @@ use tauri::AppHandle;
 
 use super::flashcard_common::{
     extract_card_srs, extract_deck_parent_id, format_db_error, normalize_schedule_value,
-    now_millis, query_card_by_id, read_schedule_config, resolve_deck_schedule, with_card_srs,
-    FLASHCARD_SCHEDULE_PREF_KEY,
+    now_millis, open_flashcard_database, query_card_by_id, read_schedule_config,
+    resolve_deck_schedule, with_card_srs, FLASHCARD_SCHEDULE_PREF_KEY,
 };
 use super::flashcard_schedule::{calculate_schedule_with_config, study_day_bounds};
 use super::flashcard_types::{
-    BuriedSiblingUndo, DiagnosisPayload, Flashcard, FlashcardDiagnosisLeechItem,
+    BuriedSiblingUndo, DiagnosisPayload, FlashcardDatabaseContext, FlashcardDiagnosisLeechItem,
     FlashcardDiagnosisRecentWrongItem, FlashcardDiagnosisReport, FlashcardDiagnosisWeakTag,
     FlashcardRetentionStats, FlashcardReviewDayStats, FlashcardReviewResult,
     FlashcardReviewStatsPayload, FlashcardScheduleConfig, FlashcardSrsState, FlashcardTodayUsage,
-    FlashcardTodayUsagePayload, FlashcardUndoPrevious, FlashcardUndoReviewPayload, RetentionBucket,
-    RetentionStatsPayload, RetentionWindowStats, SubmitFlashcardReviewPayload,
+    FlashcardTodayUsagePayload, FlashcardUndoPrevious, FlashcardUndoReviewPayload,
+    FlashcardUndoReviewResult, RetentionBucket, RetentionStatsPayload, RetentionWindowStats,
+    SubmitFlashcardReviewPayload,
 };
 use crate::database::schema;
 
@@ -411,7 +412,7 @@ fn submit_review_on_conn(
 pub fn flashcard_undo_review(
     app: AppHandle,
     payload: FlashcardUndoReviewPayload,
-) -> Result<Flashcard, String> {
+) -> Result<FlashcardUndoReviewResult, String> {
     let mut conn = schema::open_active_database(&app)?;
     undo_review_on_conn(&mut conn, payload, now_millis())
 }
@@ -420,7 +421,7 @@ fn undo_review_on_conn(
     conn: &mut Connection,
     payload: FlashcardUndoReviewPayload,
     now: i64,
-) -> Result<Flashcard, String> {
+) -> Result<FlashcardUndoReviewResult, String> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| format_db_error("FLASHCARD_UNDO_FAILED", "begin transaction", e))?;
@@ -517,10 +518,17 @@ fn undo_review_on_conn(
         }
     }
 
+    let card = query_card_by_id(&tx, payload.card_id)?
+        .ok_or_else(|| "FLASHCARD_NOT_FOUND: 撤销后读取失败".to_string())?;
+    let mut siblings = Vec::new();
+    for item in payload.buried_siblings.as_deref().unwrap_or_default() {
+        if let Some(sibling) = query_card_by_id(&tx, item.card_id)? {
+            siblings.push(sibling);
+        }
+    }
     tx.commit()
         .map_err(|e| format_db_error("FLASHCARD_UNDO_FAILED", "commit transaction", e))?;
-    query_card_by_id(conn, payload.card_id)?
-        .ok_or_else(|| "FLASHCARD_NOT_FOUND: 撤销后读取失败".to_string())
+    Ok(FlashcardUndoReviewResult { card, siblings })
 }
 
 /// 按天聚合复习历史（day_starts 由前端按本地时区传入，对齐番茄钟 summary_daily 范式）。
@@ -777,12 +785,10 @@ fn extract_prompt_preview(raw: &str) -> String {
 pub fn flashcard_diagnosis(
     app: AppHandle,
     payload: Option<DiagnosisPayload>,
+    context: Option<FlashcardDatabaseContext>,
 ) -> Result<FlashcardDiagnosisReport, String> {
-    let conn = schema::open_active_database(&app)?;
-    let deck_id = payload
-        .as_ref()
-        .and_then(|p| p.deck_id)
-        .filter(|id| *id > 0);
+    let conn = open_flashcard_database(&app, context.as_ref())?;
+    let deck_id = payload.as_ref().and_then(|p| p.deck_id);
     let window_days = payload
         .as_ref()
         .and_then(|p| p.window_days)
@@ -823,6 +829,9 @@ fn compute_diagnosis(
         deck_meta_map.insert(id, meta);
     }
 
+    if scope_deck_id.is_some_and(|id| !deck_name_map.contains_key(&id)) {
+        return Err("FLASHCARD_NOT_FOUND: 卡组不存在".into());
+    }
     let scope_ids: Option<HashSet<i64>> = scope_deck_id.map(|root| {
         let mut out = HashSet::new();
         let mut stack = vec![root];
@@ -1215,9 +1224,49 @@ mod tests {
         let c3 = query_card_by_id(&conn, 3).unwrap().unwrap();
         assert!(extract_card_srs(&c3.data).buried_until.is_none());
 
-        undo_review_on_conn(&mut conn, res.undo, now + 1000).unwrap();
+        let undo = undo_review_on_conn(&mut conn, res.undo, now + 1000).unwrap();
+        assert_eq!(undo.card.id, 1);
+        assert_eq!(undo.siblings.len(), 1);
+        assert_eq!(undo.siblings[0].id, 2);
+        assert!(extract_card_srs(&undo.siblings[0].data)
+            .buried_until
+            .is_none());
         let c2_restored = query_card_by_id(&conn, 2).unwrap().unwrap();
         assert!(extract_card_srs(&c2_restored.data).buried_until.is_none());
+    }
+
+    #[test]
+    fn failed_undo_result_read_keeps_receipt_retryable() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::database::migrator::ensure_main_schema(&conn).unwrap();
+        conn.execute_batch("INSERT INTO flashcard_decks(id,name,create_time,update_time) VALUES(1,'OS',0,0); INSERT INTO flashcards(id,deck_id,type,prompt,data,status,due_time,create_time,update_time) VALUES(1,1,'qa','[]','{}','new',0,0,0);").unwrap();
+        let now = now_millis();
+        let review = submit_review_on_conn(
+            &mut conn,
+            SubmitFlashcardReviewPayload {
+                card_id: 1,
+                deck_id: 1,
+                rating: "normal".into(),
+                notes: None,
+            },
+            now,
+        )
+        .unwrap();
+        conn.execute_batch("ALTER TABLE flashcard_references RENAME TO unavailable_references")
+            .unwrap();
+        assert!(undo_review_on_conn(&mut conn, review.undo.clone(), now + 1).is_err());
+        let remaining: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM flashcard_reviews WHERE card_id=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, 1);
+        conn.execute_batch("ALTER TABLE unavailable_references RENAME TO flashcard_references")
+            .unwrap();
+        let restored = undo_review_on_conn(&mut conn, review.undo, now + 2).unwrap();
+        assert_eq!(restored.card.review_count, 0);
     }
 
     #[test]
@@ -1247,6 +1296,9 @@ mod tests {
         .unwrap();
 
         let report = compute_diagnosis(&conn, Some(1), 30, now).unwrap();
+        assert!(compute_diagnosis(&conn, Some(999), 30, now)
+            .unwrap_err()
+            .contains("卡组不存在"));
         assert_eq!(report.scope_deck_id, Some(1));
         assert_eq!(report.leeches.len(), 2);
         assert_eq!(
@@ -1300,7 +1352,11 @@ mod tests {
             params![with_card_srs(&card.data, &srs).to_string()],
         )
         .unwrap();
-        undo_review_on_conn(&mut conn, review.undo, now + 1000).unwrap();
+        let restored = undo_review_on_conn(&mut conn, review.undo, now + 1000).unwrap();
+        assert_eq!(
+            extract_card_srs(&restored.siblings[0].data).buried_until,
+            Some(until)
+        );
         assert_eq!(
             extract_card_srs(&query_card_by_id(&conn, 2).unwrap().unwrap().data).buried_until,
             Some(until)

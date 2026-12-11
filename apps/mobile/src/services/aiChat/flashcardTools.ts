@@ -9,6 +9,12 @@ import { expandFlashcardDraft } from "@tau/shared/flashcard-variants";
 import { parseClozeTextSegments } from "@tau/shared/flashcard-cloze";
 import type { Descendant } from "slate";
 import * as tauri from "../tauri";
+import type { AiToolExecutionContext } from "@tau/ai/contracts";
+import {
+  assertContentWriteContext,
+  captureContentWriteContext,
+  type ContentWriteContext,
+} from "../content-write-context";
 import { getQueryClient } from "../../router/query/PageQueryProvider";
 import { toast } from "../../components/toast";
 import { richTextPlainText } from "../../utils/richTextText";
@@ -40,6 +46,36 @@ const FLASHCARD_DIFFICULTIES: readonly FlashcardDifficulty[] = [
   "advanced",
 ];
 const FLASHCARD_STATUSES: readonly FlashcardStatus[] = ["new", "learning", "review", "suspended"];
+
+function scopedFlashcardCommands(execution: AiToolExecutionContext) {
+  let captured: Promise<ContentWriteContext> | undefined;
+  const call = async <T>(operation: (context: ContentWriteContext) => Promise<T>): Promise<T> => {
+    execution.signal.throwIfAborted();
+    const context = await (captured ??= captureContentWriteContext(execution.session.databaseName));
+    execution.signal.throwIfAborted();
+    assertContentWriteContext(context);
+    const result = await operation(context);
+    execution.signal.throwIfAborted();
+    assertContentWriteContext(context);
+    return result;
+  };
+  return {
+    flashcardListDecks: () => call(context => tauri.flashcardListDecks(context)),
+    flashcardListCards: (params: Parameters<typeof tauri.flashcardListCards>[0]) =>
+      call(context => tauri.flashcardListCards(params, context)),
+    flashcardGetCards: (ids: number[]) => call(context => tauri.flashcardGetCards(ids, context)),
+    flashcardGetCard: (id: number) => call(context => tauri.flashcardGetCard(id, context)),
+    flashcardDiagnosis: (params: Parameters<typeof tauri.flashcardDiagnosis>[0]) =>
+      call(context => tauri.flashcardDiagnosis(params, context)),
+    flashcardCreateDeck: (payload: Parameters<typeof tauri.flashcardCreateDeck>[0]) =>
+      call(context => tauri.flashcardCreateDeck(payload, context)),
+    flashcardCreateCards: (cards: Parameters<typeof tauri.flashcardCreateCards>[0]) =>
+      call(context => tauri.flashcardCreateCards(cards, context)),
+    flashcardUpdateCard: (id: number, payload: Parameters<typeof tauri.flashcardUpdateCard>[1]) =>
+      call(context => tauri.flashcardUpdateCard(id, payload, context)),
+    flashcardDeleteCard: (id: number) => call(context => tauri.flashcardDeleteCard(id, context)),
+  };
+}
 
 function invalidateFlashcards() {
   void getQueryClient()?.invalidateQueries({ queryKey: ["flashcard"] });
@@ -171,11 +207,12 @@ const flashcardQueryTool: HostTool = {
     },
     ["scope"]
   ),
-  async execute(input) {
+  async execute(input, context) {
+    const commands = scopedFlashcardCommands(context);
     const scope = text(input, "scope") ?? "";
     try {
       if (scope === "decks") {
-        const decks = await tauri.flashcardListDecks();
+        const decks = await commands.flashcardListDecks();
         return ok({
           success: true,
           scope,
@@ -191,10 +228,10 @@ const flashcardQueryTool: HostTool = {
         if (deckId) {
           deckIds = [deckId];
         } else {
-          const decks = await tauri.flashcardListDecks();
+          const decks = await commands.flashcardListDecks();
           deckIds = decks.map(d => d.id);
         }
-        const allCards = deckIds.length > 0 ? await tauri.flashcardListCards({ deckIds }) : [];
+        const allCards = deckIds.length > 0 ? await commands.flashcardListCards({ deckIds }) : [];
         const search = text(input, "search")?.trim().toLowerCase();
         const tag = text(input, "tag")?.trim();
         const statuses = Array.isArray(input.statuses)
@@ -228,7 +265,7 @@ const flashcardQueryTool: HostTool = {
       if (scope === "diagnosis") {
         const deckId = parsePositiveInt(input.deckId) ?? undefined;
         const windowDays = Math.min(Math.max(integer(input, "windowDays") ?? 30, 7), 365);
-        const diagnosis = await tauri.flashcardDiagnosis({ deckId, windowDays });
+        const diagnosis = await commands.flashcardDiagnosis({ deckId, windowDays });
         return ok({ success: true, scope, diagnosis });
       }
 
@@ -268,7 +305,8 @@ const flashcardPreparePracticeTool: HostTool = {
     },
     ["title", "cardIds"]
   ),
-  async execute(input) {
+  async execute(input, context) {
+    const commands = scopedFlashcardCommands(context);
     const title = text(input, "title")?.trim() ?? "";
     const rawIds = Array.isArray(input.cardIds) ? input.cardIds : [];
     const requestedIds = [
@@ -283,7 +321,7 @@ const flashcardPreparePracticeTool: HostTool = {
       return failure("INVALID_PARAMS", "必须提供非空 title 与至少一个有效正整数 cardIds");
     }
     try {
-      const found = await tauri.flashcardGetCards(requestedIds);
+      const found = await commands.flashcardGetCards(requestedIds);
       const validSet = new Set(found.map(card => card.id));
       const validIds = requestedIds.filter(id => validSet.has(id));
       if (validIds.length === 0) {
@@ -404,13 +442,14 @@ const flashcardManageTool: HostTool = {
     },
     ["action"]
   ),
-  async execute(input) {
+  async execute(input, context) {
+    const commands = scopedFlashcardCommands(context);
     const action = text(input, "action") ?? "";
     try {
       if (action === "create_deck") {
         const name = text(input, "name")?.trim() ?? "";
         if (!name) return failure("INVALID_PARAMS", "create_deck 必须提供非空 name");
-        const deck = await tauri.flashcardCreateDeck({
+        const deck = await commands.flashcardCreateDeck({
           name,
           ...(text(input, "description") !== undefined
             ? { description: text(input, "description") }
@@ -441,7 +480,7 @@ const flashcardManageTool: HostTool = {
         }
         if (rawCards.length > MAX_BATCH_CREATE)
           return failure("INVALID_PARAMS", `单次最多创建 ${MAX_BATCH_CREATE} 张闪卡`);
-        const decks = await tauri.flashcardListDecks();
+        const decks = await commands.flashcardListDecks();
         const deck = decks.find(d => d.id === deckId);
         if (!deck) return failure("DECK_NOT_FOUND", `卡组 ${deckId} 不存在`);
 
@@ -480,7 +519,7 @@ const flashcardManageTool: HostTool = {
           try {
             const draft = { deckId, type, prompt, detail, data: { ...baseData }, difficulty, tags };
             validateMobileFlashcard(draft);
-            const cards = await tauri.flashcardCreateCards(
+            const cards = await commands.flashcardCreateCards(
               expandFlashcardDraft<unknown, typeof draft>(draft, {
                 reversible: obj.reversible === true,
                 textToNodes: textToPromptNodes,
@@ -536,7 +575,7 @@ const flashcardManageTool: HostTool = {
         if (!cardId || !patch || typeof patch !== "object" || Array.isArray(patch)) {
           return failure("INVALID_PARAMS", "update_card 必须提供正整数 cardId 与 cardPatch");
         }
-        const existing = await tauri.flashcardGetCard(cardId);
+        const existing = await commands.flashcardGetCard(cardId);
         if (!existing) return failure("CARD_NOT_FOUND", `闪卡 ${cardId} 不存在或已删除`);
         const raw = patch as Record<string, unknown>;
         if (typeof raw.prompt === "string" && !raw.prompt.trim())
@@ -553,10 +592,16 @@ const flashcardManageTool: HostTool = {
         const nextDetail =
           typeof raw.detail === "string" ? textToPromptNodes(raw.detail.trim()) : existing.detail;
         const nextData: FlashcardData = { ...existing.data };
-        if (typeof raw.answer === "string") nextData.answer = raw.answer.trim();
+        if (typeof raw.answer === "string") {
+          nextData.answer = raw.answer.trim();
+          delete nextData.answerRich;
+        }
         if (typeof raw.booleanAnswer === "boolean") nextData.booleanAnswer = raw.booleanAnswer;
         if (typeof raw.hint === "string") nextData.hint = raw.hint.trim();
-        if (typeof raw.explanation === "string") nextData.explanation = raw.explanation.trim();
+        if (typeof raw.explanation === "string") {
+          nextData.explanation = raw.explanation.trim();
+          delete nextData.explanationRich;
+        }
         const opts = parseOptions(raw.options);
         if (opts) nextData.options = opts;
         const draft = {
@@ -571,7 +616,7 @@ const flashcardManageTool: HostTool = {
           tags: raw.tags !== undefined ? parseTags(raw.tags) : existing.tags,
         };
         validateMobileFlashcard(draft);
-        const updated = await tauri.flashcardUpdateCard(cardId, draft);
+        const updated = await commands.flashcardUpdateCard(cardId, draft);
         invalidateFlashcards();
         notifyToast(flashcardTranslator.t("tools.opUpdateCard"));
         const summary = formatCardSummary(updated);
@@ -595,9 +640,9 @@ const flashcardManageTool: HostTool = {
             "set_suspended 必须提供正整数 cardId 与布尔值 suspended"
           );
         }
-        const existing = await tauri.flashcardGetCard(cardId);
+        const existing = await commands.flashcardGetCard(cardId);
         if (!existing) return failure("CARD_NOT_FOUND", `闪卡 ${cardId} 不存在或已删除`);
-        const updated = await tauri.flashcardUpdateCard(
+        const updated = await commands.flashcardUpdateCard(
           cardId,
           cardSuspensionPatch(existing, input.suspended)
         );
@@ -630,7 +675,7 @@ const flashcardManageTool: HostTool = {
       if (action === "delete_card") {
         const cardId = parsePositiveInt(input.cardId);
         if (!cardId) return failure("INVALID_PARAMS", "delete_card 必须提供正整数 cardId");
-        await tauri.flashcardDeleteCard(cardId);
+        await commands.flashcardDeleteCard(cardId);
         invalidateFlashcards();
         notifyToast(flashcardTranslator.t("tools.opDeleteCard"));
         return ok(

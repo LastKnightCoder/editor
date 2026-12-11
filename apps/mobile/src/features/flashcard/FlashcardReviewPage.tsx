@@ -345,12 +345,12 @@ export function FlashcardReviewPage({
   useEffect(() => {
     tts.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 换卡时停止上一张朗读
-  }, [current?.id]);
+  }, [current?.id, cardTurn]);
 
   const lastAutoSpokenRef = useRef("");
   useEffect(() => {
     if (!current || !tts.supported) return;
-    const phaseKey = `${current.id}:${flipped ? "back" : "front"}`;
+    const phaseKey = `${current.id}:${cardTurn}:${flipped ? "back" : "front"}`;
     if (lastAutoSpokenRef.current === phaseKey) return;
     if (!flipped && currentSchedule.ttsAutoPlayFront) {
       const text = extractMobileFrontSpeech(current);
@@ -368,6 +368,7 @@ export function FlashcardReviewPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     current?.id,
+    cardTurn,
     flipped,
     tts.supported,
     currentSchedule.ttsAutoPlayFront,
@@ -680,13 +681,8 @@ export function FlashcardReviewPage({
     setSubmitting(true);
     try {
       const restored = await tauri.flashcardUndoReview(last.receipt);
-      latestCardsRef.current.set(restored.id, restored);
-      if (last.receipt.buriedSiblings?.length) {
-        const siblings = await tauri.flashcardGetCards(
-          last.receipt.buriedSiblings.map(item => item.cardId)
-        );
-        for (const sibling of siblings) latestCardsRef.current.set(sibling.id, sibling);
-      }
+      for (const card of [restored.card, ...restored.siblings])
+        latestCardsRef.current.set(card.id, card);
       invalidateFlashcardDeckStats();
       setHistory(prev => prev.slice(0, -1));
       setStats(prev => (prev ? { ...prev, ratings: prev.ratings.slice(0, -1) } : prev));

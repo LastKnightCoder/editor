@@ -131,6 +131,7 @@ export function ReviewSession({
   const {
     order,
     index,
+    cardTurn,
     card,
     relearnCount,
     remainingBreakdown,
@@ -222,12 +223,12 @@ export function ReviewSession({
     setActiveAnchor(null);
     tts.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 换卡时清理语境抽屉并停止上一张朗读
-  }, [card?.id]);
+  }, [card?.id, cardTurn]);
 
   const lastAutoPlayedRef = useRef<string>("");
   useEffect(() => {
     if (!card) return;
-    const phaseKey = `${card.id}:${revealed ? "back" : "front"}`;
+    const phaseKey = `${card.id}:${cardTurn}:${revealed ? "back" : "front"}`;
     if (lastAutoPlayedRef.current === phaseKey) return;
     if (!revealed && cardSchedule.ttsAutoPlayFront) {
       const text = extractFrontSpeechText(card);
@@ -245,6 +246,7 @@ export function ReviewSession({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅随卡片/翻面及朗读配置触发自动朗读
   }, [
     card?.id,
+    cardTurn,
     revealed,
     cardSchedule.ttsAutoPlayFront,
     cardSchedule.ttsAutoPlayBack,

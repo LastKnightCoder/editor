@@ -2,21 +2,24 @@ use rusqlite::params;
 use tauri::AppHandle;
 
 use super::flashcard_common::{
-    extract_deck_parent_id, format_db_error, now_millis, parse_deck_row, query_deck_by_id,
-    query_deck_stats_map, release_references, validate_deck_parent, with_deck_parent_id,
-    ReferenceScope, DECK_COLUMNS,
+    extract_deck_parent_id, format_db_error, now_millis, open_flashcard_database, parse_deck_row,
+    query_deck_by_id, query_deck_stats_map, release_references, validate_deck_parent,
+    with_deck_parent_id, ReferenceScope, DECK_COLUMNS,
 };
 use super::flashcard_types::{
-    CreateFlashcardDeckPayload, DeleteFlashcardDeckPayload, FlashcardDeck,
-    UpdateFlashcardDeckPayload,
+    CreateFlashcardDeckPayload, DeleteFlashcardDeckPayload, FlashcardDatabaseContext,
+    FlashcardDeck, UpdateFlashcardDeckPayload,
 };
 use crate::database::schema;
 
 // ── 卡组命令 ──
 
 #[tauri::command]
-pub fn flashcard_list_decks(app: AppHandle) -> Result<Vec<FlashcardDeck>, String> {
-    let conn = schema::open_active_database(&app)?;
+pub fn flashcard_list_decks(
+    app: AppHandle,
+    context: Option<FlashcardDatabaseContext>,
+) -> Result<Vec<FlashcardDeck>, String> {
+    let conn = open_flashcard_database(&app, context.as_ref())?;
     list_decks(&conn)
 }
 
@@ -42,8 +45,9 @@ pub(super) fn list_decks(conn: &rusqlite::Connection) -> Result<Vec<FlashcardDec
 pub fn flashcard_create_deck(
     app: AppHandle,
     payload: CreateFlashcardDeckPayload,
+    context: Option<FlashcardDatabaseContext>,
 ) -> Result<FlashcardDeck, String> {
-    let conn = schema::open_active_database(&app)?;
+    let conn = open_flashcard_database(&app, context.as_ref())?;
     create_deck(&conn, payload)
 }
 

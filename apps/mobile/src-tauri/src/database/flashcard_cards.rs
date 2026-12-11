@@ -2,18 +2,19 @@ use rusqlite::{params, Transaction};
 use tauri::AppHandle;
 
 use super::flashcard_common::{
-    empty_paragraph_text, extract_card_srs, format_db_error, now_millis, parse_card_row,
-    query_card_by_id, query_references_by_card_ids, release_references, resolve_deck_schedule,
-    with_card_srs, ReferenceScope, CARD_COLUMNS,
+    empty_paragraph_text, extract_card_srs, format_db_error, now_millis, open_flashcard_database,
+    parse_card_row, query_card_by_id, query_references_by_card_ids, release_references,
+    resolve_deck_schedule, with_card_srs, ReferenceScope, CARD_COLUMNS,
 };
 use super::flashcard_schedule::align_due_to_study_day;
 use super::flashcard_types::{
     BuryFlashcardPayload, CreateFlashcardPayload, DeleteFlashcardPayload, Flashcard,
-    FlashcardBuryResult, FlashcardCardsPayload, FlashcardPlanCard, FlashcardProgressSnapshot,
-    FlashcardReference, FlashcardReferenceInput, FlashcardRescheduleResult,
-    FlashcardResetProgressResult, FlashcardSrsState, GetFlashcardPayload, ListFlashcardsPayload,
-    ListSiblingsPayload, RescheduleFlashcardsPayload, ResetFlashcardProgressPayload,
-    RestoreRescheduledPayload, UnburyFlashcardsPayload, UpdateFlashcardPayload,
+    FlashcardBuryResult, FlashcardCardsPayload, FlashcardDatabaseContext, FlashcardPlanCard,
+    FlashcardProgressSnapshot, FlashcardReference, FlashcardReferenceInput,
+    FlashcardRescheduleResult, FlashcardResetProgressResult, FlashcardSrsState,
+    GetFlashcardPayload, ListFlashcardsPayload, ListSiblingsPayload, RescheduleFlashcardsPayload,
+    ResetFlashcardProgressPayload, RestoreRescheduledPayload, UnburyFlashcardsPayload,
+    UpdateFlashcardPayload,
 };
 use crate::database::schema;
 
@@ -62,11 +63,12 @@ pub fn flashcard_plan_candidates(
 pub fn flashcard_get_cards(
     app: AppHandle,
     payload: FlashcardCardsPayload,
+    context: Option<FlashcardDatabaseContext>,
 ) -> Result<Vec<Flashcard>, String> {
     if payload.card_ids.len() > 500 {
         return Err("FLASHCARD_QUERY_FAILED: 单次最多读取 500 张卡片".into());
     }
-    let conn = schema::open_active_database(&app)?;
+    let conn = open_flashcard_database(&app, context.as_ref())?;
     let ids = serde_json::to_string(&payload.card_ids)
         .map_err(|e| format!("FLASHCARD_QUERY_FAILED: {e}"))?;
     let mut stmt = conn
@@ -124,8 +126,9 @@ pub fn flashcard_list_siblings(
 pub fn flashcard_list_cards(
     app: AppHandle,
     payload: ListFlashcardsPayload,
+    context: Option<FlashcardDatabaseContext>,
 ) -> Result<Vec<Flashcard>, String> {
-    let conn = schema::open_active_database(&app)?;
+    let conn = open_flashcard_database(&app, context.as_ref())?;
     let mut ids: Vec<i64> = payload.deck_ids.unwrap_or_default();
     if let Some(single) = payload.deck_id {
         if !ids.contains(&single) {
@@ -164,8 +167,9 @@ pub fn flashcard_list_cards(
 pub fn flashcard_get_card(
     app: AppHandle,
     payload: GetFlashcardPayload,
+    context: Option<FlashcardDatabaseContext>,
 ) -> Result<Option<Flashcard>, String> {
-    let conn = schema::open_active_database(&app)?;
+    let conn = open_flashcard_database(&app, context.as_ref())?;
     query_card_by_id(&conn, payload.id)
 }
 
@@ -295,8 +299,9 @@ pub(super) fn create_card(
 pub fn flashcard_create_cards(
     app: AppHandle,
     cards: Vec<CreateFlashcardPayload>,
+    context: Option<FlashcardDatabaseContext>,
 ) -> Result<Vec<Flashcard>, String> {
-    let mut conn = schema::open_active_database(&app)?;
+    let mut conn = open_flashcard_database(&app, context.as_ref())?;
     let result = create_cards(&mut conn, cards)?;
     crate::database::common::trigger_reconcile(&app);
     Ok(result)
@@ -379,8 +384,9 @@ fn create_card_in_transaction(
 pub fn flashcard_update_card(
     app: AppHandle,
     payload: UpdateFlashcardPayload,
+    context: Option<FlashcardDatabaseContext>,
 ) -> Result<Flashcard, String> {
-    let mut conn = schema::open_active_database(&app)?;
+    let mut conn = open_flashcard_database(&app, context.as_ref())?;
     let card = update_card(&mut conn, payload)?;
     crate::database::common::trigger_reconcile(&app);
     Ok(card)
@@ -490,8 +496,9 @@ pub(crate) fn update_card(
 pub fn flashcard_delete_card(
     app: AppHandle,
     payload: DeleteFlashcardPayload,
+    context: Option<FlashcardDatabaseContext>,
 ) -> Result<i64, String> {
-    let mut conn = schema::open_active_database(&app)?;
+    let mut conn = open_flashcard_database(&app, context.as_ref())?;
     let tx = conn
         .transaction()
         .map_err(|e| format_db_error("FLASHCARD_DELETE_FAILED", "begin transaction", e))?;

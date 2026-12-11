@@ -7,7 +7,7 @@ import type { Descendant } from "slate";
 import type {
   CompanionFlashcardCreateParams,
   CompanionFlashcardCreateResult,
-  CompanionFlashcardDeck,
+  CompanionFlashcardDecksResult,
 } from "@tau/shared/browser-companion";
 import { buildDeckTree, getDeckAncestors } from "@tau/shared/flashcard-schedule";
 import { expandFlashcardDraft } from "@tau/shared/flashcard-variants";
@@ -91,11 +91,12 @@ function buildClozeNodes(contextText: string, selectedText: string): Descendant[
   return [{ type: "paragraph", children }] as Descendant[];
 }
 
-export function listCompanionFlashcardDecks(): { decks: CompanionFlashcardDeck[] } {
+export function listCompanionFlashcardDecks(): CompanionFlashcardDecksResult {
   const db = currentDatabase();
   const decks = FlashcardTable.listDecks(db);
   const tree = buildDeckTree(decks);
   return {
+    connectionId: databaseModule.commandConnection(basename(db.name)).connectionId,
     decks: tree.map(node => ({
       id: node.deck.id,
       name: node.deck.name,
@@ -116,6 +117,8 @@ export function createCompanionFlashcard(raw: unknown): CompanionFlashcardCreate
   if (!isFlashcardWebUrl(url)) throw new Error("网页来源链接必须为 HTTP 或 HTTPS");
 
   const db = currentDatabase();
+  const connectionId = databaseModule.commandConnection(basename(db.name)).connectionId;
+  if (params.connectionId !== connectionId) throw new Error("资料库已切换，请重新选择闪卡卡组");
   const decks = FlashcardTable.listDecks(db);
   let targetDeck =
     typeof params.deckId === "number" && Number.isSafeInteger(params.deckId)
@@ -123,6 +126,7 @@ export function createCompanionFlashcard(raw: unknown): CompanionFlashcardCreate
       : (decks[0] ?? null);
 
   if (!targetDeck) {
+    if (params.deckId !== undefined) throw new Error("闪卡卡组不存在，请重新选择");
     targetDeck = FlashcardTable.createDeck(db, {
       name: "伴读闪卡",
       description: "来自浏览器伴读划词创建的闪卡",
@@ -159,6 +163,7 @@ export function createCompanionFlashcard(raw: unknown): CompanionFlashcardCreate
 
   broadcastDatabaseChange("flashcards:changed", basename(db.name));
   return {
+    connectionId,
     cardId: firstCardId,
     deckId: targetDeck.id,
     deckName: targetDeck.name,

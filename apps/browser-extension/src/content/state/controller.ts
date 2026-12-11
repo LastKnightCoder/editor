@@ -11,7 +11,7 @@ import {
   type AnnotationToCardResult,
   type ClipEventNotification,
   type CompanionFlashcardCreateResult,
-  type CompanionFlashcardDeck,
+  type CompanionFlashcardDecksResult,
   type CompanionRunEventNotification,
   type HighlightColor,
   type WebAnnotation,
@@ -684,33 +684,31 @@ export class CompanionController {
     }
   }
 
-  async listFlashcardDecks(): Promise<CompanionFlashcardDeck[]> {
+  async listFlashcardDecks(): Promise<CompanionFlashcardDecksResult | null> {
     const { status } = getState();
-    if (status.state !== "ready") return [];
-    if (!hostSupportsMethod(status, COMPANION_METHODS.flashcardsDecks)) return [];
+    if (status.state !== "ready") return null;
+    if (!hostSupportsMethod(status, COMPANION_METHODS.flashcardsDecks)) return null;
     try {
-      const res = await this.bridge.rpc<{ decks?: CompanionFlashcardDeck[] }>(
+      const res = await this.bridge.rpc<CompanionFlashcardDecksResult>(
         COMPANION_METHODS.flashcardsDecks,
         {}
       );
-      return Array.isArray(res?.decks) ? res.decks : [];
-    } catch {
-      return [];
+      return res;
+    } catch (error) {
+      console.warn("[companion] 闪卡卡组加载失败", error);
+      showToast(actionsTranslator.t("toast.toFlashcardFailed"));
+      return null;
     }
   }
 
-  async selectionToFlashcard(
-    input:
-      | string
-      | {
-          text: string;
-          contextText?: string;
-          deckId?: number;
-          mode?: "cloze" | "qa" | "reversible";
-          answer?: string;
-        }
-  ): Promise<void> {
-    const opts = typeof input === "string" ? { text: input } : input;
+  async selectionToFlashcard(opts: {
+    connectionId: string;
+    text: string;
+    contextText?: string;
+    deckId?: number;
+    mode?: "cloze" | "qa" | "reversible";
+    answer?: string;
+  }): Promise<void> {
     const trimmed = opts.text.trim();
     if (!trimmed) return;
     const { status } = getState();
@@ -730,6 +728,7 @@ export class CompanionController {
       const result = await this.bridge.rpc<CompanionFlashcardCreateResult>(
         COMPANION_METHODS.flashcardsCreate,
         {
+          connectionId: opts.connectionId,
           ...(deckId ? { deckId } : {}),
           mode: opts.mode ?? "cloze",
           text: trimmed,
@@ -762,7 +761,12 @@ export class CompanionController {
 
   async annotationToFlashcard(
     id: string,
-    opts?: { deckId?: number; mode?: "cloze" | "qa" | "reversible"; answer?: string }
+    opts: {
+      connectionId: string;
+      deckId?: number;
+      mode?: "cloze" | "qa" | "reversible";
+      answer?: string;
+    }
   ): Promise<void> {
     const item = getState().annotations.find(annotation => annotation.id === id);
     if (!item) return;
@@ -774,6 +778,7 @@ export class CompanionController {
       this.extractContextText(range ?? null, item.text) || anchorQuote || item.text;
     const answer = opts?.answer?.trim() || item.note?.trim() || undefined;
     await this.selectionToFlashcard({
+      connectionId: opts.connectionId,
       text: item.text,
       contextText,
       deckId: opts?.deckId,

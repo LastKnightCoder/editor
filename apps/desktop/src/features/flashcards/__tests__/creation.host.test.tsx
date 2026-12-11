@@ -91,6 +91,7 @@ vi.mock("../components/FlashcardGenerationDialog", () => ({
 vi.mock("../components/GeneratedFlashcardEditDialog", () => ({ default: () => null }));
 
 import useSettingStore from "@/stores/useSettingStore";
+import { captureMaterialActionScope } from "@/services/material-action-scope";
 import {
   openQuickCaptureFlashcard,
   closeQuickCaptureFlashcard,
@@ -209,4 +210,24 @@ it("快速制卡在切库时关闭并拒绝原请求的保存", async () => {
   } finally {
     closeQuickCaptureFlashcard();
   }
+});
+
+it("异步来源返回前切库或取消时，不能重新打开划词制卡", () => {
+  const controller = new AbortController();
+  const scope = captureMaterialActionScope({ signal: controller.signal });
+  const input = {
+    selectedText: "旧 PDF 选文",
+    sourceAnchor: {
+      kind: "material" as const,
+      materialKind: "pdf-annotation" as const,
+      materialId: 1,
+      title: "PDF",
+    },
+  };
+  useSettingStore.setState(state => ({
+    setting: { ...state.setting, database: { ...state.setting.database, active: "changed" } },
+  }));
+  expect(() => openQuickCaptureFlashcard(input, scope)).toThrow("数据库连接已切换");
+  controller.abort();
+  expect(() => openQuickCaptureFlashcard(input, scope)).toThrow();
 });

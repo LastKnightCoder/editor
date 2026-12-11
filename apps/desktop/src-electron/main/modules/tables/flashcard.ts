@@ -18,6 +18,7 @@ import {
   FlashcardReviewPayload,
   FlashcardReviewResult,
   FlashcardUndoReviewPayload,
+  FlashcardUndoReviewResult,
   FlashcardQueueRequest,
   FlashcardReviewRating,
   FlashcardReviewStats,
@@ -1449,7 +1450,7 @@ class FlashcardTable {
     db: Database.Database,
     payload: FlashcardUndoReviewPayload,
     ctx: CommandContext = fallbackCommandContext
-  ): Flashcard | null {
+  ): FlashcardUndoReviewResult | null {
     const { previous } = payload;
     const undo = db.transaction(() => {
       const row = db.prepare(`SELECT * FROM flashcards WHERE id = ?`).get(payload.cardId) as
@@ -1527,7 +1528,12 @@ class FlashcardTable {
           restoreSibStmt.run(nextSibData, nowRestore, item.cardId);
         }
       }
-      return this.getFlashcard(db, payload.cardId);
+      const card = this.getFlashcard(db, payload.cardId);
+      if (!card) throw new Error("撤销后卡片读取失败");
+      const siblings = this.getFlashcardsByIds(db, {
+        cardIds: payload.buriedSiblings?.map(item => item.cardId) ?? [],
+      });
+      return { card, siblings };
     });
     const result = undo();
     if (result) this.changed(db, ctx);
@@ -2015,7 +2021,9 @@ class FlashcardTable {
     const decksById = new Map(decks.map(d => [d.id, d]));
     const globalConfig = this.getScheduleConfig(db);
     const windowDays = Math.min(365, Math.max(7, Math.floor(params.windowDays ?? 30)));
-    const scopeDeck = params.deckId ? (decksById.get(params.deckId) ?? null) : null;
+    const scopeDeck = params.deckId !== undefined ? decksById.get(params.deckId) : null;
+    if (params.deckId !== undefined && !scopeDeck)
+      throw new Error("FLASHCARD_NOT_FOUND: 卡组不存在");
     const scopeDeckIds = scopeDeck ? getDeckSubtreeIds(decks, scopeDeck.id) : undefined;
     const scopeSet = scopeDeckIds ? new Set(scopeDeckIds) : null;
 

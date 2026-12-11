@@ -1196,29 +1196,40 @@ export function ReaderLayout({
         });
     },
     flashcardSelection: () => {
+      const scope = captureActionScope();
+      if (!isMaterialActionActive(scope)) return;
       void sync
-        .createFromSelection(prefs.lastStyle, prefs.lastColor)
+        .createFromSelection(prefs.lastStyle, prefs.lastColor, {
+          snapshot: selection.getSnapshot(),
+          notes: [],
+          signal: scope.signal ?? AbortSignal.abort(),
+        })
         .then(created => {
+          if (!isMaterialActionActive(scope)) return;
           const first = created[0];
           if (!first) return;
           const text = quoteOf(first).text || annotationText(first.annotation);
           if (!text.trim()) return;
-          openQuickCaptureFlashcard({
-            selectedText: text.trim(),
-            contextText: text.trim(),
-            sourceAnchor: {
-              kind: "material",
-              materialKind: "pdf-annotation",
-              materialId: first.id,
-              pdfId: pdf.id,
-              page: annotationPage(first),
-              title: pdf.fileName || `PDF #${pdf.id}`,
-              excerpt: text.trim().slice(0, 240),
+          openQuickCaptureFlashcard(
+            {
+              selectedText: text.trim(),
+              contextText: text.trim(),
+              sourceAnchor: {
+                kind: "material",
+                materialKind: "pdf-annotation",
+                materialId: first.id,
+                pdfId: pdf.id,
+                page: annotationPage(first),
+                title: pdf.fileName || `PDF #${pdf.id}`,
+                excerpt: text.trim().slice(0, 240),
+              },
             },
-          });
+            scope
+          );
         })
         .catch(error => {
-          toast.error(error instanceof Error ? error.message : pdfText("card.flashcardFailed"));
+          if (isMaterialActionActive(scope))
+            toast.error(error instanceof Error ? error.message : pdfText("card.flashcardFailed"));
         });
     },
     askSelection: () => {
@@ -1572,21 +1583,26 @@ export function ReaderLayout({
       ).then(() => invalidatePdfRelated(mainDbName, pdf.id));
     },
     toFlashcard: record => {
+      const scope = captureActionScope();
+      if (!isMaterialActionActive(scope)) return;
       const text = quoteOf(record).text || annotationText(record.annotation) || noteText(record);
       if (!text.trim()) return;
-      openQuickCaptureFlashcard({
-        selectedText: text.trim(),
-        contextText: text.trim(),
-        sourceAnchor: {
-          kind: "material",
-          materialKind: "pdf-annotation",
-          materialId: record.id,
-          pdfId: pdf.id,
-          page: annotationPage(record),
-          title: pdf.fileName || `PDF #${pdf.id}`,
-          excerpt: text.trim().slice(0, 240),
+      openQuickCaptureFlashcard(
+        {
+          selectedText: text.trim(),
+          contextText: text.trim(),
+          sourceAnchor: {
+            kind: "material",
+            materialKind: "pdf-annotation",
+            materialId: record.id,
+            pdfId: pdf.id,
+            page: annotationPage(record),
+            title: pdf.fileName || `PDF #${pdf.id}`,
+            excerpt: text.trim().slice(0, 240),
+          },
         },
-      });
+        scope
+      );
     },
     openNote,
     ask: record => askWith(quoteOf(record)),

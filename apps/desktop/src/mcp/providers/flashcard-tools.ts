@@ -864,6 +864,8 @@ const createTools = (): ToolDefinition[] => [
             const nextDetail =
               typeof raw.detail === "string" ? textToDescendants(raw.detail) : existing.detail;
             const mergedData: FlashcardData = { ...existing.data, ...buildCardData(raw) };
+            if (typeof raw.answer === "string") delete mergedData.answerRich;
+            if (typeof raw.explanation === "string") delete mergedData.explanationRich;
             const nextTags = raw.tags !== undefined ? parseTags(raw.tags) : existing.tags;
             const nextDifficulty =
               raw.difficulty !== undefined

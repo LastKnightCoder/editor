@@ -356,13 +356,7 @@ export function useFlashcardMutations() {
       assertCurrentDatabase();
       const restored = await commands.undoFlashcardReview(payload);
       if (!restored) throw new FlashcardsError("闪卡已不存在", "ui.thisFlashcardNoLongerExists");
-      patchCard(queryClient, database, restored, connectionId);
-      if (payload.buriedSiblings?.length) {
-        const siblings = await commands.getFlashcardsByIds(
-          payload.buriedSiblings.map(item => item.cardId)
-        );
-        patchCards(queryClient, database, siblings, connectionId);
-      }
+      patchCards(queryClient, database, [restored.card, ...restored.siblings], connectionId);
       return restored;
     },
     async saveSchedule(patch: Partial<FlashcardScheduleConfig>) {

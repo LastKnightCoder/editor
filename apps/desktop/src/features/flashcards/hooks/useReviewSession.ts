@@ -521,6 +521,7 @@ export function useReviewSession({
   return {
     order,
     index,
+    cardTurn,
     card,
     relearnCount: card ? (relearnCounts[card.id] ?? 0) : 0,
     remainingBreakdown,

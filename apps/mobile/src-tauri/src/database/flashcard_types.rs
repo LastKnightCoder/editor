@@ -1,6 +1,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardDatabaseContext {
+    pub database: String,
+    pub generation: String,
+}
+
 // ── 领域类型（serde camelCase，与前端 types.ts / 桌面端 types/flashcard.ts 一致）──
 // prompt/detail/data 均为 Slate JSON，Rust 侧只透传不解析（判分在前端 reviewFlow.ts）。
 
@@ -225,6 +232,13 @@ pub struct FlashcardReviewResult {
     pub leech_auto_suspended: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buried_sibling_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardUndoReviewResult {
+    pub card: Flashcard,
+    pub siblings: Vec<Flashcard>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -180,6 +180,11 @@ export interface FlashcardUndoReviewPayload {
   }>;
 }
 
+export interface FlashcardUndoReviewResult {
+  card: Flashcard;
+  siblings: Flashcard[];
+}
+
 export interface FlashcardReviewResult extends Flashcard {
   undo: FlashcardUndoReviewPayload;
   isInSessionStep: boolean;
