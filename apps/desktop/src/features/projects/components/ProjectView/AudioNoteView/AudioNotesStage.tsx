@@ -95,6 +95,8 @@ interface AudioNotesStageProps {
   stamp: () => VideoRefStamp;
   audioTitle?: string;
   noteItemId?: number;
+  noteItemRequestId?: string;
+  at?: string;
   onMarkersChange?: (markers: NoteMarker[]) => void;
 }
 
@@ -110,6 +112,8 @@ export const AudioNotesStage = forwardRef<AudioNotesStageHandle, AudioNotesStage
       stamp,
       audioTitle,
       noteItemId,
+      noteItemRequestId,
+      at,
       onMarkersChange,
     },
     ref
@@ -168,6 +172,8 @@ export const AudioNotesStage = forwardRef<AudioNotesStageHandle, AudioNotesStage
         stamp={stamp}
         mediaTitle={audioTitle}
         noteItemId={noteItemId}
+        noteItemRequestId={noteItemRequestId}
+        at={at}
         onMarkersChange={onMarkersChange}
         tools={insertAtCursor => (
           <>

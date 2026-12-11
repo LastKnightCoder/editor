@@ -11,7 +11,9 @@ import { VideoNoteDetailView } from "../views/VideoNoteDetailView";
 const schema = createPageSchema({
   id: paramNumber(),
   videoNoteItemId: paramOptional(paramNumber()),
+  noteItemRequestId: paramOptional(paramString()),
   title: paramOptional(paramString()),
+  at: paramOptional(paramString()),
   resumeMs: paramOptional(paramNumber()),
   resumeRequest: paramOptional(paramNumber()),
   chatId: paramOptional(paramString()),

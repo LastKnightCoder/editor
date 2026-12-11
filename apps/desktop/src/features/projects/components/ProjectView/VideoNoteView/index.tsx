@@ -154,9 +154,11 @@ const VideoNoteView = ({
     id: number;
     itemId?: number;
     chatId?: string;
+    at?: string;
     resumeMs?: number;
     resumeRequest?: number;
     videoNoteItemId?: number;
+    noteItemRequestId?: string;
   }>();
   const { navigator } = usePage();
   const { itemId: activeProjectItemId, containerWidth } = useProjectContext();
@@ -593,7 +595,19 @@ const VideoNoteView = ({
             videoController={videoController}
             stamp={stamp}
             videoTitle={displayTitle}
-            noteItemId={params.videoNoteItemId ?? initialNoteItemId}
+            noteItemId={
+              embedded ? initialNoteItemId : (params.videoNoteItemId ?? initialNoteItemId)
+            }
+            noteItemRequestId={
+              embedded || (pageKey === "project-detail" && params.itemId !== activeProjectItemId)
+                ? undefined
+                : params.noteItemRequestId
+            }
+            at={
+              embedded || (pageKey === "project-detail" && params.itemId !== activeProjectItemId)
+                ? undefined
+                : params.at
+            }
             onMarkersChange={setNoteMarkers}
           />
         </div>

@@ -143,7 +143,13 @@ const extractMentionRefsFromEditorContent = (content: Descendant[]): MentionRef[
 
     if (record.type === "content-link") {
       const entityType = record.contentType as MentionEntityType;
-      if (entityType === "card" || entityType === "article" || entityType === "project-item") {
+      if (
+        entityType === "card" ||
+        entityType === "article" ||
+        entityType === "project-item" ||
+        entityType === "video-note-item" ||
+        entityType === "audio-note-item"
+      ) {
         mentions.push({
           entityType,
           entityId: Number(record.refId) || 0,

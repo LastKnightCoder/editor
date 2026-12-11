@@ -78,7 +78,7 @@ vi.mock("@/utils/markdown", () => ({
                 type: "content-link",
                 refId: 42,
                 contentId: 301,
-                contentType: "card",
+                contentType: /contentType=([\w-]+)/.exec(markdown)?.[1] ?? "card",
                 contentTitle: "测试卡片",
                 children: [{ type: "formatted", text: "测试卡片" }],
               },
@@ -399,6 +399,23 @@ describe("桌面端 ChatInputArea Editor 输入", () => {
     expect(editor?.textContent).toContain("测试卡片");
     expect(editor?.textContent).not.toContain(":content-link[");
   });
+
+  it.each(["video-note-item", "audio-note-item"])(
+    "编辑重发 %s 引用时保留笔记条目身份与正文身份",
+    async entityType => {
+      const ref = { current: null } as React.RefObject<ChatInputAreaHandle | null>;
+      await renderChatInputArea(ref);
+      await act(async () =>
+        ref.current?.setValue(
+          `请看 :content-link[测试卡片]{refId=42 contentId=301 contentType=${entityType} title="测试卡片"}`
+        )
+      );
+      const text = ref.current?.getValue().find(item => item.type === "text");
+      expect(text?.type === "text" ? text.mentions : undefined).toEqual([
+        { entityType, entityId: 42, contentId: 301, title: "测试卡片", previewText: "" },
+      ]);
+    }
+  );
 
   it.each([false, true])("紧凑模式 %s 只展示模型选择，不展示代理或工作目录", async compact => {
     container = document.createElement("div");

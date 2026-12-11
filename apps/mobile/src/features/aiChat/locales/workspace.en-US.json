@@ -10,6 +10,8 @@
   "content.article": "About this article",
   "content.project-item": "About this document",
   "content.diary": "About this journal entry",
+  "content.video-note-item": "About this video note",
+  "content.audio-note-item": "About this audio note",
   "prompt.explainQuote": "Explain this passage",
   "prompt.summarizeQuote": "Summarize this passage",
   "prompt.translateQuote": "Translate into English",

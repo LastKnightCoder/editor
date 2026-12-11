@@ -1,6 +1,12 @@
 /** 闪卡结构化出处锚点与网页链接校验。 */
 
-export type FlashcardSourceEntityKind = "card" | "article" | "project-item" | "diary-moment";
+export type FlashcardSourceEntityKind =
+  | "card"
+  | "article"
+  | "project-item"
+  | "diary-moment"
+  | "video-note-item"
+  | "audio-note-item";
 export type FlashcardSourceMaterialKind = "pdf-annotation" | "web-clip" | "excerpt";
 export type FlashcardSourceAnchor =
   | {
@@ -53,7 +59,9 @@ export function extractSourceAnchor(data: unknown): FlashcardSourceAnchor | null
       (entityKind === "card" ||
         entityKind === "article" ||
         entityKind === "project-item" ||
-        entityKind === "diary-moment")
+        entityKind === "diary-moment" ||
+        entityKind === "video-note-item" ||
+        entityKind === "audio-note-item")
     ) {
       const block =
         typeof a.block === "number" && Number.isSafeInteger(a.block) && a.block >= 0

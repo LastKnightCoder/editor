@@ -9,6 +9,8 @@ const KIND_LABEL: Record<MentionRef["entityType"], string> = {
   article: "文章",
   "project-item": "项目文档",
   diary: "日记",
+  "video-note-item": "视频笔记",
+  "audio-note-item": "音频笔记",
 };
 
 const escapeAttribute = (value: string) => value.replace(/"/g, "'").replace(/\s+/g, " ").trim();

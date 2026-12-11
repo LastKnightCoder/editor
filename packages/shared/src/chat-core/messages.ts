@@ -5,7 +5,13 @@
  */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type ChatSessionSource = "desktop" | "mobile" | "browser";
-export type MentionEntityType = "card" | "article" | "project-item" | "diary";
+export type MentionEntityType =
+  | "card"
+  | "article"
+  | "project-item"
+  | "diary"
+  | "video-note-item"
+  | "audio-note-item";
 
 export interface MentionRef {
   entityType: MentionEntityType;

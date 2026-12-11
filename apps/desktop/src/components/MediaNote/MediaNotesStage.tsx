@@ -77,6 +77,9 @@ interface MediaNotesStageProps<Item extends MediaNoteItem> {
   /** 媒体名：未命名笔记添加为文章时预填标题 */
   mediaTitle?: string;
   noteItemId?: number;
+  noteItemRequestId?: string;
+  /** 块级锚点定位（仅命中目标笔记时传给编辑器） */
+  at?: string;
   /** 全部笔记里的时间点变化（按时间升序） */
   onMarkersChange?: (markers: NoteMarker[]) => void;
 }
@@ -106,6 +109,8 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
     stamp = noStamp,
     mediaTitle = "",
     noteItemId,
+    noteItemRequestId,
+    at,
     onMarkersChange,
   }: MediaNotesStageProps<Item>,
   ref: React.ForwardedRef<MediaNotesStageHandle>
@@ -129,7 +134,7 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
   );
   useEffect(() => {
     if (noteItemId !== undefined) setActiveId(noteItemId);
-  }, [noteItemId, setActiveId]);
+  }, [noteItemId, noteItemRequestId, at, setActiveId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -399,10 +404,15 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
                 key={`media-note-item-${active.id}`}
                 contentId={active.contentId}
                 ref={editorRef}
+                at={noteItemId === undefined || active.id === noteItemId ? at : undefined}
+                locationRequestId={noteItemRequestId}
                 initValue={initValue}
                 extensions={extensions}
                 readonly={false}
-                editingContext={{ entityType: "project-item", entityId: ownerId }}
+                editingContext={{
+                  entityType: media === "video" ? "video-note-item" : "audio-note-item",
+                  entityId: active.id,
+                }}
                 onChange={value => {
                   contentsRef.current.set(active.id, value);
                   reportMarkersSoon();

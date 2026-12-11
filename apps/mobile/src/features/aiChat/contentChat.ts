@@ -11,6 +11,8 @@ export const CONTENT_KIND_TITLE_KEYS: Record<MentionRef["entityType"], Workspace
   article: "content.article",
   "project-item": "content.project-item",
   diary: "content.diary",
+  "video-note-item": "content.video-note-item",
+  "audio-note-item": "content.audio-note-item",
 };
 export interface ContentQuickPrompt {
   id: string;

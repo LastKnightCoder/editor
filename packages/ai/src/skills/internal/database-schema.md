@@ -789,6 +789,8 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `video_note_item`
 
+索引 `idx_video_note_item_content(content_id)` 支持从正文反查视频笔记条目。
+
 | 字段            | SQLite 定义                |
 | --------------- | -------------------------- |
 | `id`            | `INTEGER PRIMARY KEY`      |
@@ -829,6 +831,8 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `content_hash`             | `TEXT NOT NULL DEFAULT ''`                                                                            |
 
 ### `audio_note_entries`
+
+索引 `idx_audio_note_entries_content(content_id)` 支持从正文反查音频笔记条目。
 
 | 字段          | SQLite 定义                |
 | ------------- | -------------------------- |

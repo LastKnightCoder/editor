@@ -713,6 +713,44 @@ describe("闪卡撤销评分", () => {
         title: "PDF",
       })
     ).toMatchObject({ hitBlock: "完整选文", nextBlock: "批注正文" });
+
+    // 回归：音视频笔记出处锚点按 video_note_item / audio_note_entries 读取命中块上下文
+    db.prepare(
+      "INSERT INTO contents(id,content,create_time,update_time) VALUES(901,?,0,0),(902,?,0,0)"
+    ).run(
+      JSON.stringify([...paragraph("视频前文"), ...paragraph("视频要点")]),
+      JSON.stringify([...paragraph("音频要点"), ...paragraph("音频后文")])
+    );
+    db.prepare(
+      "INSERT INTO video_notes(id,create_time,update_time,meta_info) VALUES(901,0,0,'{}')"
+    ).run();
+    db.prepare(
+      "INSERT INTO video_note_item(id,create_time,update_time,video_note_id,content_id,title) VALUES(901,0,0,901,901,'视频笔记')"
+    ).run();
+    db.prepare(
+      "INSERT INTO audio_note_sources(id,create_time,update_time,meta_info) VALUES(902,0,0,'{}')"
+    ).run();
+    db.prepare(
+      "INSERT INTO audio_note_entries(id,create_time,update_time,source_id,content_id,title) VALUES(902,0,0,902,902,'音频笔记')"
+    ).run();
+    expect(
+      FlashcardTable.getSourceBlockContext(db, {
+        kind: "entity",
+        entityKind: "video-note-item",
+        entityId: 901,
+        block: 1,
+        title: "视频笔记",
+      })
+    ).toMatchObject({ prevBlock: "视频前文", hitBlock: "视频要点" });
+    expect(
+      FlashcardTable.getSourceBlockContext(db, {
+        kind: "entity",
+        entityKind: "audio-note-item",
+        entityId: 902,
+        block: 0,
+        title: "音频笔记",
+      })
+    ).toMatchObject({ hitBlock: "音频要点", nextBlock: "音频后文" });
   });
 
   it("卡组错题排名在范围筛选后截断，暂停水蛭仍可被诊断", () => {

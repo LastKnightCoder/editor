@@ -83,6 +83,7 @@ type ContentEditorProps = ComponentProps<typeof Editor> & {
   onReady?: (editor: ReturnType<EditorRef["getEditor"]>) => void;
   /** 声明编辑目标身份后，可写实例会注册为 AI 可感知的「当前编辑上下文」（选区/光标/内容） */
   editingContext?: { entityType: EntityType; entityId?: number | string };
+  locationRequestId?: string;
 };
 
 /** 内容快照重建要全量序列化 markdown，防抖到输入停顿后执行 */
@@ -92,12 +93,14 @@ function ContentLocation({
   editor,
   contentId,
   at,
+  requestId,
 }: {
   editor: ReturnType<EditorRef["getEditor"]> | null;
   contentId?: number;
   at: string;
+  requestId?: string;
 }) {
-  useContentLocation(editor, contentId, at);
+  useContentLocation(editor, contentId, at, requestId);
   return null;
 }
 
@@ -156,7 +159,20 @@ function withDocTaskReminderService(kit: EditorKit): EditorKit {
 }
 
 const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
-  ({ contentId, contracts, source, onLoadError, onReady, editingContext, at, ...props }, ref) => {
+  (
+    {
+      contentId,
+      contracts,
+      source,
+      onLoadError,
+      onReady,
+      editingContext,
+      at,
+      locationRequestId,
+      ...props
+    },
+    ref
+  ) => {
     const pageViewport = useContext(PageViewportContext);
     const perfEditor = useRef<ReturnType<typeof registerPerfEditor> | undefined>(undefined);
     useEffect(() => {
@@ -276,14 +292,18 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
     const { entityType, entityId } = editingContext ?? {};
     const canRegisterEditing = Boolean(!readonly && contentId && entityType && entityId);
 
-    // 划词「交给 Agent」：可写的卡片 / 文章 / 项目文档，且对话在本窗口（主窗口）
+    // 划词「交给 Agent」/ 制卡：可写的卡片 / 文章 / 项目文档 / 音视频笔记，且对话在本窗口（主窗口）
     const commentTarget = useMemo<AgentCommentTarget | undefined>(
       () =>
         canRegisterEditing &&
         isMainWindow() &&
         contentId &&
         typeof entityId === "number" &&
-        (entityType === "card" || entityType === "article" || entityType === "project-item")
+        (entityType === "card" ||
+          entityType === "article" ||
+          entityType === "project-item" ||
+          entityType === "video-note-item" ||
+          entityType === "audio-note-item")
           ? { contentId, entityType, entityId }
           : undefined,
       [canRegisterEditing, contentId, entityType, entityId]
@@ -421,6 +441,7 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
         {at && !pageViewport?.hasPosition && !swapping && !frozen && (
           <ContentLocation
             at={at}
+            requestId={locationRequestId}
             contentId={contentId}
             editor={
               locationEditor?.contentId === contentId ? (locationEditor?.editor ?? null) : null

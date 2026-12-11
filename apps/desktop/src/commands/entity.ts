@@ -1,5 +1,10 @@
 import { invoke } from "@/electron";
-import type { EntityCandidate, EntityKind, EntityLocation, EntitySearchParams } from "@/types";
+import type {
+  EntityCandidate,
+  EntityLocation,
+  EntityLocationKind,
+  EntitySearchParams,
+} from "@/types";
 import type { CatalogSearchResult, CatalogSearchType } from "@/types/search";
 import type {
   ContentLinkRef,
@@ -22,7 +27,7 @@ export async function searchEntities(params: EntitySearchParams): Promise<Entity
 /** 由正文 content 反查所属实体（只存了 contentId 的关联用来跳转）；找不到返回 null */
 export async function locateEntity(params: {
   contentId: number;
-  kind?: EntityKind;
+  kind?: EntityLocationKind;
 }): Promise<EntityLocation | null> {
   return invoke("entity:locate", params);
 }

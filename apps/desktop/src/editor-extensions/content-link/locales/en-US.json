@@ -21,6 +21,8 @@
   "type.article": "Article",
   "type.project-item": "Project document",
   "type.plugin-entity": "Plugin content",
+  "type.video-note-item": "Video note",
+  "type.audio-note-item": "Audio note",
   "words_one": "About {{amount}} character",
   "words_other": "About {{amount}} characters",
   "hint.select": "Select",

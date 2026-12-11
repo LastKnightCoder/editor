@@ -25,11 +25,13 @@ import { getChatDatabase } from "@/services/chatDatabase";
 import { presenceAgentOf, reportAgentPresence } from "@/services/agent-presence";
 import { bindDatabaseCommands } from "@/services/command-context";
 import { getAgentPermission } from "@/commands/content";
+import { getAudioNoteItemById } from "@/commands/audio-notes";
 import { findOneArticle } from "@/commands/article";
 import { getScopedCard } from "@/commands/card";
 import { getDiaryMoment } from "@/commands/diary";
 import { locateEntity } from "@/commands/entity";
 import { getProjectItemById } from "@/commands/project";
+import { getVideoNoteItemById } from "@/commands/video-note-item";
 import { isElectron } from "@/electron";
 import { findContentBlockPath } from "@/services/content-editing/locator";
 import { getSnapshot } from "@/services/content-editing/snapshot-store";
@@ -247,14 +249,21 @@ export const contentEditToolsProvider: MCPProviderDefinition = {
         properties: {
           entityType: {
             type: "string",
-            enum: ["card", "article", "project-item", "diary-moment"],
+            enum: [
+              "card",
+              "article",
+              "project-item",
+              "diary-moment",
+              "video-note-item",
+              "audio-note-item",
+            ],
             description: "正向解析时的实体类型。",
           },
           entityId: {
             type: "integer",
             minimum: 1,
             description:
-              "正向解析时的实体 ID（cardId / articleId / projectItemId / diarySegmentId）。",
+              "正向解析时的实体 ID（cardId / articleId / projectItemId / diarySegmentId / videoNoteItemId / audioNoteItemId）。",
           },
           contentId: {
             type: "integer",
@@ -271,6 +280,8 @@ export const contentEditToolsProvider: MCPProviderDefinition = {
           | "article"
           | "project-item"
           | "diary-moment"
+          | "video-note-item"
+          | "audio-note-item"
           | undefined;
         const entityId =
           typeof args.entityId === "number" &&
@@ -286,7 +297,15 @@ export const contentEditToolsProvider: MCPProviderDefinition = {
             : null;
         const databaseName = context?.databaseName ?? getChatDatabase();
         const commands = bindDatabaseCommands(
-          { getScopedCard, findOneArticle, getProjectItemById, getDiaryMoment, locateEntity },
+          {
+            getScopedCard,
+            findOneArticle,
+            getProjectItemById,
+            getDiaryMoment,
+            getVideoNoteItemById,
+            getAudioNoteItemById,
+            locateEntity,
+          },
           { ...context, databaseName }
         );
 
@@ -349,6 +368,46 @@ export const contentEditToolsProvider: MCPProviderDefinition = {
                 }),
               };
             }
+            if (entityType === "video-note-item") {
+              const item = await commands.getVideoNoteItemById(entityId);
+              if (!item?.contentId) {
+                return {
+                  content: JSON.stringify(
+                    toToolError("ENTITY_NOT_FOUND", `视频笔记 ${entityId} 不存在或没有关联正文`)
+                  ),
+                };
+              }
+              return {
+                content: JSON.stringify({
+                  success: true,
+                  entityType,
+                  entityId,
+                  contentId: item.contentId,
+                  title: item.title,
+                  videoNoteId: item.videoNoteId,
+                }),
+              };
+            }
+            if (entityType === "audio-note-item") {
+              const item = await commands.getAudioNoteItemById(entityId);
+              if (!item?.contentId) {
+                return {
+                  content: JSON.stringify(
+                    toToolError("ENTITY_NOT_FOUND", `音频笔记 ${entityId} 不存在或没有关联正文`)
+                  ),
+                };
+              }
+              return {
+                content: JSON.stringify({
+                  success: true,
+                  entityType,
+                  entityId,
+                  contentId: item.contentId,
+                  title: item.title,
+                  audioNoteId: item.audioNoteId,
+                }),
+              };
+            }
             const moment = await commands.getDiaryMoment(entityId);
             if (!moment?.contentId) {
               return {
@@ -388,6 +447,8 @@ export const contentEditToolsProvider: MCPProviderDefinition = {
                 ...(located.projectId !== undefined ? { projectId: located.projectId } : {}),
                 ...(located.date !== undefined ? { date: located.date } : {}),
                 ...(located.diaryId !== undefined ? { diaryId: located.diaryId } : {}),
+                ...(located.videoNoteId !== undefined ? { videoNoteId: located.videoNoteId } : {}),
+                ...(located.audioNoteId !== undefined ? { audioNoteId: located.audioNoteId } : {}),
               }),
             };
           }

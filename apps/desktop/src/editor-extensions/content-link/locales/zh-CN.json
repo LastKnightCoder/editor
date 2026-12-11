@@ -22,6 +22,8 @@
   "type.article": "文章",
   "type.project-item": "项目文档",
   "type.plugin-entity": "插件内容",
+  "type.video-note-item": "视频笔记",
+  "type.audio-note-item": "音频笔记",
   "hint.select": "选择",
   "hint.reference": "引用",
   "hint.close": "关闭"

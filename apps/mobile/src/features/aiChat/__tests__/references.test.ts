@@ -38,3 +38,18 @@ it("不认识的类型或已删除的实体返回 null", async () => {
   tauri.aiSqlQuery.mockResolvedValue({ rows: [] });
   await expect(resolveChatReference("data.db", 9, "article", "x")).resolves.toBeNull();
 });
+
+it.each(["video-note-item", "audio-note-item"])(
+  "%s 的聊天出处可预览同步正文，缺失条目不误认其他实体",
+  async kind => {
+    tauri.aiSqlQuery.mockResolvedValue({ rows: [{ contentId: 91, title: "听课小结" }] });
+    await expect(resolveChatReference("data.db", 42, kind, "笔记")).resolves.toEqual({
+      contentId: 91,
+      contentType: kind,
+      contentTitle: "听课小结",
+      refId: 42,
+    });
+    tauri.aiSqlQuery.mockResolvedValue({ rows: [] });
+    await expect(resolveChatReference("data.db", 42, kind, "笔记")).resolves.toBeNull();
+  }
+);

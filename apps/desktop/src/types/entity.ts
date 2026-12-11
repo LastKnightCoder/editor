@@ -53,9 +53,12 @@ export interface EntitySearchParams {
   limit?: number;
 }
 
+/** 由正文 content 反查所属实体时可命中的类型（除通用检索实体外，补充音视频笔记条目） */
+export type EntityLocationKind = EntityKind | "video-note-item" | "audio-note-item";
+
 /** 由正文 content 反查所属实体（只存了 contentId 的关联用来跳转） */
 export interface EntityLocation {
-  kind: EntityKind;
+  kind: EntityLocationKind;
   id: number;
   /** 项目文档所在项目 */
   projectId?: number | null;
@@ -63,6 +66,10 @@ export interface EntityLocation {
   date?: string;
   /** 碎碎念所属的日期容器 */
   diaryId?: number;
-  /** 文章、项目文档的标题（卡片标题取自正文，不在此给出） */
+  /** 视频笔记条目所属的视频 ID */
+  videoNoteId?: number;
+  /** 音频笔记条目所属的音频 ID */
+  audioNoteId?: number;
+  /** 文章、项目文档、音视频笔记的标题（卡片标题取自正文，不在此给出） */
   title?: string;
 }

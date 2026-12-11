@@ -18,8 +18,8 @@ editor.children = ["第一块", "第二块观点"].map(text => ({
 }));
 const first = document.createElement("p"),
   second = document.createElement("p");
-const Probe = ({ at }: { at: string }) => {
-  useContentLocation(editor, 9, at);
+const Probe = ({ at, requestId }: { at: string; requestId?: string }) => {
+  useContentLocation(editor, 9, at, requestId);
   return null;
 };
 beforeEach(() => {
@@ -36,8 +36,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-const render = async (at: string) => {
-  await act(async () => root.render(<Probe at={at} />));
+const render = async (at: string, requestId?: string) => {
+  await act(async () => root.render(<Probe at={at} requestId={requestId} />));
   await act(async () => {
     vi.advanceTimersByTime(20);
   });
@@ -53,4 +53,11 @@ it("实时块定位、同实例异参重新定位，越界退到首块", async (
 it("非法参数仍可打开文首", async () => {
   await render("broken");
   expect(mocks.flash).toHaveBeenLastCalledWith(first);
+});
+
+it("同一正文的新请求即使锚点未变也重新定位", async () => {
+  await render('{"block":1}', "first");
+  mocks.flash.mockClear();
+  await render('{"block":1}', "second");
+  expect(mocks.flash).toHaveBeenCalledWith(second);
 });

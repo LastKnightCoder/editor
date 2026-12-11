@@ -6,7 +6,13 @@
 import Database from "better-sqlite3";
 import dayjs from "dayjs";
 import { normalizeDiaryDay } from "@/utils/diary-day";
-import type { EntityCandidate, EntityKind, EntityLocation, EntitySearchParams } from "@/types";
+import type {
+  EntityCandidate,
+  EntityKind,
+  EntityLocation,
+  EntityLocationKind,
+  EntitySearchParams,
+} from "@/types";
 import type {
   ContentLinkItem,
   ContentLinkKind,
@@ -450,14 +456,22 @@ export default class EntitySearchTable {
     }));
   }
 
-  /** 由 content 反查所属实体；kind 缺省时依次尝试卡片 / 文章 / 项目文档 / 日记 */
+  /** 由 content 反查所属实体；kind 缺省时依次尝试卡片 / 文章 / 项目文档 / 日记 / 插件内容 / 音视频笔记 */
   static locate(
     db: Database.Database,
-    params: { contentId: number; kind?: EntityKind }
+    params: { contentId: number; kind?: EntityLocationKind }
   ): EntityLocation | null {
-    const kinds: EntityKind[] = params.kind
+    const kinds: EntityLocationKind[] = params.kind
       ? [params.kind]
-      : ["card", "article", "project_item", "diary-moment", "plugin-entity"];
+      : [
+          "card",
+          "article",
+          "project_item",
+          "diary-moment",
+          "plugin-entity",
+          "video-note-item",
+          "audio-note-item",
+        ];
     const get = (sql: string) => db.prepare(sql).get(params.contentId) as SqliteRow | undefined;
     for (const kind of kinds) {
       switch (kind) {
@@ -504,6 +518,59 @@ export default class EntitySearchTable {
         case "plugin-entity": {
           const row = get(`SELECT id FROM plugin_entities WHERE content_id = ?`);
           if (row) return { kind, id: row.id as number };
+          break;
+        }
+        case "video-note-item": {
+          const row = get(
+            `SELECT vni.id, vni.video_note_id, vni.title, vn.title AS media_title, vn.description AS media_description,
+               (SELECT i.title FROM project_item i
+                WHERE i.ref_type = 'video-note' AND i.project_item_type = 'video-note' AND i.ref_id = vni.video_note_id
+                ORDER BY i.id LIMIT 1) AS project_title
+             FROM video_note_item vni
+             LEFT JOIN video_notes vn ON vn.id = vni.video_note_id
+             WHERE vni.content_id = ?
+             ORDER BY vni.id LIMIT 1`
+          );
+          if (row) {
+            const title =
+              (row.title as string | null)?.trim() ||
+              (row.media_title as string | null)?.trim() ||
+              (row.project_title as string | null)?.trim() ||
+              (row.media_description as string | null)?.trim() ||
+              undefined;
+            return {
+              kind,
+              id: row.id as number,
+              videoNoteId: row.video_note_id as number,
+              title,
+            };
+          }
+          break;
+        }
+        case "audio-note-item": {
+          const row = get(
+            `SELECT ane.id, ane.source_id, ane.title, ans.title AS media_title,
+               (SELECT i.title FROM project_item i
+                WHERE i.ref_type = 'audio-note' AND i.project_item_type = 'audio-note' AND i.ref_id = ane.source_id
+                ORDER BY i.id LIMIT 1) AS project_title
+             FROM audio_note_entries ane
+             LEFT JOIN audio_note_sources ans ON ans.id = ane.source_id
+             WHERE ane.content_id = ?
+             ORDER BY ane.id LIMIT 1`
+          );
+          if (row) {
+            const title =
+              (row.title as string | null)?.trim() ||
+              (row.media_title as string | null)?.trim() ||
+              (row.project_title as string | null)?.trim() ||
+              undefined;
+            return {
+              kind,
+              id: row.id as number,
+              audioNoteId: row.source_id as number,
+              title,
+            };
+          }
           break;
         }
       }

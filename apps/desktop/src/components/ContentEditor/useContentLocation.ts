@@ -8,7 +8,8 @@ import { scrollToAndFlash } from "@/utils/flash-element";
 export function useContentLocation(
   editor: ReturnType<EditorRef["getEditor"]> | null,
   contentId: number | undefined,
-  at: string | undefined
+  at: string | undefined,
+  requestId?: string
 ) {
   useEffect(() => {
     if (!editor || !at) return;
@@ -29,5 +30,5 @@ export function useContentLocation(
       cancelAnimationFrame(frame);
       markedElement?.removeAttribute("data-content-location");
     };
-  }, [editor, at, contentId]);
+  }, [editor, at, contentId, requestId]);
 }

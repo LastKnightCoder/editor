@@ -11,6 +11,10 @@ export function getRefTypeLabel(type: string): string {
       return "项目";
     case "diary-moment":
       return "日记";
+    case "video-note-item":
+      return "视频笔记";
+    case "audio-note-item":
+      return "音频笔记";
     case "excerpt":
       return "划线";
     case "pdf-annotation":

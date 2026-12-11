@@ -11,7 +11,9 @@ import { AudioNoteDetailView } from "../views/AudioNoteDetailView";
 const schema = createPageSchema({
   id: paramNumber(),
   audioNoteItemId: paramOptional(paramNumber()),
+  noteItemRequestId: paramOptional(paramString()),
   title: paramOptional(paramString()),
+  at: paramOptional(paramString()),
   resumeMs: paramOptional(paramNumber()),
   resumeRequest: paramOptional(paramNumber()),
   chatId: paramOptional(paramString()),

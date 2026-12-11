@@ -10,6 +10,8 @@
   "content.article": "關於這篇文章",
   "content.project-item": "關於這篇文件",
   "content.diary": "關於這篇日記",
+  "content.video-note-item": "關於這篇影片筆記",
+  "content.audio-note-item": "關於這篇音訊筆記",
   "prompt.explainQuote": "解釋這段",
   "prompt.summarizeQuote": "總結這段",
   "prompt.translateQuote": "翻譯成英文",

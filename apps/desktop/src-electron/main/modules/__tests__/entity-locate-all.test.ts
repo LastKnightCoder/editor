@@ -114,4 +114,60 @@ describe("EntitySearchTable.locateAll", () => {
   it("非法 id 被忽略", () => {
     expect(EntitySearchTable.locateAll(db, [0, -1, Number.NaN]).size).toBe(0);
   });
+
+  // 回归：entity:locate 未命中卡片/文章/项目文档/日记时，反查音视频笔记条目并返回归属媒体 ID 与标题
+  it("EntitySearchTable.locate 反查音视频笔记条目，共享为文章时仍优先返回文章", () => {
+    const videoContentId = content("视频笔记正文");
+    const videoNoteId = Number(
+      db
+        .prepare(
+          `INSERT INTO video_notes (create_time, update_time, meta_info, title) VALUES (?, ?, '{}', '系统设计课')`
+        )
+        .run(now, now).lastInsertRowid
+    );
+    const videoItemId = Number(
+      db
+        .prepare(
+          `INSERT INTO video_note_item (create_time, update_time, video_note_id, content_id, title)
+           VALUES (?, ?, ?, ?, '')`
+        )
+        .run(now, now, videoNoteId, videoContentId).lastInsertRowid
+    );
+    expect(EntitySearchTable.locate(db, { contentId: videoContentId })).toEqual({
+      kind: "video-note-item",
+      id: videoItemId,
+      videoNoteId,
+      title: "系统设计课",
+    });
+
+    const audioContentId = content("音频笔记正文");
+    const audioNoteId = Number(
+      db
+        .prepare(
+          `INSERT INTO audio_note_sources (create_time, update_time, meta_info, title) VALUES (?, ?, '{}', '播客第一期')`
+        )
+        .run(now, now).lastInsertRowid
+    );
+    const audioItemId = Number(
+      db
+        .prepare(
+          `INSERT INTO audio_note_entries (create_time, update_time, source_id, content_id, title)
+           VALUES (?, ?, ?, ?, '听后总结')`
+        )
+        .run(now, now, audioNoteId, audioContentId).lastInsertRowid
+    );
+    expect(EntitySearchTable.locate(db, { contentId: audioContentId })).toEqual({
+      kind: "audio-note-item",
+      id: audioItemId,
+      audioNoteId,
+      title: "听后总结",
+    });
+
+    const articleId = article(videoContentId);
+    expect(EntitySearchTable.locate(db, { contentId: videoContentId })).toEqual({
+      kind: "article",
+      id: articleId,
+      title: "文",
+    });
+  });
 });

@@ -1,5 +1,5 @@
 import { openExternal } from "@/commands/extra";
-import { openEntity } from "@/services/open-content";
+import { isMediaNoteItemKind, openEntity, openMediaNoteItem } from "@/services/open-content";
 import { openMaterial } from "@/services/open-material";
 import { openPage } from "@/services/page-navigation";
 import { toast } from "@tau/ui";
@@ -15,7 +15,11 @@ export async function jumpToFlashcardSourceAnchor(anchor: FlashcardSourceAnchor)
         : typeof anchor.block === "number" && anchor.block >= 0
           ? { block: anchor.block }
           : undefined;
-      await openEntity({ kind: anchor.entityKind, id: anchor.entityId }, at ? { at } : {});
+      if (isMediaNoteItemKind(anchor.entityKind)) {
+        await openMediaNoteItem(anchor.entityKind, anchor.entityId, at ? { at } : {});
+      } else {
+        await openEntity({ kind: anchor.entityKind, id: anchor.entityId }, at ? { at } : {});
+      }
       toast.info(flashcardsTranslator.t("source.jumpedKeepReviewAlive"));
       return;
     }

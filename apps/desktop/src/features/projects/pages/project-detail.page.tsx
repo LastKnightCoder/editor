@@ -20,6 +20,7 @@ const schema = createPageSchema({
   itemId: paramOptional(paramNumber()),
   videoNoteItemId: paramOptional(paramNumber()),
   audioNoteItemId: paramOptional(paramNumber()),
+  noteItemRequestId: paramOptional(paramString()),
   chatId: paramOptional(paramString()),
   at: paramOptional(paramString()),
   // "1"：打开时展开项目回顾（今日页「洞见」卡的「打开回顾」）

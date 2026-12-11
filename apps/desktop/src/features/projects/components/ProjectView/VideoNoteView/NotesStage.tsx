@@ -50,6 +50,8 @@ interface NotesStageProps {
   /** 视频名：未命名笔记添加为文章时预填标题 */
   videoTitle?: string;
   noteItemId?: number;
+  noteItemRequestId?: string;
+  at?: string;
   /** 全部笔记里的时间点变化（按时间升序） */
   onMarkersChange?: (markers: NoteMarker[]) => void;
 }
@@ -57,7 +59,16 @@ interface NotesStageProps {
 export type NotesStageHandle = MediaNotesStageHandle;
 
 export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function NotesStage(
-  { videoNoteId, videoController, stamp = noStamp, videoTitle, noteItemId, onMarkersChange },
+  {
+    videoNoteId,
+    videoController,
+    stamp = noStamp,
+    videoTitle,
+    noteItemId,
+    noteItemRequestId,
+    at,
+    onMarkersChange,
+  },
   ref
 ) {
   const { t } = useProjectVideoI18n();
@@ -80,6 +91,8 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
       stamp={stamp}
       mediaTitle={videoTitle}
       noteItemId={noteItemId}
+      noteItemRequestId={noteItemRequestId}
+      at={at}
       onMarkersChange={onMarkersChange}
       tools={insertAtCursor => (
         <>

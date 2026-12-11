@@ -1955,6 +1955,8 @@ class FlashcardTable {
           article: "articles",
           "project-item": "project_item",
           "diary-moment": "diary_segments",
+          "video-note-item": "video_note_item",
+          "audio-note-item": "audio_note_entries",
         };
         const table = tableMap[anchor.entityKind];
         const row = db

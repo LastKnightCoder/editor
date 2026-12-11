@@ -17,6 +17,14 @@ const LOOKUP: Record<string, { sql: string; kind: string }> = {
     sql: "SELECT content_id AS contentId, title FROM project_item WHERE id = :id",
     kind: "project-item",
   },
+  "video-note-item": {
+    sql: "SELECT content_id AS contentId, title FROM video_note_item WHERE id = :id",
+    kind: "video-note-item",
+  },
+  "audio-note-item": {
+    sql: "SELECT content_id AS contentId, title FROM audio_note_entries WHERE id = :id",
+    kind: "audio-note-item",
+  },
   "diary-daily": {
     sql:
       "SELECT COALESCE((SELECT s.content_id FROM diary_segments s WHERE s.diary_id = d.id " +

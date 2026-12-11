@@ -3,6 +3,8 @@ import { formatRecentDateTime } from "@/features/shared/list/format";
 import { lazy, memo, Suspense, type ReactNode } from "react";
 import {
   ArrowUpRight,
+  AudioLines,
+  Clapperboard,
   FileText,
   FolderKanban,
   Layers,
@@ -45,6 +47,20 @@ const TYPE_META: Record<string, { label: string; icon: LucideIcon; tone: string 
     },
     icon: Puzzle,
     tone: "bg-tag-5-soft text-tag-5",
+  },
+  "video-note-item": {
+    get label() {
+      return contentLinkTranslator.t("type.video-note-item");
+    },
+    icon: Clapperboard,
+    tone: "bg-info-soft text-info",
+  },
+  "audio-note-item": {
+    get label() {
+      return contentLinkTranslator.t("type.audio-note-item");
+    },
+    icon: AudioLines,
+    tone: "bg-info-soft text-info",
   },
 };
 const FALLBACK_META = {

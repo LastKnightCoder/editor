@@ -335,9 +335,11 @@ const AudioNoteView = ({
     id: number;
     itemId?: number;
     chatId?: string;
+    at?: string;
     resumeMs?: number;
     resumeRequest?: number;
     audioNoteItemId?: number;
+    noteItemRequestId?: string;
   }>();
   const { navigator } = usePage();
   const { itemId: activeProjectItemId, containerWidth } = useProjectContext();
@@ -930,7 +932,19 @@ const AudioNoteView = ({
             quoteText={quoteText}
             stamp={stamp}
             audioTitle={displayTitle}
-            noteItemId={params.audioNoteItemId ?? initialNoteItemId}
+            noteItemId={
+              embedded ? initialNoteItemId : (params.audioNoteItemId ?? initialNoteItemId)
+            }
+            noteItemRequestId={
+              embedded || (pageKey === "project-detail" && params.itemId !== activeProjectItemId)
+                ? undefined
+                : params.noteItemRequestId
+            }
+            at={
+              embedded || (pageKey === "project-detail" && params.itemId !== activeProjectItemId)
+                ? undefined
+                : params.at
+            }
             onMarkersChange={setNoteMarkers}
           />
         </div>

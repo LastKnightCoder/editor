@@ -7,6 +7,8 @@ export type EntityType =
   | "article"
   | "project-item"
   | "diary-moment"
+  | "video-note-item"
+  | "audio-note-item"
   | "vl-note"
   | "vl-resource"
   | "whiteboard";

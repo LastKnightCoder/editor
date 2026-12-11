@@ -627,6 +627,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn media_note_source_anchors_round_trip_without_losing_item_identity() {
+        for kind in ["video-note-item", "audio-note-item"] {
+            let data = json!({"sourceAnchor": {
+                "kind": "entity", "entityKind": kind, "entityId": 42,
+                "block": 0, "title": "听课小结", "excerpt": "要点"
+            }});
+            assert_eq!(
+                extract_source_anchor(&data),
+                Some(data["sourceAnchor"].clone())
+            );
+            let mut invalid = data;
+            invalid["sourceAnchor"]["entityId"] = json!(-1);
+            assert_eq!(extract_source_anchor(&invalid), None);
+        }
+    }
+
+    #[test]
     fn flashcard_context_rejects_another_database_or_replaced_generation() {
         let first = Connection::open_in_memory().unwrap();
         let replaced = Connection::open_in_memory().unwrap();
@@ -786,7 +803,12 @@ pub(crate) fn extract_source_anchor(data: &Value) -> Option<Value> {
             let allowed = if kind == "entity" {
                 matches!(
                     entity_kind,
-                    "card" | "article" | "project-item" | "diary-moment"
+                    "card"
+                        | "article"
+                        | "project-item"
+                        | "diary-moment"
+                        | "video-note-item"
+                        | "audio-note-item"
                 )
             } else {
                 matches!(entity_kind, "pdf-annotation" | "web-clip" | "excerpt")

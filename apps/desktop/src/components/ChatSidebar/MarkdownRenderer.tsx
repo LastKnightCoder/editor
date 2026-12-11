@@ -11,6 +11,8 @@ import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough/parseOnly";
 import {
+  AudioLines,
+  Clapperboard,
   FileText,
   FolderKanban,
   Globe,
@@ -26,7 +28,12 @@ import remarkPdfCitation from "@/utils/remark-pdf-citation";
 import remarkEbookCitation from "@/utils/remark-ebook-citation";
 import remarkVlCitation from "@/utils/remark-vl-citation";
 import { getRefTypeLabel } from "@/utils";
-import { openContent, openEntity } from "@/services/open-content";
+import {
+  isMediaNoteItemKind,
+  openContent,
+  openEntity,
+  openMediaNoteItem,
+} from "@/services/open-content";
 import { isDockContentKind, openContentInDock } from "@/features/content-dock/openInDock";
 import { normalizeEntityRefKind } from "@/entity/ref";
 import { openMaterial } from "@/services/open-material";
@@ -56,6 +63,8 @@ const REF_ICONS: Record<string, LucideIcon> = {
   article: FileText,
   "project-item": FolderKanban,
   "diary-moment": PenLine,
+  "video-note-item": Clapperboard,
+  "audio-note-item": AudioLines,
   excerpt: Highlighter,
   "pdf-annotation": FileText,
   "web-clip": Globe,
@@ -76,7 +85,8 @@ async function openReference(id: number, type: string, block?: number) {
     if (isMaterialKind(type)) {
       if (at) await openMaterial({ kind: type, id }, at);
       else await openMaterial({ kind: type, id });
-    } else if (kind && isDockContentKind(kind)) await openContentInDock({ kind, id }, { at });
+    } else if (isMediaNoteItemKind(type)) await openMediaNoteItem(type, id, at ? { at } : {});
+    else if (kind && isDockContentKind(kind)) await openContentInDock({ kind, id }, { at });
     else if (kind && at) await openEntity({ kind, id }, { at });
     else await openContent(type, id);
   } catch (error) {

@@ -1,23 +1,35 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { openContent, openEntity } from "../open-content";
+import { openContent, openEntity, openMediaNoteItem } from "../open-content";
 import { registerPluginEntityKind } from "../plugin-entity-kinds";
 
 const mocks = vi.hoisted(() => ({
   openPage: vi.fn(),
   getProjectItemById: vi.fn(),
   getDiaryMoment: vi.fn(),
+  getVideoNoteItemById: vi.fn(),
+  getAudioNoteItemById: vi.fn(),
   locatePluginEntity: vi.fn(),
+  currentPage: { key: "project-detail", params: { id: 7 } } as {
+    key: string;
+    params: Record<string, unknown>;
+  },
   database: "main",
 }));
 vi.mock("@/commands/plugin-entities", () => ({ locatePluginEntity: mocks.locatePluginEntity }));
 vi.mock("../page-navigation", () => ({
   openPage: mocks.openPage,
   getPageNavigation: () => ({
-    navigator: { current: () => ({ key: "project-detail", params: { id: 7 } }) },
+    navigator: { current: () => mocks.currentPage },
   }),
 }));
 vi.mock("@/commands/project", () => ({ getProjectItemById: mocks.getProjectItemById }));
 vi.mock("@/commands/diary", () => ({ getDiaryMoment: mocks.getDiaryMoment }));
+vi.mock("@/commands/video-note-item", () => ({
+  getVideoNoteItemById: mocks.getVideoNoteItemById,
+}));
+vi.mock("@/commands/audio-notes", () => ({
+  getAudioNoteItemById: mocks.getAudioNoteItemById,
+}));
 vi.mock("@/stores/useSettingStore", () => ({
   default: { getState: () => ({ setting: { database: { active: mocks.database } } }) },
 }));
@@ -25,6 +37,7 @@ vi.mock("@/stores/useSettingStore", () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.database = "main";
+  mocks.currentPage = { key: "project-detail", params: { id: 7 } };
 });
 
 describe("内容打开入口", () => {
@@ -116,5 +129,68 @@ describe("内容打开入口", () => {
 
     mocks.locatePluginEntity.mockResolvedValue(null);
     await expect(openEntity({ kind: "plugin-entity", id: 7 })).rejects.toThrow("内容不存在");
+  });
+
+  // 回归：音视频笔记使用 video-note-item / audio-note-item 独立打开并支持块定位，不再错跳 project-item
+  it("音视频笔记：默认打开独立详情页并带块定位；已在项目页查看同一条音视频时就地切换", async () => {
+    mocks.getVideoNoteItemById.mockResolvedValue({ id: 42, videoNoteId: 9, contentId: 100 });
+    await openMediaNoteItem("video-note-item", 42, { at: { block: 3 } });
+    expect(mocks.openPage).toHaveBeenLastCalledWith("video-note-detail", {
+      id: 9,
+      videoNoteItemId: 42,
+      noteItemRequestId: expect.any(String),
+      at: '{"block":3}',
+    });
+
+    mocks.getAudioNoteItemById.mockResolvedValue({ id: 55, audioNoteId: 12, contentId: 101 });
+    await openContent("audio-note-item", 55);
+    expect(mocks.openPage).toHaveBeenLastCalledWith("audio-note-detail", {
+      id: 12,
+      audioNoteItemId: 55,
+      noteItemRequestId: expect.any(String),
+    });
+
+    mocks.currentPage = { key: "project-detail", params: { id: 7, itemId: 88 } };
+    mocks.getProjectItemById.mockResolvedValue({
+      id: 88,
+      projectItemType: "video-note",
+      refId: 9,
+    });
+    await openMediaNoteItem("video-note-item", 42, { ownerId: 9, at: { block: 1 } });
+    expect(mocks.openPage).toHaveBeenLastCalledWith("project-detail", {
+      id: 7,
+      itemId: 88,
+      videoNoteItemId: 42,
+      noteItemRequestId: expect.any(String),
+      at: '{"block":1}',
+    });
+
+    mocks.getVideoNoteItemById.mockResolvedValue(null);
+    await expect(openContent("video-note-item", 99)).rejects.toThrow("视频笔记不存在");
+
+    mocks.getAudioNoteItemById.mockImplementation(async () => {
+      mocks.database = "other";
+      return { id: 55, audioNoteId: 12, contentId: 101 };
+    });
+    await expect(openMediaNoteItem("audio-note-item", 55)).rejects.toThrow("数据库已切换");
+  });
+
+  it("重复跳转到同一笔记和同一块时产生新的定位请求", async () => {
+    await openMediaNoteItem("video-note-item", 42, { ownerId: 9, at: { block: 1 } });
+    const first = mocks.openPage.mock.lastCall?.[1];
+    await openMediaNoteItem("video-note-item", 42, { ownerId: 9, at: { block: 1 } });
+    const second = mocks.openPage.mock.lastCall?.[1];
+    expect(first?.noteItemRequestId).toEqual(expect.any(String));
+    expect(second?.noteItemRequestId).not.toBe(first?.noteItemRequestId);
+  });
+
+  it("媒体条目查询迟到时不会拉回用户已离开的页面", async () => {
+    let resolve!: (item: { videoNoteId: number }) => void;
+    mocks.getVideoNoteItemById.mockReturnValueOnce(new Promise(done => (resolve = done)));
+    const pending = openMediaNoteItem("video-note-item", 42);
+    mocks.currentPage = { key: "article-detail", params: { id: 2 } };
+    resolve({ videoNoteId: 9 });
+    await expect(pending).resolves.toBe(false);
+    expect(mocks.openPage).not.toHaveBeenCalled();
   });
 });

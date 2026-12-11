@@ -3,7 +3,7 @@ import { locateEntity } from "@/commands/entity";
 import { getProjectItemByRef } from "@/commands/project";
 import { normalizeEntityRefKind } from "@/entity/ref";
 import { bindDatabaseCommands } from "@/services/command-context";
-import { openEntity } from "@/services/open-content";
+import { openEntity, openMediaNoteItem } from "@/services/open-content";
 import { openPage } from "@/services/page-navigation";
 import { assertCurrentDatabase, currentDatabaseName } from "./aiNotify";
 import { aiNotifyText } from "./ai.i18n";
@@ -58,6 +58,12 @@ export async function openContentById(contentId: number, databaseName: string): 
   const commands = bindDatabaseCommands({ locateEntity }, { databaseName });
   const location = await commands.locateEntity({ contentId });
   assertCurrentDatabase(databaseName);
+  if (location?.kind === "video-note-item" || location?.kind === "audio-note-item") {
+    await openMediaNoteItem(location.kind, location.id, {
+      ownerId: location.kind === "video-note-item" ? location.videoNoteId : location.audioNoteId,
+    });
+    return;
+  }
   const kind = location && normalizeEntityRefKind(location.kind);
   if (!location || !kind) throw new Error(aiNotifyText("error.targetUnavailable"));
   await openEntity({ kind, id: location.id });

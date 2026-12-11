@@ -106,6 +106,39 @@ afterEach(() => {
 });
 const schema = () => db.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY name").all();
 
+it("同版本补充媒体笔记索引时保留已有条目和正文，重复开库不再改变结构", () => {
+  db.exec(
+    currentSchema.replace(
+      /CREATE INDEX IF NOT EXISTS idx_(?:video_note_item|audio_note_entries)_content[^;]+;/g,
+      ""
+    )
+  );
+  db.exec(`
+    INSERT INTO contents(id,create_time,update_time,content) VALUES(100,10,20,'[]'),(101,30,40,'[]');
+    INSERT INTO video_notes(id,create_time,update_time,meta_info) VALUES(9,10,20,'{}');
+    INSERT INTO audio_note_sources(id,create_time,update_time,meta_info) VALUES(12,30,40,'{}');
+    INSERT INTO video_note_item(id,create_time,update_time,video_note_id,content_id,title)
+      VALUES(42,10,20,9,100,'视频小结');
+    INSERT INTO audio_note_entries(id,create_time,update_time,source_id,content_id,title)
+      VALUES(55,30,40,12,101,'音频小结');
+  `);
+  const before = ["contents", "video_note_item", "audio_note_entries"].map(table =>
+    db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()
+  );
+  db.prepare(
+    "INSERT INTO schema_meta(key,value,updated_at) VALUES('main_schema_version',?,1),('main_schema_hash','old',1)"
+  ).run(String(version));
+  ensureMainSchema(db);
+  expect(
+    ["contents", "video_note_item", "audio_note_entries"].map(table =>
+      db.prepare(`SELECT * FROM ${table} ORDER BY id`).all()
+    )
+  ).toEqual(before);
+  const upgraded = schema();
+  ensureMainSchema(db);
+  expect(schema()).toEqual(upgraded);
+});
+
 it("历史载荷升级在版本标记写入失败时整体回滚，不留下半个新布局", () => {
   ensureMainSchema(db);
   db.exec(
