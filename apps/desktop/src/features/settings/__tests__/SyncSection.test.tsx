@@ -438,6 +438,44 @@ it("统一同步先上传数据库再自动衔接资源同步，进行中锁定�
   expect(refreshResourceSyncStatuses).not.toHaveBeenCalled();
 });
 
+it("数据库上传后资源部分失败仍保留数据库结果，并展开失败资源及原因", async () => {
+  const previous = await vi.mocked(getResourceSyncSnapshot)({
+    provider: "plugin",
+    pluginId: "test.sync",
+    config: {},
+  });
+  if (!previous.statusFile) throw new Error("fixture status unavailable");
+  const statusFile = previous.statusFile;
+  vi.mocked(getResourceSyncSnapshot).mockResolvedValue({
+    progress: { ...previous.progress, status: "idle", errorCount: 0 },
+    statusFile: null,
+  });
+  vi.mocked(startResourceSync).mockImplementation(async () => {
+    vi.mocked(getResourceSyncSnapshot).mockResolvedValue({
+      ...previous,
+      statusFile: {
+        ...statusFile,
+        issues: [{ resource: "~/.editor/resources/../old.png", message: "引用指向目录外" }],
+      },
+    });
+    return { ok: false, failedCount: 2, message: "部分资源同步失败" };
+  });
+  render();
+  await vi.waitFor(() => expect(button("同步到云端").disabled).toBe(false));
+  await act(async () => button("同步到云端").click());
+  await vi.waitFor(() => expect(button("同步到云端").disabled).toBe(false));
+  expect(upload).toHaveBeenCalledOnce();
+  expect(vi.mocked(upload).mock.invocationCallOrder[0]).toBeLessThan(
+    vi.mocked(startResourceSync).mock.invocationCallOrder[0]
+  );
+  expect(container.textContent).toContain("~/.editor/resources/../old.png");
+  expect(container.textContent).toContain("引用指向目录外");
+  expect(container.textContent).toContain("broken.png");
+  expect(container.textContent).toContain("上传超时");
+  expect(container.querySelector('[aria-expanded="true"]')).not.toBeNull();
+  expect(refreshResourceSyncStatuses).not.toHaveBeenCalled();
+});
+
 it("首次发现超阈值大文件时弹出确认窗，跳过并记住后写入库级排除再执行两阶段同步", async () => {
   vi.mocked(getResourceSyncSnapshot).mockResolvedValue({
     progress: {

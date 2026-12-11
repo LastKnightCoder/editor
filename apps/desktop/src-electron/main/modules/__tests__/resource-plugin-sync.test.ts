@@ -118,6 +118,125 @@ const invoke = (name: string, ...args: unknown[]) => {
   if (!fn) throw new Error("缺少处理器");
   return fn({ sender: { id: 42 } }, ...args);
 };
+
+function remoteStore() {
+  const files = new Map<string, Uint8Array>();
+  const store = {
+    uploadFile: async (name: string, bytes: Uint8Array) => {
+      files.set(name, bytes.slice());
+      return true;
+    },
+    downloadFile: async (name: string) => {
+      const bytes = files.get(name);
+      if (!bytes) throw new Error("缺少对象");
+      return bytes;
+    },
+  };
+  mock.call.mockImplementation(async (_owner, _session, method, args: unknown[]) => {
+    if (method === "fileExists") return files.has(args[0] as string);
+    if (method === "downloadFile") return store.downloadFile(args[0] as string);
+    if (method === "uploadFile") return store.uploadFile(args[0] as string, args[1] as Uint8Array);
+  });
+  return { files, store };
+}
+
+it("异常资源引用保留原因且不阻断其余上传，诊断不保存地址凭据", async () => {
+  // 用户反馈中的旧引用曾让整轮资源同步在生成计划前退出。
+  const { files } = remoteStore();
+  await writeFile(path.join(mock.root, "resources/available.txt"), "available");
+  reference("../outside.txt");
+  const db = mock.databases.get(mock.active);
+  if (!db || !mock.registry) throw new Error("fixture not ready");
+  db.prepare(
+    "INSERT INTO contents(create_time,update_time,content,count,ref_count) VALUES(1,1,?,1,1)"
+  ).run(
+    JSON.stringify({
+      urls: [
+        "http://localhost:24678/?token=private-token",
+        "http://localhost:24678/resources/%2e%2e/blocked.png?token=private-token",
+      ],
+    })
+  );
+
+  expect(await invoke("resource-sync:start", options)).toMatchObject({ ok: false, failedCount: 3 });
+  expect(files.has(await resourceManifestObject("available.txt", chunkDigest))).toBe(true);
+  const snapshot = (await invoke("resource-sync:get-snapshot", options)) as ResourceSyncSnapshot;
+  expect(snapshot).toMatchObject({
+    progress: { status: "error", errorCount: 3, processedFiles: 1 },
+    statusFile: {
+      lastSyncTime: null,
+      files: { "available.txt": { syncStatus: "synced" } },
+      issues: expect.arrayContaining([
+        { resource: "~/.editor/resources/../outside.txt", message: expect.any(String) },
+        { resource: "http://localhost:24678/", message: expect.any(String) },
+        {
+          resource: "http://localhost:24678/resources/%2e%2e/blocked.png",
+          message: expect.any(String),
+        },
+      ]),
+    },
+  });
+  const location = mock.registry.location(mock.active);
+  const ledger = await readFile(
+    path.join(
+      location.root,
+      "sync-status",
+      location.id,
+      pluginSyncStatusFile(options.pluginId, options.config)
+    ),
+    "utf8"
+  );
+  expect(JSON.parse(ledger).issues).toEqual(snapshot.statusFile?.issues);
+  expect(ledger).not.toContain("private-token");
+
+  db.prepare("DELETE FROM contents").run();
+  expect(await invoke("resource-sync:start", options)).toMatchObject({ ok: true });
+  expect(await invoke("resource-sync:get-snapshot", options)).toMatchObject({
+    progress: { status: "completed", errorCount: 0 },
+    statusFile: { issues: [] },
+  });
+});
+
+it("一个资源的云端清单损坏时继续传输其他文件，下次同步重新尝试失败项", async () => {
+  const { files, store } = remoteStore();
+  reference("broken.pdf");
+  reference("readable.pdf");
+  const brokenManifest = await resourceManifestObject("broken.pdf", chunkDigest);
+  files.set(brokenManifest, new TextEncoder().encode("invalid manifest"));
+  await uploadChunkedFile(
+    store,
+    await resourceManifestObject("readable.pdf", chunkDigest),
+    "readable.pdf",
+    { size: 1, read: async () => new Uint8Array([7]) },
+    chunkDigest
+  );
+  await writeFile(path.join(mock.root, "resources/local.txt"), "local");
+
+  expect(await invoke("resource-sync:start", options)).toMatchObject({ ok: false, failedCount: 1 });
+  expect(await readFile(path.join(mock.root, "resources/readable.pdf"))).toEqual(Buffer.from([7]));
+  expect(files.has(await resourceManifestObject("local.txt", chunkDigest))).toBe(true);
+  expect(await readdir(path.join(mock.root, "resources"))).not.toContain("broken.pdf");
+  expect(await invoke("resource-sync:get-snapshot", options)).toMatchObject({
+    statusFile: {
+      files: {
+        "broken.pdf": { syncStatus: "error", errorMessage: expect.any(String) },
+        "readable.pdf": { syncStatus: "synced" },
+        "local.txt": { syncStatus: "synced" },
+      },
+    },
+  });
+
+  await uploadChunkedFile(
+    store,
+    brokenManifest,
+    "broken.pdf",
+    { size: 1, read: async () => new Uint8Array([8]) },
+    chunkDigest
+  );
+  expect(await invoke("resource-sync:start", options)).toMatchObject({ ok: true });
+  expect(await readFile(path.join(mock.root, "resources/broken.pdf"))).toEqual(Buffer.from([8]));
+});
+
 it("沿用旧资源对象和分块格式，只下载本库引用，任务结束释放且账本不保存密钥", async () => {
   await writeFile(path.join(mock.root, "resources/local.png"), new Uint8Array([1]));
   const remote = new Map<string, Uint8Array>();

@@ -17,6 +17,7 @@ interface SyncResponse {
   ok: boolean;
   cancelled?: boolean;
   message?: string;
+  failedCount?: number;
 }
 
 export const startResourceSync = async (options: ResourceSyncOptions): Promise<SyncResponse> => {

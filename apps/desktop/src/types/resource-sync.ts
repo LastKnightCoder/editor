@@ -29,6 +29,12 @@ export interface ISyncStatusFile {
   config: Record<string, string>;
   lastSyncTime: number | null;
   files: Record<string, IFileSyncStatus>;
+  issues?: ResourceSyncIssue[];
+}
+
+export interface ResourceSyncIssue {
+  resource: string;
+  message: string;
 }
 
 export interface IResourceSyncProgress {

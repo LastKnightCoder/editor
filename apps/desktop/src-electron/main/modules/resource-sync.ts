@@ -25,6 +25,7 @@ import {
   LocalLargeScanResult,
   MissingResourceInfo,
   ResourceSyncPlan,
+  ResourceSyncIssue,
 } from "@/types/resource-sync";
 import {
   classifyResourceCandidates,
@@ -73,6 +74,16 @@ interface ListRemoteContext {
   manifestCache: Map<string, CachedRemoteManifest>;
   onCacheDirty: () => void;
   isCancelled: () => boolean;
+  onError: (name: string, error: unknown) => void;
+}
+
+function diagnosticText(value: string): string {
+  // 保留原始路径段，URL 规范化会抹掉触发校验失败的 `..`。
+  const text = value.replace(
+    /https?:\/\/[^\s"'<>]+/gi,
+    address => address.replace(/^(https?:\/\/)[^/?#]*@/i, "$1").split(/[?#]/, 1)[0]
+  );
+  return text.length > 2048 ? `${text.slice(0, 2048)}…` : text;
 }
 
 const sleep = (ms: number) =>
@@ -239,8 +250,11 @@ class PluginResourceAdapter implements ProviderAdapter {
           context.onCacheDirty();
           files.push({ name: manifest.name, path: item.object, size: manifest.size });
         } catch (error) {
-          if (firstError === null) firstError = error;
-          return;
+          if (error instanceof Error && error.name === "AbortError") {
+            if (firstError === null) firstError = error;
+            return;
+          }
+          context.onError(item.name, error);
         }
       }
     };
@@ -500,6 +514,8 @@ class ResourceSyncModule {
         if (blacklist.size && retryTargets?.size) {
           blacklist.forEach(name => retryTargets?.delete(name));
         }
+      } else {
+        this.markErrorsPending();
       }
 
       const plan = await this.buildPlan(this.adapter, retryTargets, blacklist, localSkipDownloads, {
@@ -546,8 +562,21 @@ class ResourceSyncModule {
       }
       await this.saveStatusFile();
       this.notifyProgress();
+      log.info("[resource-sync] finished", {
+        databaseName: this.location?.name,
+        locationId: this.location?.locationId,
+        status: this.progress.status,
+        total: this.progress.totalFiles,
+        processed: this.progress.processedFiles,
+        failed: this.progress.errorCount,
+        elapsedMs: Date.now() - (this.progress.startTime ?? Date.now()),
+      });
       if (this.progress.status === "error") {
-        return { ok: false, message: this.progress.message };
+        return {
+          ok: false,
+          message: this.progress.message,
+          failedCount: this.progress.errorCount,
+        };
       }
       if (this.progress.status === "cancelled")
         return { ok: false, cancelled: true, message: "同步已取消" };
@@ -604,7 +633,8 @@ class ResourceSyncModule {
       });
 
       this.planReady = true;
-      this.progress.status = "idle";
+      this.progress.status = this.progress.errorCount > 0 ? "error" : "idle";
+      if (this.progress.errorCount > 0) this.progress.message = "部分资源同步失败";
       this.progress.currentFile = null;
       this.progress.startTime = null;
 
@@ -887,6 +917,7 @@ class ResourceSyncModule {
           config: this.ensureConfigStrings(config),
           lastSyncTime: parsed.lastSyncTime || null,
           files: parsed.files || {},
+          issues: parsed.issues,
         };
       } catch (error) {
         // 首次运行没有状态文件属预期；文件损坏时增量状态作废，可能触发全量重传
@@ -944,8 +975,15 @@ class ResourceSyncModule {
     const resourcesDir = path.join(this.owner().root, RESOURCE_PREFIX);
     await ensureDir(resourcesDir);
 
-    const referenced = await this.referencedNames();
-    const localFiles = await this.scanLocalFiles(resourcesDir, referenced);
+    const { names: referenced, issues } = await this.referencedNames();
+    if (this.statusMeta) this.statusMeta.file.issues = issues;
+    const failedFiles = new Map<string, { message: string; direction: "upload" | "download" }>();
+    const localFiles = await this.scanLocalFiles(resourcesDir, referenced, (name, error) => {
+      failedFiles.set(name, {
+        message: this.logResourceFailure(path.join(resourcesDir, name), "read", error),
+        direction: "upload",
+      });
+    });
     const localSizes = new Map(localFiles.map(file => [file.name, file.size]));
     const syncedLocal = new Set(
       localFiles
@@ -953,6 +991,7 @@ class ResourceSyncModule {
         .map(file => file.name)
     );
     const required = new Set([...referenced, ...localFiles.map(file => file.name)]);
+    for (const name of failedFiles.keys()) required.delete(name);
     const manifestCache = this.statusMeta
       ? await this.loadManifestCache(this.statusMeta.path)
       : new Map<string, CachedRemoteManifest>();
@@ -967,6 +1006,12 @@ class ResourceSyncModule {
           cacheDirty = true;
         },
         isCancelled: () => this.cancelRequested,
+        onError: (name, error) => {
+          failedFiles.set(name, {
+            message: this.logResourceFailure(name, "compare", error),
+            direction: localSizes.has(name) ? "upload" : "download",
+          });
+        },
       });
     } finally {
       if (cacheDirty && this.statusMeta) {
@@ -983,7 +1028,21 @@ class ResourceSyncModule {
     const thresholdMB = normalizeLargeFileThresholdMB(policy?.thresholdMB);
     let skippedCount = 0;
 
+    for (const [name, failure] of failedFiles) {
+      if (blacklistSet.has(name) || (failure.direction === "download" && skipDownloadSet.has(name)))
+        continue;
+      newStatuses[name] = {
+        syncStatus: ResourceSyncStatus.Error,
+        syncDirection: failure.direction,
+        fileSize: localSizes.get(name) ?? this.statuses[name]?.fileSize ?? null,
+        lastSyncTime: this.statuses[name]?.lastSyncTime ?? null,
+        errorMessage: failure.message,
+        retryCount: (this.statuses[name]?.retryCount ?? 0) + 1,
+      };
+    }
+
     for (const local of localFiles) {
+      if (failedFiles.has(local.name)) continue;
       if (blacklistSet.has(local.name)) {
         remoteMap.delete(local.name);
         continue;
@@ -1021,7 +1080,7 @@ class ResourceSyncModule {
     }
 
     remoteMap.forEach((remote, name) => {
-      if (blacklistSet.has(name) || skipDownloadSet.has(name)) {
+      if (failedFiles.has(name) || blacklistSet.has(name) || skipDownloadSet.has(name)) {
         return;
       }
       const existing = this.statuses[name];
@@ -1066,10 +1125,13 @@ class ResourceSyncModule {
     this.progress.uploadCount = tasks.filter(task => task.direction === "upload").length;
     this.progress.downloadCount = tasks.length - this.progress.uploadCount;
     this.progress.skippedCount = skippedCount;
-    this.progress.errorCount = retryTargets
-      ? 0
-      : Object.values(newStatuses).filter(file => file.syncStatus === ResourceSyncStatus.Error)
-          .length;
+    this.progress.errorCount =
+      issues.length +
+      Object.entries(newStatuses).filter(
+        ([name, file]) =>
+          file.syncStatus === ResourceSyncStatus.Error &&
+          (!retryTargets || retryTargets.has(name) || failedFiles.has(name))
+      ).length;
     return { tasks, summary };
   }
 
@@ -1097,46 +1159,78 @@ class ResourceSyncModule {
     return status;
   }
 
-  private async referencedNames(): Promise<Set<string>> {
+  private logResourceFailure(
+    resource: string,
+    stage: "reference" | "read" | "compare" | "upload" | "download",
+    error: unknown
+  ): string {
+    const message = diagnosticText(error instanceof Error ? error.message : String(error));
+    log.warn("[resource-sync] resource failed", {
+      databaseName: this.location?.name,
+      locationId: this.location?.locationId,
+      stage,
+      resource: diagnosticText(resource),
+      message,
+    });
+    return message;
+  }
+
+  private async referencedNames(): Promise<{ names: Set<string>; issues: ResourceSyncIssue[] }> {
     const location = this.owner();
     const references = await collectLibraryResourceReferences(location);
     const context = resourceContextForLocation(location);
     const directory = path.join(location.root, RESOURCE_PREFIX);
     const names = new Set<string>();
+    const issues: ResourceSyncIssue[] = [];
     for (const value of references.values) {
-      const filename = resolveLibraryResourcePath(value, context);
-      if (!path.isAbsolute(filename)) continue;
-      const relative = path.relative(directory, filename);
-      // 保留现有平铺资源协议；协作的嵌套资产继续由原协作传输负责。
-      if (
-        !relative ||
-        path.basename(relative) !== relative ||
-        relative === "." ||
-        relative === ".."
-      )
-        continue;
-      assertFileName(relative);
-      names.add(relative);
+      try {
+        const filename = resolveLibraryResourcePath(value, context);
+        if (!path.isAbsolute(filename)) continue;
+        const relative = path.relative(directory, filename);
+        // 保留现有平铺资源协议；协作的嵌套资产继续由原协作传输负责。
+        if (
+          !relative ||
+          path.basename(relative) !== relative ||
+          relative === "." ||
+          relative === ".."
+        )
+          continue;
+        assertFileName(relative);
+        names.add(relative);
+      } catch (error) {
+        issues.push({
+          resource: diagnosticText(value),
+          message: this.logResourceFailure(value, "reference", error),
+        });
+      }
     }
-    return names;
+    return { names, issues };
   }
 
-  private async scanLocalFiles(baseDir: string, referenced?: ReadonlySet<string>) {
+  private async scanLocalFiles(
+    baseDir: string,
+    referenced?: ReadonlySet<string>,
+    onError?: (name: string, error: unknown) => void
+  ) {
     const location = this.owner();
     const selected =
-      location.layout === "legacy" ? (referenced ?? (await this.referencedNames())) : undefined;
+      location.layout === "legacy"
+        ? (referenced ?? (await this.referencedNames()).names)
+        : undefined;
     const entries = await fs.readdir(baseDir, { withFileTypes: true });
     const files: Array<{ name: string; path: string; size: number }> = [];
 
     for (const entry of entries) {
       if (entry.isFile() && (!selected || selected.has(entry.name))) {
         const fullPath = path.join(baseDir, entry.name);
-        const stat = await fs.stat(fullPath);
-        files.push({
-          name: entry.name,
-          path: fullPath,
-          size: stat.size,
-        });
+        try {
+          assertFileName(entry.name);
+          const stat = await fs.stat(fullPath);
+          files.push({ name: entry.name, path: fullPath, size: stat.size });
+        } catch (error) {
+          if (onError) onError(entry.name, error);
+          else this.logResourceFailure(fullPath, "read", error);
+        }
       }
     }
 
@@ -1177,11 +1271,7 @@ class ResourceSyncModule {
         retryCount: 0,
       };
     } catch (error) {
-      log.error("[resource-sync] task failed", {
-        name: task.name,
-        direction: task.direction,
-        error,
-      });
+      const message = this.logResourceFailure(task.localPath, task.direction, error);
       if (this.cancelRequested) return;
       if (task.direction === "download" && this.statusMeta) {
         await this.dropCachedManifest(this.statusMeta.path, task.remotePath);
@@ -1190,7 +1280,7 @@ class ResourceSyncModule {
       this.statuses[task.name] = {
         ...(previous || this.initStatus(undefined, task.direction, task.size)),
         syncStatus: ResourceSyncStatus.Error,
-        errorMessage: (error as Error).message || "同步失败",
+        errorMessage: message || "同步失败",
         retryCount: (previous?.retryCount || 0) + 1,
       };
     } finally {

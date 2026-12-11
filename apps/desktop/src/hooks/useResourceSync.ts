@@ -157,12 +157,13 @@ export default function useResourceSync() {
         const result = await (next === "retry"
           ? commands.retryFailedResourceSync(requestOptions, fileName)
           : commands.startResourceSync(requestOptions));
-        if (!result.ok && !result.cancelled)
+        if (!result.ok && !result.cancelled && !result.failedCount)
           throw new SyncOperationError(
             "RESOURCE_SYNC_FAILED",
             result.message || "资源同步失败",
             result.message ? { reason: result.message } : undefined
           );
+        return result;
       }
     } finally {
       try {

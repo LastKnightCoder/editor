@@ -100,7 +100,7 @@ export function SyncRulesAndFiles({
   const thresholdMB = normalizeLargeFileThresholdMB(syncSetting.largeFileThresholdMB);
   const locale = syncDisplayContext().locale;
 
-  const { entries, counts, blacklist, localSkipDownloads, isSyncing } = model;
+  const { entries, issues, counts, blacklist, localSkipDownloads, isSyncing } = model;
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   useEdgeFade(listEl);
 
@@ -324,7 +324,7 @@ export function SyncRulesAndFiles({
                   <div className="text-tau-meta text-ink-2 px-3 py-3">
                     {syncTranslator.t("files.afterComparison")}
                   </div>
-                ) : entries.length === 0 ? (
+                ) : entries.length === 0 && issues.length === 0 ? (
                   <div className="text-tau-meta text-ink-2 px-3 py-3">
                     {model.progress.status === "completed"
                       ? syncTranslator.t("files.noTransfer")
@@ -352,6 +352,20 @@ export function SyncRulesAndFiles({
                       ref={setListEl}
                       className="edge-fade-scroll max-h-[320px] overflow-x-hidden overflow-y-auto"
                     >
+                      {(filter === "all" || filter === "error") &&
+                        issues.map((issue, index) => (
+                          <div
+                            key={`${issue.resource}:${index}`}
+                            className={clsx("px-3 py-2", ROW_DIVIDER)}
+                          >
+                            <div className="font-tau-mono text-ink-1 text-[12px] break-all">
+                              {issue.resource}
+                            </div>
+                            <div className="text-tau-meta text-danger break-words">
+                              {issue.message}
+                            </div>
+                          </div>
+                        ))}
                       {filtered.map(([name, status]) => {
                         const isLargePending =
                           status.syncStatus === ResourceSyncStatus.Pending &&
@@ -399,7 +413,8 @@ export function SyncRulesAndFiles({
                               ))}
                         </details>
                       ) : (
-                        filtered.length === 0 && (
+                        filtered.length === 0 &&
+                        !(issues.length > 0 && (filter === "all" || filter === "error")) && (
                           <div className="text-tau-meta text-ink-2 px-3 py-3">
                             {syncTranslator.t("files.noMatch")}
                           </div>
@@ -494,7 +509,7 @@ function FileRow({
           {name}
         </div>
         <div
-          className="text-tau-meta text-ink-2 truncate"
+          className={clsx("text-tau-meta text-ink-2", isError ? "break-words" : "truncate")}
           title={isError ? (status.errorMessage ?? undefined) : undefined}
         >
           {formatSyncFileSize(status.fileSize, syncDisplayContext().locale)}

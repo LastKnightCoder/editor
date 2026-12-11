@@ -1,5 +1,13 @@
 {
   "feedback.synced": "同步成功",
+  "feedback.resourceFailures": "{{amount}} 個資源同步失敗，請查看下方檔案明細",
+  "feedback.uploadedResourceFailures": "資料庫已上傳，{{amount}} 個資源同步失敗，請查看下方檔案明細",
+  "feedback.downloadedResourceFailures": "資料庫已更新，{{amount}} 個資源同步失敗，請查看下方檔案明細",
+  "feedback.uploadedResourceError": "資料庫已上傳，資源同步未完成：{{reason}}",
+  "feedback.downloadedResourceError": "資料庫已更新，資源同步未完成：{{reason}}",
+  "feedback.uploadedResourcesStopped": "資料庫已上傳，資源傳輸已停止",
+  "feedback.downloadedResourcesStopped": "資料庫已更新，資源傳輸已停止",
+  "status.databaseSyncedResourceError": "資料庫已同步，資源待處理",
   "error.sync": "同步失敗",
   "feedback.latest": "已是最新版本",
   "feedback.downloaded": "更新成功，已刷新資料庫，原檔案已備份至 backup 檔案夾",

@@ -118,7 +118,7 @@ it("A的迟到回执不会清除B的进行中状态，切库后B可独立启动�
     stopped.push(invokingCommandScope()?.databaseName ?? "missing");
     return { ok: true };
   });
-  let a: Promise<void> | undefined, b: Promise<void> | undefined;
+  let a: ReturnType<typeof hook.run> | undefined, b: ReturnType<typeof hook.run> | undefined;
   try {
     await act(async () => {
       a = hook.run("sync");

@@ -1,4 +1,4 @@
-import { syncErrorText, useSyncI18n } from "../sync/i18n";
+import { syncCount, syncErrorText, useSyncI18n } from "../sync/i18n";
 import { useMemo } from "react";
 import { toast } from "@tau/ui";
 import { isLargeResourceFile, type LargeFileCandidate } from "@tau/shared/sync-large-files";
@@ -20,6 +20,7 @@ export function useResourceSyncModel() {
   const sync = useResourceSync();
   const blacklist = useResourceSyncBlacklist();
   const { progress, statusFile, thresholdMB, localSkipDownloads } = sync;
+  const issues = useMemo(() => statusFile?.issues ?? [], [statusFile]);
   const isSyncing =
     sync.submitting || progress.status === "scanning" || progress.status === "syncing";
   const entries = useMemo(
@@ -55,10 +56,10 @@ export function useResourceSyncModel() {
 
   const counts = useMemo(() => {
     const result = {
-      all: entries.length,
+      all: entries.length + issues.length,
       upload: 0,
       download: 0,
-      error: 0,
+      error: issues.length,
       skipped: 0,
       pending: 0,
       uploaded: 0,
@@ -75,13 +76,14 @@ export function useResourceSyncModel() {
       if (file.syncStatus === ResourceSyncStatus.Pending) result.pending++;
     }
     return result;
-  }, [entries]);
+  }, [entries, issues]);
   const reportError = (error: unknown) => toast.error(syncErrorText(error));
 
   return {
     progress,
     statusFile,
     entries,
+    issues,
     counts,
     thresholdMB,
     largePending,
@@ -97,7 +99,18 @@ export function useResourceSyncModel() {
     readError: sync.error ? syncErrorText(sync.error) : undefined,
     handleSync: (fileName?: string, approvedLargeFiles?: string[]) =>
       sync
-        .run(counts.error && !approvedLargeFiles ? "retry" : "sync", fileName, approvedLargeFiles)
+        .run(
+          entries.some(([, file]) => file.syncStatus === ResourceSyncStatus.Error) &&
+            !approvedLargeFiles
+            ? "retry"
+            : "sync",
+          fileName,
+          approvedLargeFiles
+        )
+        .then(result => {
+          if (result?.failedCount)
+            toast.warning(syncCount("feedback.resourceFailures", result.failedCount));
+        })
         .catch(reportError),
     handleSyncStart: (approvedLargeFiles?: string[]) =>
       sync.run("sync", undefined, approvedLargeFiles),

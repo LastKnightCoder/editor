@@ -1,5 +1,13 @@
 {
   "feedback.synced": "同步成功",
+  "feedback.resourceFailures": "{{amount}} 个资源同步失败，请查看下方文件明细",
+  "feedback.uploadedResourceFailures": "数据库已上传，{{amount}} 个资源同步失败，请查看下方文件明细",
+  "feedback.downloadedResourceFailures": "数据库已更新，{{amount}} 个资源同步失败，请查看下方文件明细",
+  "feedback.uploadedResourceError": "数据库已上传，资源同步未完成：{{reason}}",
+  "feedback.downloadedResourceError": "数据库已更新，资源同步未完成：{{reason}}",
+  "feedback.uploadedResourcesStopped": "数据库已上传，资源传输已停止",
+  "feedback.downloadedResourcesStopped": "数据库已更新，资源传输已停止",
+  "status.databaseSyncedResourceError": "数据库已同步，资源待处理",
   "error.sync": "同步失败",
   "feedback.latest": "已是最新版本",
   "feedback.downloaded": "更新成功，已刷新数据库，原文件已备份至 backup 文件夹",

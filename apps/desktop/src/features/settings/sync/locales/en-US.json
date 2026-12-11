@@ -1,5 +1,13 @@
 {
   "feedback.synced": "Sync completed",
+  "feedback.resourceFailures": "{{amount}} resources failed to sync. See the file details below.",
+  "feedback.uploadedResourceFailures": "Database uploaded. {{amount}} resources failed to sync. See the file details below.",
+  "feedback.downloadedResourceFailures": "Database updated. {{amount}} resources failed to sync. See the file details below.",
+  "feedback.uploadedResourceError": "Database uploaded. Resource sync is incomplete: {{reason}}",
+  "feedback.downloadedResourceError": "Database updated. Resource sync is incomplete: {{reason}}",
+  "feedback.uploadedResourcesStopped": "Database uploaded. Resource transfer stopped.",
+  "feedback.downloadedResourcesStopped": "Database updated. Resource transfer stopped.",
+  "status.databaseSyncedResourceError": "Database synced; resources need attention",
   "error.sync": "Sync failed",
   "feedback.latest": "Already up to date",
   "feedback.downloaded": "Database updated and refreshed. The original file was backed up to the backup folder.",
