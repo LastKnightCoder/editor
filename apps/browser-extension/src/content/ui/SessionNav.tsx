@@ -39,16 +39,16 @@ export function SessionNav() {
   };
 
   return (
-    <div className="ml-auto flex items-center gap-0.5">
+    <div className="ml-auto flex min-w-0 shrink items-center gap-0.5">
       {current && (
         <button
           type="button"
           aria-label={t("history")}
-          title={busy ? t("history.wait") : t("history")}
+          title={busy ? t("history.wait") : sessionTitle(current)}
           disabled={busy}
           onClick={toggleHistory}
           className={cn(
-            "text-tau-sm text-ink-3 hover:bg-hover hover:text-ink-2 min-w-0 max-w-[128px] rounded-md px-1.5 py-1",
+            "text-tau-sm text-ink-3 hover:bg-hover hover:text-ink-2 min-w-0 max-w-[110px] rounded-md px-1.5 py-1",
             busy && "opacity-50"
           )}
         >
@@ -77,7 +77,7 @@ export function SessionNav() {
         <div
           role="menu"
           aria-label={t("history.page")}
-          className="bg-surface shadow-float rounded-tau-md absolute top-[34px] right-2 left-2 z-20 max-h-[300px] overflow-y-auto p-1"
+          className="bg-surface shadow-float rounded-tau-md absolute top-[35px] right-2 left-2 z-20 max-h-[300px] overflow-y-auto p-1"
         >
           <button
             type="button"

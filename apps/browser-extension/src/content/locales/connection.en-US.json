@@ -57,6 +57,7 @@
   "quick.translate": "Translate",
   "quick.summarize": "Summarize selection",
   "url.stripped": "{{count}} tracking params ignored",
+  "url.strippedShort": "-{{count}} params",
   "url.normalizedTitle": "URL normalized automatically",
   "url.normalizedHint": "Highlights and notes match this canonical URL so tracking parameters do not split the same article:",
   "url.ignoredParams": "Ignored:",

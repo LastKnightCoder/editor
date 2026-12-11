@@ -122,14 +122,14 @@ export function AnnotationsTab() {
                   )}
                 </div>
               </div>
-              <div className="relative flex flex-wrap items-center gap-1 self-end opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+              <div className="bg-surface border-line-1 shadow-lift pointer-events-none absolute right-2 bottom-2 flex items-center gap-0.5 rounded-[8px] border p-0.5 opacity-0 transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
                 {canToCard && (
                   <IconButton
                     disabled={converting.includes(item.id)}
                     aria-label={t("annotations.toCard")}
                     title={ready ? t("annotations.toCard") : t("toast.toCardOffline")}
                     className={cn(
-                      "bg-surface shadow-lift size-6 rounded-[7px]",
+                      "size-6 rounded-[6px]",
                       ready ? "text-accent-text" : "text-ink-3"
                     )}
                     onClick={event => {
@@ -143,7 +143,7 @@ export function AnnotationsTab() {
                 <IconButton
                   aria-label={t("annotations.excerptOne")}
                   title={t("annotations.excerptOne")}
-                  className="bg-surface shadow-lift size-6 rounded-[7px]"
+                  className="size-6 rounded-[6px]"
                   onClick={event => {
                     event.stopPropagation();
                     controller.excerptAnnotation(item.id);
@@ -154,7 +154,7 @@ export function AnnotationsTab() {
                 <IconButton
                   aria-label={t("annotation.delete")}
                   title={t("annotation.delete")}
-                  className="bg-surface shadow-lift hover:text-danger size-6 rounded-[7px]"
+                  className="hover:text-danger size-6 rounded-[6px]"
                   onClick={event => {
                     event.stopPropagation();
                     controller.removeAnnotation(item.id);

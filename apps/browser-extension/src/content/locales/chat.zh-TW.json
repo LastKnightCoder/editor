@@ -17,7 +17,7 @@
   "context.annotationsHint": "讓 AI 參考本頁的螢光標示與批註",
   "context.annotations": "我的標註",
   "model.default": "Tau 預設",
-  "composer.placeholder": "問問這頁…  ↵ 傳送，⇧↵ 換行",
+  "composer.placeholder": "問問這頁…",
   "stop": "停止",
   "send": "傳送",
   "history": "歷史對話",

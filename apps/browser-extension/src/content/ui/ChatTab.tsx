@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
   ArrowUp,
   ArrowUpRight,
   BookOpen,
@@ -126,8 +127,10 @@ function Conversation() {
     <>
       <div ref={containerRef} className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-3">
         {chat.messages.length === 0 ? (
-          <div className="px-0.5 pt-7 pb-2">
-            <h3 className="text-tau-title-lg text-ink-1 mb-1 font-semibold">{t("empty.title")}</h3>
+          <div className="px-0.5 pt-5 pb-2">
+            <h3 className="text-ink-1 mb-1 text-[18px] font-semibold tracking-[-0.015em]">
+              {t("empty.title")}
+            </h3>
             <p className="text-tau-meta text-ink-3 mb-4">{t("empty.hint")}</p>
             {recent.length > 0 && (
               <div className="mb-2">
@@ -305,10 +308,15 @@ function Suggestion({
     <button
       type="button"
       onClick={onClick}
-      className="text-ink-1 hover:bg-hover rounded-tau-sm flex w-full items-center gap-2.5 px-2.5 py-[9px] text-left"
+      className="group/sug text-ink-1 hover:bg-hover rounded-tau-sm flex w-full items-center gap-2.5 px-2.5 py-2 text-left transition-colors"
     >
-      <Icon size={16} strokeWidth={1.8} className="text-ink-3" />
-      {children}
+      <Icon size={15} strokeWidth={1.8} className="text-ink-3 flex-none" />
+      <span className="min-w-0 flex-1">{children}</span>
+      <ArrowRight
+        size={13}
+        strokeWidth={1.8}
+        className="text-ink-3 flex-none opacity-0 transition-opacity group-hover/sug:opacity-100"
+      />
     </button>
   );
 }
@@ -498,70 +506,10 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
     }
   };
 
+  const hasAttachments = Boolean(chat.attachedImage || chat.quote || chat.comparePages.length > 0);
+
   return (
-    <div className="px-3 pt-2 pb-3">
-      {chat.attachedImage && (
-        <div className="bg-surface border-line-1 rounded-tau-sm mb-2 flex items-center gap-2 border p-1.5">
-          <img
-            src={chat.attachedImage.dataUrl}
-            alt={chat.attachedImage.alt}
-            className="border-line-1 size-9 flex-none rounded border object-cover"
-          />
-          <div className="min-w-0 flex-1">
-            <div className="text-tau-sm text-ink-1 flex items-center gap-1 font-medium">
-              <ImageIcon size={12} strokeWidth={1.8} className="text-accent-text flex-none" />
-              <span className="truncate">{chat.attachedImage.alt || t("context.image")}</span>
-            </div>
-            <div className="text-tau-micro text-ink-3">
-              {Math.max(1, Math.round(chat.attachedImage.bytes / 1024))} KB
-            </div>
-          </div>
-          <button
-            type="button"
-            aria-label={t("context.removeImage")}
-            onClick={() => patchChat({ attachedImage: null })}
-            className="text-ink-3 hover:bg-hover hover:text-ink-1 grid size-6 flex-none place-items-center rounded"
-          >
-            <X size={13} strokeWidth={2} />
-          </button>
-        </div>
-      )}
-      {chat.comparePages.length > 0 && (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
-          {chat.comparePages.map(page => (
-            <span
-              key={page.url}
-              title={page.title}
-              className="bg-accent-soft text-accent-text text-tau-sm inline-flex h-6 max-w-[168px] items-center gap-1 rounded-full pr-1 pl-2"
-            >
-              <Columns2 size={12} strokeWidth={1.8} className="flex-none" />
-              <span className="truncate">{page.title}</span>
-              <button
-                type="button"
-                aria-label={t("compare.remove")}
-                onClick={() => toggleComparePage(page)}
-                className="hover:bg-press grid size-3.5 flex-none place-items-center rounded"
-              >
-                <X size={11} strokeWidth={2} />
-              </button>
-            </span>
-          ))}
-          {hostSupportsMethod(
-            useCompanion.getState().status,
-            COMPANION_METHODS.notebookBatchImport
-          ) && (
-            <button
-              type="button"
-              ref={notebookAnchor}
-              onClick={openNotebookPicker}
-              className="text-tau-micro text-accent-text hover:bg-accent-soft/70 ml-auto inline-flex h-6 items-center gap-1 rounded-full px-2 font-medium"
-            >
-              <FolderPlus size={12} strokeWidth={1.9} />
-              <span>{t("compare.toNotebook")}</span>
-            </button>
-          )}
-        </div>
-      )}
+    <div className="px-3 pt-1.5 pb-3">
       <div className="relative mb-2 flex flex-wrap items-center gap-1.5">
         <ContextChip
           active={chat.usePage}
@@ -573,20 +521,6 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
             length: length >= 1000 ? `${(length / 1000).toFixed(1)}k` : length,
           })}
         </ContextChip>
-        {chat.quote && (
-          <span className="bg-accent-soft text-accent-text text-tau-sm inline-flex h-6 max-w-[150px] items-center gap-1 rounded-full pr-1 pl-2.5">
-            <Quote size={13} strokeWidth={1.8} className="flex-none" />
-            <span className="truncate">{chat.quote.text}</span>
-            <button
-              type="button"
-              aria-label={t("context.removeQuote")}
-              onClick={() => patchChat({ quote: null })}
-              className="hover:bg-press grid size-3.5 flex-none place-items-center rounded"
-            >
-              <X size={11} strokeWidth={2} />
-            </button>
-          </span>
-        )}
         <ContextChip
           active={chat.useAnnotations}
           icon={Highlighter}
@@ -606,20 +540,6 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
             ? t("compare.count", { count: chat.comparePages.length })
             : t("compare.add")}
         </ContextChip>
-        {chat.model && (
-          <button
-            type="button"
-            onClick={() => {
-              setModelMenu(open => !open);
-              setCompareMenu(false);
-              setNotebookMenu(false);
-            }}
-            className="text-ink-2 hover:bg-hover text-tau-sm ml-auto inline-flex h-6 max-w-[150px] items-center gap-1 rounded-md pr-1.5 pl-2"
-          >
-            <span className="truncate">{chat.model.label}</span>
-            <ChevronDown size={13} strokeWidth={1.8} className="flex-none" />
-          </button>
-        )}
         {compareMenu && (
           <Popover
             anchor={compareAnchor.current}
@@ -728,40 +648,88 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
             </Button>
           </Popover>
         )}
-        {modelMenu && (
-          <div
-            role="menu"
-            className="bg-surface shadow-float rounded-tau-md absolute right-0 bottom-8 z-10 max-h-[240px] min-w-[220px] overflow-y-auto p-1"
-          >
-            {chat.models.map(model => {
-              const current =
-                chat.model?.providerId === model.providerId && chat.model.modelId === model.modelId;
-              return (
+      </div>
+      <div className="bg-surface border-line-1 focus-within:border-accent rounded-tau-md flex flex-col border transition-[border-color,box-shadow] focus-within:shadow-[var(--tau-focus-ring)]">
+        {hasAttachments && (
+          <div className="border-line-2 space-y-1.5 border-b px-2.5 pt-2 pb-1.5">
+            {chat.attachedImage && (
+              <div className="bg-page rounded-tau-sm flex items-center gap-2 p-1.5">
+                <img
+                  src={chat.attachedImage.dataUrl}
+                  alt={chat.attachedImage.alt}
+                  className="border-line-1 size-8 flex-none rounded border object-cover"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-tau-sm text-ink-1 flex items-center gap-1 font-medium">
+                    <ImageIcon size={12} strokeWidth={1.8} className="text-accent-text flex-none" />
+                    <span className="truncate">{chat.attachedImage.alt || t("context.image")}</span>
+                  </div>
+                  <div className="text-tau-micro text-ink-3">
+                    {Math.max(1, Math.round(chat.attachedImage.bytes / 1024))} KB
+                  </div>
+                </div>
                 <button
-                  key={`${model.providerId}/${model.modelId}`}
                   type="button"
-                  role="menuitemradio"
-                  aria-checked={current}
-                  onClick={() => {
-                    patchChat({ model });
-                    setModelMenu(false);
-                  }}
-                  className="text-ink-1 hover:bg-hover rounded-tau-sm flex h-[30px] w-full items-center gap-2 px-2 text-left"
+                  aria-label={t("context.removeImage")}
+                  onClick={() => patchChat({ attachedImage: null })}
+                  className="text-ink-3 hover:bg-hover hover:text-ink-1 grid size-6 flex-none place-items-center rounded"
                 >
-                  <span className="grid w-4 place-items-center">
-                    {current && <Check size={14} strokeWidth={2} />}
-                  </span>
-                  <span className="flex-1 truncate">{model.label}</span>
-                  {model.isDefault && (
-                    <span className="text-tau-sm text-ink-3">{t("model.default")}</span>
-                  )}
+                  <X size={13} strokeWidth={2} />
                 </button>
-              );
-            })}
+              </div>
+            )}
+            {chat.quote && (
+              <div className="bg-page rounded-tau-sm text-tau-sm flex items-start gap-2 px-2.5 py-1.5">
+                <Quote size={12} strokeWidth={1.9} className="text-accent-text mt-0.5 flex-none" />
+                <span className="text-ink-2 min-w-0 flex-1 truncate">{chat.quote.text}</span>
+                <button
+                  type="button"
+                  aria-label={t("context.removeQuote")}
+                  onClick={() => patchChat({ quote: null })}
+                  className="text-ink-3 hover:text-ink-1 grid size-4 flex-none place-items-center rounded"
+                >
+                  <X size={11} strokeWidth={2.2} />
+                </button>
+              </div>
+            )}
+            {chat.comparePages.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {chat.comparePages.map(page => (
+                  <span
+                    key={page.url}
+                    title={page.title}
+                    className="bg-accent-soft text-accent-text text-tau-micro inline-flex h-[22px] max-w-[152px] items-center gap-1 rounded-full pr-1 pl-2"
+                  >
+                    <Columns2 size={11.5} strokeWidth={1.8} className="flex-none" />
+                    <span className="truncate">{page.title}</span>
+                    <button
+                      type="button"
+                      aria-label={t("compare.remove")}
+                      onClick={() => toggleComparePage(page)}
+                      className="hover:bg-press grid size-3.5 flex-none place-items-center rounded-full"
+                    >
+                      <X size={10.5} strokeWidth={2.2} />
+                    </button>
+                  </span>
+                ))}
+                {hostSupportsMethod(
+                  useCompanion.getState().status,
+                  COMPANION_METHODS.notebookBatchImport
+                ) && (
+                  <button
+                    type="button"
+                    ref={notebookAnchor}
+                    onClick={openNotebookPicker}
+                    className="text-tau-micro text-accent-text hover:bg-accent-soft/70 ml-auto inline-flex h-[22px] items-center gap-1 rounded-full px-1.5 font-medium"
+                  >
+                    <FolderPlus size={12} strokeWidth={1.9} />
+                    <span>{t("compare.toNotebook")}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
-      </div>
-      <div className="relative">
         <textarea
           ref={inputRef}
           rows={2}
@@ -774,28 +742,82 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
               submit();
             }
           }}
-          className="bg-surface text-ink-1 placeholder:text-ink-3 border-line-1 focus:border-accent rounded-tau-md block max-h-40 min-h-[72px] w-full resize-none border py-2.5 pr-11 pl-3 outline-none focus:shadow-[var(--tau-focus-ring)]"
+          className="text-ink-1 placeholder:text-ink-3 block max-h-40 min-h-[46px] w-full resize-none bg-transparent px-3 pt-2.5 pb-1 leading-relaxed outline-none"
         />
-        {chat.runId ? (
-          <button
-            type="button"
-            aria-label={t("stop")}
-            onClick={() => void controller.chat.abort()}
-            className="bg-ink-1 text-surface absolute right-2 bottom-2 grid size-7 place-items-center rounded-full"
-          >
-            <Square size={11} strokeWidth={0} fill="currentColor" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            aria-label={t("send")}
-            disabled={!value.trim() && !chat.attachedImage}
-            onClick={submit}
-            className="bg-accent text-ink-inverse hover:bg-accent-hover disabled:bg-press disabled:text-ink-3 absolute right-2 bottom-2 grid size-7 place-items-center rounded-full"
-          >
-            <ArrowUp size={15} strokeWidth={2.2} />
-          </button>
-        )}
+        <div className="relative flex items-center justify-between gap-2 px-2 pt-0.5 pb-2">
+          {chat.model ? (
+            <button
+              type="button"
+              onClick={() => {
+                setModelMenu(open => !open);
+                setCompareMenu(false);
+                setNotebookMenu(false);
+              }}
+              className={cn(
+                "text-ink-2 hover:bg-hover hover:text-ink-1 text-tau-sm rounded-tau-sm inline-flex h-7 max-w-[235px] items-center gap-1 px-2 transition-colors",
+                modelMenu && "bg-hover text-ink-1"
+              )}
+            >
+              <span className="truncate">{chat.model.label}</span>
+              <ChevronDown size={13} strokeWidth={1.8} className="flex-none opacity-75" />
+            </button>
+          ) : (
+            <span />
+          )}
+          {modelMenu && (
+            <div
+              role="menu"
+              className="bg-surface shadow-float rounded-tau-md absolute bottom-10 left-2 z-20 max-h-[240px] min-w-[216px] overflow-y-auto p-1"
+            >
+              {chat.models.map(model => {
+                const current =
+                  chat.model?.providerId === model.providerId &&
+                  chat.model.modelId === model.modelId;
+                return (
+                  <button
+                    key={`${model.providerId}/${model.modelId}`}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={current}
+                    onClick={() => {
+                      patchChat({ model });
+                      setModelMenu(false);
+                    }}
+                    className="text-ink-1 hover:bg-hover rounded-tau-sm flex h-[30px] w-full items-center gap-2 px-2 text-left"
+                  >
+                    <span className="text-accent-text grid w-4 place-items-center">
+                      {current && <Check size={14} strokeWidth={2} />}
+                    </span>
+                    <span className="flex-1 truncate">{model.label}</span>
+                    {model.isDefault && (
+                      <span className="text-tau-sm text-ink-3">{t("model.default")}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {chat.runId ? (
+            <button
+              type="button"
+              aria-label={t("stop")}
+              onClick={() => void controller.chat.abort()}
+              className="bg-ink-1 text-surface grid size-7 flex-none place-items-center rounded-[8px] hover:opacity-90"
+            >
+              <Square size={11} strokeWidth={0} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label={t("send")}
+              disabled={!value.trim() && !chat.attachedImage}
+              onClick={submit}
+              className="bg-accent text-ink-inverse hover:bg-accent-hover disabled:bg-hover disabled:text-ink-3 grid size-7 flex-none place-items-center rounded-[8px] transition-colors"
+            >
+              <ArrowUp size={15} strokeWidth={2.2} />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -824,10 +846,10 @@ function ContextChip({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "text-tau-sm inline-flex h-6 items-center gap-[5px] rounded-full px-2.5 transition-colors",
+        "text-tau-sm inline-flex h-[25px] items-center gap-[5px] rounded-full border px-2.5 whitespace-nowrap transition-colors",
         active
-          ? "bg-accent-soft text-accent-text"
-          : "border-line-1 text-ink-2 hover:bg-hover border"
+          ? "border-accent/25 bg-accent-soft text-accent-text"
+          : "border-line-1 text-ink-2 hover:bg-hover hover:text-ink-1"
       )}
     >
       <Icon size={13} strokeWidth={1.8} />

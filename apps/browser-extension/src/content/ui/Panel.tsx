@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
   BellOff,
   BookmarkCheck,
   BookmarkPlus,
@@ -7,6 +8,7 @@ import {
   EyeOff,
   FileText,
   Library,
+  Link2Off,
   MoreHorizontal,
   MousePointerClick,
   Pin,
@@ -94,10 +96,15 @@ export function Panel() {
   const urlInfo = useMemo(() => inspectWebPageUrl(pageUrl || location.href), [pageUrl]);
   const strippedCount = urlInfo?.stripped.length ?? 0;
   const academicPdf = findAcademicPdfMeta(document);
-  const isVideoPage = useMemo(
-    () => detectVideoPlatform(pageUrl || location.href) !== null,
-    [pageUrl]
-  );
+  const videoPlatform = useMemo(() => detectVideoPlatform(pageUrl || location.href), [pageUrl]);
+  const showPdfStrip = Boolean(academicPdf && canPdfHandoff);
+  const showVideoStrip = !showPdfStrip && videoPlatform !== null && canVideoHandoff;
+  const videoBannerText =
+    videoPlatform === "bilibili"
+      ? ta("handoff.videoPlatformBanner", { platform: "Bilibili" })
+      : videoPlatform === "youtube"
+        ? ta("handoff.videoPlatformBanner", { platform: "YouTube" })
+        : ta("handoff.videoBanner");
 
   useEffect(() => {
     setUrlDetailOpen(false);
@@ -184,7 +191,7 @@ export function Panel() {
     <section
       ref={panelRef}
       aria-label={t("panel.name")}
-      className="bg-surface shadow-float animate-tau-panel rounded-tau-lg fixed z-[35] flex flex-col overflow-hidden"
+      className="bg-surface shadow-paper animate-tau-panel rounded-tau-lg fixed z-[35] flex flex-col overflow-hidden"
       style={current}
     >
       {clipOpen ? (
@@ -196,146 +203,149 @@ export function Panel() {
       ) : (
         <>
           <header
-            className="flex cursor-move items-center gap-2.5 py-3 pr-2.5 pl-3.5 select-none"
+            className="flex cursor-move items-center gap-2.5 pt-3 pr-2.5 pb-2.5 pl-3.5 select-none"
             onPointerDown={startDrag}
           >
-            <SiteIcon />
+            <SiteIcon statusDot={statusInfo.dot} statusLabel={statusInfo.label} />
             <div className="min-w-0 flex-1">
-              <b className="text-tau-body-lg text-ink-1 block truncate font-semibold">
+              <b className="text-tau-body-lg text-ink-1 block truncate leading-snug font-semibold">
                 {document.title || location.hostname}
               </b>
-              <small className="text-tau-sm text-ink-3 flex items-center gap-1.5">
-                <span className="truncate">{location.hostname}</span>
-                <span className={cn("size-1.5 flex-none rounded-full", statusInfo.dot)} />
-                <span className="flex-none">{statusInfo.label}</span>
+              <small className="text-tau-micro text-ink-3 mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden">
+                <span className="min-w-0 truncate">{location.hostname}</span>
+                {status !== "ready" && (
+                  <>
+                    <span aria-hidden className="flex-none">
+                      ·
+                    </span>
+                    <span
+                      className={cn(
+                        "flex-none font-medium",
+                        status === "pairing" || status === "connecting" || status === "launching"
+                          ? "text-warn"
+                          : "text-ink-2"
+                      )}
+                    >
+                      {statusInfo.label}
+                    </span>
+                  </>
+                )}
                 {strippedCount > 0 && (
                   <button
                     type="button"
                     aria-expanded={urlDetailOpen}
+                    title={t("url.stripped", { count: strippedCount })}
                     onClick={() => setUrlDetailOpen(value => !value)}
-                    className="bg-info-soft text-info text-tau-micro flex-none rounded-full px-1.5 py-0.5 hover:opacity-85"
+                    className={cn(
+                      "text-tau-tiny inline-flex flex-none items-center gap-1 rounded-full px-1.5 py-px transition-colors",
+                      urlDetailOpen
+                        ? "bg-press text-ink-1"
+                        : "bg-hover text-ink-2 hover:bg-press hover:text-ink-1"
+                    )}
                   >
-                    {t("url.stripped", { count: strippedCount })}
+                    <Link2Off size={10.5} strokeWidth={2} className="flex-none" />
+                    <span>{t("url.strippedShort", { count: strippedCount })}</span>
                   </button>
                 )}
               </small>
             </div>
-            {academicPdf && canPdfHandoff && (
-              <button
-                type="button"
-                title={ta("handoff.pdfHint")}
-                onClick={() => controller.openPdfHandoff()}
-                className="bg-accent-soft text-accent-text text-tau-micro rounded-tau-sm inline-flex h-7 flex-none items-center gap-1 px-2 font-medium hover:opacity-85"
-              >
-                <FileText size={13} strokeWidth={1.9} />
-                <span>{ta("handoff.pdfShort")}</span>
-              </button>
-            )}
-            {!(academicPdf && canPdfHandoff) && isVideoPage && canVideoHandoff && (
-              <button
-                type="button"
-                title={ta("handoff.videoHint")}
-                onClick={() => controller.openVideoHandoff()}
-                className="bg-accent-soft text-accent-text text-tau-micro rounded-tau-sm inline-flex h-7 flex-none items-center gap-1 px-2 font-medium hover:opacity-85"
-              >
-                <Play size={13} strokeWidth={1.9} />
-                <span>{ta("handoff.videoShort")}</span>
-              </button>
-            )}
-            <IconButton
-              aria-label={archived ? ta("orb.clipped") : ta("orb.clip")}
-              title={archived ? ta("orb.clipped") : ta("orb.clip")}
-              className={cn("size-7", archived && "bg-ok-soft text-ok")}
-              onClick={() => controller.openClip()}
-            >
-              {archived ? (
-                <BookmarkCheck size={15} strokeWidth={1.9} />
-              ) : (
-                <BookmarkPlus size={15} strokeWidth={1.8} />
-              )}
-            </IconButton>
-            <IconButton
-              aria-label={pinned ? t("panel.unpin") : t("panel.pinHint")}
-              title={pinned ? t("panel.pinned") : t("panel.pin")}
-              className={cn("size-7", pinned && "bg-accent-soft text-accent-text")}
-              onClick={() => setPinned(value => !value)}
-            >
-              <Pin size={15} strokeWidth={1.8} />
-            </IconButton>
-            <div className="relative">
+            <div className="flex flex-none items-center gap-0.5">
               <IconButton
-                aria-label={t("panel.more")}
-                className="size-7"
-                onClick={() => setMenu(value => !value)}
+                aria-label={archived ? ta("orb.clipped") : ta("orb.clip")}
+                title={archived ? ta("orb.clipped") : ta("orb.clip")}
+                className={cn("size-7", archived && "bg-ok-soft text-ok")}
+                onClick={() => controller.openClip()}
               >
-                <MoreHorizontal size={16} strokeWidth={1.8} />
+                {archived ? (
+                  <BookmarkCheck size={15} strokeWidth={1.9} />
+                ) : (
+                  <BookmarkPlus size={15} strokeWidth={1.8} />
+                )}
               </IconButton>
-              {menu && (
-                <div
-                  role="menu"
-                  className="bg-surface shadow-float rounded-tau-md absolute top-9 right-0 z-10 min-w-[228px] p-1"
+              <span aria-hidden className="bg-line-1 mx-1 h-3.5 w-px flex-none" />
+              <IconButton
+                aria-label={pinned ? t("panel.unpin") : t("panel.pinHint")}
+                title={pinned ? t("panel.pinned") : t("panel.pin")}
+                className={cn("size-7", pinned && "bg-accent-soft text-accent-text")}
+                onClick={() => setPinned(value => !value)}
+              >
+                <Pin size={15} strokeWidth={1.8} />
+              </IconButton>
+              <div className="relative">
+                <IconButton
+                  aria-label={t("panel.more")}
+                  className="size-7"
+                  onClick={() => setMenu(value => !value)}
                 >
-                  <MenuItem
-                    icon={Library}
-                    onClick={() => {
-                      setMenu(false);
-                      controller.openLibrary();
-                    }}
+                  <MoreHorizontal size={16} strokeWidth={1.8} />
+                </IconButton>
+                {menu && (
+                  <div
+                    role="menu"
+                    className="bg-surface shadow-float rounded-tau-md absolute top-9 right-0 z-10 min-w-[228px] p-1"
                   >
-                    {t("panel.library")}
-                  </MenuItem>
-                  <div className="bg-line-1 my-1 h-px" />
-                  <div className="text-tau-micro text-ink-3 truncate px-2 py-1">
-                    {t("panel.siteSection", { site: location.hostname || "local" })}
+                    <MenuItem
+                      icon={Library}
+                      onClick={() => {
+                        setMenu(false);
+                        controller.openLibrary();
+                      }}
+                    >
+                      {t("panel.library")}
+                    </MenuItem>
+                    <div className="bg-line-1 my-1 h-px" />
+                    <div className="text-tau-micro text-ink-3 truncate px-2 py-1">
+                      {t("panel.siteSection", { site: location.hostname || "local" })}
+                    </div>
+                    <MenuItem
+                      icon={EyeOff}
+                      checked={hiddenOnSite}
+                      onClick={() => {
+                        void controller.setSitePref({ hideOrb: !hiddenOnSite });
+                      }}
+                    >
+                      {t("panel.hideOrb")}
+                    </MenuItem>
+                    <MenuItem
+                      icon={MousePointerClick}
+                      checked={muteSelection}
+                      onClick={() => {
+                        void controller.setSitePref({ muteSelection: !muteSelection });
+                      }}
+                    >
+                      {t("panel.muteSelection")}
+                    </MenuItem>
+                    <MenuItem
+                      icon={BellOff}
+                      onClick={() => {
+                        setMenu(false);
+                        void controller.toggleSiteDnd();
+                      }}
+                    >
+                      {hiddenOnSite && muteSelection ? t("panel.restoreSite") : t("panel.siteDnd")}
+                    </MenuItem>
+                    <div className="bg-line-1 my-1 h-px" />
+                    <MenuItem
+                      icon={RotateCcw}
+                      onClick={() => {
+                        setMenu(false);
+                        setFrame(null);
+                      }}
+                    >
+                      {t("panel.reset")}
+                    </MenuItem>
                   </div>
-                  <MenuItem
-                    icon={EyeOff}
-                    checked={hiddenOnSite}
-                    onClick={() => {
-                      void controller.setSitePref({ hideOrb: !hiddenOnSite });
-                    }}
-                  >
-                    {t("panel.hideOrb")}
-                  </MenuItem>
-                  <MenuItem
-                    icon={MousePointerClick}
-                    checked={muteSelection}
-                    onClick={() => {
-                      void controller.setSitePref({ muteSelection: !muteSelection });
-                    }}
-                  >
-                    {t("panel.muteSelection")}
-                  </MenuItem>
-                  <MenuItem
-                    icon={BellOff}
-                    onClick={() => {
-                      setMenu(false);
-                      void controller.toggleSiteDnd();
-                    }}
-                  >
-                    {hiddenOnSite && muteSelection ? t("panel.restoreSite") : t("panel.siteDnd")}
-                  </MenuItem>
-                  <div className="bg-line-1 my-1 h-px" />
-                  <MenuItem
-                    icon={RotateCcw}
-                    onClick={() => {
-                      setMenu(false);
-                      setFrame(null);
-                    }}
-                  >
-                    {t("panel.reset")}
-                  </MenuItem>
-                </div>
-              )}
+                )}
+              </div>
+              <IconButton
+                aria-label={t("panel.close")}
+                title={t("panel.closeEsc")}
+                className="size-7"
+                onClick={() => controller.closePanel()}
+              >
+                <X size={16} strokeWidth={1.8} />
+              </IconButton>
             </div>
-            <IconButton
-              aria-label={t("panel.close")}
-              title={t("panel.closeEsc")}
-              className="size-7"
-              onClick={() => controller.closePanel()}
-            >
-              <X size={16} strokeWidth={1.8} />
-            </IconButton>
           </header>
           {urlDetailOpen && urlInfo && strippedCount > 0 && (
             <div className="bg-page border-line-1 rounded-tau-md mx-3.5 mb-2 border px-3 py-2 text-xs">
@@ -367,7 +377,35 @@ export function Panel() {
               </div>
             </div>
           )}
-          <nav className="relative flex gap-[18px] px-4" aria-label={t("panel.tabs")}>
+          {(showPdfStrip || showVideoStrip) && (
+            <div className="px-3.5 pb-2">
+              <button
+                type="button"
+                title={showPdfStrip ? ta("handoff.pdfHint") : ta("handoff.videoHint")}
+                onClick={() =>
+                  showPdfStrip ? controller.openPdfHandoff() : controller.openVideoHandoff()
+                }
+                className="bg-accent-soft/65 border-accent/20 hover:bg-accent-soft text-tau-sm flex h-8 w-full items-center gap-2 rounded-[10px] border px-2.5 text-left transition-colors"
+              >
+                {showPdfStrip ? (
+                  <FileText size={13} strokeWidth={1.9} className="text-accent-text flex-none" />
+                ) : (
+                  <Play size={13} strokeWidth={1.9} className="text-accent-text flex-none" />
+                )}
+                <span className="text-ink-2 min-w-0 flex-1 truncate">
+                  {showPdfStrip ? ta("handoff.pdfBanner") : videoBannerText}
+                </span>
+                <span className="text-accent-text inline-flex flex-none items-center gap-0.5 font-medium">
+                  <span>{showPdfStrip ? ta("handoff.pdfShort") : ta("handoff.videoShort")}</span>
+                  <ArrowRight size={12} strokeWidth={2} />
+                </span>
+              </button>
+            </div>
+          )}
+          <nav
+            className="border-line-2 relative flex items-center gap-4 border-b px-4"
+            aria-label={t("panel.tabs")}
+          >
             {TABS.map(item => (
               <button
                 key={item}
@@ -375,18 +413,18 @@ export function Panel() {
                 aria-current={tab === item}
                 onClick={() => controller.setTab(item)}
                 className={cn(
-                  "relative inline-flex h-[34px] items-center gap-1 font-medium",
+                  "relative inline-flex h-[34px] flex-none items-center gap-1.5 whitespace-nowrap font-medium transition-colors",
                   tab === item ? "text-ink-1" : "text-ink-3 hover:text-ink-2"
                 )}
               >
-                {t(`tab.${item}`)}
+                <span>{t(`tab.${item}`)}</span>
                 {item === "annotations" && count > 0 && (
-                  <span className="text-tau-micro text-ink-3 tabular-nums">
+                  <span className="bg-hover text-ink-2 text-tau-tiny rounded-full px-1.5 leading-[17px] tabular-nums">
                     {count.toLocaleString(locale)}
                   </span>
                 )}
                 {tab === item && (
-                  <span className="bg-accent absolute inset-x-0 bottom-1 h-0.5 rounded-full" />
+                  <span className="bg-accent absolute inset-x-0 bottom-0 h-[2px] rounded-t-full" />
                 )}
               </button>
             ))}
@@ -408,22 +446,31 @@ export function Panel() {
   );
 }
 
-function SiteIcon() {
+function SiteIcon({ statusDot, statusLabel }: { statusDot: string; statusLabel: string }) {
   const [failed, setFailed] = useState(false);
   const icon = document.querySelector<HTMLLinkElement>("link[rel~='icon']")?.href;
-  if (icon && !failed)
-    return (
-      <img
-        src={icon}
-        alt=""
-        onError={() => setFailed(true)}
-        className="size-7 flex-none rounded-lg object-contain"
-      />
-    );
   return (
-    <span className="bg-ink-1 text-surface grid size-7 flex-none place-items-center rounded-lg font-serif text-sm font-bold">
-      {(location.hostname[0] ?? "·").toUpperCase()}
-    </span>
+    <div className="relative flex-none" title={statusLabel}>
+      {icon && !failed ? (
+        <img
+          src={icon}
+          alt=""
+          onError={() => setFailed(true)}
+          className="size-7 rounded-lg object-contain"
+        />
+      ) : (
+        <span className="bg-ink-1 text-surface grid size-7 place-items-center rounded-lg font-serif text-sm font-bold">
+          {(location.hostname[0] ?? "·").toUpperCase()}
+        </span>
+      )}
+      <span
+        aria-label={statusLabel}
+        className={cn(
+          "ring-surface absolute -right-0.5 -bottom-0.5 size-[9px] rounded-full ring-2",
+          statusDot
+        )}
+      />
+    </div>
   );
 }
 

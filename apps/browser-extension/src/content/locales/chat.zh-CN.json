@@ -17,7 +17,7 @@
   "context.annotationsHint": "让 AI 参考本页的高亮与批注",
   "context.annotations": "我的标注",
   "model.default": "Tau 默认",
-  "composer.placeholder": "问问这页…  ↵ 发送，⇧↵ 换行",
+  "composer.placeholder": "问问这页…",
   "stop": "停止",
   "send": "发送",
   "history": "历史对话",

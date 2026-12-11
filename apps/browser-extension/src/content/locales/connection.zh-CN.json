@@ -57,6 +57,7 @@
   "quick.translate": "翻译",
   "quick.summarize": "概括这段",
   "url.stripped": "已忽略 {{count}} 个追踪参数",
+  "url.strippedShort": "去追踪 {{count}}",
   "url.normalizedTitle": "链接已自动归一化",
   "url.normalizedHint": "伴读按规范化地址匹配高亮与笔记，避免追踪参数拆散同一篇文章：",
   "url.ignoredParams": "已忽略：",

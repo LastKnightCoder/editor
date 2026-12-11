@@ -17,7 +17,7 @@
   "context.annotationsHint": "Let AI reference highlights and annotations on this page",
   "context.annotations": "My annotations",
   "model.default": "Tau default",
-  "composer.placeholder": "Ask about this page…  ↵ Send, ⇧↵ New line",
+  "composer.placeholder": "Ask about this page…",
   "stop": "Stop",
   "send": "Send",
   "history": "Conversation history",

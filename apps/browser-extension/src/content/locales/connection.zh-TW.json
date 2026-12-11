@@ -57,6 +57,7 @@
   "quick.translate": "翻譯",
   "quick.summarize": "概括這段",
   "url.stripped": "已忽略 {{count}} 個追蹤參數",
+  "url.strippedShort": "去追蹤 {{count}}",
   "url.normalizedTitle": "連結已自動正規化",
   "url.normalizedHint": "伴讀會依正規化網址比對重點與筆記，避免追蹤參數拆散同一篇文章：",
   "url.ignoredParams": "已忽略：",

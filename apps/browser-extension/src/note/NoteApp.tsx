@@ -630,36 +630,38 @@ export function NoteApp() {
         </div>
       )}
 
-      <div className="text-tau-sm text-ink-3 flex items-center gap-2 px-4 pt-2 pb-3">
+      <div className="text-tau-sm text-ink-3 flex items-center gap-1.5 px-3.5 pt-2 pb-3">
         {videoState?.present && (
           <button
             type="button"
             title={t("insertTimestampHint")}
             onMouseDown={event => event.preventDefault()}
             onClick={insertTimestamp}
-            className="border-accent bg-accent-soft text-accent-text rounded-tau-sm inline-flex h-7 flex-none items-center gap-1 border px-2 font-mono text-xs font-medium hover:opacity-85"
+            className="border-accent/30 bg-accent-soft text-accent-text rounded-tau-sm inline-flex h-7 flex-none items-center gap-1 border px-2 font-mono text-xs font-medium hover:opacity-85"
           >
             <Clock size={12} strokeWidth={2} />
             <span>{formatTimestamp(videoState.currentTime)}</span>
           </button>
         )}
-        <span className="truncate">{t("autoSaved")}</span>
+        <span className="min-w-0 truncate" title={t("autoSavedHint")}>
+          {t("autoSaved")}
+        </span>
         <span className="flex-1" />
         {showNoteMeta && (
           <button
             type="button"
+            aria-label={isTop ? t("unpinCard") : t("pinCard")}
             aria-pressed={isTop}
             title={isTop ? t("unpinCard") : t("pinCard")}
             onClick={togglePin}
             className={cn(
-              "rounded-tau-sm inline-flex h-7 items-center gap-1 border px-2 text-xs transition-colors",
+              "rounded-tau-sm grid size-7 flex-none place-items-center border transition-colors",
               isTop
-                ? "border-accent bg-accent-soft text-accent-text"
+                ? "border-accent/35 bg-accent-soft text-accent-text"
                 : "border-line-1 bg-surface text-ink-2 hover:bg-hover hover:text-ink-1"
             )}
           >
-            <Pin size={13} strokeWidth={1.8} />
-            <span>{t("pin")}</span>
+            <Pin size={13.5} strokeWidth={1.8} />
           </button>
         )}
         <Button
