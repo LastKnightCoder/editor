@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModelStorage } from "../model-storage";
+import { dataEntries } from "./filesystem-entries";
 
 vi.mock("electron", () => ({ app: { getPath: () => "unused" } }));
 
@@ -41,6 +42,25 @@ afterEach(async () => {
 });
 
 describe("本机模型目录与迁移完整性", () => {
+  it("目标盘不能保存权限位时仍能校验并迁移模型，重开使用新位置", async () => {
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      const handle = await open(...args);
+      if (path.basename(String(args[0])).startsWith(".tau-permissions-"))
+        vi.spyOn(handle, "chmod").mockResolvedValue(undefined);
+      return handle;
+    });
+    await move();
+    const restarted = new ModelStorage(() => root, catalog);
+    expect(
+      await fs.readFile(
+        path.join(restarted.directory("transcription"), "model-a", "weights.bin"),
+        "utf8"
+      )
+    ).toBe("模型内容");
+    await expect(fs.stat(path.join(source, "model-a"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("两类目录并发选择互相包含的位置时只允许一个生效", async () => {
     const parent = path.join(root, "shared");
     const child = path.join(parent, "nested");
@@ -104,7 +124,7 @@ describe("本机模型目录与迁移完整性", () => {
     vi.spyOn(fs, "statfs").mockResolvedValue({ ...space, bavail: 0 });
     await fs.writeFile(path.join(target, "用户资料.txt"), "保留");
     await expect(move()).rejects.toMatchObject({ code: "no-space" });
-    expect(await fs.readdir(target)).toEqual(["用户资料.txt"]);
+    expect(await dataEntries(target)).toEqual(["用户资料.txt"]);
     expect((await storage.snapshot("transcription")).models).toEqual(["model-a"]);
   });
 
@@ -368,7 +388,7 @@ describe("本机模型目录与迁移完整性", () => {
     expect(storage.directory("transcription")).toBe(target);
     expect(storage.directory("embedding")).toBe(path.join(root, "embedding-models"));
     expect(new ModelStorage(() => root, catalog).directory("transcription")).toBe(target);
-    const backup = (await fs.readdir(root)).find(name => name.endsWith(".bak"));
+    const backup = (await dataEntries(root)).find(name => name.endsWith(".bak"));
     if (!backup) throw new Error("无效配置未被保全");
     expect(JSON.parse(await fs.readFile(path.join(root, backup), "utf8")).embedding).toBe(42);
   });

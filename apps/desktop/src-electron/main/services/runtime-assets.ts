@@ -6,6 +6,8 @@ import type { LibraryLocation } from "@/commands/contracts/library-storage";
 import { ModelStorageError, isMissingFile } from "./model-storage-error";
 import type { LibraryRegistry } from "./library-storage/registry";
 import { containsPath } from "./library-storage/files";
+import { supportsFileMode } from "./filesystem-permissions";
+import { isAppleDoubleFile } from "./appledouble";
 import {
   whisperRuntimeAssets,
   runtimeExecutable,
@@ -112,6 +114,7 @@ async function payload(asset: Asset, hash = true): Promise<Payload> {
     relative: string,
     parents: ReadonlySet<string>
   ): Promise<void> => {
+    if (await isAppleDoubleFile(filename)) return;
     const info = await fs.lstat(filename),
       actual = await fs.realpath(filename);
     if (!containsPath(base, actual))
@@ -149,11 +152,11 @@ async function payload(asset: Asset, hash = true): Promise<Payload> {
   await visit(asset.source, asset.fileName ?? asset.directoryPrefix ?? "", new Set());
   return result;
 }
-const contentKey = (value: Payload) =>
+const contentKey = (value: Payload, compareModes = true) =>
   JSON.stringify({
     directories: [...value.directories].sort(),
     files: value.files
-      .map(file => [file.relative, file.size, file.mode, file.digest])
+      .map(file => [file.relative, file.size, compareModes ? file.mode : null, file.digest])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
   });
 async function unchanged(asset: Asset, before: Payload) {
@@ -275,6 +278,7 @@ export class RuntimeAssets {
       for (const name of (await fs.readdir(root)).sort()) {
         const filename = path.join(root, name),
           metadata = await fs.lstat(filename);
+        if (await isAppleDoubleFile(filename)) continue;
         if (name.startsWith(".tau-runtime-")) {
           retained.push(filename);
           continue;
@@ -396,7 +400,8 @@ export class RuntimeAssets {
       if (
         !existing.isDirectory() ||
         existing.isSymbolicLink() ||
-        contentKey(await payload({ ...asset, source: target })) !== contentKey(snapshot)
+        contentKey(await payload({ ...asset, source: target }), false) !==
+          contentKey(snapshot, false)
       )
         throw new ModelStorageError("conflict", "目标运行包已有其他内容，未覆盖");
       return target;
@@ -479,7 +484,6 @@ export class RuntimeAssets {
       added: 0,
       missing: 0,
       contentChanged: 0,
-      modeChanged: 0,
       pythonBytecodeAdded: 0,
       cacheFiles: expectedFiles.filter(file => runtimeMutableFile(id, file.path)).length,
     };
@@ -491,7 +495,6 @@ export class RuntimeAssets {
       } else {
         if (original.size !== file.size || original.sha256 !== file.sha256)
           differences.contentChanged++;
-        if (original.mode !== file.mode) differences.modeChanged++;
       }
     }
     for (const filename of recorded.keys()) if (!current.has(filename)) differences.missing++;
@@ -499,8 +502,7 @@ export class RuntimeAssets {
       recorded.size !== receipt.files.filter(file => !runtimeMutableFile(id, file.path)).length ||
       differences.added ||
       differences.missing ||
-      differences.contentChanged ||
-      differences.modeChanged
+      differences.contentChanged
     ) {
       console.warn("[RuntimeAssets] Remove conflict:", {
         id,
@@ -563,7 +565,7 @@ export class RuntimeAssets {
         if (!exists.isDirectory() || exists.isSymbolicLink())
           throw new ModelStorageError("conflict", "目标已存在同名文件或链接：" + asset.id);
         const installed = await payload({ id: asset.id, source: destination, legacy: false });
-        if (contentKey(installed) !== contentKey(value)) {
+        if (contentKey(installed, false) !== contentKey(value, false)) {
           const executable = runtimeExecutable(asset.id);
           if (
             !(mode === "use" || asset.legacy) ||
@@ -632,6 +634,7 @@ export class RuntimeAssets {
     const directories = [staging];
     let published = false;
     try {
+      const preserveModes = await supportsFileMode(staging);
       for (const relative of value.directories)
         if (relative) {
           const directory = path.join(staging, relative);
@@ -675,7 +678,7 @@ export class RuntimeAssets {
           } finally {
             await writer.close();
           }
-          await fs.chmod(filename, file.mode);
+          if (preserveModes) await fs.chmod(filename, file.mode);
           if (
             stamp(await reader.stat()) !== file.identity ||
             (await digest(filename)) !== file.digest

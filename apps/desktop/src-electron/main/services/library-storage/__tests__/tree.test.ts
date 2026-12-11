@@ -30,6 +30,32 @@ afterEach(async () => {
 });
 
 describe("完整库目录复制与失败后的原始字节保全", () => {
+  it("系统 AppleDouble 旁文件不参与复制，用户命名的点下划线文件仍按字节保全", async () => {
+    // exFAT 上系统会为新建目录自动生成旁文件，按普通文件复制会与它们冲突。
+    const metadata = Buffer.alloc(82);
+    metadata.writeUInt32BE(0x00051607, 0);
+    metadata.writeUInt32BE(0x00020000, 4);
+    metadata.writeUInt16BE(2, 24);
+    metadata.writeUInt32BE(9, 26);
+    metadata.writeUInt32BE(50, 30);
+    metadata.writeUInt32BE(32, 34);
+    metadata.writeUInt32BE(2, 38);
+    metadata.writeUInt32BE(82, 42);
+    await fs.writeFile(path.join(source, "._a.txt"), metadata);
+    await fs.writeFile(path.join(source, "._用户资料"), "用户自己的文件");
+    await fs.writeFile(path.join(source, "._没有对应文件"), metadata);
+    const resourceFork = Buffer.concat([metadata, Buffer.from([42])]);
+    resourceFork.writeUInt32BE(1, 46);
+    await fs.writeFile(path.join(source, "._b.bin"), resourceFork);
+    const tree = await collectLibraryTree(source);
+    expect(tree.files.some(file => file.relative === "._a.txt")).toBe(false);
+    const copied = await copyLibraryTree(source, target, tree);
+    expect(await fs.readFile(path.join(target, "._用户资料"), "utf8")).toBe("用户自己的文件");
+    expect(await fs.readFile(path.join(target, "._没有对应文件"))).toEqual(metadata);
+    expect(await fs.readFile(path.join(target, "._b.bin"))).toEqual(resourceFork);
+    await verifyLibraryTree(target, copied);
+  });
+
   it("保留二进制、隐藏文件和空目录，校验后可独立读取候选", async () => {
     const tree = await collectLibraryTree(source);
     const copied = await copyLibraryTree(source, target, tree);

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { isMissingFile, LibraryStorageError } from "./error";
 import { containsPath, isAbsoluteDirectory } from "./files";
 import { copyLibraryPermissions, makeLibraryDirectoryPrivate } from "./platform-directories";
+import { isAppleDoubleFile } from "../appledouble";
 
 export interface LibraryFile {
   relative: string;
@@ -62,6 +63,7 @@ export async function collectLibraryTree(root: string): Promise<LibraryTree> {
   const tree: LibraryTree = { files: [], directories: [] };
   const visit = async (relative: string): Promise<void> => {
     const filename = path.join(directory, relative);
+    if (await isAppleDoubleFile(filename)) return;
     const info = await fs.lstat(filename);
     if (info.isSymbolicLink())
       throw new LibraryStorageError("invalid-path", "数据库目录包含链接，不能自动复制或清理");
@@ -279,7 +281,7 @@ export async function copyLibraryTree(
   validateTreePaths(target, original);
   if ((await fs.readdir(target)).length)
     throw new LibraryStorageError("conflict", "候选目录非空，不能覆盖");
-  await makeLibraryDirectoryPrivate(target);
+  const preserveModes = await makeLibraryDirectoryPrivate(target);
   const total = original.files.reduce((sum, file) => sum + file.size, 0);
   const space = await fs.statfs(target);
   if (space.bavail * space.bsize < total)
@@ -352,7 +354,7 @@ export async function copyLibraryTree(
         if (identity(await reader.stat()) !== file.identity)
           throw new LibraryStorageError("source-changed", "复制期间原文件发生变化");
         const digest = hash.digest("hex");
-        await fs.chmod(output, file.mode);
+        if (preserveModes) await fs.chmod(output, file.mode);
         await fs.utimes(output, new Date(file.atimeMs), new Date(file.mtimeMs));
         copied.files.push({ ...file, digest });
       } finally {

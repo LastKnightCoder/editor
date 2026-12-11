@@ -7,6 +7,8 @@ import path from "node:path";
 import type { ModelStorageKind } from "@/commands/contracts/model-storage";
 import type { StoredModel } from "./model-storage-catalog";
 import { isMissingFile, ModelStorageError } from "./model-storage-error";
+import { supportsFileMode } from "./filesystem-permissions";
+import { isAppleDoubleFile } from "./appledouble";
 
 interface ModelFile {
   name: string;
@@ -116,6 +118,7 @@ async function modelFiles(directory: string, name: string): Promise<ModelFile[]>
   const result: ModelFile[] = [];
   const visit = async (relative: string) => {
     const filename = path.join(root, relative);
+    if (await isAppleDoubleFile(filename)) return;
     const info = await fs.lstat(filename);
     if (info.isSymbolicLink())
       throw new ModelStorageError(
@@ -216,6 +219,7 @@ export async function stageModelMigration(
     if (space.bavail * space.bsize < required)
       throw new ModelStorageError("no-space", "目标磁盘剩余空间不足");
     staging = await fs.mkdtemp(path.join(target, ".tau-model-move-"));
+    const preserveModes = await supportsFileMode(staging);
     await fs.writeFile(
       path.join(staging, "owner.json"),
       JSON.stringify({
@@ -261,7 +265,7 @@ export async function stageModelMigration(
           report("verifying", copied);
           if ((await digest(output)) !== file.digest)
             throw new ModelStorageError("io", "复制后的模型校验失败：" + model.name);
-          await fs.chmod(output, file.mode);
+          if (preserveModes) await fs.chmod(output, file.mode);
         }
       }
       await verifyModel(source, model, true);

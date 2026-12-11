@@ -3,15 +3,16 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertLibraryVolume, makeLibraryDirectoryPrivate } from "../platform-directories";
-import { collectLibraryTree, copyLibraryTree } from "../tree";
+import { collectLibraryTree, copyLibraryTree, verifyLibraryTree } from "../tree";
 
 let root: string;
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "tau-library-acl-"));
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   expect(path.dirname(path.resolve(root))).toBe(path.resolve(os.tmpdir()));
   expect(path.basename(root)).toMatch(/^tau-library-acl-/);
   await fs.rm(root, { recursive: true, force: true });
@@ -82,6 +83,65 @@ it("网络共享目标在访问网络之前明确拒绝", async () => {
   await expect(
     assertLibraryVolume("\\\\migration-fixture.invalid\\share\\library")
   ).rejects.toMatchObject({ code: "invalid-path" });
+});
+
+describe.skipIf(process.platform === "win32")("按文件系统能力设置权限", () => {
+  it.each(["ENOTSUP", "EPERM", "no-op"])(
+    "权限探测返回 %s 时仍可复制资料，内容变化仍阻止提交",
+    async result => {
+      const source = path.join(root, "source"),
+        target = path.join(root, "target");
+      await fs.mkdir(source);
+      await fs.mkdir(target);
+      await fs.writeFile(path.join(source, "资料.bin"), Buffer.from([0, 255, 128, 1]));
+      const open = fs.open.bind(fs);
+      vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+        const handle = await open(...args);
+        if (path.basename(String(args[0])).startsWith(".tau-permissions-"))
+          vi.spyOn(handle, "chmod").mockImplementation(async () => {
+            if (result !== "no-op") throw Object.assign(new Error(result), { code: result });
+          });
+        return handle;
+      });
+      const tree = await collectLibraryTree(source);
+      const copied = await copyLibraryTree(source, target, tree);
+      expect(await fs.readFile(path.join(target, "资料.bin"))).toEqual(
+        Buffer.from([0, 255, 128, 1])
+      );
+      expect(await fs.readdir(target)).toEqual(["资料.bin"]);
+      await fs.writeFile(path.join(target, "资料.bin"), Buffer.from([1, 255, 128, 1]));
+      await expect(verifyLibraryTree(target, copied)).rejects.toMatchObject({
+        code: "source-changed",
+      });
+      expect(await fs.readFile(path.join(source, "资料.bin"))).toEqual(
+        Buffer.from([0, 255, 128, 1])
+      );
+    }
+  );
+
+  it.each(["EACCES", "EPERM"])(
+    "支持权限位时，正式目录的 %s 拒绝不能被当作不支持而忽略",
+    async code => {
+      const chmod = fs.chmod.bind(fs);
+      vi.spyOn(fs, "chmod").mockImplementation(async (filename, mode) => {
+        if (String(filename) === root) throw Object.assign(new Error("access denied"), { code });
+        return chmod(filename, mode);
+      });
+      await expect(makeLibraryDirectoryPrivate(root)).rejects.toMatchObject({ code });
+      expect(await fs.readdir(root)).toEqual([]);
+    }
+  );
+
+  it("权限探测遇到磁盘写入失败时停止操作并清理探测文件", async () => {
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      const handle = await open(...args);
+      vi.spyOn(handle, "chmod").mockRejectedValue(Object.assign(new Error("I/O"), { code: "EIO" }));
+      return handle;
+    });
+    await expect(makeLibraryDirectoryPrivate(root)).rejects.toMatchObject({ code: "EIO" });
+    expect(await fs.readdir(root)).toEqual([]);
+  });
 });
 
 describe.skipIf(process.platform !== "win32")("Windows实际卷和ACL契约", () => {

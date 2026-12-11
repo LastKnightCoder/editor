@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LibraryCreation } from "../creation";
 import { libraryDatabaseFiles } from "../database-files";
 import { LibraryRegistry } from "../registry";
+import { dataEntries } from "../../__tests__/filesystem-entries";
 
 let root: string;
 let profile: string;
@@ -192,7 +193,7 @@ describe("实际建库与登记的跨文件提交", () => {
     await fs.mkdir(target, { recursive: true });
     await fs.writeFile(path.join(target, "已有资料.txt"), "原资料");
     await expect(creation.create(request())).rejects.toMatchObject({ code: "conflict" });
-    expect(await fs.readdir(parent)).toEqual(["工作资料"]);
+    expect(await dataEntries(parent)).toEqual(["工作资料"]);
     expect(await fs.readFile(path.join(target, "已有资料.txt"), "utf8")).toBe("原资料");
     expect(registry.snapshot().libraries).toEqual([]);
   });

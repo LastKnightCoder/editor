@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LibraryRegistry } from "../registry";
 import { RuntimeAssets } from "../../runtime-assets";
+import { dataEntries } from "../../__tests__/filesystem-entries";
 import { whisperRuntimeAssets } from "../../transcription-runtime-catalog";
 import type { LibraryLocation } from "@/commands/contracts/library-storage";
 
@@ -55,6 +56,19 @@ afterEach(async () => {
 });
 
 describe("下载运行包的离线归属、发布与保全", () => {
+  it("跨盘权限位变化不阻止复用或移除内容未变的运行包", async () => {
+    const staged = await fs.mkdtemp(path.join(root, "download-"));
+    await write(path.join(staged, cpu.executable), "same executable bytes");
+    const target = await runtimes.installPrepared(fresh, modelRoot, cpu.id, staged);
+    const executable = path.join(target, cpu.executable);
+    const mode = (await fs.stat(executable)).mode & 0o777;
+    await fs.chmod(executable, mode ^ 0o100);
+    expect(await runtimes.installPrepared(fresh, modelRoot, cpu.id, staged)).toBe(target);
+    expect(await fs.readFile(executable, "utf8")).toBe("same executable bytes");
+    expect(await runtimes.remove(fresh, modelRoot, cpu.id)).toBe(true);
+    await expect(fs.stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("XXL 首次运行生成或更新缓存后仍能删除完整安装", async () => {
     // XXL 将缓存放在程序目录，生成缓存不代表用户修改了原始程序。
     const staged = await fs.mkdtemp(path.join(root, "download-"));
@@ -149,7 +163,7 @@ describe("下载运行包的离线归属、发布与保全", () => {
           "utf8"
         )
       ).toBe("dependent gpu bytes");
-      expect((await fs.readdir(path.join(modelRoot, "runtime-packages"))).sort()).toEqual(
+      expect((await dataEntries(path.join(modelRoot, "runtime-packages"))).sort()).toEqual(
         [cpu.id, gpu.id, qwenId].sort()
       );
       expect(await fs.readFile(path.join(bin, "ffmpeg.exe"), "utf8")).toBe("shared tool");
