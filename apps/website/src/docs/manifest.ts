@@ -107,6 +107,12 @@ const DOC_GROUPS: DocGroup[] = [
     title: "学习",
     items: [
       {
+        slug: "ebooks",
+        title: "电子书",
+        summary:
+          "阅读 EPUB、MOBI、AZW3 与 TXT 电子书：自定义纸色排版、TXT 智能分章、划线批注与问 AI。",
+      },
+      {
         slug: "pdf",
         title: "PDF 阅读",
         summary: "整理教材与论文、五色划线与页边批注、边读边写，还能就选区和图表问 AI。",

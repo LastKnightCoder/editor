@@ -18,11 +18,11 @@ Tau 的功能不少，刚开始不用全部了解。在下面找一条和你的�
 
 适合在读一本书、上一门课，想把读到的东西真正记住的人。
 
-先读：[PDF 阅读](/docs/pdf/) → [Tau 伴读](/docs/browser-companion/) → [Notebook](/docs/notebook/) → [卡片](/docs/cards/) → [闪卡复习](/docs/flashcards/)
+先读：[电子书](/docs/ebooks/) / [PDF 阅读](/docs/pdf/) → [Tau 伴读](/docs/browser-companion/) → [Notebook](/docs/notebook/) → [卡片](/docs/cards/) → [闪卡复习](/docs/flashcards/)
 
 第一周可以试：
 
-- 把正在读的《深度工作》PDF 收进 Tau，边读边划线；
+- 把正在读的《深度工作》电子书或 PDF 收进 Tau，边读边划线；
 - 把这本书放进一个 Notebook，问 AI 你没读懂的地方；
 - 读完一章，把有感触的划线转成卡片，用自己的话补上理解；
 - 挑三五个关键概念做成闪卡，第二天开始复习。

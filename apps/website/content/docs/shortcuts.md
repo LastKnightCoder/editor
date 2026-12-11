@@ -154,7 +154,7 @@ Windows 上把 <kbd>⌘</kbd> 换成 <kbd>Ctrl</kbd>，<kbd>⌥</kbd> 换成 <kb
 
 演示时，用 <kbd>→</kbd> / <kbd>↓</kbd> 翻到下一页，<kbd>←</kbd> / <kbd>↑</kbd> 返回上一页，<kbd>F</kbd> 全屏，<kbd>Esc</kbd> 退出演示。详见 [白板](/docs/whiteboard/)。
 
-## 阅读 PDF
+## 阅读电子书与 PDF
 
 | 操作                | 按键                                                                                            |
 | ------------------- | ----------------------------------------------------------------------------------------------- |
@@ -172,7 +172,7 @@ Windows 上把 <kbd>⌘</kbd> 换成 <kbd>Ctrl</kbd>，<kbd>⌥</kbd> 换成 <kb
 | 查找                | <kbd>⌘F</kbd>（Windows 上为 <kbd>Ctrl+F</kbd>）                                                 |
 | 保存批注            | <kbd>⌘↵</kbd>（Windows 上为 <kbd>Ctrl+Enter</kbd>）                                             |
 
-更多 PDF 阅读功能见 [PDF 阅读](/docs/pdf/)，网页标注快捷键见 [Tau 伴读](/docs/browser-companion/)。
+更多阅读功能见 [电子书](/docs/ebooks/) 与 [PDF 阅读](/docs/pdf/)，网页标注快捷键见 [Tau 伴读](/docs/browser-companion/)。
 
 ## 视频笔记
 
