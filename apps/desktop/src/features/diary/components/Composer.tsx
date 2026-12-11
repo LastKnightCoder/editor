@@ -37,6 +37,7 @@ import { getContentLength, isContentEmpty } from "@/utils/helper";
 import { extractInlineTags, hashQueryAt, type DiaryTag } from "../model";
 import { TagPicker } from "./TagPicker";
 import { TagDot } from "./bits";
+import { DIARY_ROW_GRID } from "./layout";
 
 export interface ComposerHandle {
   focus: () => void;
@@ -254,8 +255,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const count = useMemo(() => getContentLength(content), [content]);
 
   return (
-    <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-x-[22px]">
-      <div className={cn(above ? "pt-[46px]" : "pt-2.5")}>
+    <div className={DIARY_ROW_GRID}>
+      <div className={cn("min-w-0", above ? "pt-[46px]" : "pt-2.5")}>
         <b className="text-tau-body block font-semibold">{t("composer.now")}</b>
         <span className="text-tau-meta text-ink-3 font-tau-mono tabular-nums">
           {formatTime(now, locale)}

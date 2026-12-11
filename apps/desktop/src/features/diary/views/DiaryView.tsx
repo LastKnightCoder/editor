@@ -39,6 +39,7 @@ import { useDiaryMutations, useDiarySearch, useDiarySnapshot, useNow } from "../
 import { CalendarPopover } from "../components/CalendarPopover";
 import { Composer, type ComposerHandle } from "../components/Composer";
 import { DaySection } from "../components/DaySection";
+import { DIARY_STREAM_SHELL } from "../components/layout";
 import { MonthRail } from "../components/MonthRail";
 import { OnThisDayDrawer, OnThisDayTease } from "../components/OnThisDay";
 import { ClearTagDialog } from "../components/TagPicker";
@@ -444,7 +445,7 @@ export function DiaryView() {
               // 行高变化的滚动补偿由虚拟列表负责，关掉浏览器滚动锚定免得补两次
               className="relative min-h-0 flex-1 [overflow-anchor:none]"
             >
-              <div className="mx-auto max-w-[860px] px-14 pb-2">
+              <div className={cn(DIARY_STREAM_SHELL, "pb-2")}>
                 {live.length === 0 ? (
                   <Empty icon={PenLine} title={t("empty.first")} text={t("empty.firstHint")} />
                 ) : filtered.length === 0 ? (
@@ -528,7 +529,7 @@ export function DiaryView() {
 
           {/* 输入条：停靠在纸底，同底色不加横线；上沿渐隐让流自然没入 */}
           <div className="relative z-[4] flex-none pt-1 pb-3.5 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-7 before:bg-gradient-to-t before:from-[var(--tau-bg-surface)] before:to-transparent">
-            <div className="mx-auto max-w-[860px] px-14">
+            <div className={DIARY_STREAM_SHELL}>
               <Composer
                 ref={composerRef}
                 now={now}

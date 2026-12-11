@@ -6,7 +6,9 @@
 import { monthLabel, weekdayOf, relativeDay } from "../format";
 import { useDiaryI18n } from "../i18n";
 import { memo } from "react";
+import { cn } from "@tau/ui";
 import { keyDate, type DayGroup } from "../model";
+import { DIARY_ROW_GRID } from "./layout";
 import { MomentItem, type MomentItemProps } from "./MomentItem";
 
 type ItemProps = Omit<MomentItemProps, "moment" | "fresh">;
@@ -21,11 +23,8 @@ export const DaySection = memo(function DaySection({
   const rel = relativeDay(group.day, item.today, locale);
   const otherYear = d.getFullYear() !== keyDate(item.today).getFullYear();
   return (
-    <section
-      data-day={group.day}
-      className="grid grid-cols-[92px_minmax(0,1fr)] gap-x-[22px] pt-[26px] pb-1"
-    >
-      <div className="sticky top-[18px] self-start pt-2">
+    <section data-day={group.day} className={cn(DIARY_ROW_GRID, "pt-[26px] pb-1")}>
+      <div className="sticky top-[18px] min-w-0 self-start pt-2">
         {otherYear && (
           <div className="text-tau-tiny text-ink-3 font-tau-mono mb-1.5 leading-none">
             {d.getFullYear().toLocaleString(locale, { useGrouping: false })}
@@ -35,14 +34,31 @@ export const DaySection = memo(function DaySection({
         <div className="text-[32px] leading-none font-semibold tracking-[-0.02em] tabular-nums">
           {d.getDate().toLocaleString(locale)}
         </div>
-        <div className="text-tau-meta text-ink-2 mt-1.5">
-          {monthLabel(group.day.slice(0, 7), locale)} · {weekdayOf(group.day, locale)}
+        <div className="text-tau-meta text-ink-2 mt-1.5 flex flex-wrap items-baseline gap-x-1">
+          <span className="min-w-0">
+            {monthLabel(group.day.slice(0, 7), locale)}
+            <span aria-hidden className="ml-1">
+              ·
+            </span>
+          </span>
+          <span className="min-w-0">{weekdayOf(group.day, locale)}</span>
         </div>
-        <div className="text-tau-tiny text-ink-3 mt-[3px] whitespace-nowrap tabular-nums">
-          {t("summary.day", {
-            entries: group.moments.length.toLocaleString(locale),
-            words: group.words.toLocaleString(locale),
-          })}
+        <div className="text-tau-tiny text-ink-3 mt-[3px] flex flex-wrap items-baseline gap-x-1 gap-y-0.5 tabular-nums">
+          <span className="min-w-0">
+            {t("summary.count", {
+              count: group.moments.length,
+              amount: group.moments.length.toLocaleString(locale),
+            })}
+            <span aria-hidden className="ml-1">
+              ·
+            </span>
+          </span>
+          <span className="min-w-0">
+            {t("summary.words", {
+              count: group.words,
+              amount: group.words.toLocaleString(locale),
+            })}
+          </span>
         </div>
       </div>
       <div className="min-w-0 space-y-0.5">
