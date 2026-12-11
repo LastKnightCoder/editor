@@ -141,6 +141,7 @@
   "field.note": "笔记",
   "note.write": "写笔记",
   "board.sendHint": "点一下放到旁边，或拖到画布上的任意位置",
+  "board.dragHighlightHint": "点击编辑，按住拖到白板",
   "board.send": "放到白板",
   "chat.ask": "问 AI",
   "copy.image": "复制图片",

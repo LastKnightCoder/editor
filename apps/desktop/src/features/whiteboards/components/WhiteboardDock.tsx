@@ -29,6 +29,7 @@ import {
   defineWhiteboardExtension,
   placeExcerpt,
   useBoard,
+  useReadonly,
   type WhiteboardExtension,
 } from "@tau/whiteboard";
 import { getWhiteboardDocument } from "@tau/whiteboard/collaboration";
@@ -49,7 +50,11 @@ import {
 } from "@/services/material-action-scope";
 import { prepareWhiteboardImage } from "@/features/shared/whiteboard/media";
 import { recordLineage } from "@/commands/lineage";
-import { excerptFromAnnotation } from "@/features/shared/whiteboard/components/Document/excerpt";
+import {
+  excerptFromAnnotation,
+  registerPdfExcerptDropListener,
+  setExcerptDrag,
+} from "@/features/shared/whiteboard/components/Document/excerpt";
 import useSettingStore from "@/stores/useSettingStore";
 import { queryClient as appQueryClient } from "@/queryClient";
 import type { Pdf, PdfAnnotation } from "@/types";
@@ -73,6 +78,7 @@ const WhiteboardDockBridgeContext = createContext<DockTargetBridgeConfig | null>
 
 function WhiteboardDockTargetLayer() {
   const board = useBoard();
+  const readonly = useReadonly();
   const cfg = useContext(WhiteboardDockBridgeContext);
   const cfgRef = useRef(cfg);
   cfgRef.current = cfg;
@@ -81,13 +87,53 @@ function WhiteboardDockTargetLayer() {
   if (activationRef.current.identity !== identity) activationRef.current = { identity };
   const dropCountRef = useRef(0);
 
+  const recordPdfLineage = useCallback(
+    (pdfId: number, current: DockTargetBridgeConfig, available: () => boolean) => {
+      const scope = captureMaterialActionScope({ databaseName: current.databaseName });
+      const commands = bindDatabaseCommands({ recordLineage }, scope);
+      void commands
+        .recordLineage({
+          src: { kind: "pdf", id: pdfId },
+          dst: { kind: "whiteboard", id: current.whiteboardId },
+          relation: "derived",
+        })
+        .then(() => {
+          void appQueryClient.invalidateQueries({
+            queryKey: ["pdf-related", current.databaseName, pdfId],
+          });
+        })
+        .catch(error => {
+          if (available()) toast.error(error instanceof Error ? error.message : "关联摘录来源失败");
+        });
+    },
+    []
+  );
+
+  useEffect(
+    () =>
+      registerPdfExcerptDropListener(board, pdfId => {
+        const current = cfgRef.current;
+        if (!current?.open) return;
+        const scope = captureMaterialActionScope({ databaseName: current.databaseName });
+        const activation = activationRef.current;
+        const available = () =>
+          activationRef.current === activation &&
+          isMaterialActionActive(scope) &&
+          cfgRef.current?.open === true &&
+          cfgRef.current.whiteboardId === current.whiteboardId &&
+          cfgRef.current.pageId === current.pageId;
+        recordPdfLineage(pdfId, current, available);
+      }),
+    [board, recordPdfLineage]
+  );
+
   const dropPdfExcerpt = useCallback(
     async (pdf: Pick<Pdf, "id" | "fileName">, record: PdfAnnotation, sourceTitle: string) => {
       const current = cfgRef.current;
       if (!current?.open || board.isDestroyed || board.readonly) return false;
       const scope = captureMaterialActionScope({ databaseName: current.databaseName });
       const commands = bindDatabaseCommands(
-        { recordLineage, referenceWhiteboardEntity, prepareWhiteboardImage },
+        { referenceWhiteboardEntity, prepareWhiteboardImage },
         scope
       );
       const activation = activationRef.current;
@@ -143,22 +189,33 @@ function WhiteboardDockTargetLayer() {
       });
       ViewPortTransforms.centerElementsIfNotInViewPort(board, [element]);
       board.flashElement(element.id);
-
-      void commands
-        .recordLineage({
-          src: { kind: "pdf", id: pdf.id },
-          dst: { kind: "whiteboard", id: current.whiteboardId },
-          relation: "derived",
-        })
-        .then(() => {
-          void appQueryClient.invalidateQueries({
-            queryKey: ["pdf-related", current.databaseName, pdf.id],
-          });
-        })
-        .catch(error => {
-          if (available()) toast.error(error instanceof Error ? error.message : "关联摘录来源失败");
-        });
+      recordPdfLineage(pdf.id, current, available);
       return true;
+    },
+    [board, recordPdfLineage]
+  );
+
+  const startPdfExcerptDrag = useCallback(
+    (
+      pdf: Pick<Pdf, "id" | "fileName">,
+      record: PdfAnnotation,
+      sourceTitle: string,
+      event: DragEvent | React.DragEvent
+    ) => {
+      const current = cfgRef.current;
+      if (!current?.open || board.isDestroyed || board.readonly) return event.preventDefault();
+      if (record.type === "area" && !record.areaData?.captureUrl) return event.preventDefault();
+      const excerpt = excerptFromAnnotation(pdf, record, sourceTitle);
+      setExcerptDrag(event, {
+        excerpt,
+        localSource: {
+          database: current.databaseName,
+          annotationObjectId: record.annotation.id,
+        },
+        ...(record.type === "area" && record.areaData?.captureUrl
+          ? { areaCaptureUrl: record.areaData.captureUrl }
+          : {}),
+      });
     },
     [board]
   );
@@ -248,9 +305,10 @@ function WhiteboardDockTargetLayer() {
       title: cfg.title,
       databaseName: cfg.databaseName,
       dropPdfExcerpt,
+      ...(readonly ? {} : { startPdfExcerptDrag }),
       dropEbookExcerpt,
     };
-  }, [cfg, dropPdfExcerpt, dropEbookExcerpt]);
+  }, [cfg, readonly, dropPdfExcerpt, startPdfExcerptDrag, dropEbookExcerpt]);
 
   useActiveDockTarget(target, Boolean(cfg?.open));
   return null;

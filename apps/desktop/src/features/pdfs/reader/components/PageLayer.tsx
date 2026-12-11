@@ -16,9 +16,12 @@ import {
   annotationPage,
   annotationRect,
   hasNote,
+  isEngineAnnotation,
+  isTextMarkup,
   layoutPins,
   noteContent,
 } from "../annotationModel";
+import { isValidOriginRect, quadToRect } from "../engineAdapter";
 import { overlayProps, useReader } from "../readerContext";
 import { FloatToolbar } from "./FloatToolbar";
 import { NoteCard } from "./NoteCard";
@@ -47,6 +50,15 @@ const scaled = (rect: PdfOriginRect, scale: number) => ({
 const recordRect = (record: PdfAnnotation): PdfOriginRect | null => {
   const r = annotationRect(record);
   return r ? { origin: { x: r.x, y: r.y }, size: { width: r.width, height: r.height } } : null;
+};
+
+const highlightRects = (record: PdfAnnotation): PdfOriginRect[] => {
+  const stored = record.annotation;
+  const segments = (stored.segmentRects ?? []).filter(isValidOriginRect);
+  if (segments.length > 0) return segments;
+  const quads = (stored.quadPoints ?? []).map(quadToRect).filter(isValidOriginRect);
+  if (quads.length > 0) return quads;
+  return isValidOriginRect(stored.rect) ? [stored.rect] : [];
 };
 
 /**
@@ -163,6 +175,10 @@ export function PageLayer({ pageIndex, scale, width }: PageLayerProps) {
         />
       )}
 
+      {reader.dragToBoard && !reader.disableAnnotationDrag && (
+        <HighlightDragOverlays records={pageRecords} scale={scale} />
+      )}
+
       {pageRecords
         .filter(record => record.type === "area")
         .map(record => (
@@ -235,6 +251,55 @@ export function PageLayer({ pageIndex, scale, width }: PageLayerProps) {
   );
 }
 
+function HighlightDragOverlays({ records, scale }: { records: PdfAnnotation[]; scale: number }) {
+  usePdfI18n();
+
+  const reader = useReader();
+  const markups = useMemo(
+    () => records.filter(record => isEngineAnnotation(record) && isTextMarkup(record.annotation)),
+    [records]
+  );
+
+  if (markups.length === 0) return null;
+
+  return (
+    <>
+      {markups.map(record => {
+        const rects = highlightRects(record);
+        if (rects.length === 0) return null;
+        const snippet = pdfFormat.annotationSnippet(record);
+        return (
+          <div key={record.id} className="group/hl pointer-events-none absolute inset-0">
+            {rects.map((rect, i) => (
+              <div
+                key={i}
+                {...overlayProps}
+                role="button"
+                tabIndex={-1}
+                draggable
+                title={pdfText("board.dragHighlightHint")}
+                aria-label={snippet}
+                onPointerDown={e => e.stopPropagation()}
+                onMouseDown={e => e.stopPropagation()}
+                onClick={e => {
+                  e.stopPropagation();
+                  reader.selectAnnotation(record);
+                }}
+                onDragStart={e => {
+                  e.stopPropagation();
+                  reader.dragToBoard?.(record, e);
+                }}
+                className="group-hover/hl:bg-accent/[0.08] group-hover/hl:ring-accent/35 pointer-events-auto absolute cursor-grab rounded-[2px] transition-colors duration-100 select-none group-hover/hl:ring-1 active:cursor-grabbing"
+                style={scaled(rect, scale)}
+              />
+            ))}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 function AreaBox({ record, scale }: { record: PdfAnnotation; scale: number }) {
   usePdfI18n();
 
@@ -243,16 +308,33 @@ function AreaBox({ record, scale }: { record: PdfAnnotation; scale: number }) {
   if (!rect) return null;
   const color = COLOR_SPECS[annotationColor(record)];
   const selected = reader.overlay?.kind === "area" && reader.overlay.recordId === record.id;
+  const canDrag = Boolean(
+    reader.dragToBoard && !reader.disableAnnotationDrag && record.areaData?.captureUrl
+  );
   return (
     <button
       {...overlayProps}
       type="button"
+      draggable={canDrag}
+      title={canDrag ? pdfText("board.dragHighlightHint") : undefined}
       aria-label={pdfText("annotation.areaPage", { page: pdfValue(annotationPage(record)) })}
       onPointerDown={e => e.stopPropagation()}
       onMouseDown={e => e.stopPropagation()}
       onClick={() => reader.selectArea(selected ? null : record.id)}
+      onDragStart={
+        canDrag
+          ? e => {
+              e.stopPropagation();
+              reader.dragToBoard?.(record, e);
+            }
+          : undefined
+      }
       className={cn(
-        "rounded-tau-sm pointer-events-auto absolute cursor-pointer border-2",
+        "rounded-tau-sm absolute border-2",
+        reader.disableAnnotationDrag ? "pointer-events-none" : "pointer-events-auto",
+        canDrag
+          ? "cursor-grab hover:ring-accent/50 hover:ring-1 active:cursor-grabbing"
+          : "cursor-pointer",
         color.border,
         color.areaFill,
         selected && "ring-accent ring-2 ring-offset-1"

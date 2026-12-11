@@ -20,14 +20,16 @@ import { getWhiteboardDocument } from "@tau/whiteboard/collaboration";
 import { toast } from "@tau/ui";
 import { referenceWhiteboardEntity } from "@/commands/whiteboard-document";
 import useSettingStore from "@/stores/useSettingStore";
-import type { Pdf, PdfAnnotation } from "@/types";
+import { EHighlightColor, type Pdf, type PdfAnnotation } from "@/types";
 import {
+  COLOR_SPECS,
   annotationColor,
   annotationPage,
   annotationText,
   annotationRect,
   noteText,
 } from "@/features/pdfs/reader/annotationModel";
+import { prepareWhiteboardImage } from "../../media";
 
 export type ExcerptDraft = Pick<
   ExcerptElement,
@@ -104,10 +106,74 @@ export async function placeExcerptBeside(board: Board, card: BoardElement, draft
 
 export const EXCERPT_MIME = "application/x-tau-whiteboard-excerpt";
 
-interface ExcerptPayload {
+export interface ExcerptPayload {
   excerpt: ExcerptDraft;
   linkFrom?: string;
   localSource?: { database: string; annotationObjectId: string };
+  /** 区域标注的原始截图地址：落盘时异步准备为可写入当前白板的图片资源 */
+  areaCaptureUrl?: string;
+}
+
+type PdfExcerptDropListener = (pdfId: number) => void;
+const pdfExcerptDropListeners = new WeakMap<WhiteboardAPI, Set<PdfExcerptDropListener>>();
+
+/** 宿主（如 WhiteboardDock）订阅经拖放落入当前画布的 PDF 摘录，用于补记谱系与刷新关联 */
+export function registerPdfExcerptDropListener(
+  api: WhiteboardAPI,
+  listener: PdfExcerptDropListener
+): () => void {
+  let set = pdfExcerptDropListeners.get(api);
+  if (!set) {
+    set = new Set();
+    pdfExcerptDropListeners.set(api, set);
+  }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+    if (set?.size === 0) pdfExcerptDropListeners.delete(api);
+  };
+}
+
+function attachExcerptDragPreview(transfer: DataTransfer, excerpt: ExcerptDraft) {
+  if (
+    typeof document === "undefined" ||
+    !document.body ||
+    typeof transfer.setDragImage !== "function"
+  )
+    return;
+  const swatch =
+    COLOR_SPECS[(excerpt.color as EHighlightColor) ?? EHighlightColor.Yellow]?.swatch ??
+    COLOR_SPECS[EHighlightColor.Yellow].swatch;
+  const ghost = document.createElement("div");
+  ghost.className =
+    "bg-surface border-line-1 shadow-float pointer-events-none fixed -top-[240px] -left-[400px] flex w-[236px] overflow-hidden rounded-[8px] border";
+  const bar = document.createElement("span");
+  bar.className = `w-1 shrink-0 ${swatch}`;
+  const body = document.createElement("div");
+  body.className = "flex min-w-0 flex-1 flex-col gap-1 px-2.5 py-2";
+  const quote = document.createElement("div");
+  quote.className = "text-ink-1 line-clamp-2 text-[12.5px] leading-snug";
+  quote.textContent = excerpt.quote || documentReaderTranslator.t("excerpt.empty");
+  body.appendChild(quote);
+  const page = excerpt.source?.kind === "pdf" ? excerpt.source.page : undefined;
+  const metaText = [
+    excerpt.sourceTitle,
+    page ? documentReaderTranslator.t("pdf.page", { count: page }) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (metaText) {
+    const meta = document.createElement("div");
+    meta.className = "text-ink-3 truncate text-[11px]";
+    meta.textContent = metaText;
+    body.appendChild(meta);
+  }
+  ghost.append(bar, body);
+  document.body.appendChild(ghost);
+  transfer.setDragImage(ghost, 24, 18);
+  const cleanup = () => ghost.remove();
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(cleanup);
+  else setTimeout(cleanup, 0);
 }
 
 export function setExcerptDrag(event: DragEvent | React.DragEvent, payload: ExcerptPayload) {
@@ -116,6 +182,7 @@ export function setExcerptDrag(event: DragEvent | React.DragEvent, payload: Exce
   transfer.effectAllowed = "copy";
   transfer.setData(EXCERPT_MIME, JSON.stringify(payload));
   transfer.setData("text/plain", payload.excerpt.quote ?? "");
+  attachExcerptDragPreview(transfer, payload.excerpt);
 }
 
 function readPayload(event: DragEvent): ExcerptPayload | null {
@@ -127,6 +194,75 @@ function readPayload(event: DragEvent): ExcerptPayload | null {
   } catch {
     return null;
   }
+}
+
+/** 放入一次拖入的 PDF 摘录（跨库校验、共享白板实体转换、区域截图上传与宿主谱系通知） */
+export async function dropExcerpt(
+  api: WhiteboardAPI,
+  payload: ExcerptPayload,
+  point: { x: number; y: number }
+) {
+  const canSubmit = api.captureSubmission();
+  if (!canSubmit()) return null;
+
+  let excerpt = payload.excerpt;
+  const source = excerpt.source;
+  const localPdfId = source?.kind === "pdf" && "pdfId" in source ? source.pdfId : null;
+  const database = useSettingStore.getState().setting.database.active;
+  const stillActive = () =>
+    canSubmit() && database === useSettingStore.getState().setting.database.active;
+
+  if (source?.kind === "pdf" && "pdfId" in source) {
+    const local = payload.localSource;
+    if (!local || local.database !== database) {
+      toast.info(documentReaderTranslator.t("excerpt.database"));
+      return null;
+    }
+    if (getWhiteboardDocument(api)) {
+      // 普通白板或 PDF 阅读页拖入共享白板时，在落点将本机行号转换为稳定身份。
+      const entity = await referenceWhiteboardEntity(database, "pdf", source.pdfId).catch(
+        () => null
+      );
+      if (!stillActive()) return null;
+      if (entity?.kind !== "pdf") {
+        toast.error(documentReaderTranslator.t("excerpt.referenceFailed"));
+        return null;
+      }
+      excerpt = {
+        ...excerpt,
+        source: {
+          kind: "pdf",
+          entity: { ...entity, kind: "pdf" },
+          annotationObjectId: local.annotationObjectId,
+          page: source.page,
+          ...(source.rect ? { rect: source.rect } : {}),
+        },
+      };
+    }
+  }
+
+  if (payload.areaCaptureUrl) {
+    try {
+      const imageUrl = await prepareWhiteboardImage(api, payload.areaCaptureUrl, stillActive);
+      if (!stillActive()) return null;
+      excerpt = { ...excerpt, imageUrl };
+    } catch (error) {
+      if (stillActive()) toast.error(error instanceof Error ? error.message : "准备截图失败");
+      return null;
+    }
+  }
+
+  if (!stillActive()) return null;
+  const element = placeExcerpt(api, excerpt, {
+    at: point,
+    align: "center",
+    linkFrom: payload.linkFrom,
+  });
+  api.flashElement(element.id);
+  if (localPdfId !== null) {
+    pdfExcerptDropListeners.get(api)?.forEach(listener => listener(localPdfId));
+  }
+  return element;
 }
 
 export const excerptIngest = {
@@ -144,42 +280,6 @@ export const excerptIngest = {
     } catch {
       return;
     }
-    let excerpt = payload.excerpt;
-    const source = excerpt.source;
-    if (source?.kind === "pdf" && "pdfId" in source) {
-      const database = useSettingStore.getState().setting.database.active;
-      const local = payload.localSource;
-      if (!local || local.database !== database) {
-        toast.info(documentReaderTranslator.t("excerpt.database"));
-        return;
-      }
-      if (getWhiteboardDocument(api)) {
-        // 普通白板拖入共享白板时，在落点将本机行号转换为稳定身份。
-        const canSubmit = api.captureSubmission();
-        const entity = await referenceWhiteboardEntity(database, "pdf", source.pdfId).catch(
-          () => null
-        );
-        if (!canSubmit() || database !== useSettingStore.getState().setting.database.active) return;
-        if (entity?.kind !== "pdf") {
-          toast.error(documentReaderTranslator.t("excerpt.referenceFailed"));
-          return;
-        }
-        excerpt = {
-          ...excerpt,
-          source: {
-            kind: "pdf",
-            entity: { ...entity, kind: "pdf" },
-            annotationObjectId: local.annotationObjectId,
-            page: source.page,
-          },
-        };
-      }
-    }
-    const element = placeExcerpt(api, excerpt, {
-      at: point,
-      align: "center",
-      linkFrom: payload.linkFrom,
-    });
-    api.flashElement(element.id);
+    await dropExcerpt(api, payload, point);
   },
 };

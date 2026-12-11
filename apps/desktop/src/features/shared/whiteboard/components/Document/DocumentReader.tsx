@@ -77,6 +77,7 @@ import { useDocumentHost } from "./DocumentHostContext";
 import { ReaderLinkBar, locateElement, useReferenceDragOut } from "./ReaderLinks";
 import { textEntityRef } from "./entityRef";
 import { excerptFromAnnotation, placeExcerptBeside, setExcerptDrag } from "./excerpt";
+import { prepareWhiteboardImage } from "../../media";
 import type { PdfAnnotation } from "@/types";
 import { WhiteboardPdfReader } from "@/features/pdfs/reader/WhiteboardPdfReader";
 
@@ -558,12 +559,30 @@ function Reader({ board, element, source, mode, onSwitch, onModeChange, onClosed
     return (record: PdfAnnotation) => {
       if (!canSubmit() || record.pdfId !== pdf.id) return;
       const excerpt = excerptFromAnnotation(pdf, record, source.title, element.entity);
-      if (mode === "center" && store.getState().openId === element.id) close();
-      void placeExcerptBeside(board, element, excerpt);
+      const send = async () => {
+        let draft = excerpt;
+        if (record.type === "area") {
+          if (!record.areaData?.captureUrl) return;
+          try {
+            draft = {
+              ...draft,
+              imageUrl: await prepareWhiteboardImage(board, record.areaData.captureUrl, canSubmit),
+            };
+          } catch (error) {
+            if (canSubmit()) toast.error(error instanceof Error ? error.message : "准备截图失败");
+            return;
+          }
+          if (!canSubmit()) return;
+        }
+        if (mode === "center" && store.getState().openId === element.id) close();
+        await placeExcerptBeside(board, element, draft);
+      };
+      void send();
     };
   };
   const dragAnnotation = useMemoizedFn((record: PdfAnnotation, event: React.DragEvent) => {
     if (!source.pdf || !board.captureSubmission(element.id)()) return event.preventDefault();
+    if (record.type === "area" && !record.areaData?.captureUrl) return event.preventDefault();
     const excerpt = excerptFromAnnotation(source.pdf, record, source.title, element.entity);
     setExcerptDrag(event, {
       excerpt,
@@ -574,6 +593,9 @@ function Reader({ board, element, source, mode, onSwitch, onModeChange, onClosed
               annotationObjectId: record.annotation.id,
             },
           }
+        : {}),
+      ...(record.type === "area" && record.areaData?.captureUrl
+        ? { areaCaptureUrl: record.areaData.captureUrl }
         : {}),
       linkFrom: element.id,
     });

@@ -4,7 +4,7 @@ import { readBinaryFile, getFileBaseName } from "@/commands/file";
 import { createElement, type ComponentProps } from "react";
 import { useBoard } from "@tau/whiteboard";
 import { IResourceService } from "@tau/shared/host-services";
-import type { Board } from "@tau/whiteboard";
+import type { Board, WhiteboardAPI } from "@tau/whiteboard";
 import type { MediaCapabilities, VideoSourceEntry } from "@tau/whiteboard/extensions";
 import { getVideoProviders } from "@/commands/plugin-video";
 import { getAudioProviders } from "@/commands/plugin-audio";
@@ -103,7 +103,7 @@ export const whiteboardMedia = (board: Board): MediaCapabilities => ({
 });
 
 export async function prepareWhiteboardImage(
-  board: Board,
+  board: Board | WhiteboardAPI,
   url: string,
   available: () => boolean = () => true
 ): Promise<string> {

@@ -28,6 +28,7 @@
   "annotation.toCard": "轉為卡片",
   "annotation.toolbar": "標注工具條",
   "board.send": "放到白板",
+  "board.dragHighlightHint": "點擊編輯，按住拖到白板",
   "board.sendHint": "點一下放到旁邊，或拖到畫布上的任意位置",
   "bookmark.add": "加書簽",
   "bookmark.addShortcut": "加書簽 (B)",

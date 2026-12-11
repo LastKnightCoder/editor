@@ -419,7 +419,14 @@ export function FloatToolbar({
         <span
           {...(onSendDragStart ? { "data-drag-out": "" } : {})}
           draggable={!!onSendDragStart}
-          onDragStart={onSendDragStart}
+          onDragStart={
+            onSendDragStart
+              ? event => {
+                  event.stopPropagation();
+                  onSendDragStart(event);
+                }
+              : undefined
+          }
           className="inline-flex"
           title={onSendDragStart ? pdfText("board.sendHint") : undefined}
         >

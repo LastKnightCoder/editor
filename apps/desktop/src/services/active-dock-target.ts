@@ -5,7 +5,7 @@
  * - PDF 浮条订阅本表自适应主按钮，切换/关闭右栏或切换知识库时自动失效，避免串库写入。
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type DragEvent as ReactDragEvent } from "react";
 import { create } from "zustand";
 import type { DockContentKind } from "@/features/editor-window/documentDrivers";
 import type { Pdf, PdfAnnotation } from "@/types";
@@ -67,6 +67,13 @@ export interface ActiveWhiteboardDockTarget {
     record: PdfAnnotation,
     sourceTitle: string
   ) => Promise<boolean> | boolean;
+  /** 从 PDF 标注或浮条直接拖到右侧白板时写入拖放载荷（只读白板不提供） */
+  startPdfExcerptDrag?: (
+    pdf: Pick<Pdf, "id" | "fileName">,
+    record: PdfAnnotation,
+    sourceTitle: string,
+    event: DragEvent | ReactDragEvent
+  ) => void;
   dropEbookExcerpt?: (payload: EbookWhiteboardDropPayload) => Promise<boolean> | boolean;
 }
 
@@ -132,6 +139,26 @@ export function useActiveDockTarget(target: ActiveDockTarget | null, active = tr
               available() && targetRef.current?.kind === "whiteboard"
                 ? targetRef.current.dropPdfExcerpt(...args)
                 : false,
+            ...(value.startPdfExcerptDrag
+              ? {
+                  startPdfExcerptDrag: (
+                    pdf: Pick<Pdf, "id" | "fileName">,
+                    record: PdfAnnotation,
+                    sourceTitle: string,
+                    event: DragEvent | ReactDragEvent
+                  ) => {
+                    if (
+                      available() &&
+                      targetRef.current?.kind === "whiteboard" &&
+                      targetRef.current.startPdfExcerptDrag
+                    ) {
+                      targetRef.current.startPdfExcerptDrag(pdf, record, sourceTitle, event);
+                      return;
+                    }
+                    event.preventDefault();
+                  },
+                }
+              : {}),
             dropEbookExcerpt: payload =>
               available() && targetRef.current?.kind === "whiteboard"
                 ? (targetRef.current.dropEbookExcerpt?.(payload) ?? false)

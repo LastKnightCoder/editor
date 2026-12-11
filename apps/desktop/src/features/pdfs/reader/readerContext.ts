@@ -49,7 +49,10 @@ export interface ReaderContextValue {
   toggleBookmark: (pageNumber: number) => void;
   setPinned: (recordId: number | null) => void;
   selectArea: (recordId: number | null) => void;
+  selectAnnotation: (record: PdfAnnotation) => void;
   dismissOverlay: () => void;
+  /** 抓手平移或框选工具激活时暂停页内标注拖出命中，避免挡住拖动与框选 */
+  disableAnnotationDrag: boolean;
 
   /* 新选区 */
   markSelection: (color: EHighlightColor) => void;
@@ -67,7 +70,7 @@ export interface ReaderContextValue {
   sendSelectionToBoard: () => void;
   sendNewAreaToBoard?: () => void;
   sendToBoard: (record: PdfAnnotation) => void;
-  /** 把已有标注拖出纸面：写入拖放数据（宿主是白板且标注已落库时才有） */
+  /** 把已有标注拖出纸面：写入拖放数据（宿主是白板或右侧开着可编辑的 WhiteboardDock 时才有） */
   dragToBoard?: (record: PdfAnnotation, event: React.DragEvent) => void;
   /** 右侧开着 ContentDock 时提供「摘入「标题…」」 */
   insertToDocLabel?: string;

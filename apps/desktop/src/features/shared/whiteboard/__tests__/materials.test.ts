@@ -11,7 +11,16 @@ import { pickSide } from "../components/Document/SuggestionLayer";
 import { neighborsOf } from "../components/Document/ReaderLinks";
 import { dropMaterials } from "../components/Document/materialDrag";
 import { peekBox } from "../components/Document/PeekLayer";
-import { excerptFromAnnotation, placeExcerptBeside } from "../components/Document/excerpt";
+import {
+  EXCERPT_MIME,
+  dropExcerpt,
+  excerptFromAnnotation,
+  excerptIngest,
+  placeExcerptBeside,
+  registerPdfExcerptDropListener,
+  setExcerptDrag,
+  type ExcerptPayload,
+} from "../components/Document/excerpt";
 import { openExcerptSource } from "../components/Document/ExcerptCard";
 import { getDocumentReaderStore } from "../components/Document/readerStore";
 import type { ExcerptElement } from "@tau/whiteboard";
@@ -318,6 +327,88 @@ describe("摘录", () => {
       useSettingStore.setState({ setting: originalSettings });
       setChatDatabase("");
       host.remove();
+    }
+  });
+
+  it("拖放区域标注时保留截图并通知宿主记录来源，跨库拖放被拦截", async () => {
+    const databaseName = "excerpt-drop-db";
+    const originalSettings = useSettingStore.getState().setting;
+    useSettingStore.setState({
+      setting: {
+        ...originalSettings,
+        database: { ...originalSettings.database, active: databaseName },
+      },
+    });
+    const api = boardWith([]);
+    const droppedPdfs: number[] = [];
+    const unregister = registerPdfExcerptDropListener(api, pdfId => droppedPdfs.push(pdfId));
+    const captureUrl = "https://example.com/area-figure.png";
+
+    const areaRecord = {
+      id: 42,
+      pdfId: 5,
+      createTime: 0,
+      updateTime: 0,
+      type: "area",
+      color: "blue",
+      annotation: { id: "area-uuid", pageIndex: 2 },
+      areaData: {
+        pageIndex: 2,
+        rect: { x: 10, y: 20, width: 120, height: 80 },
+        captureUrl,
+      },
+      notes: [],
+    } as unknown as PdfAnnotation;
+
+    const roundTripPayload = (database: string): { event: DragEvent; payload: ExcerptPayload } => {
+      const store = new Map<string, string>();
+      const transfer = {
+        effectAllowed: "",
+        types: [] as string[],
+        setData: (type: string, value: string) => {
+          store.set(type, value);
+          if (!transfer.types.includes(type)) transfer.types.push(type);
+        },
+        getData: (type: string) => store.get(type) ?? "",
+      };
+      setExcerptDrag({ dataTransfer: transfer } as unknown as DragEvent, {
+        excerpt: excerptFromAnnotation({ id: 5 }, areaRecord, "Transformer"),
+        localSource: { database, annotationObjectId: "area-uuid" },
+        areaCaptureUrl: captureUrl,
+      });
+      return {
+        event: { dataTransfer: transfer } as unknown as DragEvent,
+        payload: JSON.parse(transfer.getData(EXCERPT_MIME)) as ExcerptPayload,
+      };
+    };
+
+    try {
+      const wrongDb = roundTripPayload("other-db");
+      expect(excerptIngest.accepts(wrongDb.event)).toBe(true);
+      await dropExcerpt(api, wrongDb.payload, { x: 320, y: 240 });
+      expect(api.children).toHaveLength(0);
+      expect(droppedPdfs).toEqual([]);
+
+      const ok = roundTripPayload(databaseName);
+      expect(excerptIngest.accepts(ok.event)).toBe(true);
+      await dropExcerpt(api, ok.payload, { x: 320, y: 240 });
+      const placed = api.children.find(el => el.type === "excerpt") as ExcerptElement | undefined;
+      expect(placed).toMatchObject({
+        type: "excerpt",
+        imageUrl: captureUrl,
+        sourceTitle: "Transformer",
+        source: {
+          kind: "pdf",
+          pdfId: 5,
+          annotationId: 42,
+          page: 3,
+          rect: { x: 10, y: 20, width: 120, height: 80 },
+        },
+      });
+      expect(droppedPdfs).toEqual([5]);
+    } finally {
+      unregister();
+      useSettingStore.setState({ setting: originalSettings });
     }
   });
 });

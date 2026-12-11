@@ -71,6 +71,8 @@ interface LeftPanelProps {
   onImportNative?: () => void;
   onJumpPage: (page: number) => void;
   onJumpAnnotation: (record: PdfAnnotation) => void;
+  /** 可直接拖到白板时，左栏标注条目同样支持拖出 */
+  onDragAnnotation?: (record: PdfAnnotation, event: React.DragEvent) => void;
   /** 标注转为卡片（复制原文与批注，记谱系）；不传则不显示 */
   onAnnotationToCard?: (record: PdfAnnotation) => void;
   /** 从「标注」栏打开导出弹窗，继承当前筛选条件 */
@@ -414,6 +416,7 @@ function AnnotationList({
   importingNative = false,
   onImportNative,
   onJumpAnnotation,
+  onDragAnnotation,
   onAnnotationToCard,
   onExportAnnotations,
 }: LeftPanelProps) {
@@ -505,13 +508,29 @@ function AnnotationList({
               const canConvert =
                 record.type !== "area" || Boolean(record.areaData?.captureUrl || note);
               const canToCard = onAnnotationToCard && canConvert;
+              const canDrag = Boolean(
+                onDragAnnotation &&
+                !margin &&
+                (record.type !== "area" || record.areaData?.captureUrl)
+              );
               return (
                 <div key={record.id} className="group relative">
                   <button
                     type="button"
+                    draggable={canDrag}
+                    title={canDrag ? pdfText("board.dragHighlightHint") : undefined}
                     onClick={() => onJumpAnnotation(record)}
+                    onDragStart={
+                      canDrag
+                        ? e => {
+                            e.stopPropagation();
+                            onDragAnnotation?.(record, e);
+                          }
+                        : undefined
+                    }
                     className={cn(
                       "rounded-tau-sm ease-tau-out flex w-full flex-col gap-1 px-2 py-2 text-left transition-colors duration-[160ms]",
+                      canDrag && "cursor-grab active:cursor-grabbing",
                       record.id === activeRecordId ? "bg-selected" : "hover:bg-hover"
                     )}
                   >

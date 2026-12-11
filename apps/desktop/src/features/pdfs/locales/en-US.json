@@ -139,6 +139,7 @@
   "field.note": "Note",
   "note.write": "Write note",
   "board.sendHint": "Click to place beside the document, or drag anywhere on the canvas",
+  "board.dragHighlightHint": "Click to edit, drag to whiteboard",
   "board.send": "Add to whiteboard",
   "chat.ask": "Ask AI",
   "copy.image": "Copy image",

@@ -1163,7 +1163,14 @@ export function ReaderLayout({
       selection.clear();
       setOverlay(recordId == null ? null : { kind: "area", recordId });
     },
+    selectAnnotation: record => {
+      setPinned(null);
+      setOverlay(null);
+      setActiveRecordId(record.id);
+      sync.selectRecord(record);
+    },
     dismissOverlay,
+    disableAnnotationDrag: activeToolId === "pan" || areaTool,
 
     markSelection: color => {
       prefs.setLastColor(color);
@@ -1360,7 +1367,11 @@ export function ReaderLayout({
       ? (record, event) => {
           onDragToBoard(record, event);
         }
-      : undefined,
+      : allowDockCompanion && dockTarget?.kind === "whiteboard" && dockTarget.startPdfExcerptDrag
+        ? (record, event) => {
+            dockTarget.startPdfExcerptDrag?.(pdf, record, pdfTitle, event);
+          }
+        : undefined,
     insertToDocLabel:
       onExcerpt && excerptActionLabel
         ? excerptActionLabel
@@ -2016,6 +2027,7 @@ export function ReaderLayout({
             stage.goToPage(pageIndex, { behavior: "smooth" });
           }}
           onJumpAnnotation={jumpToRecord}
+          onDragAnnotation={readerValue.dragToBoard}
           onAnnotationToCard={record =>
             void convertMaterialToCard(
               { kind: "pdf-annotation", id: record.id },
